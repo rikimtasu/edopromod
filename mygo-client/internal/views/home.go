@@ -18,90 +18,61 @@ func (a *App) renderHome() {
 	).Children(func() {
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Padding(26, 30),
+			s.Padding(24, 28),
 			s.Gap(20),
 		).Children(func() {
-			// Hero Welcome Banner
+			// Compact Top Action Bar
 			ui.Row().Style(
 				s.Width(s.Fill),
-				s.Background(theme.BgSurface),
-				s.BorderWidth(1),
-				s.BorderColor(theme.BorderDefault),
-				s.Radius(14),
-				s.Padding(24, 28),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
-				s.Gap(20),
+				s.Gap(16),
 			).Children(func() {
-				ui.Column().Style(s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						pill("PURE-GO GPU ENGINE", theme.BgCanvas, theme.AccentFrost)
-						pill("OCG / TCG", theme.AccentMint, theme.BgElevated)
-						pill("ZERO WEBVIEW", theme.TextSecondary, theme.BgElevated)
-					})
-					ui.Text("Welcome back, "+a.SetNickname.Get()).Style(
-						s.FontSize(26),
-						s.FontWeight(s.Bold),
-						s.TextColor(theme.TextPrimary),
-					)
-					ui.Text("Ultra-fast native Deck Studio, live MyCard / SrvPro & EDOPro rooms, integrated Deck AI, and GPU Duel Board.").Style(
-						s.FontSize(13.5),
-						s.TextColor(theme.TextSecondary),
-					)
-				})
+				ui.Text(a.SetNickname.Get()).Style(
+					s.FontSize(24),
+					s.FontWeight(s.Bold),
+					s.TextColor(theme.TextPrimary),
+				)
 
-				ui.Row().Style(s.Gap(10), s.Shrink(0)).Children(func() {
-					ui.PrimaryButton("Open Deck Studio").Style(
-						s.Padding(10, 18),
+				ui.Row().Style(s.Gap(8), s.Shrink(0)).Children(func() {
+					ui.PrimaryButton("Deck Studio").Style(
+						s.Padding(9, 16),
 						s.FontWeight(s.Semibold),
 					).OnClick(func() {
 						a.ActiveTab.Set(TabDeck)
 					})
-					ui.Button("Solo Bot Duel").Style(
-						s.Padding(10, 16),
-					).OnClick(func() {
+					ui.Button("Solo Duel").Style(s.Padding(9, 14)).OnClick(func() {
 						a.ActiveTab.Set(TabSolo)
 					})
-					ui.Button("Online Servers").Style(
-						s.Padding(10, 16),
-					).OnClick(func() {
+					ui.Button("Servers").Style(s.Padding(9, 14)).OnClick(func() {
 						a.ActiveTab.Set(TabServers)
 					})
 				})
 			})
 
-			// 3 Metric / Live Status Cards
+			// 3 Clean Status Tiles (clickable directly)
 			ui.Box().Style(
 				s.Width(s.Fill),
 				s.Columns(s.Repeat(3, s.Fr(1))),
-				s.Gap(14),
+				s.Gap(12),
 			).Children(func() {
-				// Card 1: Card Database
 				a.dashboardStatCard(
 					theme.IconLayers,
 					theme.AccentFrost,
-					"Card Database",
+					"Cards",
 					func() string {
 						if db := a.GetDB(); db != nil {
-							return fmt.Sprintf("%d Cards", len(db.Sorted))
+							return fmt.Sprintf("%d", len(db.Sorted))
 						}
-						return "Loading..."
+						return "—"
 					},
-					func() string {
-						if db := a.GetDB(); db != nil {
-							return fmt.Sprintf("%d official archetypes · %d banlists · EN + JP search", len(db.AllSetnames), len(db.Banlists))
-						}
-						return "Reading expansions/cards.cdb + delta-bagooska"
-					},
-					"Browse Pool",
 					func() { a.ActiveTab.Set(TabDeck) },
 				)
 
-				// Card 2: MyCard / SrvPro & EDOPro Servers
 				a.dashboardStatCard(
 					theme.IconGlobe,
 					theme.Green,
-					"Online Matchmaking",
+					"Servers",
 					func() string {
 						srvs := a.Servers.Get()
 						online := 0
@@ -113,37 +84,21 @@ func (a *App) renderHome() {
 						if online > 0 {
 							return fmt.Sprintf("%d / %d Online", online, len(srvs))
 						}
-						return fmt.Sprintf("%d Servers", len(srvs))
+						return fmt.Sprintf("%d", len(srvs))
 					},
-					func() string {
-						srvs := a.Servers.Get()
-						if len(srvs) > 0 {
-							if srvs[0].Online {
-								return fmt.Sprintf("%s · %dms TCP · Quick-Join M#/S#/T#/AI#", srvs[0].Name, srvs[0].PingMs)
-							}
-							return srvs[0].Name + " · Ready"
-						}
-						return "No servers configured"
-					},
-					"Open Lobby",
 					func() { a.ActiveTab.Set(TabServers) },
 				)
 
-				// Card 3: EdopBot Deck AI
 				a.dashboardStatCard(
 					theme.IconSparkles,
 					theme.Purple,
-					"Deck AI & Solo Bot",
+					"Deck AI",
 					func() string {
 						if a.DeckOpt.Available() {
-							return "EdopBot Ready"
+							return "Ready"
 						}
-						return "Sidecar Missing"
+						return "Unavailable"
 					},
-					func() string {
-						return "Auto-Build any archetype, GA Ratio Polish, Turn-1 hand simulation, and local Solo AI duels"
-					},
-					"Launch Deck AI",
 					func() {
 						a.ActiveTab.Set(TabDeck)
 						a.DeckAIOpen.Set(true)
@@ -151,30 +106,25 @@ func (a *App) renderHome() {
 				)
 			})
 
-			// Your Decks Shelf
+			// Decks Header
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
-				s.Padding(6, 0, 0, 0),
+				s.Padding(4, 0, 0, 0),
 			).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("Your Decks").Style(
-						s.FontSize(17),
-						s.FontWeight(s.Bold),
-						s.TextColor(theme.TextPrimary),
-					)
-					ui.Text("Click any deck to jump straight into Deck Studio with instant card art & legality checks.").Style(
-						s.FontSize(12),
-						s.TextColor(theme.TextMuted),
-					)
-				})
-				ui.Button("+ Auto-Build New Deck").OnClick(func() {
+				ui.Text("Decks").Style(
+					s.FontSize(17),
+					s.FontWeight(s.Bold),
+					s.TextColor(theme.TextPrimary),
+				)
+				ui.Button("+ Auto-Build").OnClick(func() {
 					a.ActiveTab.Set(TabDeck)
 					a.DeckAIOpen.Set(true)
 				})
 			})
 
+			// Decks Grid
 			ui.Box().Style(s.Width(s.Fill)).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.Art.Version.Get()
@@ -188,10 +138,7 @@ func (a *App) renderHome() {
 							s.Radius(12),
 							s.Padding(24),
 						).Children(func() {
-							ui.Text("No .ydk decks found in ./deck/ yet. Open Deck Studio or use Deck AI Auto-Build to create one!").Style(
-								s.FontSize(13),
-								s.TextColor(theme.TextMuted),
-							)
+							ui.Text("No decks yet").Style(s.FontSize(13), s.TextColor(theme.TextMuted))
 						})
 						return
 					}
@@ -222,64 +169,44 @@ func (a *App) dashboardStatCard(
 	accent s.Color,
 	title string,
 	valueFn func() string,
-	subFn func() string,
-	actionLabel string,
-	onAction func(),
+	onClick func(),
 ) {
-	ui.Column().Style(
+	ui.Row().Style(
 		s.Background(theme.BgSurface),
 		s.BorderWidth(1),
 		s.BorderColor(theme.BorderSubtle),
 		s.Radius(12),
 		s.Padding(16, 18),
-		s.Gap(10),
-	).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Box().Style(
-					s.Width(28),
-					s.Height(28),
-					s.Radius(7),
-					s.Background(theme.BgElevated),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-				).Children(func() {
-					ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(accent))
-				})
-				ui.Text(title).Style(
-					s.FontSize(12.5),
-					s.FontWeight(s.Semibold),
-					s.TextColor(theme.TextSecondary),
-				)
-			})
-			ui.Box().Style(
-				s.Padding(3, 8),
-				s.Radius(6),
-				s.Background(theme.BgElevated),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(theme.BgHover)),
-			).OnClick(onAction).Children(func() {
-				ui.Text(actionLabel).Style(
-					s.FontSize(11),
-					s.FontWeight(s.Semibold),
-					s.TextColor(accent),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(theme.BgSurfaceAlt), s.BorderColor(accent)),
+	).OnClick(onClick).Children(func() {
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Text(title).Style(
+				s.FontSize(12),
+				s.FontWeight(s.Semibold),
+				s.TextColor(theme.TextMuted),
+			)
+			ui.Dynamic(func() {
+				_ = a.DBReady.Get()
+				_ = a.Servers.Get()
+				ui.Text(valueFn()).Style(
+					s.FontSize(22),
+					s.FontWeight(s.Bold),
+					s.TextColor(theme.TextPrimary),
 				)
 			})
 		})
-
-		ui.Dynamic(func() {
-			_ = a.DBReady.Get()
-			_ = a.Servers.Get()
-			ui.Text(valueFn()).Style(
-				s.FontSize(22),
-				s.FontWeight(s.Bold),
-				s.TextColor(theme.TextPrimary),
-			)
-			ui.Text(subFn()).Style(
-				s.FontSize(11.5),
-				s.TextColor(theme.TextMuted),
-				s.MaxLines(2),
-			)
+		ui.Box().Style(
+			s.Width(36),
+			s.Height(36),
+			s.Radius(9),
+			s.Background(theme.BgElevated),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(accent))
 		})
 	})
 }
@@ -299,7 +226,6 @@ func (a *App) renderDeckShowcaseCard(name string, d *data.Deck) {
 		a.loadDeckByName(name)
 		a.ActiveTab.Set(TabDeck)
 	}).Children(func() {
-		// Mini 3-card preview strip
 		ui.Row().Style(s.Gap(6), s.Height(78), s.Align(s.Center)).Children(func() {
 			var ids []uint32
 			if d != nil {
@@ -336,18 +262,6 @@ func (a *App) renderDeckShowcaseCard(name string, d *data.Deck) {
 					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
-			if len(ids) == 0 {
-				ui.Box().Style(
-					s.Width(s.Fill),
-					s.Height(76),
-					s.Radius(6),
-					s.Background(theme.BgElevated),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-				).Children(func() {
-					ui.Text("Empty Deck").Style(s.FontSize(11), s.TextColor(theme.TextMuted))
-				})
-			}
 		})
 
 		ui.Text(name).Style(
@@ -364,10 +278,10 @@ func (a *App) renderDeckShowcaseCard(name string, d *data.Deck) {
 			sideCnt = len(d.Side)
 		}
 		ui.Row().Style(s.Gap(6)).Children(func() {
-			pill(fmt.Sprintf("Main %d", mainCnt), theme.AccentFrost, theme.BgElevated)
-			pill(fmt.Sprintf("Extra %d", extraCnt), theme.Purple, theme.BgElevated)
+			pill(fmt.Sprintf("%d", mainCnt), theme.AccentFrost, theme.BgElevated)
+			pill(fmt.Sprintf("E %d", extraCnt), theme.Purple, theme.BgElevated)
 			if sideCnt > 0 {
-				pill(fmt.Sprintf("Side %d", sideCnt), theme.TextSecondary, theme.BgElevated)
+				pill(fmt.Sprintf("S %d", sideCnt), theme.TextSecondary, theme.BgElevated)
 			}
 		})
 	})

@@ -209,7 +209,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAISimHands:  ui.NewSignal("32"),
 		DeckAIGA:        ui.NewSignal(true),
 		DeckAIRunning:   ui.NewSignal(false),
-		DeckAIReport:    ui.NewSignal("Select any archetype or meta deck above, then click Auto-Build, Optimize, Analyze, or Brew Hybrid."),
+		DeckAIReport:    ui.NewSignal(""),
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
 		SoloPlayerDeck:   ui.NewSignal(defaultDeck),
@@ -219,7 +219,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloFormat:       ui.NewSignal("ocg"),
 		SoloStartLP:      ui.NewSignal("8000"),
 		SoloTurnOrder:    ui.NewSignal("Go First"),
-		SoloStatus:       ui.NewSignal("Ready to launch local Solo Bot Duel"),
+		SoloStatus:       ui.NewSignal(""),
 
 		SetNickname:    ui.NewSignal(cfg.Nickname),
 		SetPreferOCG:   ui.NewSignal(cfg.PreferOCGArt),
@@ -342,7 +342,7 @@ func (a *App) StartAsync() {
 
 func (a *App) applyLoadedDB(db *data.CardDB) {
 	a.DBReady.Set(true)
-	a.DBSummary.Set(fmt.Sprintf("%d cards · %d archetypes", len(db.Sorted), len(db.AllSetnames)))
+	a.DBSummary.Set(fmt.Sprintf("%d cards", len(db.Sorted)))
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)
 		a.SelectedBanlist.Set(db.BanlistNames[0])
@@ -514,40 +514,32 @@ func (a *App) renderSidebar() {
 		ui.Row().Style(
 			s.Align(s.Center),
 			s.Gap(10),
-			s.Padding(4, 8, 16, 8),
+			s.Padding(4, 8, 14, 8),
 		).Children(func() {
 			ui.Box().Style(
-				s.Width(32),
-				s.Height(32),
+				s.Width(30),
+				s.Height(30),
 				s.Radius(8),
 				s.Background(theme.AccentFrost),
 				s.Align(s.Center),
 				s.Justify(s.Center),
 			).Children(func() {
 				ui.Icon(theme.IconSwords).Style(
-					s.Width(18),
-					s.Height(18),
+					s.Width(17),
+					s.Height(17),
 					s.TextColor(theme.BgCanvas),
 				)
 			})
-			ui.Column().Style(s.Gap(1)).Children(func() {
-				ui.Text("EDOPROMOD").Style(
-					s.FontSize(14),
-					s.FontWeight(s.Bold),
-					s.TextColor(theme.TextPrimary),
-				)
-				ui.Text("MyGo GPU Edition").Style(
-					s.FontSize(10.5),
-					s.FontWeight(s.Medium),
-					s.TextColor(theme.AccentFrost),
-				)
-			})
+			ui.Text("EDOPROMOD").Style(
+				s.FontSize(14.5),
+				s.FontWeight(s.Bold),
+				s.TextColor(theme.TextPrimary),
+			)
 		})
 
-		navSectionLabel("PLAY")
 		a.navItem(TabHome, "Dashboard", theme.IconHome, "")
-		a.navItem(TabServers, "Servers", theme.IconGlobe, "SrvPro")
-		a.navItem(TabSolo, "Solo / Bot Duel", theme.IconBot, "")
+		a.navItem(TabServers, "Servers", theme.IconGlobe, "")
+		a.navItem(TabSolo, "Solo Duel", theme.IconBot, "")
 		ui.Dynamic(func() {
 			badge := ""
 			if a.DuelActive.Get() {
@@ -556,60 +548,33 @@ func (a *App) renderSidebar() {
 			a.navItem(TabDuel, "Duel Board", theme.IconSwords, badge)
 		})
 
-		ui.Box().Style(s.Height(10))
-		navSectionLabel("STUDIO")
-		a.navItem(TabDeck, "Deck Studio", theme.IconLayers, "AI")
+		ui.Box().Style(s.Padding(6, 8)).Children(func() { ui.Divider() })
+		a.navItem(TabDeck, "Deck Studio", theme.IconLayers, "")
 		a.navItem(TabSettings, "Settings", theme.IconSettings, "")
 
 		ui.Spacer()
 
-		// Live status card at bottom of rail
-		ui.Column().Style(
-			s.Background(theme.BgSurface),
-			s.BorderWidth(1),
-			s.BorderColor(theme.BorderSubtle),
-			s.Radius(10),
-			s.Padding(10, 12),
-			s.Gap(6),
+		// Minimal live DB dot at bottom of rail
+		ui.Row().Style(
+			s.Align(s.Center),
+			s.Gap(8),
+			s.Padding(8, 10),
 		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Box().Style(
-						s.Width(7),
-						s.Height(7),
-						s.Radius(4),
-						s.Background(theme.Green),
-					)
-					ui.Text("Pure-Go GPU").Style(
-						s.FontSize(11),
-						s.FontWeight(s.Semibold),
-						s.TextColor(theme.TextPrimary),
-					)
-				})
-				ui.Text("OCG/TCG").Style(
-					s.FontSize(10),
-					s.TextColor(theme.AccentFrost),
-					s.FontWeight(s.Semibold),
-				)
-			})
+			ui.Box().Style(
+				s.Width(6),
+				s.Height(6),
+				s.Radius(3),
+				s.Background(theme.Green),
+			)
 			ui.Dynamic(func() {
 				ui.Text(a.DBSummary.Get()).Style(
-					s.FontSize(10.5),
+					s.FontSize(11),
 					s.TextColor(theme.TextMuted),
 					s.SingleLine(true),
 				)
 			})
 		})
 	})
-}
-
-func navSectionLabel(title string) {
-	ui.Text(title).Style(
-		s.FontSize(10),
-		s.FontWeight(s.Bold),
-		s.TextColor(theme.TextDim),
-		s.Padding(6, 10, 4, 10),
-	)
 }
 
 func (a *App) navItem(tab NavTab, label string, icon *ui.SVG, badge string) {
@@ -716,15 +681,11 @@ func (a *App) renderDuelPlaceholder() {
 		s.Gap(14),
 		s.Padding(32),
 	).Children(func() {
-		ui.Icon(theme.IconSwords).Style(s.Width(42), s.Height(42), s.TextColor(theme.AccentFrost))
-		ui.Text("No Active Duel").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-		ui.Text("Launch a Solo Bot Duel or join an Online / SrvPro room to open the native GPU Duel Board.").Style(
-			s.FontSize(13),
-			s.TextColor(theme.TextMuted),
-		)
-		ui.Row().Style(s.Gap(10), s.Padding(8, 0, 0, 0)).Children(func() {
-			ui.PrimaryButton("Solo Bot Duel").OnClick(func() { a.ActiveTab.Set(TabSolo) })
-			ui.Button("Online Servers").OnClick(func() { a.ActiveTab.Set(TabServers) })
+		ui.Icon(theme.IconSwords).Style(s.Width(38), s.Height(38), s.TextColor(theme.AccentFrost))
+		ui.Text("No Active Duel").Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+		ui.Row().Style(s.Gap(10), s.Padding(4, 0, 0, 0)).Children(func() {
+			ui.PrimaryButton("Solo Duel").OnClick(func() { a.ActiveTab.Set(TabSolo) })
+			ui.Button("Servers").OnClick(func() { a.ActiveTab.Set(TabServers) })
 		})
 	})
 }

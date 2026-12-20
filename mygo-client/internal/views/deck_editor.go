@@ -72,7 +72,6 @@ func (a *App) renderCardInspector() {
 					s.Gap(8),
 				).Children(func() {
 					ui.Image(a.Art.CardBack()).Fit(ui.Contain).Style(s.Width(170), s.Height(248))
-					ui.Text("Click any card to inspect").Style(s.FontSize(12.5), s.TextColor(theme.TextMuted))
 				})
 				return
 			}
@@ -179,7 +178,6 @@ func (a *App) renderCardInspector() {
 				if db != nil {
 					if arches := db.ArchetypesOf(card); len(arches) > 0 {
 						ui.Row().Style(s.Wrap(true), s.Gap(5), s.Align(s.Center)).Children(func() {
-							ui.Text("Archetype:").Style(s.FontSize(10.5), s.TextColor(theme.TextDim))
 							for _, arch := range arches {
 								archName := arch
 								ui.Box().Style(
@@ -284,7 +282,6 @@ func (a *App) renderDeckCanvas() {
 			s.Shrink(0),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text("Deck").Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
 				ui.Dynamic(func() {
 					names := a.DeckNames.Get()
 					if len(names) == 0 {
@@ -292,7 +289,6 @@ func (a *App) renderDeckCanvas() {
 					}
 					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(140))
 				})
-				ui.Text("Banlist").Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
 				ui.Dynamic(func() {
 					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(175))
 				})
@@ -366,10 +362,9 @@ func (a *App) renderDeckCanvas() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 					// Main Deck Section
 					a.renderDeckSection(
-						"MAIN DECK",
+						"MAIN",
 						len(d.Main),
-						"40–60",
-						fmt.Sprintf("Monster %d  ·  Spell %d  ·  Trap %d", mon, sp, tr),
+						fmt.Sprintf("M %d · S %d · T %d", mon, sp, tr),
 						theme.AccentFrost,
 						"main",
 						d.Main,
@@ -380,10 +375,9 @@ func (a *App) renderDeckCanvas() {
 
 					// Extra Deck Section
 					a.renderDeckSection(
-						"EXTRA DECK",
+						"EXTRA",
 						len(d.Extra),
-						"0–15",
-						fmt.Sprintf("Fusion %d  ·  Synchro %d  ·  Xyz %d  ·  Link %d", fu, sy, xy, lk),
+						fmt.Sprintf("F %d · S %d · X %d · L %d", fu, sy, xy, lk),
 						theme.Purple,
 						"extra",
 						d.Extra,
@@ -394,10 +388,9 @@ func (a *App) renderDeckCanvas() {
 
 					// Side Deck Section
 					a.renderDeckSection(
-						"SIDE DECK",
+						"SIDE",
 						len(d.Side),
-						"0–15",
-						"Right-click any card in deck to remove · Click to inspect",
+						"",
 						theme.AccentMint,
 						"side",
 						d.Side,
@@ -414,7 +407,6 @@ func (a *App) renderDeckCanvas() {
 func (a *App) renderDeckSection(
 	title string,
 	count int,
-	capHint string,
 	breakdown string,
 	accent s.Color,
 	section string,
@@ -446,18 +438,16 @@ func (a *App) renderDeckSection(
 				ui.Box().Style(s.Width(3), s.Height(14), s.Radius(2), s.Background(accent))
 				ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
 				pill(fmt.Sprintf("%d", count), theme.BgCanvas, accent)
-				ui.Text(capHint).Style(s.FontSize(10.5), s.TextColor(theme.TextDim))
 			})
-			ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextMuted), s.SingleLine(true))
+			if breakdown != "" {
+				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextMuted), s.SingleLine(true))
+			}
 		})
 
 		// Card Grid
 		if len(cards) == 0 {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(16), s.Align(s.Center)).Children(func() {
-				ui.Text("Empty — right-click or click + on any search result to add cards.").Style(
-					s.FontSize(11.5),
-					s.TextColor(theme.TextDim),
-				)
+			ui.Box().Style(s.Width(s.Fill), s.Padding(14), s.Align(s.Center)).Children(func() {
+				ui.Text("Empty").Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
 			})
 			return
 		}
@@ -529,20 +519,17 @@ func (a *App) renderCardPool() {
 		s.Gap(8),
 	).Children(func() {
 		// Search Header
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("Card Pool").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.TextInput(a.SearchQuery).Placeholder("Search cards...").Style(s.Grow(1))
 			ui.Dynamic(func() {
 				n := len(a.SearchResults.Get())
-				label := fmt.Sprintf("%d shown", n)
+				label := fmt.Sprintf("%d", n)
 				if n >= 400 {
-					label = "400+ matches"
+					label = "400+"
 				}
 				pill(label, theme.AccentFrost, theme.BgElevated)
 			})
 		})
-
-		// Search Box (EN + Japanese + Archetype + Effect text)
-		ui.TextInput(a.SearchQuery).Placeholder("Search EN / 日本語 / archetype / effect...").Style(s.Width(s.Fill))
 
 		// Category Filter Pills
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
@@ -572,11 +559,10 @@ func (a *App) renderCardPool() {
 			}
 		})
 
-		// Sort Row
+		// Sort & Reset Row
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-			ui.Text("Sort by").Style(s.FontSize(11), s.TextColor(theme.TextDim))
-			ui.Select(a.SearchSort, []string{"Name", "ATK", "Level", "ID"}).Style(s.Width(116))
-			ui.Button("Clear").Style(s.Padding(4, 9), s.FontSize(11)).OnClick(func() {
+			ui.Select(a.SearchSort, []string{"Name", "ATK", "Level", "ID"}).Style(s.Grow(1))
+			ui.Button("Clear").Style(s.Padding(5, 10), s.FontSize(11)).OnClick(func() {
 				a.SearchQuery.Set("")
 				a.SearchCategory.Set("All")
 			})
@@ -753,28 +739,22 @@ func (a *App) renderDeckAIModal() {
 		)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Icon(theme.IconSparkles).Style(s.Width(20), s.Height(20), s.TextColor(theme.AccentFrost))
-				ui.Column().Style(s.Gap(1)).Children(func() {
-					ui.Text("Deck AI Assistant (EdopBot)").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-					ui.Text("Search all official archetypes & meta decks — newly auto-built decks save & appear in your Deck list automatically.").Style(
-						s.FontSize(11.5),
-						s.TextColor(theme.TextMuted),
-					)
-				})
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(theme.IconSparkles).Style(s.Width(18), s.Height(18), s.TextColor(theme.AccentFrost))
+				ui.Text("Deck AI").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
 			})
 			ui.Button("Close").OnClick(func() { a.DeckAIOpen.Set(false) })
 		})
 
 		ui.Divider()
 
-		// Searchable Combobox of ALL official archetypes + meta presets
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+		// Searchable Combobox of all official archetypes + meta presets
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(10)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-				fieldLabel("Archetype / Meta Deck (Searchable — All Official Archetypes)")
+				fieldLabel("Archetype")
 				ui.Dynamic(func() {
 					ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
-						Placeholder("Type any archetype e.g. Blue-Eyes, Elfnote, Endymion, Sky Striker...").
+						Placeholder("Blue-Eyes, Endymion, Sky Striker...").
 						Style(s.Width(s.Fill))
 				})
 			})
@@ -786,19 +766,19 @@ func (a *App) renderDeckAIModal() {
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				fieldLabel("Main Size")
-				ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(76))
+				fieldLabel("Size")
+				ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(72))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				fieldLabel("Sim Hands")
-				ui.Select(a.DeckAISimHands, []string{"16", "32", "64", "128"}).Style(s.Width(78))
+				fieldLabel("Hands")
+				ui.Select(a.DeckAISimHands, []string{"16", "32", "64", "128"}).Style(s.Width(76))
 			})
-			ui.Switch(a.DeckAIGA, "GA Ratio Polish")
+			ui.Switch(a.DeckAIGA, "GA Polish")
 		})
 
 		// Action Buttons
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			ui.PrimaryButton("Auto-Build Deck").Style(s.Grow(1)).OnClick(func() {
+			ui.PrimaryButton("Auto-Build").Style(s.Grow(1)).OnClick(func() {
 				q := strings.TrimSpace(a.DeckAIQuery.Get())
 				act := deckopt.ActionAutoBuild
 				if q == "" {
@@ -806,36 +786,38 @@ func (a *App) renderDeckAIModal() {
 				}
 				a.runDeckOpt(act)
 			})
-			ui.Button("Optimize Ratios").Style(s.Grow(1)).OnClick(func() {
+			ui.Button("Optimize").Style(s.Grow(1)).OnClick(func() {
 				a.runDeckOpt(deckopt.ActionOptimize)
 			})
-			ui.Button("Analyze Deck").Style(s.Grow(1)).OnClick(func() {
+			ui.Button("Analyze").Style(s.Grow(1)).OnClick(func() {
 				a.runDeckOpt(deckopt.ActionAnalyze)
 			})
-			ui.Button("Brew Hybrid").Style(s.Grow(1)).OnClick(func() {
+			ui.Button("Brew").Style(s.Grow(1)).OnClick(func() {
 				a.runDeckOpt(deckopt.ActionBrew)
 			})
 		})
 
-		// Report Box
-		ui.ScrollView().Style(
-			s.Width(s.Fill),
-			s.Height(250),
-			s.Background(theme.BgCanvas),
-			s.BorderWidth(1),
-			s.BorderColor(theme.BorderSubtle),
-			s.Radius(8),
-			s.Padding(12),
-		).Children(func() {
-			ui.Dynamic(func() {
-				if a.DeckAIRunning.Get() {
-					ui.Text("Running EdopBot optimizer & simulating hands...").Style(
-						s.FontSize(12.5),
-						s.TextColor(theme.AccentFrost),
-					)
+		// Report Box (only shown when running or output exists)
+		ui.Dynamic(func() {
+			running := a.DeckAIRunning.Get()
+			rep := a.DeckAIReport.Get()
+			if !running && rep == "" {
+				return
+			}
+			ui.ScrollView().Style(
+				s.Width(s.Fill),
+				s.Height(240),
+				s.Background(theme.BgCanvas),
+				s.BorderWidth(1),
+				s.BorderColor(theme.BorderSubtle),
+				s.Radius(8),
+				s.Padding(12),
+			).Children(func() {
+				if running {
+					ui.Text("Running...").Style(s.FontSize(12.5), s.TextColor(theme.AccentFrost))
 					return
 				}
-				ui.Text(a.DeckAIReport.Get()).Style(
+				ui.Text(rep).Style(
 					s.FontSize(11.5),
 					s.LineHeight(1.42),
 					s.TextColor(theme.TextSecondary),

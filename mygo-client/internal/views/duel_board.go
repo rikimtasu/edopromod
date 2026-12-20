@@ -321,7 +321,6 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 	}).Children(func() {
 		// Opponent Hand Strip (face-down sleek cards)
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5), s.Height(46), s.Shrink(0)).Children(func() {
-			pill(fmt.Sprintf("OPP HAND %d", len(st.Hand[1])), theme.Orange, theme.BgSurface)
 			showN := len(st.Hand[1])
 			if showN > 8 {
 				showN = 8
@@ -333,6 +332,9 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 				).Children(func() {
 					ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
+			}
+			if len(st.Hand[1]) > 0 {
+				pill(fmt.Sprintf("%d", len(st.Hand[1])), theme.Orange, theme.BgSurface)
 			}
 		})
 
@@ -354,34 +356,14 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 			dc.renderPileZone("GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.Orange)
 		})
 
-		// Center EMZ & Live Phase/Action Ribbon
+		// Center EMZ Bridge (unobstructed; shows prompt pill only when zone selection is active)
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Height(86)).Children(func() {
 			dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.TextDim)
 			dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ")
-			// Center status pill
-			ui.Column().Style(
-				s.Width(284),
-				s.Background(s.RGBA(18, 24, 36, 0.90)),
-				s.BorderWidth(1),
-				s.BorderColor(theme.BorderDefault),
-				s.Radius(10),
-				s.Padding(8, 12),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Gap(4),
-			).Children(func() {
-				banner := st.LastBanner
-				if st.ActivePrompt.Title != "" && st.ActivePrompt.Kind != duel.PromptNone {
-					banner = st.ActivePrompt.Title
+			ui.Box().Style(s.Width(284), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				if st.ActivePrompt.Kind == duel.PromptSelectPlace {
+					pill("Select Zone", theme.BgCanvas, theme.AccentMint)
 				}
-				ui.Text(st.PhaseFullName()).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.AccentFrost))
-				ui.Text(banner).Style(
-					s.FontSize(11.5),
-					s.FontWeight(s.Medium),
-					s.TextColor(theme.TextPrimary),
-					s.TextAlign(s.Center),
-					s.MaxLines(2),
-				)
 			})
 			dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ")
 			dc.renderPileZone("BAN", len(st.Removed[0]), topCard(st.Removed[0]), theme.AccentMint)
@@ -701,13 +683,6 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 				card = dc.App.GetDB().Cards[fc.Code]
 			}
 			if card == nil {
-				ui.Box().Style(
-					s.Width(s.Fill), s.Height(180), s.Background(theme.BgSurface),
-					s.BorderWidth(1), s.BorderColor(theme.BorderSubtle), s.Radius(10),
-					s.Align(s.Center), s.Justify(s.Center),
-				).Children(func() {
-					ui.Text("Click any card on board or hand to inspect").Style(s.FontSize(11.5), s.TextColor(theme.TextMuted))
-				})
 				return
 			}
 
@@ -746,10 +721,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 		})
 
 		// Duel Event Log
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("DUEL LOG").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
-			pill(fmt.Sprintf("%d events", len(st.Log)), theme.TextMuted, theme.BgSurface)
-		})
+		ui.Text("LOG").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
 
 		ui.ScrollView().Style(
 			s.Grow(1),
