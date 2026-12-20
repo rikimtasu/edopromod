@@ -152,12 +152,12 @@ func (dc *DuelController) Render() {
 func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(62),
+		s.Height(52),
 		s.Shrink(0),
-		s.Background(theme.BgSidebar),
+		s.Background(theme.BgSurface),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.BorderSubtle),
-		s.Padding(8, 16),
+		s.Padding(6, 16),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Gap(16),
@@ -165,16 +165,8 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 		// Player 1 LP Bar
 		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.AccentFrost, theme.AccentMint, false)
 
-		// Center Turn + Phase Pill Strip
-		ui.Row().Style(
-			s.Background(theme.BgSurface),
-			s.BorderWidth(1),
-			s.BorderColor(theme.BorderDefault),
-			s.Radius(10),
-			s.Padding(5, 10),
-			s.Align(s.Center),
-			s.Gap(6),
-		).Children(func() {
+		// Center Turn + Phase Strip (flat, zero extra card wrapper)
+		ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 			turnTxt := fmt.Sprintf("T%d", st.Turn)
 			if st.Turn == 0 {
 				turnTxt = "T1"
@@ -183,7 +175,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 			if st.TurnPlayer == 1 {
 				turnColor = theme.Orange
 			}
-			pill(turnTxt, theme.BgCanvas, turnColor)
+			ui.Text(turnTxt).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(turnColor), s.Padding(0, 6, 0, 0))
 
 			phases := []struct {
 				label string
@@ -334,7 +326,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 				})
 			}
 			if len(st.Hand[1]) > 0 {
-				pill(fmt.Sprintf("%d", len(st.Hand[1])), theme.Orange, theme.BgSurface)
+				ui.Text(fmt.Sprintf("%d", len(st.Hand[1]))).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextMuted), s.Padding(0, 0, 0, 4))
 			}
 		})
 
@@ -360,9 +352,9 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Height(86)).Children(func() {
 			dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.TextDim)
 			dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ")
-			ui.Box().Style(s.Width(284), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(296), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				if st.ActivePrompt.Kind == duel.PromptSelectPlace {
-					pill("Select Zone", theme.BgCanvas, theme.AccentMint)
+					ui.Text("Select Zone").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.AccentMint))
 				}
 			})
 			dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ")
@@ -405,8 +397,8 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	actions := st.ActionsForCard(con, loc, seq)
 	selectablePlace := st.IsZoneSelectable(con, loc, seq)
 
-	border := theme.BorderSubtle
-	bg := s.RGBA(20, 27, 40, 0.72)
+	border := s.RGBA(55, 70, 96, 0.45)
+	bg := s.RGBA(18, 24, 36, 0.45)
 	if selectablePlace {
 		border = theme.AccentMint
 		bg = s.RGBA(163, 190, 140, 0.22)
@@ -419,11 +411,11 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 
 	key := fmt.Sprintf("%d:%d:%d", con, loc, seq)
 	el := ui.Box().Style(
-		s.Width(86),
-		s.Height(86),
-		s.Radius(8),
+		s.Width(94),
+		s.Height(94),
+		s.Radius(6),
 		s.Background(bg),
-		s.BorderWidth(1.5),
+		s.BorderWidth(1),
 		s.BorderColor(border),
 		s.Direction(s.Stacked),
 		s.Align(s.Center),
@@ -466,9 +458,9 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 			bm = dc.App.Art.Get(card.Code)
 		}
 		// Defense position uses horizontal card framing; Attack uses vertical card framing
-		w, h := float32(54), float32(78)
+		w, h := float32(60), float32(86)
 		if card.IsDefense() {
-			w, h = 76, 52
+			w, h = 84, 58
 		}
 		ui.Box().Style(s.Width(w), s.Height(h), s.Radius(4), s.Overflow(s.Clip)).Children(func() {
 			ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -508,12 +500,12 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 
 func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color) {
 	ui.Box().Style(
-		s.Width(68),
-		s.Height(86),
-		s.Radius(8),
-		s.Background(s.RGBA(18, 24, 36, 0.82)),
+		s.Width(72),
+		s.Height(94),
+		s.Radius(6),
+		s.Background(s.RGBA(18, 24, 36, 0.55)),
 		s.BorderWidth(1),
-		s.BorderColor(theme.BorderSubtle),
+		s.BorderColor(s.RGBA(55, 70, 96, 0.45)),
 		s.Direction(s.Stacked),
 		s.Align(s.Center),
 		s.Justify(s.Center),
@@ -687,51 +679,33 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 			}
 
 			frameC := theme.CardFrameColor(card.Type)
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.Background(theme.BgSurface),
-				s.BorderWidth(1),
-				s.BorderColor(theme.BorderSubtle),
-				s.Radius(10),
-				s.Overflow(s.Clip),
-				s.Gap(0),
-			).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Background(frameC))
-				ui.Column().Style(s.Padding(10), s.Gap(8)).Children(func() {
-					ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
-						ui.Image(dc.App.Art.Get(card.ID)).Fit(ui.Contain).Style(
-							s.Width(76), s.Height(110), s.Radius(4), s.Shrink(0),
-						)
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-							ui.Text(card.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary), s.MaxLines(2))
-							if card.IsMonster() {
-								ui.Text(card.AttributeName()+" · "+card.RaceName()).Style(s.FontSize(10.5), s.TextColor(theme.TextMuted))
-								ui.Text(card.StatSummary()).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.AccentFrost))
-							} else {
-								pill(card.PrimaryKind(), frameC, theme.BgElevated)
-							}
-						})
-					})
-					ui.ScrollView().Style(s.Width(s.Fill), s.Height(140)).Children(func() {
-						_, eff := card.SplitDescription()
-						ui.Text(eff).Style(s.FontSize(11), s.LineHeight(1.38), s.TextColor(theme.TextSecondary))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
+					ui.Image(dc.App.Art.Get(card.ID)).Fit(ui.Contain).Style(
+						s.Width(80), s.Height(116), s.Radius(3), s.Shrink(0),
+					)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+						ui.Text(card.Name).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary), s.MaxLines(2))
+						if card.IsMonster() {
+							ui.Text(card.AttributeName()+" · "+card.RaceName()).Style(s.FontSize(11), s.TextColor(frameC))
+							ui.Text(card.StatSummary()).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextPrimary))
+						} else {
+							ui.Text(card.PrimaryKind()).Style(s.FontSize(11.5), s.TextColor(frameC))
+						}
 					})
 				})
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(140)).Children(func() {
+					_, eff := card.SplitDescription()
+					ui.Text(eff).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.TextSecondary))
+				})
 			})
+			ui.Divider()
 		})
 
 		// Duel Event Log
 		ui.Text("LOG").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
 
-		ui.ScrollView().Style(
-			s.Grow(1),
-			s.Width(s.Fill),
-			s.Background(theme.BgSurface),
-			s.BorderWidth(1),
-			s.BorderColor(theme.BorderSubtle),
-			s.Radius(10),
-			s.Padding(10),
-		).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 				start := 0
 				if len(st.Log) > 35 {

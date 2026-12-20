@@ -17,7 +17,6 @@ import (
 )
 
 func (a *App) renderDeckEditor() {
-	// Keep search reactive when user types or switches category/sort
 	ui.Effect(func() {
 		_ = a.SearchQuery.Get()
 		_ = a.SearchCategory.Get()
@@ -25,7 +24,6 @@ func (a *App) renderDeckEditor() {
 		_ = a.SelectedBanlist.Get()
 		a.RunSearch()
 	})
-	// Keep deck synced when user picks another deck from the dropdown
 	ui.Effect(func() {
 		name := a.SelectedDeck.Get()
 		cur := a.CurrentDeck.Get()
@@ -34,164 +32,89 @@ func (a *App) renderDeckEditor() {
 		}
 	})
 
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Gap(0),
-	).Children(func() {
-		// 1. Left Pane: High-Density Modern Card Inspector (316px)
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 		a.renderCardInspector()
-
-		// 2. Center Pane: Deck Canvas (Toolbar + Main / Extra / Side Grids)
 		a.renderDeckCanvas()
-
-		// 3. Right Pane: Instant Search + Virtualized Card Pool (332px)
 		a.renderCardPool()
 	})
 }
 
+// Clean typographic Card Inspector — zero pill soup, zero nested boxes-in-boxes.
 func (a *App) renderCardInspector() {
 	ui.Column().Style(
-		s.Width(316),
+		s.Width(310),
 		s.Shrink(0),
 		s.Height(s.Fill),
 		s.Background(theme.BgSidebar),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderColor(theme.BorderSubtle),
-		s.Padding(12, 14),
+		s.Padding(14),
 		s.Gap(10),
 	).Children(func() {
 		ui.Dynamic(func() {
 			_ = a.Art.Version.Get()
 			card := a.InspectedCard.Get()
 			if card == nil {
-				ui.Column().Style(
-					s.Grow(1),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Gap(8),
-				).Children(func() {
-					ui.Image(a.Art.CardBack()).Fit(ui.Contain).Style(s.Width(170), s.Height(248))
-				})
 				return
 			}
 
 			frameColor := theme.CardFrameColor(card.Type)
 			bm := a.Art.Get(card.ID)
 			db := a.GetDB()
-			bl := (*data.Banlist)(nil)
-			if db != nil {
-				bl = db.BanlistByName(a.SelectedBanlist.Get())
-			}
 			lim := 3
-			if bl != nil {
-				lim = bl.LimitOf(card)
+			if db != nil {
+				if bl := db.BanlistByName(a.SelectedBanlist.Get()); bl != nil {
+					lim = bl.LimitOf(card)
+				}
 			}
 
-			// Framed Card Art Stage
+			// Card Art (clean, no extra wrapper frame)
 			ui.Box().Style(
 				s.Width(s.Fill),
-				s.Background(theme.BgSurface),
-				s.BorderWidth(1),
-				s.BorderColor(theme.BorderSubtle),
-				s.Radius(10),
-				s.Overflow(s.Clip),
-				s.Direction(s.Vertical),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Direction(s.Stacked),
 				s.Shrink(0),
 			).Children(func() {
-				// 3px card-frame color top accent strip
-				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Background(frameColor))
-				ui.Box().Style(
-					s.Width(s.Fill),
-					s.Padding(10, 10),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Direction(s.Stacked),
-				).Children(func() {
-					ui.Image(bm).Fit(ui.Contain).Style(
-						s.Width(186),
-						s.Height(270),
-						s.Radius(5),
-					)
-					if lim < 3 {
-						ui.Box().Style(
-							s.Position(s.Absolute),
-							s.Left(14),
-							s.Top(14),
-						).Children(func() {
-							renderBanBadge(lim, 24)
-						})
-					}
-				})
+				ui.Image(bm).Fit(ui.Contain).Style(s.Width(196), s.Height(284), s.Radius(4))
+				if lim < 3 {
+					ui.Box().Style(s.Position(s.Absolute), s.Left(48), s.Top(6)).Children(func() {
+						renderBanBadge(lim, 22)
+					})
+				}
 			})
 
-			// Card Title + Compact Meta Header (Zero wasted space!)
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
+			// Title + clean typographic meta lines
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Shrink(0)).Children(func() {
 				ui.Text(card.Name).Style(
-					s.FontSize(15),
+					s.FontSize(15.5),
 					s.FontWeight(s.Bold),
 					s.TextColor(theme.TextPrimary),
 					s.MaxLines(2),
-					s.LineHeight(1.22),
+					s.LineHeight(1.2),
 				)
 
-				// Compact Badges Row: Attribute, Race, Kind, Scope, Passcode
-				ui.Row().Style(s.Wrap(true), s.Gap(5), s.Align(s.Center)).Children(func() {
-					if card.IsMonster() {
-						if attr := card.AttributeName(); attr != "" {
-							pill(attr, attrColor(attr), theme.BgElevated)
-						}
-						if race := card.RaceName(); race != "" {
-							pill(race, theme.TextPrimary, theme.BgElevated)
-						}
-						for _, b := range card.TypeBadges() {
-							pill(b, frameColor, theme.BgSurface)
-						}
-					} else {
-						pill(card.PrimaryKind(), frameColor, theme.BgElevated)
-					}
-					pill(card.ScopeLabel(), theme.TextMuted, theme.BgSurface)
-					pill(fmt.Sprintf("#%08d", card.ID), theme.TextDim, theme.BgSurface)
-				})
-
-				// Stat Strip for Monsters
 				if card.IsMonster() {
-					ui.Row().Style(
-						s.Width(s.Fill),
-						s.Background(theme.BgSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.BorderSubtle),
-						s.Radius(7),
-						s.Padding(6, 10),
-						s.Align(s.Center),
-					).Children(func() {
-						ui.Text(card.StatSummary()).Style(
-							s.FontSize(11.5),
-							s.FontWeight(s.Semibold),
-							s.TextColor(theme.AccentFrost),
-							s.SingleLine(true),
-						)
-					})
+					meta := strings.Join(append([]string{card.AttributeName(), card.RaceName()}, card.TypeBadges()...), " · ")
+					ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(frameColor), s.MaxLines(1))
+					ui.Text(card.StatSummary()).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextPrimary))
+				} else {
+					ui.Text(card.PrimaryKind()).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(frameColor))
 				}
 
-				// Archetype Chips
+				// Clickable archetype links (plain text links, not heavy pill boxes)
 				if db != nil {
 					if arches := db.ArchetypesOf(card); len(arches) > 0 {
-						ui.Row().Style(s.Wrap(true), s.Gap(5), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
 							for _, arch := range arches {
 								archName := arch
-								ui.Box().Style(
-									s.Background(theme.BgElevated),
-									s.BorderWidth(1),
-									s.BorderColor(theme.BorderDefault),
-									s.Radius(5),
-									s.Padding(2, 7),
+								ui.Text(archName).Style(
+									s.FontSize(11.5),
+									s.FontWeight(s.Medium),
+									s.TextColor(theme.AccentFrost),
 									s.Cursor(s.CursorPointer),
-									s.Hover(s.BorderColor(theme.AccentFrost)),
 								).OnClick(func() {
 									a.SearchQuery.Set(archName)
-								}).Children(func() {
-									ui.Text(archName).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.AccentMint))
 								})
 							}
 						})
@@ -199,149 +122,84 @@ func (a *App) renderCardInspector() {
 				}
 			})
 
-			// Scrollable Clean Effect Text Cards
-			ui.ScrollView().Style(
-				s.Grow(1),
-				s.Width(s.Fill),
-			).Children(func() {
+			ui.Divider()
+
+			// Clean scrollable card text directly on panel
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				pend, mainEff := card.SplitDescription()
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 					if pend != "" {
-						renderEffectBlock("PENDULUM EFFECT", pend, theme.CardPendulum)
-					}
-					heading := "CARD EFFECT"
-					if card.IsMonster() {
-						if card.Type&data.TypeNormal != 0 && card.Type&data.TypeEffect == 0 {
-							heading = "FLAVOR TEXT"
-						} else {
-							heading = "MONSTER EFFECT"
-						}
+						ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+							ui.Text("PENDULUM").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.CardPendulum))
+							ui.Text(pend).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
+						})
+						ui.Divider()
 					}
 					if mainEff != "" {
-						renderEffectBlock(heading, mainEff, frameColor)
+						ui.Text(mainEff).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
 					}
 				})
 			})
-
-			// Quick Action Footer: Add to Main/Extra or Side
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
-				ui.PrimaryButton("+ Add to Deck").Style(s.Grow(1), s.FontSize(12)).OnClick(func() {
-					a.addCardToDeck(card.ID, false)
-				})
-				ui.Button("+ Side").Style(s.Width(84), s.FontSize(12)).OnClick(func() {
-					a.addCardToDeck(card.ID, true)
-				})
-			})
-		})
-	})
-}
-
-func renderEffectBlock(label, body string, accent s.Color) {
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Background(theme.BgSurface),
-		s.BorderWidth(1),
-		s.BorderColor(theme.BorderSubtle),
-		s.Radius(8),
-		s.Overflow(s.Clip),
-		s.Gap(0),
-	).Children(func() {
-		ui.Box().Style(s.Width(3), s.Shrink(0), s.Background(accent))
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(8, 10), s.Gap(4)).Children(func() {
-			ui.Text(label).Style(
-				s.FontSize(10),
-				s.FontWeight(s.Bold),
-				s.TextColor(accent),
-			)
-			ui.Text(body).Style(
-				s.FontSize(12),
-				s.LineHeight(1.42),
-				s.TextColor(theme.TextPrimary),
-			)
 		})
 	})
 }
 
 func (a *App) renderDeckCanvas() {
-	ui.Column().Style(
-		s.Grow(1),
-		s.MinWidth(0),
-		s.Height(s.Fill),
-		s.Padding(12, 14),
-		s.Gap(10),
-	).Children(func() {
-		// Modern Slim Top Toolbar (Row 1: Deck & Banlist Selectors + Primary Actions)
-		ui.Column().Style(
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		// Single flat toolbar row (full width, zero bloat!)
+		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Background(theme.BgSurface),
-			s.BorderWidth(1),
+			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.BorderSubtle),
-			s.Radius(10),
-			s.Padding(10, 12),
-			s.Gap(8),
+			s.Padding(8, 12),
+			s.Align(s.Center),
+			s.Gap(6),
 			s.Shrink(0),
 		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Dynamic(func() {
-					names := a.DeckNames.Get()
-					if len(names) == 0 {
-						names = []string{"Untitled"}
-					}
-					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(140))
-				})
-				ui.Dynamic(func() {
-					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(175))
-				})
-				ui.PrimaryButton("Deck AI").Style(s.Padding(6, 14), s.FontWeight(s.Bold)).OnClick(func() {
-					a.DeckAIOpen.Set(true)
-				})
+			ui.Dynamic(func() {
+				names := a.DeckNames.Get()
+				if len(names) == 0 {
+					names = []string{"Untitled"}
+				}
+				ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(140))
 			})
-
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Button("Save").Style(s.Padding(5, 12), s.FontSize(12)).OnClick(func() {
-					a.saveCurrentDeck()
-				})
-				ui.Button("Save As").Style(s.Padding(5, 12), s.FontSize(12)).OnClick(func() {
-					cur := a.CurrentDeck.Get()
-					if cur != nil {
-						a.SaveAsName.Set(cur.Name + " Copy")
-					}
-					a.SaveAsOpen.Set(true)
-				})
-				ui.Button("Sort").Style(s.Padding(5, 12), s.FontSize(12)).OnClick(func() {
-					if d := a.CurrentDeck.Get(); d != nil {
-						d.SortDeck(a.GetDB())
-						a.DeckDirty.Set(true)
-						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					}
-				})
-				ui.Button("Shuffle").Style(s.Padding(5, 12), s.FontSize(12)).OnClick(func() {
-					if d := a.CurrentDeck.Get(); d != nil {
-						d.Shuffle()
-						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					}
-				})
-				ui.Button("Clear").Style(s.Padding(5, 12), s.FontSize(12)).OnClick(func() {
-					if d := a.CurrentDeck.Get(); d != nil {
-						d.Main = nil
-						d.Extra = nil
-						d.Side = nil
-						a.DeckDirty.Set(true)
-						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					}
-				})
-				ui.Spacer()
-				ui.Dynamic(func() {
-					if a.DeckDirty.Get() {
-						pill("Unsaved", theme.Yellow, theme.BgElevated)
-					} else {
-						pill("Saved", theme.Green, theme.BgElevated)
-					}
-				})
+			ui.Dynamic(func() {
+				ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(155))
 			})
+			ui.Button("Save").OnClick(func() { a.saveCurrentDeck() })
+			ui.Button("Save As").OnClick(func() {
+				if cur := a.CurrentDeck.Get(); cur != nil {
+					a.SaveAsName.Set(cur.Name + " Copy")
+				}
+				a.SaveAsOpen.Set(true)
+			})
+			ui.Button("Sort").OnClick(func() {
+				if d := a.CurrentDeck.Get(); d != nil {
+					d.SortDeck(a.GetDB())
+					a.DeckDirty.Set(true)
+					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+				}
+			})
+			ui.Button("Shuffle").OnClick(func() {
+				if d := a.CurrentDeck.Get(); d != nil {
+					d.Shuffle()
+					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+				}
+			})
+			ui.Button("Clear").OnClick(func() {
+				if d := a.CurrentDeck.Get(); d != nil {
+					d.Main = nil
+					d.Extra = nil
+					d.Side = nil
+					a.DeckDirty.Set(true)
+					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+				}
+			})
+			ui.PrimaryButton("Deck AI").OnClick(func() { a.DeckAIOpen.Set(true) })
 		})
 
-		// Scrollable Deck Grids (Main / Extra / Side)
+		// Flat, high-density Main / Extra / Side grids
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				_ = a.DeckVersion.Get()
@@ -359,45 +217,10 @@ func (a *App) renderDeckCanvas() {
 				mon, sp, tr := d.MainBreakdown(db)
 				fu, sy, xy, lk := d.ExtraBreakdown(db)
 
-				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-					// Main Deck Section
-					a.renderDeckSection(
-						"MAIN",
-						len(d.Main),
-						fmt.Sprintf("M %d · S %d · T %d", mon, sp, tr),
-						theme.AccentFrost,
-						"main",
-						d.Main,
-						10,
-						db,
-						bl,
-					)
-
-					// Extra Deck Section
-					a.renderDeckSection(
-						"EXTRA",
-						len(d.Extra),
-						fmt.Sprintf("F %d · S %d · X %d · L %d", fu, sy, xy, lk),
-						theme.Purple,
-						"extra",
-						d.Extra,
-						10,
-						db,
-						bl,
-					)
-
-					// Side Deck Section
-					a.renderDeckSection(
-						"SIDE",
-						len(d.Side),
-						"",
-						theme.AccentMint,
-						"side",
-						d.Side,
-						10,
-						db,
-						bl,
-					)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(14)).Children(func() {
+					a.renderDeckSection("MAIN", len(d.Main), fmt.Sprintf("%dM · %dS · %dT", mon, sp, tr), "main", d.Main, 10, db, bl)
+					a.renderDeckSection("EXTRA", len(d.Extra), fmt.Sprintf("%dF · %dS · %dX · %dL", fu, sy, xy, lk), "extra", d.Extra, 10, db, bl)
+					a.renderDeckSection("SIDE", len(d.Side), "", "side", d.Side, 10, db, bl)
 				})
 			})
 		})
@@ -408,55 +231,39 @@ func (a *App) renderDeckSection(
 	title string,
 	count int,
 	breakdown string,
-	accent s.Color,
 	section string,
 	cards []uint32,
 	cols int,
 	db *data.CardDB,
 	bl *data.Banlist,
 ) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Background(theme.BgSurface),
-		s.BorderWidth(1),
-		s.BorderColor(theme.BorderSubtle),
-		s.Radius(10),
-		s.Overflow(s.Clip),
-		s.Gap(0),
-	).Children(func() {
-		// Section Header Bar
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Background(theme.BgSurfaceAlt),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.BorderSubtle),
-			s.Padding(7, 12),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Box().Style(s.Width(3), s.Height(14), s.Radius(2), s.Background(accent))
-				ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-				pill(fmt.Sprintf("%d", count), theme.BgCanvas, accent)
-			})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text(fmt.Sprintf("%s  %d", title, count)).Style(
+				s.FontSize(11.5),
+				s.FontWeight(s.Bold),
+				s.TextColor(theme.TextSecondary),
+			)
 			if breakdown != "" {
-				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextMuted), s.SingleLine(true))
+				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextDim))
 			}
 		})
 
-		// Card Grid
 		if len(cards) == 0 {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(14), s.Align(s.Center)).Children(func() {
-				ui.Text("Empty").Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
-			})
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Height(64),
+				s.BorderWidth(1),
+				s.BorderColor(theme.BorderSubtle),
+				s.Radius(4),
+			)
 			return
 		}
 
 		ui.Box().Style(
 			s.Width(s.Fill),
-			s.Padding(8),
 			s.Columns(s.Repeat(cols, s.Fr(1))),
-			s.Gap(5),
+			s.Gap(4),
 		).Children(func() {
 			for i, cid := range cards {
 				idx := i
@@ -471,16 +278,13 @@ func (a *App) renderDeckSection(
 					}
 				}
 
-				tile := ui.Box().Style(
+				ui.Box().Style(
 					s.Width(s.Fill),
 					s.AspectRatio(0.686),
-					s.Radius(4),
+					s.Radius(3),
 					s.Overflow(s.Clip),
 					s.Direction(s.Stacked),
-					s.BorderWidth(1),
-					s.BorderColor(theme.BorderSubtle),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.BorderColor(theme.AccentFrost)),
 				).OnClick(func() {
 					if cardObj != nil {
 						a.InspectedCard.Set(cardObj)
@@ -492,9 +296,7 @@ func (a *App) renderDeckSection(
 							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 						}
 					}
-				})
-
-				tile.Children(func() {
+				}).Children(func() {
 					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					if lim < 3 {
 						ui.Box().Style(s.Position(s.Absolute), s.Left(2), s.Top(2)).Children(func() {
@@ -509,66 +311,52 @@ func (a *App) renderDeckSection(
 
 func (a *App) renderCardPool() {
 	ui.Column().Style(
-		s.Width(332),
+		s.Width(320),
 		s.Shrink(0),
 		s.Height(s.Fill),
 		s.Background(theme.BgSidebar),
 		s.BorderWidth(0, 0, 0, 1),
 		s.BorderColor(theme.BorderSubtle),
-		s.Padding(12, 12),
-		s.Gap(8),
+		s.Gap(0),
 	).Children(func() {
-		// Search Header
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.TextInput(a.SearchQuery).Placeholder("Search cards...").Style(s.Grow(1))
-			ui.Dynamic(func() {
-				n := len(a.SearchResults.Get())
-				label := fmt.Sprintf("%d", n)
-				if n >= 400 {
-					label = "400+"
-				}
-				pill(label, theme.AccentFrost, theme.BgElevated)
+		// Compact search + filter header
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Padding(10, 10),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.BorderSubtle),
+			s.Gap(6),
+			s.Shrink(0),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.TextInput(a.SearchQuery).Placeholder("Search...").Style(s.Grow(1))
+				ui.Select(a.SearchSort, []string{"Name", "ATK", "Level", "ID"}).Style(s.Width(84))
 			})
-		})
-
-		// Category Filter Pills
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
-			cats := []string{"All", "Monster", "Extra", "Spell", "Trap", "Pendulum"}
-			for _, cat := range cats {
-				c := cat
-				ui.Dynamic(func() {
-					active := a.SearchCategory.Get() == c
-					bg := theme.BgSurface
-					fg := theme.TextMuted
-					if active {
-						bg = theme.AccentFrost
-						fg = theme.BgCanvas
-					}
-					ui.Box().Style(
-						s.Background(bg),
-						s.Radius(6),
-						s.Padding(3, 8),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(theme.BgHover)),
-					).OnClick(func() {
-						a.SearchCategory.Set(c)
-					}).Children(func() {
-						ui.Text(c).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+				cats := []string{"All", "Monster", "Extra", "Spell", "Trap"}
+				for _, cat := range cats {
+					c := cat
+					ui.Dynamic(func() {
+						active := a.SearchCategory.Get() == c
+						fg := theme.TextMuted
+						if active {
+							fg = theme.AccentFrost
+						}
+						ui.Text(c).Style(
+							s.FontSize(11.5),
+							s.FontWeight(s.Semibold),
+							s.TextColor(fg),
+							s.Padding(2, 4),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.SearchCategory.Set(c)
+						})
 					})
-				})
-			}
-		})
-
-		// Sort & Reset Row
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-			ui.Select(a.SearchSort, []string{"Name", "ATK", "Level", "ID"}).Style(s.Grow(1))
-			ui.Button("Clear").Style(s.Padding(5, 10), s.FontSize(11)).OnClick(func() {
-				a.SearchQuery.Set("")
-				a.SearchCategory.Set("All")
+				}
 			})
 		})
 
-		// Virtualized Card List
+		// Flat virtualized list (zero card chrome!)
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			ui.List(a.SearchResults, func(c *data.Card) uint32 { return c.ID }, func(c *data.Card, _ ui.ListRow) {
 				card := c
@@ -576,42 +364,28 @@ func (a *App) renderCardPool() {
 
 				ui.Row().Style(
 					s.Width(s.Fill),
-					s.Height(60),
-					s.Background(theme.BgSurface),
-					s.BorderWidth(1),
+					s.Height(56),
+					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.BorderSubtle),
-					s.Radius(7),
-					s.Overflow(s.Clip),
 					s.Align(s.Center),
 					s.Gap(8),
-					s.Padding(0, 8, 0, 0),
+					s.Padding(0, 10, 0, 0),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.BgSurfaceAlt), s.BorderColor(theme.BorderDefault)),
+					s.Hover(s.Background(theme.BgSurface)),
 				).OnClick(func() {
 					a.InspectedCard.Set(card)
 				}).OnMenuPress(func(_ ui.Point) {
 					a.addCardToDeck(card.ID, false)
 				}).Children(func() {
-					// 3px card-frame color left stripe
 					ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(frameC), s.Shrink(0))
-
-					// Mini card thumbnail
 					ui.Dynamic(func() {
 						_ = a.Art.Version.Get()
-						bm := a.Art.Get(card.ID)
-						ui.Image(bm).Fit(ui.Cover).Style(
-							s.Width(34),
-							s.Height(50),
-							s.Radius(3),
-							s.Shrink(0),
-						)
+						ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(32), s.Height(46), s.Radius(2), s.Shrink(0))
 					})
-
-					// Title + compact stat line
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						ui.Text(card.Name).Style(
 							s.FontSize(12.5),
-							s.FontWeight(s.Semibold),
+							s.FontWeight(s.Medium),
 							s.TextColor(theme.TextPrimary),
 							s.SingleLine(true),
 						)
@@ -621,26 +395,18 @@ func (a *App) renderCardPool() {
 							s.SingleLine(true),
 						)
 					})
-
-					// Quick + Add button
-					ui.Box().Style(
-						s.Width(24),
-						s.Height(24),
-						s.Radius(6),
-						s.Background(theme.BgElevated),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Shrink(0),
+					ui.Text("+").Style(
+						s.FontSize(16),
+						s.FontWeight(s.Bold),
+						s.TextColor(theme.TextMuted),
+						s.Padding(4, 6),
 						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(theme.AccentFrost)),
 					).OnClick(func() {
 						a.InspectedCard.Set(card)
 						a.addCardToDeck(card.ID, false)
-					}).Children(func() {
-						ui.Text("+").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
 					})
 				})
-			}).RowHeight(66).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}).RowHeight(56).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
 }
@@ -674,32 +440,32 @@ func (a *App) saveCurrentDeck() {
 		d.Path = filepath.Join(data.DeckDir(a.Root), name+".ydk")
 	}
 	if err := data.SaveDeck(d); err != nil {
-		a.ShowToast("Failed to save deck: " + err.Error())
+		a.ShowToast("Save failed: " + err.Error())
 		return
 	}
 	a.DeckDirty.Set(false)
 	a.Config.LastDeck = d.Name
 	_ = a.Config.Save()
 	a.RefreshDeckList(d.Name)
-	a.ShowToast("Saved deck \"" + d.Name + "\"")
+	a.ShowToast("Saved " + d.Name)
 }
 
 func (a *App) renderSaveAsModal() {
 	ui.Dialog(a.SaveAsOpen, func(panel ui.Element) {
 		panel.Style(
-			s.Width(400),
+			s.Width(360),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1),
 			s.BorderColor(theme.BorderDefault),
-			s.Radius(12),
-			s.Padding(20),
+			s.Radius(8),
+			s.Padding(16),
 			s.Gap(12),
 		)
-		ui.Text("Save Deck As").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-		ui.TextInput(a.SaveAsName).Placeholder("Enter deck name...").Style(s.Width(s.Fill))
+		ui.Text("Save Deck As").Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+		ui.TextInput(a.SaveAsName).Placeholder("Deck name").Style(s.Width(s.Fill))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 			ui.Button("Cancel").OnClick(func() { a.SaveAsOpen.Set(false) })
-			ui.PrimaryButton("Save Copy").OnClick(func() {
+			ui.PrimaryButton("Save").OnClick(func() {
 				name := data.SanitizeDeckName(a.SaveAsName.Get())
 				if name == "" {
 					return
@@ -719,7 +485,7 @@ func (a *App) renderSaveAsModal() {
 				a.DeckDirty.Set(false)
 				a.SaveAsOpen.Set(false)
 				a.RefreshDeckList(name)
-				a.ShowToast("Saved as \"" + name + "\"")
+				a.ShowToast("Saved " + name)
 			})
 		})
 	})
@@ -728,76 +494,48 @@ func (a *App) renderSaveAsModal() {
 func (a *App) renderDeckAIModal() {
 	ui.Dialog(a.DeckAIOpen, func(panel ui.Element) {
 		panel.Style(
-			s.Width(680),
-			s.MaxHeight(640),
+			s.Width(580),
+			s.MaxHeight(600),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1),
 			s.BorderColor(theme.BorderDefault),
-			s.Radius(14),
-			s.Padding(22),
-			s.Gap(14),
+			s.Radius(8),
+			s.Padding(18),
+			s.Gap(12),
 		)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Icon(theme.IconSparkles).Style(s.Width(18), s.Height(18), s.TextColor(theme.AccentFrost))
-				ui.Text("Deck AI").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-			})
+			ui.Text("Deck AI").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
 			ui.Button("Close").OnClick(func() { a.DeckAIOpen.Set(false) })
 		})
 
-		ui.Divider()
-
-		// Searchable Combobox of all official archetypes + meta presets
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(10)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-				fieldLabel("Archetype")
-				ui.Dynamic(func() {
-					ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
-						Placeholder("Blue-Eyes, Endymion, Sky Striker...").
-						Style(s.Width(s.Fill))
-				})
-			})
-			ui.Column().Style(s.Width(100), s.Gap(4)).Children(func() {
-				fieldLabel("Format")
-				ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(s.Fill))
-			})
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				fieldLabel("Size")
-				ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(72))
-			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				fieldLabel("Hands")
-				ui.Select(a.DeckAISimHands, []string{"16", "32", "64", "128"}).Style(s.Width(76))
-			})
-			ui.Switch(a.DeckAIGA, "GA Polish")
-		})
-
-		// Action Buttons
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			ui.PrimaryButton("Auto-Build").Style(s.Grow(1)).OnClick(func() {
-				q := strings.TrimSpace(a.DeckAIQuery.Get())
-				act := deckopt.ActionAutoBuild
-				if q == "" {
-					act = deckopt.ActionAutoBuildFromDeck
-				}
-				a.runDeckOpt(act)
+			ui.Dynamic(func() {
+				ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
+					Placeholder("Archetype...").
+					Style(s.Grow(1))
 			})
-			ui.Button("Optimize").Style(s.Grow(1)).OnClick(func() {
-				a.runDeckOpt(deckopt.ActionOptimize)
-			})
-			ui.Button("Analyze").Style(s.Grow(1)).OnClick(func() {
-				a.runDeckOpt(deckopt.ActionAnalyze)
-			})
-			ui.Button("Brew").Style(s.Grow(1)).OnClick(func() {
-				a.runDeckOpt(deckopt.ActionBrew)
+			ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(84))
+			ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(68))
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Switch(a.DeckAIGA, "GA Polish")
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				ui.PrimaryButton("Auto-Build").OnClick(func() {
+					q := strings.TrimSpace(a.DeckAIQuery.Get())
+					act := deckopt.ActionAutoBuild
+					if q == "" {
+						act = deckopt.ActionAutoBuildFromDeck
+					}
+					a.runDeckOpt(act)
+				})
+				ui.Button("Optimize").OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
+				ui.Button("Analyze").OnClick(func() { a.runDeckOpt(deckopt.ActionAnalyze) })
+				ui.Button("Brew").OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
 			})
 		})
 
-		// Report Box (only shown when running or output exists)
 		ui.Dynamic(func() {
 			running := a.DeckAIRunning.Get()
 			rep := a.DeckAIReport.Get()
@@ -810,18 +548,14 @@ func (a *App) renderDeckAIModal() {
 				s.Background(theme.BgCanvas),
 				s.BorderWidth(1),
 				s.BorderColor(theme.BorderSubtle),
-				s.Radius(8),
-				s.Padding(12),
+				s.Radius(6),
+				s.Padding(10),
 			).Children(func() {
 				if running {
-					ui.Text("Running...").Style(s.FontSize(12.5), s.TextColor(theme.AccentFrost))
+					ui.Text("Running...").Style(s.FontSize(12), s.TextColor(theme.AccentFrost))
 					return
 				}
-				ui.Text(rep).Style(
-					s.FontSize(11.5),
-					s.LineHeight(1.42),
-					s.TextColor(theme.TextSecondary),
-				)
+				ui.Text(rep).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.TextSecondary))
 			})
 		})
 	})
@@ -844,7 +578,7 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 		InputDeck:  a.CurrentDeck.Get().Clone(),
 	}
 	a.DeckAIRunning.Set(true)
-	a.DeckAIReport.Set("Running deckopt...")
+	a.DeckAIReport.Set("")
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -860,22 +594,19 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 					out.Name = res.SuggestedDeckName
 					out.Path = filepath.Join(data.DeckDir(a.Root), out.Name+".ydk")
 					if err := data.SaveDeck(out); err == nil {
-						report = fmt.Sprintf("[Saved & selected \"%s\" in Deck list!]\n\n%s", out.Name, report)
 						a.CurrentDeck.Set(out)
 						a.DeckDirty.Set(false)
 						a.RefreshDeckList(out.Name)
-						a.ShowToast("Auto-Built & saved \"" + out.Name + "\"")
+						a.ShowToast("Saved " + out.Name)
 					}
 				} else {
-					cur := a.CurrentDeck.Get()
-					if cur != nil {
+					if cur := a.CurrentDeck.Get(); cur != nil {
 						out.Name = cur.Name
 						out.Path = cur.Path
 					}
 					a.CurrentDeck.Set(out)
 					a.DeckDirty.Set(true)
 					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					a.ShowToast("Optimized deck loaded")
 				}
 			}
 			a.DeckAIReport.Set(report)
@@ -906,31 +637,6 @@ func renderBanBadge(limit int, size float32) {
 		s.Align(s.Center),
 		s.Justify(s.Center),
 	).Children(func() {
-		ui.Text(txt).Style(
-			s.FontSize(size*0.62),
-			s.FontWeight(s.Bold),
-			s.TextColor(fg),
-		)
+		ui.Text(txt).Style(s.FontSize(size*0.62), s.FontWeight(s.Bold), s.TextColor(fg))
 	})
-}
-
-func attrColor(attr string) s.Color {
-	switch attr {
-	case "DARK":
-		return s.Hex("#C594C5")
-	case "LIGHT":
-		return s.Hex("#F2D27A")
-	case "FIRE":
-		return s.Hex("#E06C75")
-	case "WATER":
-		return s.Hex("#61AFEF")
-	case "WIND":
-		return s.Hex("#7EC699")
-	case "EARTH":
-		return s.Hex("#D19A66")
-	case "DIVINE":
-		return s.Hex("#FFD166")
-	default:
-		return theme.TextPrimary
-	}
 }

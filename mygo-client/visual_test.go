@@ -57,24 +57,21 @@ func TestVisualPhase1Views(t *testing.T) {
 	tr := ui.NewTester(app.View, 1440, 900)
 	defer tr.Close()
 
-	app.ActiveTab.Set(views.TabHome)
-	saveShot(t, tr, outDir, "01_home.png")
-
 	app.ActiveTab.Set(views.TabServers)
-	saveShot(t, tr, outDir, "02_servers.png")
+	saveShot(t, tr, outDir, "01_servers.png")
 
 	app.ActiveTab.Set(views.TabDeck)
-	saveShot(t, tr, outDir, "03_deck_studio.png")
+	saveShot(t, tr, outDir, "02_deck_studio.png")
 
 	app.DeckAIOpen.Set(true)
-	saveShot(t, tr, outDir, "04_deck_ai.png")
+	saveShot(t, tr, outDir, "03_deck_ai.png")
 	app.DeckAIOpen.Set(false)
 
 	app.ActiveTab.Set(views.TabSolo)
-	saveShot(t, tr, outDir, "05_solo.png")
+	saveShot(t, tr, outDir, "04_solo.png")
 
 	app.ActiveTab.Set(views.TabSettings)
-	saveShot(t, tr, outDir, "06_settings.png")
+	saveShot(t, tr, outDir, "05_settings.png")
 }
 
 // TestPhase2NativeOCGCoreDuel verifies live ocgcore.dll duel creation, Turn 1 drawing,

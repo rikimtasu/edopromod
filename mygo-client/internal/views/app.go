@@ -18,10 +18,9 @@ import (
 type NavTab string
 
 const (
-	TabHome     NavTab = "home"
 	TabServers  NavTab = "servers"
-	TabDeck     NavTab = "deck"
 	TabSolo     NavTab = "solo"
+	TabDeck     NavTab = "deck"
 	TabDuel     NavTab = "duel"
 	TabSettings NavTab = "settings"
 )
@@ -52,14 +51,10 @@ type App struct {
 	DeckOpt  *deckopt.Runner
 	Dispatch func(func())
 
-	// Navigation & Global
 	ActiveTab *ui.Signal[NavTab]
-	StatusMsg *ui.Signal[string]
 	ToastMsg  *ui.Signal[string]
 	DBReady   *ui.Signal[bool]
-	DBSummary *ui.Signal[string]
 
-	// Card Database (set once loaded)
 	mu sync.RWMutex
 	DB *data.CardDB
 
@@ -67,7 +62,6 @@ type App struct {
 	Servers         *ui.Signal[[]data.ServerConfig]
 	SelectedServer  *ui.Signal[int]
 	Rooms           *ui.Signal[[]data.RoomInfo]
-	RoomStatus      *ui.Signal[string]
 	RoomFilter      *ui.Signal[string]
 	RoomsLoading    *ui.Signal[bool]
 	CustomRoomPass  *ui.Signal[string]
@@ -104,7 +98,7 @@ type App struct {
 
 	// Solo Bot Duel Config
 	SoloPlayerDeck   *ui.Signal[string]
-	SoloBotMode      *ui.Signal[string] // "AI Auto-Build" or "Deck File"
+	SoloBotMode      *ui.Signal[string]
 	SoloBotDeck      *ui.Signal[string]
 	SoloBotArchetype *ui.Signal[string]
 	SoloFormat       *ui.Signal[string]
@@ -113,25 +107,24 @@ type App struct {
 	SoloStatus       *ui.Signal[string]
 
 	// Settings
-	SetNickname     *ui.Signal[string]
-	SetPreferOCG    *ui.Signal[bool]
-	SetEnableSound  *ui.Signal[bool]
-	SetEnableMusic  *ui.Signal[bool]
-	SetSoundVol     *ui.Signal[float64]
-	SetMusicVol     *ui.Signal[float64]
-	SetVSync        *ui.Signal[bool]
-	SetShowFPS      *ui.Signal[bool]
-	SetAutoChain    *ui.Signal[bool]
-	SetNoCheckDeck  *ui.Signal[bool]
+	SetNickname    *ui.Signal[string]
+	SetPreferOCG   *ui.Signal[bool]
+	SetEnableSound *ui.Signal[bool]
+	SetEnableMusic *ui.Signal[bool]
+	SetSoundVol    *ui.Signal[float64]
+	SetMusicVol    *ui.Signal[float64]
+	SetVSync       *ui.Signal[bool]
+	SetShowFPS     *ui.Signal[bool]
+	SetAutoChain   *ui.Signal[bool]
+	SetNoCheckDeck *ui.Signal[bool]
 
-	// Phase 2 Duel Board hook (optional; wired when Phase 2 duel controller is attached)
+	// Phase 2 Duel Board hook
 	DuelViewFunc func(a *App)
 	OnLaunchDuel func(cfg DuelLaunchConfig)
 	DuelActive   *ui.Signal[bool]
 	DuelSummary  *ui.Signal[string]
 }
 
-// NewApp creates the reactive application model. Call LoadSync() (in tests) or StartAsync() (in GUI).
 func NewApp(root string, dispatch func(func())) *App {
 	cfg := data.LoadSystemConfig(root)
 	servers := data.LoadServers(root)
@@ -171,16 +164,13 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckOpt:  deckopt.NewRunner(root),
 		Dispatch: dispatch,
 
-		ActiveTab: ui.NewSignal(TabHome),
-		StatusMsg: ui.NewSignal("Ready"),
+		ActiveTab: ui.NewSignal(TabDeck),
 		ToastMsg:  ui.NewSignal(""),
 		DBReady:   ui.NewSignal(false),
-		DBSummary: ui.NewSignal("Loading card database..."),
 
 		Servers:         newSliceSignal(servers),
 		SelectedServer:  ui.NewSignal(0),
 		Rooms:           newSliceSignal(data.SrvProPresets()),
-		RoomStatus:      ui.NewSignal("SrvPro Quick-Join Rooms"),
 		RoomFilter:      ui.NewSignal(""),
 		RoomsLoading:    ui.NewSignal(false),
 		CustomRoomPass:  ui.NewSignal("M#"),
@@ -233,13 +223,12 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetNoCheckDeck: ui.NewSignal(cfg.NoCheckDeck),
 
 		DuelActive:  ui.NewSignal(false),
-		DuelSummary: ui.NewSignal("No active duel"),
+		DuelSummary: ui.NewSignal(""),
 	}
 
 	if defaultDeck != "" {
 		a.loadDeckByName(defaultDeck)
 	}
-
 	return a
 }
 
@@ -251,11 +240,10 @@ func (a *App) uiDo(fn func()) {
 	}
 }
 
-// ShowToast displays a brief non-intrusive status banner in the bottom-right corner.
 func (a *App) ShowToast(msg string) {
 	a.ToastMsg.Set(msg)
 	go func(expected string) {
-		time.Sleep(3500 * time.Millisecond)
+		time.Sleep(3000 * time.Millisecond)
 		a.uiDo(func() {
 			if a.ToastMsg.Get() == expected {
 				a.ToastMsg.Set("")
@@ -270,7 +258,6 @@ func (a *App) GetDB() *data.CardDB {
 	return a.DB
 }
 
-// LoadSync synchronously loads the card DB, initial search, archetypes, and initial deck art (ideal for headless visual tests).
 func (a *App) LoadSync() {
 	db, err := data.LoadCardDB(a.Root)
 	if err == nil && db != nil {
@@ -278,7 +265,6 @@ func (a *App) LoadSync() {
 		a.DB = db
 		a.mu.Unlock()
 		a.applyLoadedDB(db)
-		// Preload visible deck card arts synchronously from local disk
 		if d := a.CurrentDeck.Get(); d != nil {
 			for _, id := range d.Main {
 				a.Art.GetSync(id)
@@ -305,15 +291,10 @@ func (a *App) LoadSync() {
 	a.Servers.Set(srvs)
 }
 
-// StartAsync kicks off DB loading, server latency probing, and archetype loading on background goroutines
-// so the GPU window opens in <80ms!
 func (a *App) StartAsync() {
 	go func() {
 		db, err := data.LoadCardDB(a.Root)
 		if err != nil || db == nil {
-			a.uiDo(func() {
-				a.DBSummary.Set("Card DB unavailable")
-			})
 			return
 		}
 		a.mu.Lock()
@@ -342,7 +323,6 @@ func (a *App) StartAsync() {
 
 func (a *App) applyLoadedDB(db *data.CardDB) {
 	a.DBReady.Set(true)
-	a.DBSummary.Set(fmt.Sprintf("%d cards", len(db.Sorted)))
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)
 		a.SelectedBanlist.Set(db.BanlistNames[0])
@@ -350,7 +330,6 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
 	}
-	// Select first card in current deck or Endymion / first card in DB for inspection
 	if a.InspectedCard.Get() == nil {
 		if d := a.CurrentDeck.Get(); d != nil && len(d.Main) > 0 {
 			if c := db.Cards[d.Main[0]]; c != nil {
@@ -421,21 +400,19 @@ func (a *App) RefreshRooms() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		rooms, status, err := data.FetchRooms(ctx, srv)
+		rooms, _, err := data.FetchRooms(ctx, srv)
 		a.uiDo(func() {
 			a.RoomsLoading.Set(false)
 			if err != nil {
 				a.Rooms.Set(nil)
-				a.RoomStatus.Set("Error: " + err.Error())
+				a.ShowToast(fmt.Sprintf("Rooms error: %v", err))
 				return
 			}
 			a.Rooms.Set(rooms)
-			a.RoomStatus.Set(status)
 		})
 	}()
 }
 
-// LaunchDuel invokes the attached Phase 2 Duel Board or switches to the Duel tab.
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
 	if a.OnLaunchDuel != nil {
 		a.OnLaunchDuel(cfg)
@@ -443,7 +420,7 @@ func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
 	a.ActiveTab.Set(TabDuel)
 }
 
-// View renders the entire pure-Go GPU application shell.
+// View renders a full-width native shell: single 42px top tab bar + unobstructed viewport.
 func (a *App) View() {
 	ui.Current().SetTheme(theme.NordicTheme())
 
@@ -453,32 +430,29 @@ func (a *App) View() {
 		s.Direction(s.Stacked),
 		s.Background(theme.BgCanvas),
 	).Children(func() {
-		// Main horizontal layout: Sidebar Rail + Content Pane
-		ui.Row().Style(
+		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Gap(0),
 		).Children(func() {
-			a.renderSidebar()
+			// Single slim 42px top navigation bar (no left sidebar stealing width!)
+			a.renderTopBar()
 
-			// Main viewport column
-			ui.Column().Style(
+			// Full-width content viewport
+			ui.Box().Style(
 				s.Grow(1),
-				s.MinWidth(0),
-				s.Height(s.Fill),
-				s.Background(theme.BgCanvas),
+				s.Width(s.Fill),
+				s.MinHeight(0),
 				s.Overflow(s.Clip),
 			).Children(func() {
 				ui.Dynamic(func() {
 					switch a.ActiveTab.Get() {
-					case TabHome:
-						a.renderHome()
 					case TabServers:
 						a.renderServers()
-					case TabDeck:
-						a.renderDeckEditor()
 					case TabSolo:
 						a.renderSolo()
+					case TabDeck:
+						a.renderDeckEditor()
 					case TabDuel:
 						if a.DuelViewFunc != nil {
 							a.DuelViewFunc(a)
@@ -492,157 +466,71 @@ func (a *App) View() {
 			})
 		})
 
-		// Global overlays: Deck AI Modal, Save As Modal, Toast Banner
 		a.renderDeckAIModal()
 		a.renderSaveAsModal()
 		a.renderToast()
 	})
 }
 
-func (a *App) renderSidebar() {
-	ui.Column().Style(
-		s.Width(216),
+func (a *App) renderTopBar() {
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Height(42),
 		s.Shrink(0),
-		s.Height(s.Fill),
 		s.Background(theme.BgSidebar),
-		s.BorderWidth(0, 1, 0, 0),
+		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.BorderSubtle),
-		s.Padding(16, 12),
-		s.Gap(4),
+		s.Padding(0, 14),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
 	).Children(func() {
-		// Brand Mark
-		ui.Row().Style(
-			s.Align(s.Center),
-			s.Gap(10),
-			s.Padding(4, 8, 14, 8),
-		).Children(func() {
-			ui.Box().Style(
-				s.Width(30),
-				s.Height(30),
-				s.Radius(8),
-				s.Background(theme.AccentFrost),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Children(func() {
-				ui.Icon(theme.IconSwords).Style(
-					s.Width(17),
-					s.Height(17),
-					s.TextColor(theme.BgCanvas),
-				)
-			})
+		ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Height(s.Fill)).Children(func() {
 			ui.Text("EDOPROMOD").Style(
-				s.FontSize(14.5),
+				s.FontSize(12.5),
 				s.FontWeight(s.Bold),
-				s.TextColor(theme.TextPrimary),
+				s.TextColor(theme.TextMuted),
+				s.Padding(0, 14, 0, 2),
 			)
-		})
-
-		a.navItem(TabHome, "Dashboard", theme.IconHome, "")
-		a.navItem(TabServers, "Servers", theme.IconGlobe, "")
-		a.navItem(TabSolo, "Solo Duel", theme.IconBot, "")
-		ui.Dynamic(func() {
-			badge := ""
-			if a.DuelActive.Get() {
-				badge = "LIVE"
-			}
-			a.navItem(TabDuel, "Duel Board", theme.IconSwords, badge)
-		})
-
-		ui.Box().Style(s.Padding(6, 8)).Children(func() { ui.Divider() })
-		a.navItem(TabDeck, "Deck Studio", theme.IconLayers, "")
-		a.navItem(TabSettings, "Settings", theme.IconSettings, "")
-
-		ui.Spacer()
-
-		// Minimal live DB dot at bottom of rail
-		ui.Row().Style(
-			s.Align(s.Center),
-			s.Gap(8),
-			s.Padding(8, 10),
-		).Children(func() {
-			ui.Box().Style(
-				s.Width(6),
-				s.Height(6),
-				s.Radius(3),
-				s.Background(theme.Green),
-			)
+			a.topTab(TabServers, "Servers")
+			a.topTab(TabSolo, "Solo")
+			a.topTab(TabDeck, "Decks")
 			ui.Dynamic(func() {
-				ui.Text(a.DBSummary.Get()).Style(
-					s.FontSize(11),
-					s.TextColor(theme.TextMuted),
-					s.SingleLine(true),
-				)
+				if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
+					a.topTab(TabDuel, "Duel")
+				}
 			})
 		})
+
+		a.topTab(TabSettings, "Settings")
 	})
 }
 
-func (a *App) navItem(tab NavTab, label string, icon *ui.SVG, badge string) {
+func (a *App) topTab(tab NavTab, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
-		bg := theme.BgSidebar
-		fg := theme.TextSecondary
-		iconColor := theme.TextMuted
-		borderC := theme.BgSidebar
+		fg := theme.TextMuted
+		borderB := theme.BgSidebar
 		if active {
-			bg = theme.BgSurfaceAlt
 			fg = theme.TextPrimary
-			iconColor = theme.AccentFrost
-			borderC = theme.BorderDefault
+			borderB = theme.AccentFrost
 		}
-
-		ui.Row().Style(
-			s.Width(s.Fill),
+		ui.Box().Style(
+			s.Height(s.Fill),
+			s.Padding(0, 12),
 			s.Align(s.Center),
-			s.Gap(10),
-			s.Padding(9, 10),
-			s.Radius(8),
-			s.Background(bg),
-			s.BorderWidth(1),
-			s.BorderColor(borderC),
+			s.Justify(s.Center),
+			s.BorderWidth(0, 0, 2, 0),
+			s.BorderColor(borderB),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(theme.BgHover)),
+			s.Hover(s.Background(theme.BgSurface)),
 		).OnClick(func() {
 			a.ActiveTab.Set(tab)
 		}).Children(func() {
-			if active {
-				ui.Box().Style(
-					s.Width(3),
-					s.Height(16),
-					s.Radius(2),
-					s.Background(theme.AccentFrost),
-				)
-			} else {
-				ui.Box().Style(s.Width(3), s.Height(16))
-			}
-			ui.Icon(icon).Style(
-				s.Width(16),
-				s.Height(16),
-				s.TextColor(iconColor),
-			)
 			ui.Text(label).Style(
-				s.Grow(1),
 				s.FontSize(13),
 				s.FontWeight(s.Medium),
 				s.TextColor(fg),
-				s.SingleLine(true),
 			)
-			if badge != "" {
-				pillBg := theme.BgElevated
-				pillFg := theme.AccentFrost
-				if badge == "LIVE" {
-					pillBg = theme.Green
-					pillFg = theme.BgCanvas
-				}
-				ui.Text(badge).Style(
-					s.FontSize(9.5),
-					s.FontWeight(s.Bold),
-					s.TextColor(pillFg),
-					s.Background(pillBg),
-					s.Radius(4),
-					s.Padding(2, 6),
-				)
-			}
 		})
 	})
 }
@@ -655,19 +543,15 @@ func (a *App) renderToast() {
 		}
 		ui.Box().Style(
 			s.Position(s.Absolute),
-			s.Right(20),
-			s.Bottom(20),
+			s.Right(16),
+			s.Bottom(16),
 			s.Background(theme.BgElevated),
 			s.BorderWidth(1),
-			s.BorderColor(theme.AccentFrost),
-			s.Radius(8),
-			s.Padding(10, 16),
+			s.BorderColor(theme.BorderStrong),
+			s.Radius(6),
+			s.Padding(8, 14),
 		).Children(func() {
-			ui.Text(msg).Style(
-				s.FontSize(12.5),
-				s.FontWeight(s.Medium),
-				s.TextColor(theme.TextPrimary),
-			)
+			ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(theme.TextPrimary))
 		})
 	})
 }
@@ -678,12 +562,10 @@ func (a *App) renderDuelPlaceholder() {
 		s.Height(s.Fill),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Gap(14),
-		s.Padding(32),
+		s.Gap(12),
 	).Children(func() {
-		ui.Icon(theme.IconSwords).Style(s.Width(38), s.Height(38), s.TextColor(theme.AccentFrost))
-		ui.Text("No Active Duel").Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-		ui.Row().Style(s.Gap(10), s.Padding(4, 0, 0, 0)).Children(func() {
+		ui.Text("No active duel").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.PrimaryButton("Solo Duel").OnClick(func() { a.ActiveTab.Set(TabSolo) })
 			ui.Button("Servers").OnClick(func() { a.ActiveTab.Set(TabServers) })
 		})
@@ -692,22 +574,4 @@ func (a *App) renderDuelPlaceholder() {
 
 func newSliceSignal[T any](v []T) *ui.Signal[[]T] {
 	return ui.NewSignalFunc(v, func(_, _ []T) bool { return false })
-}
-
-// pill is a crisp compact metadata chip used across all views.
-func pill(label string, fg, bg s.Color) ui.Element {
-	return ui.Box().Style(
-		s.Background(bg),
-		s.Radius(5),
-		s.Padding(2, 7),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-	).Children(func() {
-		ui.Text(label).Style(
-			s.FontSize(11),
-			s.FontWeight(s.Semibold),
-			s.TextColor(fg),
-			s.SingleLine(true),
-		)
-	})
 }
