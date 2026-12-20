@@ -293,13 +293,50 @@ func (dc *DuelController) Render() {
 				s.Background(theme.BgCanvas),
 			).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+					compact := dc.App.isCompact()
 					// 1. Top Duel HUD (LP Bars + Turn/Phase Strip + Mode Controls)
-					dc.renderTopHUD(st)
+					dc.renderTopHUD(st, compact)
 
-					// 2. Main Area: Playmat + Right Inspector/Log/Chat Rail
+					// 2. Main Area: Playmat + Right Inspector/Log/Chat Rail (desktop) OR Full-Width Playmat (390px)
 					ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(0)).Children(func() {
-						dc.renderArenaPlaymat(st)
-						dc.renderDuelSideRail(st)
+						dc.renderArenaPlaymat(st, compact)
+						if !compact {
+							dc.renderDuelSideRail(st, false)
+						}
+					})
+				})
+
+				// 2.5. Compact-mode toggleable Inspector/Log sheet (390px)
+				ui.Dynamic(func() {
+					if !dc.App.isCompact() || !dc.App.DuelMobileSheet.Get() {
+						return
+					}
+					ui.Box().Style(
+						s.Position(s.Absolute),
+						s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+						s.Background(theme.ScrimOverlay),
+						s.Padding(theme.Sp3),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+					).Children(func() {
+						ui.Column().Style(
+							s.Width(s.Fill), s.Height(s.Fill), s.MaxHeight(680),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+							s.Radius(8), s.Overflow(s.Clip),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Padding(theme.Sp2, theme.Sp3),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Align(s.Center), s.Justify(s.SpaceBetween),
+							).Children(func() {
+								ui.Text("Card & Duel Log").Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								ui.Button("Close").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+									dc.App.DuelMobileSheet.Set(false)
+								})
+							})
+							dc.renderDuelSideRail(st, true)
+						})
 					})
 				})
 
@@ -427,22 +464,90 @@ func (dc *DuelController) renderPileModal() {
 	})
 }
 
-func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
+func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 	mode := dc.Session.Mode
+	if compact {
+		// Compact 2-row flat mobile Duel HUD (390px) — zero clipping
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Shrink(0),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorBorder),
+			s.Padding(theme.Sp2, theme.Sp2),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			// Row 1: Player LP | Turn/Phase | Opponent LP
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true)
+				turnNum := maxInt(st.Turn, 1)
+				ui.Column().Style(s.Align(s.Center), s.Shrink(0), s.Gap(2)).Children(func() {
+					ui.Text(fmt.Sprintf("T%d", turnNum)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Text(st.PhaseLabel()).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				})
+				dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true)
+			})
+			// Row 2: Phase advance + Log + Jukebox + Mute + Surrender/Exit
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp1)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					if mode == "replay" {
+						dc.renderReplayControls()
+					} else {
+						if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP {
+							ui.Button("BP").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+								dc.MenuCardKey.Set("")
+								dc.Session.SendInt(6)
+							})
+						}
+						if (st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP) ||
+							(st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP) {
+							ui.PrimaryButton("EP").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+								dc.MenuCardKey.Set("")
+								if st.ActivePrompt.Kind == duel.PromptBattleCmd {
+									dc.Session.SendInt(3)
+								} else {
+									dc.Session.SendInt(7)
+								}
+							})
+						}
+						ui.Button("Log").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+							dc.App.DuelMobileSheet.Set(!dc.App.DuelMobileSheet.Get())
+						})
+					}
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					ui.Button("BGM").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						dc.App.JukeboxOpen.Set(!dc.App.JukeboxOpen.Get())
+					})
+					if mode == "handtest" || mode == "puzzle" || mode == "replay" {
+						ui.PrimaryButton("Exit").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { dc.Leave() })
+					} else if st.Winner < 0 {
+						ui.Button("Surrender").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+							dc.ConfirmSurrender.Set(true)
+						})
+					} else {
+						ui.PrimaryButton("Leave").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { dc.Leave() })
+					}
+				})
+			})
+		})
+		return
+	}
+
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(58),
+		s.Height(56),
 		s.Shrink(0),
-		s.Background(s.RGBA(11, 15, 26, 0.96)),
-		s.BorderWidth(0, 0, 1.5, 0),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.32)),
-		s.Padding(6, 16),
+		s.Background(theme.ColorSurface),
+		s.BorderWidth(0, 0, 1, 0),
+		s.BorderColor(theme.ColorBorder),
+		s.Padding(theme.Sp1, theme.Sp4),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
-		s.Gap(12),
+		s.Gap(theme.Sp3),
 	).Children(func() {
-		// Player 1 LP Gauge (Cyan → Millennium Gold)
-		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.DuelCyan, theme.MillenniumGold, false, st.TurnPlayer == 0)
+		// Player 1 LP Gauge (flat Millennium Gold)
+		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false)
 
 		// Center Controls: Replay playback bar OR Turn + Phase Rail
 		if mode == "replay" {
@@ -452,8 +557,8 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 		}
 
 		// Right Controls: Opponent LP + Chain Mode + Mute + Mode Action
-		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, theme.MillenniumAmber, true, st.TurnPlayer == 1)
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false)
 
 			// Vanilla EDOPro Chain Mode toggle (Auto / On / Off)
 			if mode != "replay" {
@@ -698,7 +803,7 @@ func (dc *DuelController) renderTurnPhaseRail(st *duel.DuelState) {
 	})
 }
 
-func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, c2 s.Color, alignRight, isActiveTurn bool) {
+func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Color, alignRight, isActiveTurn, compact bool) {
 	pct := float32(lp) / float32(maxInt(startLP, 1))
 	if pct < 0 {
 		pct = 0
@@ -706,194 +811,191 @@ func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, c2 s.C
 	if pct > 1 {
 		pct = 1
 	}
-	frameBorder := s.RGBA(50, 64, 93, 0.55)
+	frameBorder := theme.ColorBorder
 	if isActiveTurn {
-		frameBorder = theme.MillenniumGold
+		frameBorder = theme.ColorAccent
+	}
+	blockW := s.Width(200)
+	lpSize := theme.TypeLG
+	padV, padH := theme.Sp1, theme.Sp2
+	if compact {
+		blockW = s.Grow(1)
+		lpSize = theme.TypeMD
 	}
 	ui.Column().Style(
-		s.Width(206),
-		s.Background(s.RGBA(14, 19, 32, 0.85)),
+		blockW,
+		s.MinWidth(0),
+		s.Background(theme.ColorCanvas),
 		s.BorderWidth(1),
 		s.BorderColor(frameBorder),
-		s.Radius(7),
-		s.Padding(5, 9),
-		s.Gap(4),
+		s.Radius(6),
+		s.Padding(padV, padH),
+		s.Gap(theme.Sp1),
 	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 			if alignRight {
-				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
-				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true), s.TextAlign(s.End))
+				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(lpSize), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
+				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.SingleLine(true), s.TextAlign(s.End))
 			} else {
-				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
+				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(lpSize), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
 			}
 		})
-		ui.Box().Style(s.Width(s.Fill), s.Height(7), s.Radius(3.5)).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, s.Hex("#0B101C"), 3.5)
+		ui.Box().Style(s.Width(s.Fill), s.Height(5), s.Radius(2.5)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, theme.ColorBorder, 2.5)
 			if pct > 0 {
 				fillW := r.W * pct
 				fr := ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}
 				if alignRight {
 					fr.X = r.X + (r.W - fillW)
 				}
-				p.FillGradient(fr, ui.LinearGradient{
-					Angle: 90,
-					Stops: []ui.GradientStop{{At: 0, Color: c1}, {At: 1, Color: c2}},
-				}, 3.5)
+				p.Fill(fr, c1, 2.5)
 			}
 		})
 	})
 }
 
-func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
+func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
+	rowGap := theme.Sp2
+	outerPadV, outerPadH := theme.Sp2, theme.Sp3
+	bridgeH := float32(84)
+	bridgeMidW := float32(296)
+	if compact {
+		rowGap = theme.Sp1
+		outerPadV, outerPadH = theme.Sp1, theme.Sp1
+		bridgeH = 58
+		bridgeMidW = 148
+	}
+
 	ui.Box().Style(
 		s.Grow(1),
 		s.MinWidth(0),
 		s.Height(s.Fill),
 		s.Direction(s.Stacked),
+		s.Background(theme.ColorCanvas),
 		s.Overflow(s.Clip),
 	).Children(func() {
-		// Layer 1: Authentic Yu-Gi-Oh! arena hex texture
-		if bg := dc.App.Art.Texture("bg.png"); bg != nil {
-			ui.Image(bg).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.30))
-		}
-
-		// Layer 2: Obsidian Duel Field scrim + Crimson/Cyan territory glow + Millennium center line
+		// Layer 1: Flat structural duel divider line (zero gradients, zero background noise)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.FillGradient(r, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{At: 0, Color: s.RGBA(24, 12, 22, 0.84)},
-					{At: 0.45, Color: s.RGBA(11, 16, 29, 0.78)},
-					{At: 0.55, Color: s.RGBA(11, 18, 32, 0.78)},
-					{At: 1, Color: s.RGBA(9, 16, 30, 0.86)},
-				},
-			}, 0)
-			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.5, Y: 0.46},
-				Radius: 0.45,
-				Stops: []ui.GradientStop{
-					{At: 0, Color: s.RGBA(229, 188, 97, 0.14)},
-					{At: 1, Color: s.RGBA(229, 188, 97, 0.0)},
-				},
-			}, 0)
 			midY := r.Y + r.H*0.465
-			p.Line(r.X+28, midY, r.X+r.W-28, midY, 1.5, s.RGBA(229, 188, 97, 0.35))
-			p.Line(r.X+42, r.Y+54, r.X+r.W-42, r.Y+54, 1, s.RGBA(226, 84, 100, 0.22))
-			p.Line(r.X+42, r.Y+r.H-122, r.X+r.W-42, r.Y+r.H-122, 1, s.RGBA(88, 199, 234, 0.24))
+			p.Line(r.X+16, midY, r.X+r.W-16, midY, 1, theme.ColorBorder)
 		})
 
-		// Layer 3: Playable Duel Zones & Hand
+		// Layer 2: Playable Duel Zones & Hand
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Padding(8, 14),
-			s.Gap(7),
+			s.Padding(outerPadV, outerPadH),
+			s.Gap(rowGap),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
 			// Puzzle Hint or Live Chain Stack strip
 			if len(st.ChainStack) > 0 {
 				ui.Row().Style(
-					s.Background(s.RGBA(26, 18, 48, 0.92)),
+					s.Background(theme.ColorSurface),
 					s.BorderWidth(1),
-					s.BorderColor(theme.DuelViolet),
-					s.Radius(8),
-					s.Padding(4, 12),
-					s.Gap(8),
+					s.BorderColor(theme.ColorAccent),
+					s.Radius(6),
+					s.Padding(theme.Sp1, theme.Sp3),
+					s.Gap(theme.Sp2),
 					s.Align(s.Center),
 				).Children(func() {
-					ui.Text("CHAIN").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					ui.Text("CHAIN").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					for _, cl := range st.ChainStack {
-						ui.Text(fmt.Sprintf("CL%d · %s", cl.LinkNo, cl.Name)).Style(s.FontSize(11), s.TextColor(theme.TextPrimary))
+						ui.Text(fmt.Sprintf("CL%d · %s", cl.LinkNo, cl.Name)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk))
 					}
 				})
 			} else if dc.Session.Mode == "puzzle" && st.HintBanner != "" {
 				firstLine := strings.Split(st.HintBanner, "\n")[0]
 				ui.Box().Style(
-					s.Background(s.RGBA(18, 24, 40, 0.90)),
+					s.Background(theme.ColorSurface),
 					s.BorderWidth(1),
-					s.BorderColor(theme.BorderGold),
-					s.Radius(7),
-					s.Padding(4, 12),
+					s.BorderColor(theme.ColorAccent),
+					s.Radius(6),
+					s.Padding(theme.Sp1, theme.Sp3),
 				).Children(func() {
-					ui.Text(firstLine).Style(s.FontSize(11.5), s.TextColor(theme.MillenniumGoldBright), s.SingleLine(true))
+					ui.Text(firstLine).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent), s.SingleLine(true))
 				})
 			}
 
 			// Opponent Hand Strip
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5), s.Height(42), s.Shrink(0)).Children(func() {
+			oppCardW, oppCardH := float32(28), float32(40)
+			if compact {
+				oppCardW, oppCardH = 22, 32
+			}
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Sp1), s.Height(oppCardH+2), s.Shrink(0)).Children(func() {
 				showN := len(st.Hand[1])
 				if showN > 8 {
 					showN = 8
 				}
 				for i := 0; i < showN; i++ {
 					ui.Box().Style(
-						s.Width(28), s.Height(40), s.Radius(3), s.Overflow(s.Clip),
-						s.BorderWidth(1), s.BorderColor(theme.BorderDefault),
+						s.Width(oppCardW), s.Height(oppCardH), s.Radius(3), s.Overflow(s.Clip),
+						s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 					).Children(func() {
 						ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					})
 				}
 				if len(st.Hand[1]) > 0 {
-					ui.Text(fmt.Sprintf("%d", len(st.Hand[1]))).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextMuted), s.Padding(0, 0, 0, 4))
+					ui.Text(fmt.Sprintf("%d", len(st.Hand[1]))).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted), s.Padding(0, 0, 0, theme.Sp1))
 				}
 			})
 
 			// Opponent Backrow (Deck | S4..S0 | Field)
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				dc.renderPileZone("DECK", st.DeckCount[1], nil, theme.BorderDefault, nil)
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(rowGap)).Children(func() {
+				dc.renderPileZone("DECK", st.DeckCount[1], nil, theme.InkSecondary, nil, compact)
 				for seq := 4; seq >= 0; seq-- {
-					dc.renderBoardSlot(st, 1, duel.LocSZone, seq, "S/T")
+					dc.renderBoardSlot(st, 1, duel.LocSZone, seq, "S/T", compact)
 				}
-				dc.renderBoardSlot(st, 1, duel.LocSZone, 5, "FIELD")
+				dc.renderBoardSlot(st, 1, duel.LocSZone, 5, "FLD", compact)
 			})
 
 			// Opponent Monster Row (Extra | M4..M0 | GY)
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				dc.renderPileZone("EXTRA", st.ExtraCount[1], nil, theme.Purple, st.Extra[1])
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(rowGap)).Children(func() {
+				dc.renderPileZone("EX", st.ExtraCount[1], nil, theme.ColorAccent, st.Extra[1], compact)
 				for seq := 4; seq >= 0; seq-- {
-					dc.renderBoardSlot(st, 1, duel.LocMZone, seq, "MON")
+					dc.renderBoardSlot(st, 1, duel.LocMZone, seq, "MON", compact)
 				}
-				dc.renderPileZone("GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.Orange, st.Grave[1])
+				dc.renderPileZone("GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.InkSecondary, st.Grave[1], compact)
 			})
 
 			// Center EMZ Bridge
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Height(86)).Children(func() {
-				dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.TextDim, st.Removed[1])
-				dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ")
-				ui.Box().Style(s.Width(296), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(rowGap), s.Height(bridgeH)).Children(func() {
+				dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.InkMuted, st.Removed[1], compact)
+				dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ", compact)
+				ui.Box().Style(s.Width(bridgeMidW), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					if st.ActivePrompt.Kind == duel.PromptSelectPlace {
-						ui.Text("Select Highlighted Zone").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.DuelEmerald))
+						ui.Text("Select Zone").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					}
 				})
-				dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ")
-				dc.renderPileZone("BAN", len(st.Removed[0]), topCard(st.Removed[0]), theme.AccentMint, st.Removed[0])
+				dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ", compact)
+				dc.renderPileZone("BAN", len(st.Removed[0]), topCard(st.Removed[0]), theme.ColorAccent, st.Removed[0], compact)
 			})
 
 			// Player Monster Row (Field | M0..M4 | GY)
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				dc.renderBoardSlot(st, 0, duel.LocSZone, 5, "FIELD")
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(rowGap)).Children(func() {
+				dc.renderBoardSlot(st, 0, duel.LocSZone, 5, "FLD", compact)
 				for seq := 0; seq < 5; seq++ {
-					dc.renderBoardSlot(st, 0, duel.LocMZone, seq, "MON")
+					dc.renderBoardSlot(st, 0, duel.LocMZone, seq, "MON", compact)
 				}
-				dc.renderPileZone("GY", len(st.Grave[0]), topCard(st.Grave[0]), theme.AccentFrost, st.Grave[0])
+				dc.renderPileZone("GY", len(st.Grave[0]), topCard(st.Grave[0]), theme.ColorAccent, st.Grave[0], compact)
 			})
 
 			// Player Backrow (Extra | S0..S4 | Deck)
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				dc.renderPileZone("EXTRA", st.ExtraCount[0], nil, theme.Purple, st.Extra[0])
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(rowGap)).Children(func() {
+				dc.renderPileZone("EX", st.ExtraCount[0], nil, theme.ColorAccent, st.Extra[0], compact)
 				for seq := 0; seq < 5; seq++ {
-					dc.renderBoardSlot(st, 0, duel.LocSZone, seq, "S/T")
+					dc.renderBoardSlot(st, 0, duel.LocSZone, seq, "S/T", compact)
 				}
-				dc.renderPileZone("DECK", st.DeckCount[0], nil, theme.AccentFrost, nil)
+				dc.renderPileZone("DECK", st.DeckCount[0], nil, theme.InkSecondary, nil, compact)
 			})
 
 			// Floating Action Ribbon
 			dc.renderActionRibbon(st)
 
 			// Player Hand Fan
-			dc.renderPlayerHand(st)
+			dc.renderPlayerHand(st, compact)
 		})
 
 		// Layer 3.5: Non-blocking Revealed Cards Banner (MSG_CONFIRM_CARDS / DECKTOP / EXTRATOP)
@@ -948,7 +1050,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 	})
 }
 
-func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint32, seq int, label string) {
+func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint32, seq int, label string, compact bool) {
 	var card *duel.FieldCard
 	if loc == duel.LocMZone && seq < len(st.MZone[con]) {
 		card = st.MZone[con][seq]
@@ -959,36 +1061,35 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	selectablePlace := st.IsZoneSelectable(con, loc, seq)
 	disabledZone := st.IsZoneDisabled(con, loc, seq)
 
-	border := s.RGBA(88, 199, 234, 0.34)
-	bg := s.RGBA(12, 18, 32, 0.62)
+	border := theme.ColorBorder
+	bg := theme.ColorSurface
 	bw := float32(1)
-	if label == "EMZ" {
-		border = s.RGBA(164, 114, 240, 0.50)
-		bg = s.RGBA(24, 16, 42, 0.58)
-	} else if con == 1 {
-		border = s.RGBA(226, 84, 100, 0.36)
-		bg = s.RGBA(28, 14, 22, 0.58)
-	}
 	if disabledZone {
-		border = s.RGBA(226, 84, 100, 0.72)
-		bg = s.RGBA(46, 12, 18, 0.72)
-		bw = 1.5
-	} else if selectablePlace {
-		border = theme.DuelEmerald
-		bg = s.RGBA(78, 201, 155, 0.24)
-		bw = 2
-	} else if len(actions) > 0 {
-		border = theme.MillenniumGold
-		bg = s.RGBA(229, 188, 97, 0.18)
+		border = theme.InkMuted
+		bg = theme.ColorCanvas
+	} else if selectablePlace || len(actions) > 0 {
+		border = theme.ColorAccent
+		bg = theme.AccentSubtle
 		bw = 1.5
 	} else if card != nil {
-		border = s.RGBA(229, 188, 97, 0.45)
+		border = theme.AccentBorder
+	}
+
+	slotW, slotH := float32(92), float32(90)
+	if label == "FLD" {
+		slotW = 72 // match DECK/EX/GY outer column width for exact 7-column alignment
+	}
+	if compact {
+		slotW, slotH = 48, 58
+		if label == "FLD" {
+			slotW = 44
+		}
 	}
 
 	key := fmt.Sprintf("%d:%d:%d", con, loc, seq)
 	el := ui.Box().Style(
-		s.Width(94),
-		s.Height(92),
+		s.Width(slotW),
+		s.Height(slotH),
 		s.Radius(6),
 		s.Background(bg),
 		s.BorderWidth(bw),
@@ -997,7 +1098,7 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
+		s.Hover(s.BorderColor(theme.ColorAccent)),
 	).OnClick(func() {
 		if selectablePlace {
 			dc.Session.SendPlaceSelection(con, loc, seq)
@@ -1036,9 +1137,16 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 		if card.IsFaceUp() && card.Code != 0 {
 			bm = dc.App.Art.Get(card.Code)
 		}
-		w, h := float32(60), float32(84)
+		w, h := float32(58), float32(82)
+		if compact {
+			w, h = 36, 52
+		}
 		if card.IsDefense() {
-			w, h = 84, 58
+			if compact {
+				w, h = 44, 32
+			} else {
+				w, h = 82, 56
+			}
 		}
 		ui.Box().Style(s.Width(w), s.Height(h), s.Radius(4), s.Overflow(s.Clip)).Children(func() {
 			ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -1092,20 +1200,24 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	})
 }
 
-func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color, pile []*duel.FieldCard) {
+func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color, pile []*duel.FieldCard, compact bool) {
+	pw, ph := float32(72), float32(90)
+	if compact {
+		pw, ph = 44, 58
+	}
 	ui.Box().Style(
-		s.Width(72),
-		s.Height(92),
+		s.Width(pw),
+		s.Height(ph),
 		s.Radius(6),
-		s.Background(s.RGBA(18, 24, 36, 0.55)),
+		s.Background(theme.ColorSurface),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(55, 70, 96, 0.45)),
+		s.BorderColor(theme.ColorBorder),
 		s.Direction(s.Stacked),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Overflow(s.Clip),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.BorderColor(theme.MillenniumGold)),
+		s.Hover(s.BorderColor(theme.ColorAccent)),
 	).OnClick(func() {
 		if top != nil {
 			dc.SelectedCard.Set(top)
@@ -1184,14 +1296,24 @@ func (dc *DuelController) renderActionRibbon(st *duel.DuelState) {
 	})
 }
 
-func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
+func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
+	handRowH := float32(108)
+	cardW := float32(72)
+	baseH := float32(98)
+	gap := theme.Sp2
+	if compact {
+		handRowH = 88
+		cardW = 58
+		baseH = 82
+		gap = theme.Sp1
+	}
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(110),
+		s.Height(handRowH),
 		s.Shrink(0),
 		s.Align(s.End),
 		s.Justify(s.Center),
-		s.Gap(8),
+		s.Gap(gap),
 	).Children(func() {
 		for i, hc := range st.Hand[0] {
 			idx := i
@@ -1200,26 +1322,26 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 			key := fmt.Sprintf("0:%d:%d", duel.LocHand, idx)
 			selected := dc.MenuCardKey.Get() == key
 
-			border := theme.BorderDefault
-			h := float32(100)
+			border := theme.ColorBorder
+			h := baseH
 			if selected {
-				border = theme.MillenniumGoldBright
-				h = 110
+				border = theme.ColorAccent
+				h = baseH + 6
 			} else if len(actions) > 0 {
-				border = theme.MillenniumGold
-				h = 107
+				border = theme.ColorAccent
+				h = baseH + 4
 			}
 
 			ui.Box().Style(
-				s.Width(72),
+				s.Width(cardW),
 				s.Height(h),
-				s.Radius(6),
+				s.Radius(4),
 				s.Overflow(s.Clip),
-				s.BorderWidth(2),
+				s.BorderWidth(1.5),
 				s.BorderColor(border),
 				s.Direction(s.Stacked),
 				s.Cursor(s.CursorPointer),
-				s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
+				s.Hover(s.BorderColor(theme.ColorAccent)),
 			).OnClick(func() {
 				dc.SelectedCard.Set(card)
 				if len(actions) > 0 {
@@ -1234,20 +1356,31 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 			}).Children(func() {
 				ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				if len(actions) > 0 {
+					actLbl := shortActionLabel(actions[0].Label)
+					if compact && len(actLbl) > 4 {
+						switch actions[0].Label {
+						case "Normal Summon", "Special Summon":
+							actLbl = "PLAY"
+						case "Activate Effect":
+							actLbl = "ACT"
+						}
+					}
 					ui.Box().Style(
 						s.Position(s.Absolute),
 						s.Bottom(3),
-						s.Left(3),
-						s.Right(3),
-						s.Background(s.RGBA(15, 19, 26, 0.88)),
-						s.Radius(4),
-						s.Padding(1, 4),
+						s.Left(2),
+						s.Right(2),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorAccent),
+						s.Radius(3),
+						s.Padding(1, 2),
 						s.Align(s.Center),
 					).Children(func() {
-						ui.Text(shortActionLabel(actions[0].Label)).Style(
-							s.FontSize(9),
+						ui.Text(actLbl).Style(
+							s.FontSize(theme.TypeXS),
 							s.FontWeight(s.Bold),
-							s.TextColor(theme.MillenniumGoldBright),
+							s.TextColor(theme.ColorAccent),
 							s.SingleLine(true),
 						)
 					})
@@ -1257,16 +1390,28 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 	})
 }
 
-func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
+func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool) {
+	railW := s.Width(280)
+	borderL := s.BorderWidth(0, 0, 0, 1)
+	if fullWidth {
+		railW = s.Width(s.Fill)
+		borderL = s.BorderWidth(0)
+	}
 	ui.Column().Style(
-		s.Width(295),
+		railW,
+		s.Grow(func() float32 {
+			if fullWidth {
+				return 1
+			}
+			return 0
+		}()),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgGlass),
-		s.BorderWidth(0, 0, 0, 1),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.22)),
-		s.Padding(12),
-		s.Gap(10),
+		s.Background(theme.ColorSurface),
+		borderL,
+		s.BorderColor(theme.ColorBorder),
+		s.Padding(theme.Sp3),
+		s.Gap(theme.Sp3),
 	).Children(func() {
 		// Selected Card Inspector
 		ui.Dynamic(func() {
@@ -1279,25 +1424,24 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 				return
 			}
 
-			frameC := theme.CardFrameColor(card.Type)
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+				ui.Row().Style(s.Gap(theme.Sp3), s.Align(s.Start)).Children(func() {
 					ui.Image(dc.App.Art.Get(card.ID)).Fit(ui.Contain).Style(
-						s.Width(80), s.Height(116), s.Radius(3), s.Shrink(0),
+						s.Width(78), s.Height(114), s.Radius(4), s.Shrink(0),
 					)
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-						ui.Text(card.Name).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary), s.MaxLines(2))
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
+						ui.Text(card.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2))
 						if card.IsMonster() {
-							ui.Text(card.AttributeName()+" · "+card.RaceName()).Style(s.FontSize(11), s.TextColor(frameC))
-							ui.Text(card.StatSummary()).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+							ui.Text(card.AttributeName()+" · "+card.RaceName()).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+							ui.Text(card.StatSummary()).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 						} else {
-							ui.Text(card.PrimaryKind()).Style(s.FontSize(11.5), s.TextColor(frameC))
+							ui.Text(card.PrimaryKind()).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
 						}
 					})
 				})
 				ui.ScrollView().Style(s.Width(s.Fill), s.Height(130)).Children(func() {
 					_, eff := card.SplitDescription()
-					ui.Text(eff).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.TextSecondary))
+					ui.Text(eff).Style(s.FontSize(theme.TypeSM), s.LineHeight(1.4), s.TextColor(theme.InkSecondary))
 				})
 				if fc != nil && len(fc.Overlays) > 0 {
 					ovCodes := append([]uint32(nil), fc.Overlays...)

@@ -211,6 +211,10 @@ type App struct {
 	fpsFrames int
 	fpsLast   time.Time
 	fpsValue  int
+
+	// Responsive compact-mode sub-view state (<720px)
+	DeckMobilePane  *ui.Signal[string] // "deck", "search", "inspect"
+	DuelMobileSheet *ui.Signal[bool]
 	ReposStatus       *ui.Signal[string]
 
 	// Phase 2 Duel Board hook
@@ -404,6 +408,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		AudioRev:      ui.NewSignal(0),
 		fpsLast:       time.Now(),
 
+		DeckMobilePane:  ui.NewSignal("deck"),
+		DuelMobileSheet: ui.NewSignal(false),
+
 		DuelActive:  ui.NewSignal(false),
 		DuelSummary: ui.NewSignal(""),
 	}
@@ -421,6 +428,11 @@ func NewApp(root string, dispatch func(func())) *App {
 		a.Audio.PlayBGM(audio.BGMDeck)
 	}
 	return a
+}
+
+// isCompact reports whether the active window width is in narrow/mobile layout (<720px).
+func (a *App) isCompact() bool {
+	return ui.Current().Size().Get().Width < 720
 }
 
 func (a *App) uiDo(fn func()) {
@@ -772,35 +784,8 @@ func (a *App) View() {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Direction(s.Stacked),
-		s.Background(theme.BgCanvas),
+		s.Background(theme.ColorCanvas),
 	).Children(func() {
-		// Atmospheric Yu-Gi-Oh! hex & Millennium Eye backdrop behind non-duel screens
-		ui.Dynamic(func() {
-			tab := a.ActiveTab.Get()
-			if tab == TabDuel {
-				return
-			}
-			texName := "bg_menu.png"
-			alpha := float32(0.36)
-			if tab == TabDeck {
-				texName = "bg_deck.png"
-				alpha = 0.22
-			}
-			if bg := a.Art.Texture(texName); bg != nil {
-				ui.Image(bg).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(alpha))
-			}
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillRadialGradient(r, ui.RadialGradient{
-					Center: ui.Point{X: 0.5, Y: 0.35},
-					Radius: 0.85,
-					Stops: []ui.GradientStop{
-						{At: 0, Color: s.RGBA(9, 12, 20, 0.38)},
-						{At: 1, Color: s.RGBA(9, 12, 20, 0.88)},
-					},
-				}, 0)
-			})
-		})
-
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -861,80 +846,168 @@ func (a *App) View() {
 }
 
 func (a *App) renderTopBar() {
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(44),
-		s.Shrink(0),
-		s.Background(s.RGBA(11, 15, 26, 0.94)),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.24)),
-		s.Padding(0, 16),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-	).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Height(s.Fill)).Children(func() {
-			// Iconic golden Millennium Pyramid mark + brand
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 14, 0, 0)).Children(func() {
-				ui.Box().Style(s.Width(22), s.Height(22)).Draw(func(p *ui.Painter, r ui.Rect) {
-					theme.PaintMillenniumEmblem(p, r)
+	ui.Dynamic(func() {
+		compact := a.isCompact()
+		if compact {
+			// Two-tier flat mobile header (390px): Row 1 brand + utility icons, Row 2 full-width nav strip
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Shrink(0),
+				s.Background(theme.ColorSurface),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(theme.ColorBorder),
+				s.Gap(0),
+			).Children(func() {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Height(40),
+					s.Padding(0, theme.Sp3),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.ColorBorder),
+				).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Box().Style(s.Width(20), s.Height(20)).Draw(func(p *ui.Painter, r ui.Rect) {
+							theme.PaintMillenniumEmblem(p, r)
+						})
+						ui.Text("EDOPROMOD").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+						a.renderUtilityIcon(theme.IconMusic, theme.ColorAccent, func() {
+							a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
+						})
+						ui.Dynamic(func() {
+							ic := theme.IconVolume
+							col := theme.ColorAccent
+							if a.AudioMuted.Get() {
+								ic = theme.IconMuted
+								col = theme.InkMuted
+							}
+							a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
+						})
+						ui.Dynamic(func() {
+							col := theme.InkSecondary
+							if a.ActiveTab.Get() == TabSettings {
+								col = theme.ColorAccent
+							}
+							a.renderUtilityIcon(theme.IconSettings, col, func() { a.SwitchTab(TabSettings) })
+						})
+					})
 				})
-				ui.Text("EDOPROMOD").Style(
-					s.FontSize(13),
-					s.FontWeight(s.Bold),
-					s.TextColor(theme.MillenniumGoldBright),
-				)
-			})
-			a.topTab(TabServers, "Servers")
-			a.topTab(TabSolo, "Solo")
-			a.topTab(TabDeck, "Decks")
-			a.topTab(TabReplays, "Replays")
-			ui.Dynamic(func() {
-				if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
-					a.topTab(TabDuel, "Duel")
-				}
-			})
-		})
 
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
-			// BGM Jukebox quick trigger
-			ui.Box().Style(
-				s.Padding(6, 9),
-				s.Radius(6),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(theme.BgSurface)),
-			).OnClick(func() {
-				a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
-			}).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-					ui.Icon(theme.IconMusic).Style(s.Width(15), s.Height(15), s.TextColor(theme.MillenniumGoldBright))
-					ui.Text("Jukebox").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
+				ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Gap(0)).Children(func() {
+					a.compactNavTab(TabServers, "Servers")
+					a.compactNavTab(TabSolo, "Solo")
+					a.compactNavTab(TabDeck, "Decks")
+					a.compactNavTab(TabReplays, "Replays")
 				})
 			})
-			// Compact Audio Mute toggle
-			ui.Dynamic(func() {
-				muted := a.AudioMuted.Get()
-				icon := theme.IconVolume
-				icColor := theme.MillenniumGold
-				if muted {
-					icon = theme.IconMuted
-					icColor = theme.TextDim
-				}
+			return
+		}
+
+		// Desktop single-row 48px flat header
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Height(48),
+			s.Shrink(0),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorBorder),
+			s.Padding(0, theme.Sp4),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1), s.Height(s.Fill)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Padding(0, theme.Sp4, 0, 0)).Children(func() {
+					ui.Box().Style(s.Width(20), s.Height(20)).Draw(func(p *ui.Painter, r ui.Rect) {
+						theme.PaintMillenniumEmblem(p, r)
+					})
+					ui.Text("EDOPROMOD").Style(
+						s.FontSize(theme.TypeMD),
+						s.FontWeight(s.Bold),
+						s.TextColor(theme.ColorAccent),
+					)
+				})
+				a.topTab(TabServers, "Servers")
+				a.topTab(TabSolo, "Solo")
+				a.topTab(TabDeck, "Decks")
+				a.topTab(TabReplays, "Replays")
+				ui.Dynamic(func() {
+					if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
+						a.topTab(TabDuel, "Duel")
+					}
+				})
+			})
+
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Height(s.Fill)).Children(func() {
 				ui.Box().Style(
-					s.Padding(6, 8),
+					s.Padding(theme.Sp1, theme.Sp2),
 					s.Radius(6),
 					s.Align(s.Center),
 					s.Justify(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.BgSurface)),
+					s.Hover(s.Background(theme.ColorBorder)),
 				).OnClick(func() {
-					a.ToggleMute()
+					a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
 				}).Children(func() {
-					ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(icColor))
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+						ui.Icon(theme.IconMusic).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorAccent))
+						ui.Text("Jukebox").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+					})
 				})
+				ui.Dynamic(func() {
+					ic := theme.IconVolume
+					col := theme.ColorAccent
+					if a.AudioMuted.Get() {
+						ic = theme.IconMuted
+						col = theme.InkMuted
+					}
+					a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
+				})
+				a.topTab(TabSettings, "Settings")
 			})
-			a.topTab(TabSettings, "Settings")
+		})
+	})
+}
+
+func (a *App) renderUtilityIcon(icon *ui.SVG, col s.Color, onClick func()) {
+	ui.Box().Style(
+		s.Padding(theme.Sp1, theme.Sp2),
+		s.Radius(6),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(theme.ColorBorder)),
+	).OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(col))
+	})
+}
+
+func (a *App) compactNavTab(tab NavTab, label string) {
+	ui.Dynamic(func() {
+		active := a.ActiveTab.Get() == tab
+		fg := theme.InkMuted
+		borderB := theme.ColorSurface
+		weight := s.Medium
+		if active {
+			fg = theme.ColorAccent
+			borderB = theme.ColorAccent
+			weight = s.Semibold
+		}
+		ui.Box().Style(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Height(s.Fill),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.BorderWidth(0, 0, 2, 0),
+			s.BorderColor(borderB),
+			s.Cursor(s.CursorPointer),
+		).OnClick(func() {
+			a.SwitchTab(tab)
+		}).Children(func() {
+			ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true))
 		})
 	})
 }
@@ -942,28 +1015,28 @@ func (a *App) renderTopBar() {
 func (a *App) topTab(tab NavTab, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
-		fg := theme.TextMuted
-		borderB := s.RGBA(0, 0, 0, 0)
+		fg := theme.InkMuted
+		borderB := theme.ColorSurface
 		weight := s.Medium
 		if active {
-			fg = theme.MillenniumGoldBright
-			borderB = theme.MillenniumGold
+			fg = theme.ColorAccent
+			borderB = theme.ColorAccent
 			weight = s.Semibold
 		}
 		ui.Box().Style(
 			s.Height(s.Fill),
-			s.Padding(0, 14),
+			s.Padding(0, theme.Sp3),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.BorderWidth(0, 0, 2, 0),
 			s.BorderColor(borderB),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(s.RGBA(229, 188, 97, 0.08))),
+			s.Hover(s.Background(theme.AccentSubtle)),
 		).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
 			ui.Text(label).Style(
-				s.FontSize(13),
+				s.FontSize(theme.TypeMD),
 				s.FontWeight(weight),
 				s.TextColor(fg),
 			)
@@ -979,28 +1052,28 @@ func (a *App) renderToast() {
 		}
 		ui.Box().Style(
 			s.Position(s.Absolute),
-			s.Right(16),
-			s.Bottom(16),
-			s.Background(s.RGBA(14, 19, 32, 0.96)),
+			s.Right(theme.Sp4),
+			s.Bottom(theme.Sp4),
+			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
-			s.BorderColor(theme.BorderGold),
-			s.Radius(7),
-			s.Padding(8, 14),
+			s.BorderColor(theme.ColorAccent),
+			s.Radius(6),
+			s.Padding(theme.Sp2, theme.Sp3),
 		).Children(func() {
-			ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(theme.MillenniumGoldBright))
+			ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
 		})
 	})
 }
 
 func (a *App) renderFPSOverlay() {
 	ui.Dynamic(func() {
-		if !a.SetShowFPS.Get() {
+		if !a.SetShowFPS.Get() || a.isCompact() {
 			return
 		}
 		ui.Box().IgnoreInput(true).Style(
 			s.Position(s.Absolute),
-			s.Right(8),
-			s.Bottom(6),
+			s.Right(theme.Sp2),
+			s.Bottom(theme.Sp1),
 			s.Width(64),
 			s.Height(20),
 		).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1021,9 +1094,9 @@ func (a *App) renderFPSOverlay() {
 			if a.fpsValue > 0 {
 				lbl = fmt.Sprintf("FPS: %d", a.fpsValue)
 			}
-			p.Fill(r, s.RGBA(9, 12, 20, 0.72), 4)
-			l := p.ShapeText(lbl, s.Of(s.FontSize(10.5), s.FontWeight(s.Semibold)), 0)
-			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.MillenniumGold)
+			p.Fill(r, theme.ColorSurface, 4)
+			l := p.ShapeText(lbl, s.Of(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold)), 0)
+			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.InkMuted)
 		})
 	})
 }

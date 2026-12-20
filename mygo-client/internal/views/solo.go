@@ -15,15 +15,15 @@ import (
 
 func (a *App) renderSolo() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Clean 2-mode bar: Bot Duel | Puzzles (Single Mode)
+		// Flat 2-mode bar: Bot Duel | Puzzles
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Background(theme.BgGlass),
+			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
-			s.Padding(8, 16),
+			s.BorderColor(theme.ColorBorder),
+			s.Padding(theme.Sp2, theme.Sp4),
 			s.Align(s.Center),
-			s.Gap(8),
+			s.Gap(theme.Sp2),
 			s.Shrink(0),
 		).Children(func() {
 			for _, mode := range []string{"Bot Duel", "Puzzles"} {
@@ -37,9 +37,9 @@ func (a *App) renderSolo() {
 						}
 					}
 					if active {
-						ui.PrimaryButton(label).Style(s.Padding(6, 14)).OnClick(func() { a.SoloSubMode.Set(m) })
+						ui.PrimaryButton(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.SoloSubMode.Set(m) })
 					} else {
-						ui.Button(label).Style(s.Padding(6, 14)).OnClick(func() { a.SoloSubMode.Set(m) })
+						ui.Button(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.SoloSubMode.Set(m) })
 					}
 				})
 			}
@@ -58,208 +58,185 @@ func (a *App) renderSolo() {
 }
 
 func (a *App) renderSoloBotForm() {
-	ui.Box().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Padding(24),
-	).Children(func() {
-		ui.Column().Style(
-			s.Width(540),
-			s.Background(theme.BgGlassDeep),
-			s.BorderWidth(1),
-			s.BorderColor(theme.BorderGold),
-			s.Radius(10),
-			s.Padding(24),
-			s.Gap(14),
-		).Children(func() {
-			formRow("Your Deck", func() {
-				ui.Dynamic(func() {
-					names := a.DeckNames.Get()
-					if len(names) == 0 {
-						names = []string{"(No decks)"}
-					}
-					ui.Select(a.SoloPlayerDeck, names).Style(s.Width(320))
-				})
-			})
-			formRow("Bot Source", func() {
-				ui.Select(a.SoloBotMode, []string{"Deck File", "AI Auto-Build"}).Style(s.Width(320))
-			})
-			ui.Dynamic(func() {
-				if a.SoloBotMode.Get() == "AI Auto-Build" {
-					formRow("Bot Archetype", func() {
-						ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(s.Width(320))
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Dynamic(func() {
+			compact := a.isCompact()
+			outerPad := theme.Sp6
+			cardPad := theme.Sp5
+			ctrlW := s.Width(300)
+			if compact {
+				outerPad = theme.Sp3
+				cardPad = theme.Sp4
+				ctrlW = s.Width(s.Fill)
+			}
+
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Align(s.Center),
+				s.Padding(outerPad),
+			).Children(func() {
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.MaxWidth(560),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Padding(cardPad),
+					s.Gap(theme.Sp3),
+				).Children(func() {
+					ui.Text("Solo Bot Duel").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+
+					formRow("Your Deck", func() {
+						ui.Dynamic(func() {
+							names := a.DeckNames.Get()
+							if len(names) == 0 {
+								names = []string{"(No decks)"}
+							}
+							ui.Select(a.SoloPlayerDeck, names).Style(ctrlW)
+						})
 					})
-				} else {
-					formRow("Bot Deck", func() {
-						names := a.DeckNames.Get()
-						if len(names) == 0 {
-							names = []string{"(No decks)"}
+					formRow("Bot Source", func() {
+						ui.Select(a.SoloBotMode, []string{"Deck File", "AI Auto-Build"}).Style(ctrlW)
+					})
+					ui.Dynamic(func() {
+						if a.SoloBotMode.Get() == "AI Auto-Build" {
+							formRow("Bot Archetype", func() {
+								ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(ctrlW)
+							})
+						} else {
+							formRow("Bot Deck", func() {
+								names := a.DeckNames.Get()
+								if len(names) == 0 {
+									names = []string{"(No decks)"}
+								}
+								ui.Select(a.SoloBotDeck, names).Style(ctrlW)
+							})
 						}
-						ui.Select(a.SoloBotDeck, names).Style(s.Width(320))
 					})
-				}
-			})
-			formRow("Format & Order", func() {
-				ui.Row().Style(s.Width(320), s.Gap(8)).Children(func() {
-					ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Grow(1), s.MinWidth(0))
-					ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
+					formRow("Format & Order", func() {
+						ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
+							ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Grow(1), s.MinWidth(0))
+							ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
+						})
+					})
+					formRow("Starting LP", func() {
+						ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(ctrlW)
+					})
+
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
+						btnStyle := s.Padding(theme.Sp2, theme.Sp5)
+						if compact {
+							btnStyle = s.Width(s.Fill)
+						}
+						ui.PrimaryButton("Start Duel").Style(btnStyle, s.FontWeight(s.Semibold)).OnClick(func() {
+							a.startSoloDuel()
+						})
+					})
+
+					ui.Dynamic(func() {
+						if msg := a.SoloStatus.Get(); msg != "" {
+							ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
+						}
+					})
 				})
-			})
-			formRow("Starting LP", func() {
-				ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Width(320))
-			})
-
-			ui.Box().Style(s.Height(4))
-
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-				ui.PrimaryButton("Start Duel").Style(s.Padding(9, 24), s.FontWeight(s.Semibold)).OnClick(func() {
-					a.startSoloDuel()
-				})
-			})
-
-			ui.Dynamic(func() {
-				if msg := a.SoloStatus.Get(); msg != "" {
-					ui.Text(msg).Style(s.FontSize(12), s.TextColor(theme.Red))
-				}
 			})
 		})
 	})
 }
 
 func (a *App) renderPuzzleBrowser() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Left: Searchable categorized Puzzle list
-		ui.Column().Style(
-			s.Width(440),
-			s.Shrink(0),
-			s.Height(s.Fill),
-			s.Background(theme.BgGlass),
-			s.BorderWidth(0, 1, 0, 0),
-			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
-			s.Gap(0),
-		).Children(func() {
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Padding(10, 12),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(theme.BorderSubtle),
-				s.Gap(6),
-			).Children(func() {
-				ui.TextInput(a.PuzzleQuery).Placeholder("Search puzzles...").Style(s.Grow(1))
+	ui.Dynamic(func() {
+		compact := a.isCompact()
+		if compact {
+			// Mobile 390px: Compact Selected Puzzle launch strip pinned above full-width list
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 				ui.Dynamic(func() {
-					ui.Select(a.PuzzleCategory, a.PuzzleCategories.Get()).Style(s.Width(160))
-				})
-			})
-
-			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				ui.Dynamic(func() {
-					all := a.Puzzles.Get()
-					q := strings.ToLower(strings.TrimSpace(a.PuzzleQuery.Get()))
-					cat := a.PuzzleCategory.Get()
-					sel := a.SelectedPuzzle.Get()
-
-					var filtered []data.PuzzleEntry
-					for _, pz := range all {
-						if cat != "" && cat != "All" && pz.Category != cat {
-							continue
-						}
-						if q != "" && !strings.Contains(strings.ToLower(pz.Name+" "+pz.Category), q) {
-							continue
-						}
-						filtered = append(filtered, pz)
-						if len(filtered) >= 200 {
-							break
-						}
-					}
-
-					if len(filtered) == 0 {
-						ui.Box().Style(s.Padding(20)).Children(func() {
-							ui.Text("No puzzles found").Style(s.FontSize(12.5), s.TextColor(theme.TextMuted))
-						})
+					pz := a.SelectedPuzzle.Get()
+					if pz == nil {
 						return
 					}
-
-					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
-						for _, item := range filtered {
-							pz := item
-							active := sel != nil && sel.Path == pz.Path
-							bg := s.RGBA(0, 0, 0, 0)
-							borderL := s.RGBA(0, 0, 0, 0)
-							nameC := theme.TextPrimary
-							if active {
-								bg = s.RGBA(229, 188, 97, 0.14)
-								borderL = theme.MillenniumGold
-								nameC = theme.MillenniumGoldBright
-							}
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Background(bg),
-								s.BorderWidth(0, 0, 1, 0),
-								s.BorderColor(s.RGBA(37, 47, 69, 0.55)),
-								s.Align(s.Center),
-								s.Cursor(s.CursorPointer),
-								s.Hover(s.Background(s.RGBA(229, 188, 97, 0.08))),
-							).OnClick(func() {
-								cp := pz
-								a.SelectedPuzzle.Set(&cp)
-							}).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(46), s.Background(borderL), s.Shrink(0))
-								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(8, 12), s.Gap(2)).Children(func() {
-									ui.Text(pz.Name).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(nameC), s.SingleLine(true))
-									ui.Text(pz.Category).Style(s.FontSize(11), s.TextColor(theme.TextDim), s.SingleLine(true))
+					chosen := *pz
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Shrink(0),
+						s.Background(theme.ColorSurface),
+						s.BorderWidth(0, 0, 1, 0),
+						s.BorderColor(theme.ColorBorder),
+						s.Padding(theme.Sp3),
+						s.Gap(theme.Sp2),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
+								ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								ui.Text(chosen.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+							})
+							ui.PrimaryButton("Start").Style(s.Padding(theme.Sp2, theme.Sp4), s.Shrink(0)).OnClick(func() {
+								a.LaunchDuel(DuelLaunchConfig{
+									Mode:       "puzzle",
+									Title:      "Puzzle · " + chosen.Name,
+									PlayerName: a.SetNickname.Get(),
+									Puzzle:     chosen,
 								})
 							})
+						})
+						if chosen.Description != "" {
+							ui.Text(chosen.Description).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary), s.MaxLines(3))
 						}
 					})
 				})
+				a.renderPuzzleListColumn(true)
 			})
-		})
+			return
+		}
 
-		// Right: Selected Puzzle briefing & Start Puzzle button
-		ui.Box().Style(
-			s.Grow(1),
-			s.Height(s.Fill),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Padding(28),
-		).Children(func() {
-			ui.Dynamic(func() {
-				pz := a.SelectedPuzzle.Get()
-				if pz == nil {
-					ui.Text("Select a puzzle").Style(s.FontSize(14), s.TextColor(theme.TextMuted))
-					return
-				}
-				ui.Column().Style(
-					s.Width(520),
-					s.Background(theme.BgGlassDeep),
-					s.BorderWidth(1),
-					s.BorderColor(theme.BorderGold),
-					s.Radius(10),
-					s.Padding(24),
-					s.Gap(14),
-				).Children(func() {
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						ui.Text(pz.Category).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGold))
-						ui.Text(pz.Name).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-					})
-					ui.Divider()
-					desc := pz.Description
-					if desc == "" {
-						desc = "Solve the duel puzzle using the cards on the field and in your hand."
+		// Desktop 1440px: 380px list + centered briefing detail
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+			a.renderPuzzleListColumn(false)
+			ui.Box().Style(
+				s.Grow(1),
+				s.Height(s.Fill),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Padding(theme.Sp5),
+			).Children(func() {
+				ui.Dynamic(func() {
+					pz := a.SelectedPuzzle.Get()
+					if pz == nil {
+						ui.Text("Select a puzzle").Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						return
 					}
-					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(260)).Children(func() {
-						ui.Text(desc).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(theme.TextSecondary))
-					})
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-						chosen := *pz
-						ui.PrimaryButton("Start Puzzle").Style(s.Padding(9, 24), s.FontWeight(s.Semibold)).OnClick(func() {
-							a.LaunchDuel(DuelLaunchConfig{
-								Mode:       "puzzle",
-								Title:      "Puzzle · " + chosen.Name,
-								PlayerName: a.SetNickname.Get(),
-								Puzzle:     chosen,
+					chosen := *pz
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.MaxWidth(520),
+						s.Background(theme.ColorSurface),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(8),
+						s.Padding(theme.Sp5),
+						s.Gap(theme.Sp4),
+					).Children(func() {
+						ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
+							ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Text(chosen.Name).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						})
+						ui.Divider()
+						desc := chosen.Description
+						if desc == "" {
+							desc = "Solve the duel puzzle using the cards on the field and in your hand."
+						}
+						ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(260)).Children(func() {
+							ui.Text(desc).Style(s.FontSize(theme.TypeMD), s.LineHeight(1.5), s.TextColor(theme.InkSecondary))
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+							ui.PrimaryButton("Start Puzzle").Style(s.Padding(theme.Sp2, theme.Sp5), s.FontWeight(s.Semibold)).OnClick(func() {
+								a.LaunchDuel(DuelLaunchConfig{
+									Mode:       "puzzle",
+									Title:      "Puzzle · " + chosen.Name,
+									PlayerName: a.SetNickname.Get(),
+									Puzzle:     chosen,
+								})
 							})
 						})
 					})
@@ -269,16 +246,130 @@ func (a *App) renderPuzzleBrowser() {
 	})
 }
 
+func (a *App) renderPuzzleListColumn(fullWidth bool) {
+	colAttrs := []s.Attr{
+		s.Width(380),
+		s.Shrink(0),
+		s.Height(s.Fill),
+		s.Background(theme.ColorCanvas),
+		s.BorderWidth(0, 1, 0, 0),
+		s.BorderColor(theme.ColorBorder),
+		s.Gap(0),
+	}
+	if fullWidth {
+		colAttrs = []s.Attr{
+			s.Grow(1),
+			s.Width(s.Fill),
+			s.MinHeight(0),
+			s.Background(theme.ColorCanvas),
+			s.Gap(0),
+		}
+	}
+	ui.Column().Style(colAttrs...).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(theme.Sp2, theme.Sp3),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorBorder),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			ui.TextInput(a.PuzzleQuery).Placeholder("Search puzzles...").Style(s.Grow(1), s.MinWidth(0))
+			ui.Dynamic(func() {
+				ui.Select(a.PuzzleCategory, a.PuzzleCategories.Get()).Style(s.Width(132))
+			})
+		})
+
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				all := a.Puzzles.Get()
+				q := strings.ToLower(strings.TrimSpace(a.PuzzleQuery.Get()))
+				cat := a.PuzzleCategory.Get()
+				sel := a.SelectedPuzzle.Get()
+
+				var filtered []data.PuzzleEntry
+				for _, pz := range all {
+					if cat != "" && cat != "All" && pz.Category != cat {
+						continue
+					}
+					if q != "" && !strings.Contains(strings.ToLower(pz.Name+" "+pz.Category), q) {
+						continue
+					}
+					filtered = append(filtered, pz)
+					if len(filtered) >= 200 {
+						break
+					}
+				}
+
+				if len(filtered) == 0 {
+					ui.Box().Style(s.Padding(theme.Sp4)).Children(func() {
+						ui.Text("No puzzles found").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+					})
+					return
+				}
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+					for _, item := range filtered {
+						pz := item
+						active := sel != nil && sel.Path == pz.Path
+						bg := theme.ColorCanvas
+						borderL := theme.ColorCanvas
+						nameC := theme.ColorInk
+						if active {
+							bg = theme.AccentSubtle
+							borderL = theme.ColorAccent
+							nameC = theme.ColorAccent
+						}
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Background(bg),
+							s.BorderWidth(0, 0, 1, 0),
+							s.BorderColor(theme.ColorBorder),
+							s.Align(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.ColorSurface)),
+						).OnClick(func() {
+							cp := pz
+							a.SelectedPuzzle.Set(&cp)
+						}).Children(func() {
+							ui.Box().Style(s.Width(3), s.Height(48), s.Background(borderL), s.Shrink(0))
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp2, theme.Sp3), s.Gap(theme.Sp1)).Children(func() {
+								ui.Text(pz.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(nameC), s.SingleLine(true))
+								ui.Text(pz.Category).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+							})
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+// formRow automatically switches between horizontal (desktop) and stacked (390px) layout.
 func formRow(label string, control func()) {
+	compact := ui.Current().Size().Get().Width < 720
+	if compact {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorBorder),
+			s.Padding(0, 0, theme.Sp3, 0),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+			control()
+		})
+		return
+	}
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.BorderSubtle),
-		s.Padding(0, 0, 12, 0),
+		s.BorderColor(theme.ColorBorder),
+		s.Padding(0, 0, theme.Sp3, 0),
+		s.Gap(theme.Sp3),
 	).Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(theme.TextSecondary))
+		ui.Text(label).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkSecondary))
 		control()
 	})
 }

@@ -45,22 +45,92 @@ func (a *App) renderDeckEditor() {
 		}
 	})
 
-	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		a.renderCardInspector()
-		a.renderDeckCanvas()
-		a.renderCardPool()
+	ui.Dynamic(func() {
+		compact := a.isCompact()
+		if compact {
+			// Mobile 390px: Full-width segmented workspace (Deck | Search | Inspect)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Shrink(0),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(theme.Sp2, theme.Sp3),
+					s.Gap(theme.Sp2),
+				).Children(func() {
+					pane := a.DeckMobilePane.Get()
+					tabs := []struct{ id, label string }{
+						{"deck", "Deck"},
+						{"search", "Card Pool"},
+						{"inspect", "Inspect"},
+					}
+					for _, tb := range tabs {
+						item := tb
+						active := pane == item.id
+						bg := theme.ColorCanvas
+						fg := theme.InkSecondary
+						bc := theme.ColorBorder
+						if active {
+							bg = theme.AccentSubtle
+							fg = theme.ColorAccent
+							bc = theme.ColorAccent
+						}
+						ui.Box().Style(
+							s.Grow(1), s.MinWidth(0),
+							s.Padding(theme.Sp1, theme.Sp2),
+							s.Radius(6),
+							s.Background(bg),
+							s.BorderWidth(1),
+							s.BorderColor(bc),
+							s.Align(s.Center),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.DeckMobilePane.Set(item.id)
+						}).Children(func() {
+							ui.Text(item.label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					}
+				})
+
+				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+					switch a.DeckMobilePane.Get() {
+					case "search":
+						a.renderCardPool(true)
+					case "inspect":
+						a.renderCardInspector(true)
+					default:
+						a.renderDeckCanvas(true)
+					}
+				})
+			})
+			return
+		}
+
+		// Desktop 1440px: 3-column studio (270px Inspector + fluid Deck Canvas + 300px Card Pool)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+			a.renderCardInspector(false)
+			a.renderDeckCanvas(false)
+			a.renderCardPool(false)
+		})
 	})
 }
 
-// Clean typographic Card Inspector — zero pill soup, zero nested boxes-in-boxes.
-func (a *App) renderCardInspector() {
+// Flat 5-token Card Inspector — zero gradients, strict type & spacing scale.
+func (a *App) renderCardInspector(fullWidth bool) {
+	colW := s.Width(272)
+	borderR := s.BorderWidth(0, 1, 0, 0)
+	if fullWidth {
+		colW = s.Width(s.Fill)
+		borderR = s.BorderWidth(0)
+	}
 	ui.Column().Style(
-		s.Width(310),
+		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgGlass),
-		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
+		s.Background(theme.ColorSurface),
+		borderR,
+		s.BorderColor(theme.ColorBorder),
 		s.Padding(0),
 		s.Gap(0),
 	).Children(func() {
@@ -81,20 +151,11 @@ func (a *App) renderCardInspector() {
 				}
 			}
 
-			// Authentic Yu-Gi-Oh! card-frame accent ribbon at top of inspector
-			ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, ui.LinearGradient{
-					Angle: 90,
-					Stops: []ui.GradientStop{
-						{At: 0, Color: frameColor},
-						{At: 0.65, Color: theme.MillenniumGold},
-						{At: 1, Color: s.RGBA(229, 188, 97, 0.15)},
-					},
-				}, 0)
-			})
+			// Flat 2px top structural indicator (zero gradients)
+			ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(frameColor), s.Shrink(0))
 
-			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(14), s.Gap(10), s.MinHeight(0)).Children(func() {
-				// Card Art with subtle card-frame metallic border
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Sp4), s.Gap(theme.Sp3), s.MinHeight(0)).Children(func() {
+				// Card Art with crisp 1px border
 				ui.Box().Style(
 					s.Width(s.Fill),
 					s.Align(s.Center),
@@ -103,52 +164,52 @@ func (a *App) renderCardInspector() {
 					s.Shrink(0),
 				).Children(func() {
 					ui.Box().Style(
-						s.BorderWidth(1.5),
-						s.BorderColor(s.RGBA(229, 188, 97, 0.45)),
-						s.Radius(5),
-						s.Padding(2),
-						s.Background(s.RGBA(8, 11, 19, 0.85)),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(6),
+						s.Padding(theme.Sp1),
+						s.Background(theme.ColorCanvas),
 					).Children(func() {
-						ui.Image(bm).Fit(ui.Contain).Style(s.Width(196), s.Height(284), s.Radius(3))
+						ui.Image(bm).Fit(ui.Contain).Style(s.Width(180), s.Height(262), s.Radius(4))
 					})
 					if lim < 3 {
-						ui.Box().Style(s.Position(s.Absolute), s.Left(48), s.Top(8)).Children(func() {
+						ui.Box().Style(s.Position(s.Absolute), s.Left(theme.Sp6), s.Top(theme.Sp2)).Children(func() {
 							renderBanBadge(lim, 22)
 						})
 					}
 				})
 
-				// Title + authentic card stat typography
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Shrink(0)).Children(func() {
+				// Title + card metadata strictly on TypeLG / TypeSM / TypeXS
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1), s.Shrink(0)).Children(func() {
 					ui.Text(card.Name).Style(
-						s.FontSize(15.5),
+						s.FontSize(theme.TypeLG),
 						s.FontWeight(s.Bold),
-						s.TextColor(theme.TextPrimary),
+						s.TextColor(theme.ColorInk),
 						s.MaxLines(2),
 						s.LineHeight(1.2),
 					)
 
 					if card.IsMonster() {
 						meta := strings.Join(append([]string{card.AttributeName(), card.RaceName()}, card.TypeBadges()...), " · ")
-						ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(frameColor), s.MaxLines(1))
-						ui.Text(card.StatSummary()).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+						ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.MaxLines(1))
+						ui.Text(card.StatSummary()).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					} else {
-						ui.Text(card.PrimaryKind()).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(frameColor))
+						ui.Text(card.PrimaryKind()).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 					}
 
 					if !a.SetHidePasscodes.Get() {
-						ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(10.5), s.TextColor(theme.TextDim))
+						ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 					}
 
 					if db != nil {
 						if arches := db.ArchetypesOf(card); len(arches) > 0 {
-							ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+							ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
 								for _, arch := range arches {
 									archName := arch
 									ui.Text(archName).Style(
-										s.FontSize(11.5),
-										s.FontWeight(s.Medium),
-										s.TextColor(theme.DuelCyan),
+										s.FontSize(theme.TypeXS),
+										s.FontWeight(s.Semibold),
+										s.TextColor(theme.ColorAccent),
 										s.Cursor(s.CursorPointer),
 									).OnClick(func() {
 										a.SearchQuery.Set(archName)
@@ -182,51 +243,63 @@ func (a *App) renderCardInspector() {
 	})
 }
 
-func (a *App) renderDeckCanvas() {
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Two-row compact vanilla toolbar: Deck/Banlist/File Ops + Test Hand / YDKE / Deck AI
+func (a *App) renderDeckCanvas(compact bool) {
+	cols := 10
+	pad := theme.Sp3
+	if compact {
+		cols = 6
+		pad = theme.Sp2
+	}
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		// Clean hierarchical Deck Toolbar: Row 1 Deck & Banlist + Primary Save; Row 2 Utilities & Tools
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Background(theme.BgGlass),
+			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
-			s.Padding(7, 12),
-			s.Gap(6),
+			s.BorderColor(theme.ColorBorder),
+			s.Padding(theme.Sp2, theme.Sp3),
+			s.Gap(theme.Sp2),
 			s.Shrink(0),
 		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(compact), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 				ui.Dynamic(func() {
 					names := a.DeckNames.Get()
 					if len(names) == 0 {
 						names = []string{"Untitled"}
 					}
-					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(150))
+					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(130))
 				})
 				ui.Dynamic(func() {
-					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(160))
-				})
-				ui.Button("Save").OnClick(func() { a.saveCurrentDeck() })
-				ui.Button("Save As").OnClick(func() {
-					if cur := a.CurrentDeck.Get(); cur != nil {
-						a.SaveAsName.Set(cur.Name + " Copy")
+					w := s.Width(156)
+					if compact {
+						w = s.Width(132)
 					}
-					a.SaveAsOpen.Set(true)
+					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(w)
 				})
-				ui.Button("Rename").OnClick(func() {
-					if cur := a.CurrentDeck.Get(); cur != nil {
-						a.RenameName.Set(cur.Name)
-						a.RenameOpen.Set(true)
-					}
-				})
-				ui.Button("Delete").OnClick(func() {
-					if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
-						a.DeleteDeckOpen.Set(true)
-					}
-				})
+				ui.PrimaryButton("Save").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.saveCurrentDeck() })
+				if !compact {
+					ui.Button("Save As").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+						if cur := a.CurrentDeck.Get(); cur != nil {
+							a.SaveAsName.Set(cur.Name + " Copy")
+						}
+						a.SaveAsOpen.Set(true)
+					})
+					ui.Button("Rename").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+						if cur := a.CurrentDeck.Get(); cur != nil {
+							a.RenameName.Set(cur.Name)
+							a.RenameOpen.Set(true)
+						}
+					})
+					ui.Button("Delete").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+						if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
+							a.DeleteDeckOpen.Set(true)
+						}
+					})
+				}
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Button("Sort").OnClick(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					ui.Button("Sort").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						if d := a.CurrentDeck.Get(); d != nil {
 							d.SortDeck(a.GetDB())
 							a.DeckDirty.Set(true)
@@ -234,14 +307,14 @@ func (a *App) renderDeckCanvas() {
 							a.Audio.PlaySFX(audio.SFXShuffle)
 						}
 					})
-					ui.Button("Shuffle").OnClick(func() {
+					ui.Button("Shuffle").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						if d := a.CurrentDeck.Get(); d != nil {
 							d.Shuffle()
 							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 							a.Audio.PlaySFX(audio.SFXShuffle)
 						}
 					})
-					ui.Button("Clear").OnClick(func() {
+					ui.Button("Clear").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						if d := a.CurrentDeck.Get(); d != nil {
 							d.Main = nil
 							d.Extra = nil
@@ -250,21 +323,23 @@ func (a *App) renderDeckCanvas() {
 							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 						}
 					})
-					ui.Button("YDKE").OnClick(func() {
+					ui.Button("YDKE").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.YDKEError.Set("")
 						a.YDKEInput.Set("")
 						a.YDKESaveName.Set("")
 						a.YDKEOpen.Set(true)
 					})
 				})
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Button("Test Hand").OnClick(func() {
+				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					ui.Button("Test Hand").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.launchConfiguredHandTest()
 					})
-					ui.Button("Hand Config").Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
-						a.HandTestOpen.Set(true)
-					})
-					ui.PrimaryButton("Deck AI").OnClick(func() { a.DeckAIOpen.Set(true) })
+					if !compact {
+						ui.Button("Hand Config").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+							a.HandTestOpen.Set(true)
+						})
+					}
+					ui.Button("Deck AI").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(true) })
 				})
 			})
 		})
@@ -287,10 +362,10 @@ func (a *App) renderDeckCanvas() {
 				mon, sp, tr := d.MainBreakdown(db)
 				fu, sy, xy, lk := d.ExtraBreakdown(db)
 
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(14)).Children(func() {
-					a.renderDeckSection("MAIN", len(d.Main), fmt.Sprintf("%dM · %dS · %dT", mon, sp, tr), "main", d.Main, 10, db, bl)
-					a.renderDeckSection("EXTRA", len(d.Extra), fmt.Sprintf("%dF · %dS · %dX · %dL", fu, sy, xy, lk), "extra", d.Extra, 10, db, bl)
-					a.renderDeckSection("SIDE", len(d.Side), "", "side", d.Side, 10, db, bl)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Gap(theme.Sp3)).Children(func() {
+					a.renderDeckSection("MAIN", len(d.Main), fmt.Sprintf("%dM · %dS · %dT", mon, sp, tr), "main", d.Main, cols, db, bl)
+					a.renderDeckSection("EXTRA", len(d.Extra), fmt.Sprintf("%dF · %dS · %dX · %dL", fu, sy, xy, lk), "extra", d.Extra, cols, db, bl)
+					a.renderDeckSection("SIDE", len(d.Side), "", "side", d.Side, cols, db, bl)
 				})
 			})
 		})
@@ -307,47 +382,45 @@ func (a *App) renderDeckSection(
 	db *data.CardDB,
 	bl *data.Banlist,
 ) {
-	accent := theme.MillenniumGold
-	if section == "extra" {
-		accent = theme.DuelViolet
-	} else if section == "side" {
-		accent = theme.DuelCyan
+	accent := theme.ColorAccent
+	if section != "main" {
+		accent = theme.InkSecondary
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Background(s.RGBA(11, 15, 26, 0.72)),
+		s.Background(theme.ColorSurface),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.16)),
+		s.BorderColor(theme.ColorBorder),
 		s.Radius(6),
-		s.Padding(8, 10),
-		s.Gap(7),
+		s.Padding(theme.Sp2, theme.Sp3),
+		s.Gap(theme.Sp2),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-				ui.Box().Style(s.Width(3), s.Height(13), s.Radius(1.5), s.Background(accent))
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+				ui.Box().Style(s.Width(3), s.Height(12), s.Radius(1), s.Background(accent))
 				ui.Text(title).Style(
-					s.FontSize(11.5),
+					s.FontSize(theme.TypeXS),
 					s.FontWeight(s.Bold),
 					s.TextColor(accent),
 				)
 				ui.Text(fmt.Sprintf("%d", count)).Style(
-					s.FontSize(12),
+					s.FontSize(theme.TypeSM),
 					s.FontWeight(s.Bold),
-					s.TextColor(theme.TextPrimary),
+					s.TextColor(theme.ColorInk),
 				)
 			})
 			if breakdown != "" {
-				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextMuted))
+				ui.Text(breakdown).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 			}
 		})
 
 		if len(cards) == 0 {
 			ui.Box().Style(
 				s.Width(s.Fill),
-				s.Height(60),
+				s.Height(56),
 				s.BorderWidth(1),
-				s.BorderColor(s.RGBA(229, 188, 97, 0.12)),
+				s.BorderColor(theme.ColorBorder),
 				s.Radius(4),
 			)
 			return
@@ -356,7 +429,7 @@ func (a *App) renderDeckSection(
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Columns(s.Repeat(cols, s.Fr(1))),
-			s.Gap(4),
+			s.Gap(theme.Sp1),
 		).Children(func() {
 			for i, cid := range cards {
 				idx := i
@@ -403,14 +476,20 @@ func (a *App) renderDeckSection(
 	})
 }
 
-func (a *App) renderCardPool() {
+func (a *App) renderCardPool(fullWidth bool) {
+	colW := s.Width(300)
+	borderL := s.BorderWidth(0, 0, 0, 1)
+	if fullWidth {
+		colW = s.Width(s.Fill)
+		borderL = s.BorderWidth(0)
+	}
 	ui.Column().Style(
-		s.Width(320),
+		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgGlass),
-		s.BorderWidth(0, 0, 0, 1),
-		s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
+		s.Background(theme.ColorSurface),
+		borderL,
+		s.BorderColor(theme.ColorBorder),
 		s.Gap(0),
 	).Children(func() {
 		// Compact search + filter header

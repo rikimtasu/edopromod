@@ -5,181 +5,159 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Obsidian & Millennium Gold — Yu-Gi-Oh! Duelist Palette
-var (
-	BgCanvas      = s.Hex("#090C14")
-	BgSidebar     = s.Hex("#0E1320")
-	BgSurface     = s.Hex("#141B2B")
-	BgSurfaceAlt  = s.Hex("#1A2338")
-	BgElevated    = s.Hex("#1F2A42")
-	BgInput       = s.Hex("#0B101B")
-	BgHover       = s.Hex("#25324E")
-	BgActive      = s.RGBA(229, 188, 97, 0.16)
-	BgGlass       = s.RGBA(14, 19, 32, 0.84)
-	BgGlassDeep   = s.RGBA(10, 14, 24, 0.90)
-	BorderSubtle  = s.Hex("#252F45")
-	BorderDefault = s.Hex("#32405D")
-	BorderStrong  = s.Hex("#47587A")
-	BorderGold    = s.RGBA(229, 188, 97, 0.45)
-	BorderGoldHi  = s.Hex("#E5BC61")
+// =============================================================================
+// STRICT DESIGN SYSTEM: 6 Spacing Tokens · 5 Type Tokens · 5 Color Tokens
+// Zero gradients anywhere. All surfaces are flat with 1px structural hairlines.
+// =============================================================================
 
-	TextPrimary   = s.Hex("#F4F1EA")
-	TextSecondary = s.Hex("#CDD4E4")
-	TextMuted     = s.Hex("#8B97B0")
-	TextDim       = s.Hex("#63708B")
-
-	// Signature Millennium Gold & Duelist Energy
-	MillenniumGold       = s.Hex("#E5BC61")
-	MillenniumGoldBright = s.Hex("#F7DB8E")
-	MillenniumGoldDim    = s.Hex("#A17E34")
-	MillenniumAmber      = s.Hex("#D98C3E")
-	DuelCyan             = s.Hex("#58C7EA")
-	DuelBlue             = s.Hex("#4B8EE8")
-	DuelCrimson          = s.Hex("#E25464")
-	DuelViolet           = s.Hex("#A472F0")
-	DuelEmerald          = s.Hex("#4EC99B")
-
-	// Backwards-compatible Semantic Aliases
-	FrostCyan    = DuelCyan
-	FrostBlue    = DuelBlue
-	FrostDeep    = s.Hex("#3D6AB0")
-	AuroraMint   = DuelEmerald
-	AuroraGold   = MillenniumGold
-	AuroraOrange = MillenniumAmber
-	AuroraRed    = DuelCrimson
-	AuroraPurple = DuelViolet
-
-	AccentFrost  = DuelCyan
-	AccentBlue   = DuelBlue
-	AccentMint   = DuelEmerald
-	Green        = DuelEmerald
-	Yellow       = MillenniumGold
-	Orange       = MillenniumAmber
-	Red          = DuelCrimson
-	Purple       = DuelViolet
-	CardPendulum = FramePendulum
-
-	// Authentic Yu-Gi-Oh! Card Frame Semantic Colors
-	FrameNormal   = s.Hex("#E8C87A")
-	FrameEffect   = s.Hex("#E59246")
-	FrameRitual   = s.Hex("#64B0F5")
-	FrameFusion   = s.Hex("#AD70DE")
-	FrameSynchro  = s.Hex("#E8EFFA")
-	FrameXyz      = s.Hex("#D9B555")
-	FrameLink     = s.Hex("#4695F5")
-	FramePendulum = s.Hex("#36D1BC")
-	FrameSpell    = s.Hex("#2CC4A2")
-	FrameTrap     = s.Hex("#DB5E9C")
+// Spacing scale (strict 4px base grid)
+const (
+	Sp1 float32 = 4
+	Sp2 float32 = 8
+	Sp3 float32 = 12
+	Sp4 float32 = 16
+	Sp5 float32 = 24
+	Sp6 float32 = 32
 )
 
-// NordicTheme builds the Obsidian & Millennium Gold GPU theme for MyGo.
+// Type scale (5 crisp hierarchy steps)
+const (
+	TypeXS float32 = 11 // micro counters, tags, metadata
+	TypeSM float32 = 12 // compact labels, secondary row text
+	TypeMD float32 = 14 // body, inputs, buttons, table rows
+	TypeLG float32 = 18 // page/section headers, modal titles, card titles
+	TypeXL float32 = 24 // display LP counters, turn/result banners
+)
+
+// Max 5 Color Tokens (Obsidian + Millennium Gold flat system)
+var (
+	ColorCanvas  = s.Hex("#0B0E14") // 1. Ground canvas
+	ColorSurface = s.Hex("#151A24") // 2. Panels, rows, inputs, controls
+	ColorBorder  = s.Hex("#2A3242") // 3. 1px structural hairlines & tracks
+	ColorInk     = s.Hex("#EDF1F7") // 4. Primary typography & icons
+	ColorAccent  = s.Hex("#E5BC61") // 5. Millennium Gold focal accent
+)
+
+// Derived opacity roles strictly from the 5 tokens above (zero extra hues)
+var (
+	InkSecondary = ColorInk.Alpha(0.72)
+	InkMuted     = ColorInk.Alpha(0.48)
+	AccentSubtle = ColorAccent.Alpha(0.14)
+	AccentBorder = ColorAccent.Alpha(0.55)
+	ScrimOverlay = ColorCanvas.Alpha(0.84)
+)
+
+// Semantic aliases mapped exclusively to the 5 tokens (preserving clean symbol names)
+var (
+	BgCanvas     = ColorCanvas
+	BgInput      = ColorCanvas
+	BgPanel      = ColorSurface
+	BgSurface    = ColorSurface
+	BgElevated   = ColorSurface
+	BgHover      = ColorBorder
+	BgGlass      = ColorCanvas
+	BgGlassDeep  = ColorSurface
+	CardPendulum = ColorAccent
+
+	BorderSubtle  = ColorBorder
+	BorderDefault = ColorBorder
+	BorderStrong  = ColorBorder
+	BorderGold    = AccentBorder
+
+	AccentMint  = ColorAccent
+	AccentFrost = ColorInk
+
+	TextPrimary   = ColorInk
+	TextSecondary = InkSecondary
+	TextMuted     = InkMuted
+	TextDim       = InkMuted
+
+	MillenniumGold       = ColorAccent
+	MillenniumGoldBright = ColorAccent
+	MillenniumAmber      = ColorAccent
+
+	DuelCyan    = ColorInk
+	DuelCrimson = ColorInk
+	DuelViolet  = ColorAccent
+	DuelEmerald = ColorAccent
+
+	FrostTeal  = ColorAccent
+	FrostBlue  = ColorAccent
+	FrostDeep  = ColorAccent
+	FrostSlate = ColorBorder
+
+	Red    = ColorAccent
+	Orange = ColorAccent
+	Yellow = ColorAccent
+	Green  = ColorAccent
+	Purple = ColorAccent
+)
+
+// NordicTheme returns the flat 5-token mygo UI theme.
 func NordicTheme() *ui.Theme {
 	t := ui.DarkTheme()
 	t.Dark = true
-	t.Background = BgCanvas
-	t.Surface = BgSurface
-	t.SurfaceHover = BgHover
-	t.SurfacePressed = s.Hex("#2C3B5C")
-	t.Border = BorderSubtle
-	t.Text = TextPrimary
-	t.TextMuted = TextMuted
-	t.Accent = MillenniumGold
-	t.AccentHover = MillenniumGoldBright
-	t.AccentPressed = MillenniumGoldDim
-	t.AccentText = s.Hex("#0B0E17")
-	t.InactiveAccent = s.Hex("#4A5670")
-	t.Danger = DuelCrimson
-	t.Warning = MillenniumAmber
-	t.Success = DuelEmerald
-	t.Selection = s.RGBA(229, 188, 97, 0.30)
-	t.Focus = s.RGBA(229, 188, 97, 0.60)
-	t.Scrollbar = s.RGBA(229, 188, 97, 0.28)
-	t.Radius = 7
-	t.FontSize = 13
-	t.Spacing = 4
+	t.Background = ColorCanvas
+	t.Surface = ColorSurface
+	t.SurfaceHover = ColorBorder
+	t.SurfacePressed = ColorBorder
+	t.Border = ColorBorder
+	t.Text = ColorInk
+	t.TextMuted = InkMuted
+	t.Accent = ColorAccent
+	t.AccentHover = ColorAccent
+	t.AccentPressed = ColorAccent
+	t.AccentText = ColorCanvas
+	t.InactiveAccent = ColorBorder
+	t.Danger = ColorAccent
+	t.Warning = ColorAccent
+	t.Success = ColorAccent
+	t.Selection = AccentSubtle
+	t.Focus = AccentBorder
+	t.Scrollbar = ColorBorder
+	t.Radius = 6
+	t.FontSize = TypeMD
+	t.Spacing = Sp1
 	return t
 }
 
-// PaintMillenniumEmblem paints an iconic inverted golden Millennium Pyramid geometric mark.
-func PaintMillenniumEmblem(p *ui.Painter, r ui.Rect) {
-	cx := r.X + r.W*0.5
-	topY := r.Y + r.H*0.14
-	botY := r.Y + r.H*0.88
-	leftX := r.X + r.W*0.10
-	rightX := r.X + r.W*0.90
-
-	// Subtle warm golden aura behind the emblem
-	p.FillRadialGradient(r, ui.RadialGradient{
-		Center: ui.Point{X: 0.5, Y: 0.45},
-		Radius: 0.6,
-		Stops: []ui.GradientStop{
-			{At: 0, Color: s.RGBA(247, 219, 142, 0.28)},
-			{At: 1, Color: s.RGBA(229, 188, 97, 0.0)},
-		},
-	}, r.W*0.5)
-
-	// Outer inverted pyramid
-	p.StrokePolyline([][2]float32{
-		{leftX, topY},
-		{rightX, topY},
-		{cx, botY},
-		{leftX, topY},
-	}, 1.8, MillenniumGoldBright)
-
-	// Inner Millennium Eye diamond motif
-	eyeY := r.Y + r.H*0.40
-	eyeHalfW := r.W * 0.19
-	eyeHalfH := r.H * 0.10
-	p.StrokePolyline([][2]float32{
-		{cx - eyeHalfW, eyeY},
-		{cx, eyeY - eyeHalfH},
-		{cx + eyeHalfW, eyeY},
-		{cx, eyeY + eyeHalfH},
-		{cx - eyeHalfW, eyeY},
-	}, 1.3, MillenniumGold)
-	p.Fill(ui.Rect{X: cx - 1.8, Y: eyeY - 1.8, W: 3.6, H: 3.6}, MillenniumGoldBright, 1.8)
-	p.Line(cx, eyeY+eyeHalfH, cx, botY-r.H*0.14, 1.2, MillenniumGold)
-}
-
-// CardFrameColor returns the accent color matching a Yu-Gi-Oh! card's type flags.
+// CardFrameColor maps card categories strictly within the 5-token palette (Accent vs Ink/Border).
 func CardFrameColor(cardType uint32) s.Color {
 	const (
-		typeSpell    = 0x2
-		typeTrap     = 0x4
-		typeEffect   = 0x20
-		typeFusion   = 0x40
-		typeRitual   = 0x80
-		typeSynchro  = 0x2000
-		typeXyz      = 0x800000
-		typePendulum = 0x1000000
-		typeLink     = 0x4000000
+		typeFusion  = 0x40
+		typeRitual  = 0x80
+		typeSynchro = 0x2000
+		typeXyz     = 0x800000
+		typeLink    = 0x4000000
 	)
-	switch {
-	case cardType&typeFusion != 0:
-		return FrameFusion
-	case cardType&typeSynchro != 0:
-		return FrameSynchro
-	case cardType&typeXyz != 0:
-		return FrameXyz
-	case cardType&typeLink != 0:
-		return FrameLink
-	case cardType&typeRitual != 0:
-		return FrameRitual
-	case cardType&typeSpell != 0:
-		return FrameSpell
-	case cardType&typeTrap != 0:
-		return FrameTrap
-	case cardType&typePendulum != 0:
-		return FramePendulum
-	case cardType&typeEffect != 0:
-		return FrameEffect
-	default:
-		return FrameNormal
+	if cardType&(typeFusion|typeSynchro|typeXyz|typeLink|typeRitual) != 0 {
+		return ColorAccent
 	}
+	return ColorBorder
+}
+
+// PaintMillenniumEmblem paints the flat geometric Millennium Pyramid mark (zero gradients).
+func PaintMillenniumEmblem(p *ui.Painter, r ui.Rect) {
+	cx := r.X + r.W*0.5
+	topY := r.Y + r.H*0.12
+	botY := r.Y + r.H*0.88
+	halfW := r.W * 0.42
+
+	p.Line(cx-halfW, topY, cx+halfW, topY, 1.5, ColorAccent)
+	p.Line(cx-halfW, topY, cx, botY, 1.5, ColorAccent)
+	p.Line(cx+halfW, topY, cx, botY, 1.5, ColorAccent)
+
+	eyeY := r.Y + r.H*0.42
+	eyeW := r.W * 0.16
+	p.Line(cx-eyeW, eyeY, cx, eyeY-eyeW*0.55, 1.2, ColorAccent)
+	p.Line(cx, eyeY-eyeW*0.55, cx+eyeW, eyeY, 1.2, ColorAccent)
+	p.Line(cx-eyeW, eyeY, cx, eyeY+eyeW*0.55, 1.2, ColorAccent)
+	p.Line(cx, eyeY+eyeW*0.55, cx+eyeW, eyeY, 1.2, ColorAccent)
+	p.Fill(ui.Rect{X: cx - 1.5, Y: eyeY - 1.5, W: 3, H: 3}, ColorAccent, 1.5)
 }
 
 func makeIcon(shapes string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
 }
 
 var (

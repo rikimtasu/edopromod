@@ -354,6 +354,88 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	}
 }
 
+// TestResponsiveAuditShots captures every page at both 1440x900 (desktop) and 390x844 (mobile).
+func TestResponsiveAuditShots(t *testing.T) {
+	root := data.ResolveRuntimeRoot()
+	runSize := func(subdir string, w, h float32) {
+		app := views.NewApp(root, nil)
+		app.Art.SetAllowNetwork(false)
+		app.LoadSync()
+		dc := views.AttachDuelController(app)
+
+		if db := app.GetDB(); db != nil {
+			if c := db.Cards[3611830]; c != nil {
+				app.Art.GetSync(c.ID)
+				app.InspectedCard.Set(c)
+			}
+			app.SearchQuery.Set("Endymion")
+			app.RunSearch()
+			for _, c := range app.SearchResults.Get() {
+				app.Art.GetSync(c.ID)
+			}
+		}
+
+		outDir := filepath.Join("..", "build", "mygo_shots", subdir)
+		_ = os.MkdirAll(outDir, 0o755)
+		tr := ui.NewTester(app.View, w, h)
+		defer tr.Close()
+
+		app.ActiveTab.Set(views.TabServers)
+		saveShot(t, tr, outDir, "01_servers.png")
+
+		app.ActiveTab.Set(views.TabSolo)
+		app.SoloSubMode.Set("Bot Duel")
+		saveShot(t, tr, outDir, "02_solo.png")
+
+		app.SoloSubMode.Set("Puzzles")
+		saveShot(t, tr, outDir, "03_puzzles.png")
+		app.SoloSubMode.Set("Bot Duel")
+
+		app.ActiveTab.Set(views.TabDeck)
+		saveShot(t, tr, outDir, "04_decks.png")
+
+		app.ActiveTab.Set(views.TabReplays)
+		saveShot(t, tr, outDir, "05_replays.png")
+
+		app.ActiveTab.Set(views.TabSettings)
+		saveShot(t, tr, outDir, "06_settings.png")
+
+		app.JukeboxOpen.Set(true)
+		saveShot(t, tr, outDir, "07_jukebox.png")
+		app.JukeboxOpen.Set(false)
+
+		// Live Duel Board
+		cyberPath := filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk")
+		pDeck, err := data.LoadDeck(cyberPath)
+		if err != nil {
+			pDeck = app.CurrentDeck.Get()
+		}
+		if pDeck != nil && len(pDeck.Main) >= 40 {
+			dc.Start(views.DuelLaunchConfig{
+				Mode:        "solo",
+				Title:       "Solo Duel · Cyber Dragon vs EDOPBot",
+				PlayerName:  "Player",
+				PlayerDeck:  pDeck,
+				BotMode:     "deck",
+				BotDeckPath: cyberPath,
+				Format:      "ocg",
+				StartLP:     8000,
+				GoFirstMode: "first",
+			})
+			app.ActiveTab.Set(views.TabDuel)
+			saveShot(t, tr, outDir, "08_duel.png")
+			dc.Leave()
+		}
+	}
+
+	outBase := os.Getenv("SHOT_PREFIX")
+	if outBase == "" {
+		outBase = "audit"
+	}
+	runSize(outBase+"_1440", 1440, 900)
+	runSize(outBase+"_390", 390, 844)
+}
+
 func formatKey(con int, loc uint32, seq int) string {
 	return string(rune('0'+con)) + ":" + itoa(int(loc)) + ":" + itoa(seq)
 }
