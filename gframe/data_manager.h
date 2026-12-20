@@ -186,6 +186,8 @@ public:
 	// Resolves English, Japanese, romaji, or punctuation-variant archetype queries (including "A + B")
 	// to canonical English archetype/setcode names understood by edopbot deckopt.
 	std::wstring ResolveArchetypeQuery(std::wstring_view query) const;
+	// Returns all official OCG/TCG/Prerelease archetype names from strings.conf, deduplicated and sorted A-Z.
+	std::vector<std::wstring> GetAllArchetypeNames() const;
 	std::wstring GetNumString(size_t num, bool bracket = false) const;
 	epro::wstringview FormatLocation(uint32_t location, int sequence) const;
 	std::wstring FormatAttribute(uint32_t attribute) const;

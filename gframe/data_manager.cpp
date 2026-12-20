@@ -1,7 +1,9 @@
 #include "data_manager.h"
+#include <algorithm>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <unordered_set>
 #include <IReadFile.h>
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
@@ -442,8 +444,50 @@ static std::wstring NormalizeArchetypeKey(std::wstring_view s) {
 }
 
 static std::wstring PrimarySetnameToken(const std::wstring& s) {
-	auto bar = s.find(L'|');
-	return (bar == std::wstring::npos) ? s : s.substr(0, bar);
+	auto tab = s.find(L'\t');
+	std::wstring clean = (tab == std::wstring::npos) ? s : s.substr(0, tab);
+	auto bar = clean.find(L'|');
+	if(bar != std::wstring::npos)
+		clean.resize(bar);
+	while(!clean.empty() && (clean.back() == L' ' || clean.back() == L'\r' || clean.back() == L'\n'))
+		clean.pop_back();
+	return clean;
+}
+
+std::vector<std::wstring> DataManager::GetAllArchetypeNames() const {
+	std::unordered_set<uint32_t> active_setcodes;
+	active_setcodes.reserve(1024);
+	for(const auto& kv : cards) {
+		const auto& cd = kv.second._data;
+		if((cd.ot & SCOPE_OFFICIAL) == 0 || (cd.type & TYPE_TOKEN))
+			continue;
+		for(uint16_t sc : cd.setcodes) {
+			if(sc == 0)
+				continue;
+			active_setcodes.insert(sc);
+			active_setcodes.insert(sc & 0x0FFFU);
+		}
+	}
+
+	std::unordered_set<std::wstring> seen;
+	std::vector<std::wstring> names;
+	names.reserve(_setnameStrings.map.size());
+	for(const auto& kv : _setnameStrings.map) {
+		if(active_setcodes.find(kv.first) == active_setcodes.end())
+			continue;
+		const std::wstring& src = !kv.second.second.empty() ? kv.second.second : kv.second.first;
+		std::wstring name = PrimarySetnameToken(src);
+		if(name.size() < 2)
+			continue;
+		std::wstring key = NormalizeArchetypeKey(name);
+		if(key.empty() || !seen.insert(key).second)
+			continue;
+		names.push_back(std::move(name));
+	}
+	std::sort(names.begin(), names.end(), [](const std::wstring& a, const std::wstring& b) {
+		return NormalizeArchetypeKey(a) < NormalizeArchetypeKey(b);
+	});
+	return names;
 }
 
 std::wstring DataManager::ResolveArchetypeQuery(std::wstring_view query) const {

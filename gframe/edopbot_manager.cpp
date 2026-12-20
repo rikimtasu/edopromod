@@ -671,8 +671,23 @@ std::vector<std::wstring> EdopbotManager::GetDeckTypePresets(const std::string& 
 	std::string line;
 	while(std::getline(iss, line)) {
 		// Lines look like: "   1. Blue-Eyes                     TCG=  5  OCG= 12 ..."
+		// Strictly require optional whitespace + digits before ". " so footer lines like
+		// "... (280 total deck-types in offline catalog; ...)" are never treated as presets.
 		auto dot = line.find(". ");
-		if(dot == std::string::npos || dot > 8)
+		if(dot == std::string::npos || dot == 0 || dot > 8)
+			continue;
+		bool valid_prefix = true;
+		bool has_digit = false;
+		for(size_t i = 0; i < dot; ++i) {
+			unsigned char c = static_cast<unsigned char>(line[i]);
+			if(c >= '0' && c <= '9') {
+				has_digit = true;
+			} else if(c != ' ' && c != '\t') {
+				valid_prefix = false;
+				break;
+			}
+		}
+		if(!valid_prefix || !has_digit)
 			continue;
 		std::string rest = line.substr(dot + 2);
 		// Name ends before double space or TCG=/MDPwr=
@@ -681,7 +696,7 @@ std::vector<std::wstring> EdopbotManager::GetDeckTypePresets(const std::string& 
 			rest.resize(end);
 		while(!rest.empty() && (rest.back() == ' ' || rest.back() == '\t' || rest.back() == '\r'))
 			rest.pop_back();
-		if(!rest.empty())
+		if(!rest.empty() && rest.front() != '(')
 			out.push_back(BufferIO::DecodeUTF8(rest));
 	}
 	return out;

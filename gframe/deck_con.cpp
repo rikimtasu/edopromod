@@ -1,5 +1,6 @@
 #include "game_config.h"
 #include <algorithm>
+#include <unordered_set>
 #include <fstream>
 #include <functional>
 #include <sstream>
@@ -249,9 +250,35 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 					std::string fmt = "ocg";
 					if(mainGame->cbDeckOptFormat && mainGame->cbDeckOptFormat->getSelected() >= 0)
 						fmt = BufferIO::EncodeUTF8(mainGame->cbDeckOptFormat->getItem(mainGame->cbDeckOptFormat->getSelected()));
-					auto presets = gEdopbotManager.GetDeckTypePresets(fmt);
-					for(const auto& p : presets)
-						mainGame->cbDeckOptPreset->addItem(p.c_str());
+
+					auto to_lower_key = [](const std::wstring& s) {
+						std::wstring k;
+						k.reserve(s.size());
+						for(wchar_t c : s) {
+							if(c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+							if(c != L' ' && c != L'-' && c != L'_' && c != L'/')
+								k.push_back(c);
+						}
+						return k;
+					};
+
+					std::vector<std::wstring> merged;
+					std::unordered_set<std::wstring> seen;
+					for(const auto& p : gEdopbotManager.GetDeckTypePresets(fmt)) {
+						auto key = to_lower_key(p);
+						if(!key.empty() && seen.insert(key).second)
+							merged.push_back(p);
+					}
+					for(const auto& a : gDataManager->GetAllArchetypeNames()) {
+						auto key = to_lower_key(a);
+						if(!key.empty() && seen.insert(key).second)
+							merged.push_back(a);
+					}
+					std::sort(merged.begin(), merged.end(), [&](const std::wstring& a, const std::wstring& b) {
+						return to_lower_key(a) < to_lower_key(b);
+					});
+					for(const auto& item : merged)
+						mainGame->cbDeckOptPreset->addItem(item.c_str());
 				}
 				if(mainGame->wDeckAssistant)
 					mainGame->PopupElement(mainGame->wDeckAssistant);

@@ -703,10 +703,10 @@ void Game::Initialize() {
 	cbDeckOptFormat->addItem(L"none");
 	cbDeckOptFormat->setSelected(0);
 
-	env->addStaticText(L"Meta Preset:", Scale(15, 68, 148, 88), false, false, wDeckAssistant);
+	env->addStaticText(L"Archetype List:", Scale(15, 68, 148, 88), false, false, wDeckAssistant);
 	cbDeckOptPreset = AddComboBox(env, Scale(152, 64, 458, 90), wDeckAssistant, COMBOBOX_DECKOPT_PRESET);
 	cbDeckOptPreset->setMaxSelectionRows(14);
-	cbDeckOptPreset->addItem(L"(Custom query or pick a preset)");
+	cbDeckOptPreset->addItem(L"(Pick an archetype or type query above)");
 	btnDeckOptWebUI = env->addButton(Scale(525, 64, 625, 90), wDeckAssistant, BUTTON_DECKOPT_WEBUI, L"Web Lab");
 
 	env->addStaticText(L"Main Size:", Scale(15, 102, 90, 122), false, false, wDeckAssistant);
