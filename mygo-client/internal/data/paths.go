@@ -43,6 +43,10 @@ func ResolveRuntimeRoot() string {
 			return abs
 		}
 	}
+	// Final fallback: prefer executable directory so standalone double-click launches keep assets beside the .exe.
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Dir(exe)
+	}
 	cwd, _ := os.Getwd()
 	return cwd
 }

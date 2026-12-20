@@ -136,6 +136,23 @@ func newBaseEngine(root string, cfg Config, headless bool) *Engine {
 	return e
 }
 
+// RescanAssets refreshes sound/ and sound/BGM/ discovery after runtime assets finish downloading.
+// If music is enabled and nothing is currently playing, starts the requested fallback BGM category.
+func (e *Engine) RescanAssets(fallbackCat BGMCategory) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.scanAssetsLocked()
+	e.applyCustomOverridesLocked()
+	e.rebuildJukeboxListLocked()
+	shouldStart := e.enableMusic && len(e.bgmSamples) == 0 && e.currentTrack == "" && fallbackCat != BGMNone
+	e.mu.Unlock()
+	if shouldStart {
+		e.PlayBGM(fallbackCat)
+	}
+}
+
 func (e *Engine) startHardware() {
 	if e.headless {
 		return

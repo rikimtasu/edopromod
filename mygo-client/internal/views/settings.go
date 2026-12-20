@@ -1,13 +1,11 @@
 package views
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/i18n"
@@ -428,35 +426,10 @@ func (a *App) saveSettings() {
 }
 
 func (a *App) syncAllRepos() {
-	a.ReposSyncing.Set(true)
-	a.ReposStatus.Set("Syncing repositories...")
-	repos := a.Repos.Get()
+	if a.ReposSyncing.Get() {
+		return
+	}
 	go func() {
-		okCount, failCount := 0, 0
-		for _, r := range repos {
-			if !r.ShouldUpdate {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			_, err := data.SyncRepo(ctx, r)
-			cancel()
-			if err != nil {
-				failCount++
-			} else {
-				okCount++
-			}
-		}
-		summary := fmt.Sprintf("Synced %d repo(s)", okCount)
-		if failCount > 0 {
-			summary = fmt.Sprintf("Synced %d, %d failed", okCount, failCount)
-		}
-		updated := data.LoadRepos(a.Root)
-		a.uiDo(func() {
-			a.Repos.Set(updated)
-			a.ReposSyncing.Set(false)
-			a.ReposStatus.Set(summary)
-			a.ShowToast(summary)
-		})
-		a.ReloadDBAsync(a.SetLanguage.Get())
+		a.runAutoBootstrap(true)
 	}()
 }

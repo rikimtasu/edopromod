@@ -67,6 +67,7 @@ type App struct {
 
 	ActiveTab  *ui.Signal[NavTab]
 	ToastMsg   *ui.Signal[string]
+	SyncBanner *ui.Signal[string]
 	DBReady    *ui.Signal[bool]
 	AudioMuted *ui.Signal[bool]
 
@@ -358,6 +359,7 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		ActiveTab:  ui.NewSignal(TabDeck),
 		ToastMsg:   ui.NewSignal(""),
+		SyncBanner: ui.NewSignal(""),
 		DBReady:    ui.NewSignal(false),
 		AudioMuted: ui.NewSignal(false),
 
@@ -661,27 +663,11 @@ func (a *App) LoadSync() {
 
 func (a *App) StartAsync() {
 	go func() {
-		db, err := data.LoadCardDBWithLang(a.Root, a.Config.Language)
-		if err != nil || db == nil {
-			return
+		a.reloadLocalState(a.Config.Language, false)
+		// Auto-sync card databases, banlists, Lua scripts, puzzles, starter decks, and audio on launch.
+		if data.ShouldBackgroundSync(a.Root, 6*time.Hour) {
+			a.runAutoBootstrap(false)
 		}
-		a.mu.Lock()
-		a.DB = db
-		a.mu.Unlock()
-
-		arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
-		puzzles := data.ListPuzzles(a.Root)
-		replays := duel.ListReplays(a.Root)
-		repos := data.LoadRepos(a.Root)
-		a.uiDo(func() {
-			a.applyLoadedDB(db)
-			if len(arches) > 0 {
-				a.DeckAIArchetype.Set(arches)
-			}
-			a.applyPuzzles(puzzles)
-			a.Replays.Set(replays)
-			a.Repos.Set(repos)
-		})
 	}()
 
 	go func() {
@@ -693,6 +679,112 @@ func (a *App) StartAsync() {
 		})
 		a.RefreshRooms()
 	}()
+}
+
+// reloadLocalState reloads CardDB, archetypes, decks, puzzles, replays, languages, and repo metadata from disk.
+func (a *App) reloadLocalState(lang string, showToast bool) {
+	db, err := data.LoadCardDBWithLang(a.Root, lang)
+	if err != nil || db == nil {
+		return
+	}
+	a.mu.Lock()
+	a.DB = db
+	a.mu.Unlock()
+
+	arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+	puzzles := data.ListPuzzles(a.Root)
+	replays := duel.ListReplays(a.Root)
+	repos := data.LoadRepos(a.Root)
+	decks := data.ListDecks(a.Root)
+	langs := data.ListLanguages(a.Root)
+	a.uiDo(func() {
+		a.applyLoadedDB(db)
+		if len(arches) > 0 {
+			a.DeckAIArchetype.Set(arches)
+		}
+		a.applyPuzzles(puzzles)
+		a.Replays.Set(replays)
+		a.Repos.Set(repos)
+		a.Languages.Set(langs)
+		if len(decks) > 0 {
+			a.DeckNames.Set(decks)
+			if cur := a.CurrentDeck.Get(); cur == nil || (len(cur.Main) == 0 && len(cur.Extra) == 0) {
+				a.SelectedDeck.Set(decks[0])
+				a.loadDeckByName(decks[0])
+			}
+		}
+		if showToast {
+			a.ShowToast(a.Tf("settings.loaded_cards", len(db.Cards), lang))
+		}
+	})
+}
+
+// runAutoBootstrap downloads missing or updated databases, scripts, banlists, puzzles, starter decks, and audio.
+func (a *App) runAutoBootstrap(force bool) {
+	a.uiDo(func() {
+		a.ReposSyncing.Set(true)
+		a.SyncBanner.Set("Syncing card databases & assets...")
+		a.ReposStatus.Set("Syncing card databases & assets...")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	res := data.BootstrapRuntimeAssets(ctx, a.Root, data.BootstrapOptions{
+		Force:    force,
+		Cooldown: 6 * time.Hour,
+		OnProgress: func(status string) {
+			a.uiDo(func() {
+				a.SyncBanner.Set(status)
+				a.ReposStatus.Set(status)
+			})
+		},
+		OnDBReady: func() {
+			a.reloadLocalState(a.SetLanguage.Get(), false)
+		},
+		OnExtrasReady: func() {
+			a.reloadLocalState(a.SetLanguage.Get(), false)
+		},
+		OnAudioReady: func() {
+			if a.Audio != nil {
+				a.Audio.RescanAssets(audio.BGMDeck)
+			}
+		},
+	})
+
+	updatedRepos := data.LoadRepos(a.Root)
+	db := a.GetDB()
+	cardCount := 0
+	if db != nil {
+		cardCount = len(db.Cards)
+	}
+	a.uiDo(func() {
+		a.Repos.Set(updatedRepos)
+		a.ReposSyncing.Set(false)
+		a.SyncBanner.Set("")
+		switch {
+		case res.Skipped:
+			a.ReposStatus.Set("Up to date")
+		case res.Downloaded > 0 && res.Failed == 0:
+			msg := fmt.Sprintf("Synced %d asset(s) · %d cards ready", res.Downloaded, cardCount)
+			a.ReposStatus.Set(msg)
+			a.ShowToast(msg)
+		case res.Downloaded > 0 && res.Failed > 0:
+			msg := fmt.Sprintf("Synced %d asset(s) (%d failed) · %d cards ready", res.Downloaded, res.Failed, cardCount)
+			a.ReposStatus.Set(msg)
+			a.ShowToast(msg)
+		case res.Failed > 0 && res.FirstErr != nil:
+			msg := "Auto-sync offline/partial: " + res.FirstErr.Error()
+			a.ReposStatus.Set(msg)
+			if cardCount == 0 {
+				a.ShowToast("Card DB sync failed — check internet or Settings → Repositories")
+			}
+		default:
+			a.ReposStatus.Set("All databases up to date")
+			if force {
+				a.ShowToast("All card databases & assets are up to date")
+			}
+		}
+	})
 }
 
 // ReloadDBAsync reloads cards.cdb, banlists, and language packs in the background (after repo sync or language switch).
@@ -1068,6 +1160,7 @@ func (a *App) View() {
 		a.renderDeckOrganizerModal()
 		a.renderDeckSnapshotsModal()
 		a.renderJukeboxModal()
+		a.renderSyncBanner()
 		a.renderToast()
 		a.renderFPSOverlay()
 	})
@@ -1271,6 +1364,27 @@ func (a *App) topTab(tab NavTab, label string) {
 				s.FontWeight(weight),
 				s.TextColor(fg),
 			)
+		})
+	})
+}
+
+func (a *App) renderSyncBanner() {
+	ui.Dynamic(func() {
+		msg := a.SyncBanner.Get()
+		if msg == "" {
+			return
+		}
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Left(theme.Sp4),
+			s.Bottom(theme.Sp4),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorAccent),
+			s.Radius(6),
+			s.Padding(theme.Sp2, theme.Sp3),
+		).Children(func() {
+			ui.Text("⟳ "+msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 		})
 	})
 }
