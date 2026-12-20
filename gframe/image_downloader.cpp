@@ -16,7 +16,9 @@ struct curl_payload {
 	std::array<uint8_t, 8> header;
 };
 
-ImageDownloader::ImageDownloader() : stop_threads(false) {
+ImageDownloader::ImageDownloader() : stop_threads(false), prefer_ocg_art(gGameConfig && gGameConfig->prefer_ocg_art) {
+	Utils::MakeDirectory(EPRO_TEXT("./pics/ocg/"));
+	Utils::MakeDirectory(EPRO_TEXT("./pics/ocg/field/"));
 	download_threads.reserve(gGameConfig->imageDownloadThreads);
 	for(int i = 0; i < gGameConfig->imageLoadThreads; ++i)
 		download_threads.emplace_back(&ImageDownloader::DownloadPic, this);
@@ -31,7 +33,15 @@ ImageDownloader::~ImageDownloader() {
 		thread.join();
 }
 void ImageDownloader::AddDownloadResource(PicSource src) {
+	std::lock_guard<epro::mutex> lck(pic_download);
 	pic_urls.push_back(src);
+}
+void ImageDownloader::ResetForArtMode(bool prefer_ocg) {
+	std::lock_guard<epro::mutex> lck(pic_download);
+	prefer_ocg_art.store(prefer_ocg);
+	to_download.clear();
+	for(auto& m : downloading_images)
+		m.clear();
 }
 
 static constexpr std::array<uint8_t, 8> pngheader{ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a };
@@ -114,6 +124,8 @@ void ImageDownloader::DownloadPic() {
 		to_download.pop_front();
 		auto type = file.type;
 		auto code = file.code;
+		const bool ocg_mode = prefer_ocg_art.load();
+		auto urls_snapshot = pic_urls;
 		auto& map_elem = downloading_images[type][code];
 		map_elem.status = downloadStatus::DOWNLOADING;
 		lck.unlock();
@@ -140,39 +152,70 @@ void ImageDownloader::DownloadPic() {
 		}
 		auto dest_folder = epro::format(dest, code);
 		CURLcode res{ static_cast<CURLcode>(1) };
-		for(auto& src : pic_urls) {
-			if(src.type != type)
-				continue;
-			auto fp = fileopen(name.data(), "wb");
-			if(fp == nullptr) {
-				if(gGameConfig->logDownloadErrors) {
-					ygo::ErrorLog("Failed opening {} for write.", Utils::ToUTF8IfNeeded(name));
-					ygo::ErrorLog("Error: {}.", strerror(errno));
+		if(ocg_mode && (type == imgType::ART || type == imgType::FIELD)) {
+			const char* ocg_url = (type == imgType::ART)
+				? "https://cdn.233.momobako.com/ygopro/pics/{}.jpg"
+				: "https://cdn.233.momobako.com/ygopro/pics/field/{}.jpg";
+			const auto ocg_dest_fmt = (type == imgType::ART)
+				? EPRO_TEXT("./pics/ocg/{}"sv)
+				: EPRO_TEXT("./pics/ocg/field/{}"sv);
+			auto ocg_name = name + EPRO_TEXT("_ocg");
+			auto fp = fileopen(ocg_name.data(), "wb");
+			if(fp != nullptr) {
+				SetPayloadAndUrl(epro::format(ocg_url, code), fp);
+				res = curl_easy_perform(curl);
+				fclose(fp);
+				if(res == CURLE_OK) {
+					const auto ext = GetExtension(payload.header);
+					auto ocg_dest = epro::format(ocg_dest_fmt, code);
+					ocg_dest.append(ext.data(), ext.size());
+					if(!Utils::FileMove(ocg_name, ocg_dest))
+						Utils::FileDelete(ocg_name);
+					dest_folder = std::move(ocg_dest);
+				} else {
+					Utils::FileDelete(ocg_name);
 				}
-				continue;
 			}
-			SetPayloadAndUrl(epro::format(src.url, code), fp);
-			res = curl_easy_perform(curl);
-			fclose(fp);
-			if(res == CURLE_OK) {
-				const auto ext = GetExtension(payload.header);
-				dest_folder.append(ext.data(), ext.size());
-				if(!Utils::FileMove(name, dest_folder))
-					Utils::FileDelete(name);
-				break;
+		}
+		if(res != CURLE_OK) {
+			for(auto& src : urls_snapshot) {
+				if(src.type != type)
+					continue;
+				auto fp = fileopen(name.data(), "wb");
+				if(fp == nullptr) {
+					if(gGameConfig->logDownloadErrors) {
+						ygo::ErrorLog("Failed opening {} for write.", Utils::ToUTF8IfNeeded(name));
+						ygo::ErrorLog("Error: {}.", strerror(errno));
+					}
+					continue;
+				}
+				SetPayloadAndUrl(epro::format(src.url, code), fp);
+				res = curl_easy_perform(curl);
+				fclose(fp);
+				if(res == CURLE_OK) {
+					const auto ext = GetExtension(payload.header);
+					dest_folder.append(ext.data(), ext.size());
+					if(!Utils::FileMove(name, dest_folder))
+						Utils::FileDelete(name);
+					break;
+				}
+				if(gGameConfig->logDownloadErrors) {
+					ygo::ErrorLog("Failed downloading pic for {}", code);
+					ygo::ErrorLog("Curl error: ({}) {} ({})", res, curl_easy_strerror(res), curl_error_buffer);
+				}
+				Utils::FileDelete(name);
 			}
-			if(gGameConfig->logDownloadErrors) {
-				ygo::ErrorLog("Failed downloading pic for {}", code);
-				ygo::ErrorLog("Curl error: ({}) {} ({})", res, curl_easy_strerror(res), curl_error_buffer);
-			}
-			Utils::FileDelete(name);
 		}
 		lck.lock();
-		if(res == CURLE_OK) {
-			map_elem.status = downloadStatus::DOWNLOADED;
-			map_elem.path = std::move(dest_folder);
-		} else
-			map_elem.status = downloadStatus::DOWNLOAD_ERROR;
+		auto it = downloading_images[file.type].find(code);
+		if(it != downloading_images[file.type].end()) {
+			if(res == CURLE_OK) {
+				it->second.status = downloadStatus::DOWNLOADED;
+				it->second.path = std::move(dest_folder);
+			} else {
+				it->second.status = downloadStatus::DOWNLOAD_ERROR;
+			}
+		}
 	}
 }
 void ImageDownloader::AddToDownloadQueue(uint32_t code, imgType type) {

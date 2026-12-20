@@ -157,21 +157,21 @@
 
 	<Button texture="button.png">
 		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 		<Color a="255" r="255" g="255" b="255" />
 		<Focused texture="ButtonFocused.png">
 			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</Focused>
 		<Pressed texture="ButtonPressed.png">
 			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</Pressed>
 		<ButtonDisabled texture="ButtonDisabled.png">
 			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</ButtonDisabled>
 	</Button>
@@ -205,38 +205,38 @@
 
 	<ComboBox texture="sunkenpane.png">
 		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 		<Color a="255" r="255" g="255" b="255" />
 		<ComboBoxDisabled texture="ButtonDisabled.png">
 			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</ComboBoxDisabled>
 	</ComboBox>
 
 	<SunkenPane texture="sunkenpane.png">
 		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 		<Color a="255" r="255" g="255" b="255" />
 		<Focused texture="SunkenPaneFocused.png">
 			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</Focused>
 	</SunkenPane>
 
 	<TabControl texture="TabControl.png">
 		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
-		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="6" tly="6" brx="6" bry="6" />
 		<Color a="255" r="255" g="255" b="255" />
 		<TabButton texture="TabButton.png">
-			<SrcBorder tlx="7" tly="7" brx="7" bry="2" />
-			<DstBorder tlx="7" tly="7" brx="7" bry="2" />
+			<SrcBorder tlx="7" tly="7" brx="2" bry="7" />
+			<DstBorder tlx="6" tly="6" brx="2" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</TabButton>
 		<TabButtonPressed texture="TabButtonPressed.png">
-			<SrcBorder tlx="7" tly="7" brx="7" bry="2" />
-			<DstBorder tlx="7" tly="7" brx="7" bry="2" />
+			<SrcBorder tlx="7" tly="7" brx="2" bry="7" />
+			<DstBorder tlx="6" tly="6" brx="2" bry="6" />
 			<Color a="255" r="255" g="255" b="255" />
 		</TabButtonPressed>
 	</TabControl>

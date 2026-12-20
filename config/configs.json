@@ -30,10 +30,11 @@
 			"url": "https://github.com/mycard/ygopro-database",
 			"repo_name": "Japanese Card Database (ja)",
 			"repo_path": "./config/languages/ja",
-			"data_path": "locales/ja-JP",
+			"data_path": ".",
 			"is_language": true,
 			"language": "ja",
-			"should_update": true,
+			"not_git_repo": true,
+			"should_update": false,
 			"should_read": true
 		}
 	],

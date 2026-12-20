@@ -30,6 +30,9 @@ EdopbotManager::EdopbotManager() = default;
 
 EdopbotManager::~EdopbotManager() {
 	StopBot();
+	StopDeckOptWebUI();
+	if(deckopt_thread_.joinable())
+		deckopt_thread_.join();
 	if(indexer_thread_.joinable())
 		indexer_thread_.join();
 }
@@ -67,24 +70,52 @@ EdopbotAssetPaths EdopbotManager::ResolveLiveAssetPaths() {
 #if defined(_WIN32)
 	p.bot_exe = FindFirstExisting({
 		EPRO_TEXT("./sidecars/edopbot/edopbot.exe"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/edopbot.exe"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/edopbot.exe"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/edopbot.exe"),
 		EPRO_TEXT("./edopbot/edopbot.exe"),
 		EPRO_TEXT("./edopbot.exe")
 	});
 	p.indexer_exe = FindFirstExisting({
 		EPRO_TEXT("./sidecars/edopbot/indexer.exe"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/indexer.exe"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/indexer.exe"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/indexer.exe"),
 		EPRO_TEXT("./edopbot/indexer.exe"),
 		EPRO_TEXT("./indexer.exe")
+	});
+	p.deckopt_exe = FindFirstExisting({
+		EPRO_TEXT("./sidecars/edopbot/deckopt.exe"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/deckopt.exe"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/deckopt.exe"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/deckopt.exe"),
+		EPRO_TEXT("./edopbot/deckopt.exe"),
+		EPRO_TEXT("./deckopt.exe")
 	});
 #else
 	p.bot_exe = FindFirstExisting({
 		EPRO_TEXT("./sidecars/edopbot/edopbot"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/edopbot"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/edopbot"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/edopbot"),
 		EPRO_TEXT("./edopbot/edopbot"),
 		EPRO_TEXT("./edopbot")
 	});
 	p.indexer_exe = FindFirstExisting({
 		EPRO_TEXT("./sidecars/edopbot/indexer"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/indexer"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/indexer"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/indexer"),
 		EPRO_TEXT("./edopbot/indexer"),
 		EPRO_TEXT("./indexer")
+	});
+	p.deckopt_exe = FindFirstExisting({
+		EPRO_TEXT("./sidecars/edopbot/deckopt"),
+		EPRO_TEXT("./runtime/sidecars/edopbot/deckopt"),
+		EPRO_TEXT("../runtime/sidecars/edopbot/deckopt"),
+		EPRO_TEXT("../../runtime/sidecars/edopbot/deckopt"),
+		EPRO_TEXT("./edopbot/deckopt"),
+		EPRO_TEXT("./deckopt")
 	});
 #endif
 
@@ -103,6 +134,11 @@ EdopbotAssetPaths EdopbotManager::ResolveLiveAssetPaths() {
 			}
 		}
 	}
+
+	p.ja_cdb_path = FindFirstExisting({
+		EPRO_TEXT("./config/languages/ja/cards.cdb"),
+		EPRO_TEXT("./config/languages/ja/locales/ja-JP/cards.cdb")
+	});
 
 	p.scripts_dir = FindFirstExistingDir({
 		EPRO_TEXT("./repositories/delta-bagooska/script"),
@@ -463,6 +499,402 @@ void EdopbotManager::TriggerBackgroundIndexIfNeeded() {
 #endif
 		indexing_.store(false);
 	});
+}
+
+static bool RunProcessAndCapture(const std::vector<std::wstring>& args, std::string& out_output, int& out_exit_code) {
+	out_output.clear();
+	out_exit_code = -1;
+#if defined(_WIN32)
+	SECURITY_ATTRIBUTES sa{};
+	sa.nLength = sizeof(sa);
+	sa.bInheritHandle = TRUE;
+	HANDLE hRead = nullptr, hWrite = nullptr;
+	if(!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+		out_output = "Failed to create output pipe.";
+		return false;
+	}
+	SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+	std::wstring cmdline;
+	for(size_t i = 0; i < args.size(); ++i) {
+		if(i > 0) cmdline.push_back(L' ');
+		cmdline.append(QuoteWinArg(args[i]));
+	}
+
+	STARTUPINFOW si{};
+	si.cb = sizeof(si);
+	si.dwFlags = STARTF_USESTDHANDLES;
+	si.hStdOutput = hWrite;
+	si.hStdError = hWrite;
+	si.hStdInput = nullptr;
+
+	PROCESS_INFORMATION pi{};
+	BOOL ok = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+	CloseHandle(hWrite);
+	if(!ok) {
+		CloseHandle(hRead);
+		out_output = epro::format("Failed to start process (Win32 error {}).", GetLastError());
+		return false;
+	}
+
+	char buf[2048];
+	DWORD bytesRead = 0;
+	while(ReadFile(hRead, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
+		out_output.append(buf, bytesRead);
+	}
+	WaitForSingleObject(pi.hProcess, 180000);
+	DWORD code = 1;
+	GetExitCodeProcess(pi.hProcess, &code);
+	out_exit_code = static_cast<int>(code);
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	CloseHandle(hRead);
+	return out_exit_code == 0;
+#else
+	int pipefd[2];
+	if(pipe(pipefd) != 0) {
+		out_output = "Failed to create output pipe.";
+		return false;
+	}
+	std::vector<std::string> utf8_args;
+	utf8_args.reserve(args.size());
+	for(const auto& a : args)
+		utf8_args.push_back(BufferIO::EncodeUTF8(a));
+	std::vector<char*> argv;
+	argv.reserve(utf8_args.size() + 1);
+	for(auto& s : utf8_args)
+		argv.push_back(s.data());
+	argv.push_back(nullptr);
+
+	pid_t pid = fork();
+	if(pid < 0) {
+		close(pipefd[0]);
+		close(pipefd[1]);
+		out_output = "fork() failed.";
+		return false;
+	}
+	if(pid == 0) {
+		dup2(pipefd[1], STDOUT_FILENO);
+		dup2(pipefd[1], STDERR_FILENO);
+		close(pipefd[0]);
+		close(pipefd[1]);
+		execvp(argv[0], argv.data());
+		_exit(127);
+	}
+	close(pipefd[1]);
+	char buf[2048];
+	ssize_t n = 0;
+	while((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
+		out_output.append(buf, static_cast<size_t>(n));
+	}
+	close(pipefd[0]);
+	int st = 0;
+	waitpid(pid, &st, 0);
+	out_exit_code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	return out_exit_code == 0;
+#endif
+}
+
+bool EdopbotManager::IsDeckOptRunning() const {
+	return deckopt_running_.load();
+}
+
+std::string EdopbotManager::GetDeckOptStatus() const {
+	std::lock_guard<std::mutex> lk(deckopt_mtx_);
+	return deckopt_status_;
+}
+
+bool EdopbotManager::PollDeckOptResult(DeckOptResult& out_res) {
+	std::lock_guard<std::mutex> lk(deckopt_mtx_);
+	if(!deckopt_has_result_)
+		return false;
+	out_res = std::move(deckopt_result_);
+	deckopt_has_result_ = false;
+	return true;
+}
+
+bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out_error) {
+	if(deckopt_running_.load()) {
+		out_error = "A deckopt job is already running.";
+		return false;
+	}
+	const auto paths = ResolveLiveAssetPaths();
+	if(paths.deckopt_exe.empty()) {
+		out_error = "deckopt binary not found under ./sidecars/edopbot/ or ./runtime/sidecars/edopbot/";
+		return false;
+	}
+	if(paths.cdb_path.empty()) {
+		out_error = "cards.cdb not found yet. Wait for Project Ignis repository sync to finish.";
+		return false;
+	}
+
+	if(deckopt_thread_.joinable())
+		deckopt_thread_.join();
+
+	{
+		std::lock_guard<std::mutex> lk(deckopt_mtx_);
+		deckopt_has_result_ = false;
+		deckopt_status_ = "Starting edopbot deckopt...";
+	}
+	deckopt_running_.store(true);
+
+	deckopt_thread_ = std::thread([this, req, paths]() {
+		DeckOptResult res;
+		auto set_status = [this](std::string s) {
+			std::lock_guard<std::mutex> lk(deckopt_mtx_);
+			deckopt_status_ = std::move(s);
+		};
+
+		// 1. Ensure card_index.db exists before calling deckopt.
+		std::error_code ec;
+		if(!fs::exists(Utils::ToUTF8IfNeeded(paths.index_db), ec) || fs::file_size(Utils::ToUTF8IfNeeded(paths.index_db), ec) < 4096) {
+			if(!paths.indexer_exe.empty() && !paths.scripts_dir.empty()) {
+				set_status("Building card_index.db (first-time index, please wait)...");
+				std::vector<std::wstring> idx_args = {
+					Utils::ToUnicodeIfNeeded(paths.indexer_exe),
+					L"-cdb", Utils::ToUnicodeIfNeeded(paths.cdb_path),
+					L"-scripts", Utils::ToUnicodeIfNeeded(paths.scripts_dir),
+					L"-out", Utils::ToUnicodeIfNeeded(paths.index_db)
+				};
+				std::string idx_out;
+				int idx_code = 0;
+				if(!RunProcessAndCapture(idx_args, idx_out, idx_code)) {
+					res.success = false;
+					res.report_text = "Failed building card_index.db:\n" + idx_out;
+					std::lock_guard<std::mutex> lk(deckopt_mtx_);
+					deckopt_result_ = std::move(res);
+					deckopt_has_result_ = true;
+					deckopt_running_.store(false);
+					return;
+				}
+			}
+		}
+
+		// 2. Build deckopt CLI invocation.
+		std::vector<std::wstring> args;
+		args.push_back(Utils::ToUnicodeIfNeeded(paths.deckopt_exe));
+		args.push_back(L"-index");
+		args.push_back(Utils::ToUnicodeIfNeeded(paths.index_db));
+		args.push_back(L"-cdb");
+		args.push_back(Utils::ToUnicodeIfNeeded(paths.cdb_path));
+		if(!paths.ja_cdb_path.empty()) {
+			args.push_back(L"-cdb-ja");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.ja_cdb_path));
+		}
+		if(!paths.scripts_dir.empty()) {
+			args.push_back(L"-scripts");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.scripts_dir));
+		}
+		if(!paths.lflists_dir.empty()) {
+			args.push_back(L"-lflists");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.lflists_dir));
+		}
+		args.push_back(L"-format");
+		args.push_back(BufferIO::DecodeUTF8(req.format.empty() ? "ocg" : req.format));
+		args.push_back(L"-sim-hands");
+		args.push_back(std::to_wstring(std::max(0, req.sim_hands)));
+		args.push_back(L"-target-size");
+		args.push_back(std::to_wstring(std::clamp(req.target_size, 40, 60)));
+		args.push_back(L"-side-size");
+		args.push_back(std::to_wstring(std::clamp(req.side_size, 0, 15)));
+
+		const std::string brew_dir = "./config/deckopt_brew";
+		switch(req.action) {
+		case DeckOptAction::ANALYZE:
+			set_status("Analyzing deck consistency & simulating Turn-1 hands...");
+			args.push_back(L"-deck");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.input_ydk));
+			res.load_output_deck = false;
+			break;
+		case DeckOptAction::OPTIMIZE:
+			set_status("Running GA + hill-climbing ratio optimizer...");
+			args.push_back(L"-deck");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.input_ydk));
+			args.push_back(L"-optimize");
+			args.push_back(L"-out");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.output_ydk));
+			res.load_output_deck = true;
+			res.output_ydk = req.output_ydk;
+			break;
+		case DeckOptAction::AUTOBUILD:
+			set_status("Auto-building banlist-legal deck...");
+			args.push_back(L"-autobuild");
+			args.push_back(req.query);
+			if(req.optimize)
+				args.push_back(L"-optimize");
+			args.push_back(L"-out");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.output_ydk));
+			res.load_output_deck = true;
+			res.output_ydk = req.output_ydk;
+			break;
+		case DeckOptAction::AUTOBUILD_FROM_DECK:
+			set_status("Auto-completing current deck around seed cards...");
+			args.push_back(L"-deck");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.input_ydk));
+			args.push_back(L"-autobuild-from-deck");
+			if(req.optimize)
+				args.push_back(L"-optimize");
+			args.push_back(L"-out");
+			args.push_back(Utils::ToUnicodeIfNeeded(req.output_ydk));
+			res.load_output_deck = true;
+			res.output_ydk = req.output_ydk;
+			break;
+		case DeckOptAction::BREW:
+			set_status("Brewing off-meta hybrid deck via CardInteractionGraph...");
+			fs::remove_all(brew_dir, ec);
+			fs::create_directories(brew_dir, ec);
+			args.push_back(L"-brew");
+			if(!req.query.empty()) {
+				args.push_back(L"-brew-seed-card");
+				args.push_back(req.query);
+			}
+			args.push_back(L"-brew-count");
+			args.push_back(L"3");
+			args.push_back(L"-brew-out");
+			args.push_back(BufferIO::DecodeUTF8(brew_dir));
+			if(req.optimize)
+				args.push_back(L"-optimize");
+			res.load_output_deck = true;
+			break;
+		}
+
+		int exit_code = 0;
+		res.success = RunProcessAndCapture(args, res.report_text, exit_code);
+		if(res.success && req.action == DeckOptAction::BREW) {
+			// Pick the top brewed .ydk file to load directly into the Deck Editor
+			for(auto& entry : fs::directory_iterator(brew_dir, ec)) {
+				if(entry.is_regular_file(ec) && entry.path().extension() == ".ydk") {
+					res.output_ydk = Utils::ToPathString(entry.path().string());
+					break;
+				}
+			}
+		}
+
+		std::lock_guard<std::mutex> lk(deckopt_mtx_);
+		deckopt_result_ = std::move(res);
+		deckopt_has_result_ = true;
+		deckopt_status_.clear();
+		deckopt_running_.store(false);
+	});
+	return true;
+}
+
+bool EdopbotManager::LaunchDeckOptWebUI(std::string& out_url, std::string& out_error) {
+	const auto paths = ResolveLiveAssetPaths();
+	if(paths.deckopt_exe.empty()) {
+		out_error = "deckopt binary not found under ./sidecars/edopbot/ or ./runtime/sidecars/edopbot/";
+		return false;
+	}
+	const std::string addr = "127.0.0.1:18392";
+	out_url = "http://" + addr;
+
+#if defined(_WIN32)
+	if(!webui_proc_handle_ || WaitForSingleObject(static_cast<HANDLE>(webui_proc_handle_), 0) != WAIT_TIMEOUT) {
+		StopDeckOptWebUI();
+		std::vector<std::wstring> args = {
+			Utils::ToUnicodeIfNeeded(paths.deckopt_exe),
+			L"-serve", BufferIO::DecodeUTF8(addr),
+			L"-index", Utils::ToUnicodeIfNeeded(paths.index_db),
+			L"-pics", L"./pics"
+		};
+		if(!paths.cdb_path.empty()) {
+			args.push_back(L"-cdb");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.cdb_path));
+		}
+		if(!paths.ja_cdb_path.empty()) {
+			args.push_back(L"-cdb-ja");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.ja_cdb_path));
+		}
+		if(!paths.scripts_dir.empty()) {
+			args.push_back(L"-scripts");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.scripts_dir));
+		}
+		if(!paths.lflists_dir.empty()) {
+			args.push_back(L"-lflists");
+			args.push_back(Utils::ToUnicodeIfNeeded(paths.lflists_dir));
+		}
+
+		HANDLE job = CreateJobObjectW(nullptr, nullptr);
+		if(job) {
+			JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+			jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+			SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+		}
+		std::wstring cmdline;
+		for(size_t i = 0; i < args.size(); ++i) {
+			if(i > 0) cmdline.push_back(L' ');
+			cmdline.append(QuoteWinArg(args[i]));
+		}
+		STARTUPINFOW si{};
+		si.cb = sizeof(si);
+		PROCESS_INFORMATION pi{};
+		BOOL ok = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
+		if(!ok) {
+			if(job) CloseHandle(job);
+			out_error = epro::format("Failed starting deckopt Web UI (Win32 error {}).", GetLastError());
+			return false;
+		}
+		if(job) AssignProcessToJobObject(job, pi.hProcess);
+		ResumeThread(pi.hThread);
+		CloseHandle(pi.hThread);
+		webui_job_handle_ = job;
+		webui_proc_handle_ = pi.hProcess;
+	}
+	if(HMODULE hShell = LoadLibraryW(L"shell32.dll")) {
+		using ShellExecFn = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
+		auto fn = reinterpret_cast<ShellExecFn>(reinterpret_cast<void*>(GetProcAddress(hShell, "ShellExecuteW")));
+		if(fn) {
+			auto wurl = BufferIO::DecodeUTF8(out_url);
+			fn(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+		}
+		FreeLibrary(hShell);
+	}
+	return true;
+#else
+	if(webui_pgid_ <= 0) {
+		pid_t pid = fork();
+		if(pid == 0) {
+			setpgid(0, 0);
+			std::string exe = Utils::ToUTF8IfNeeded(paths.deckopt_exe);
+			std::string idx = Utils::ToUTF8IfNeeded(paths.index_db);
+			std::string cdb = Utils::ToUTF8IfNeeded(paths.cdb_path);
+			std::string scr = Utils::ToUTF8IfNeeded(paths.scripts_dir);
+			std::string lf = Utils::ToUTF8IfNeeded(paths.lflists_dir);
+			std::vector<char*> argv = { exe.data(), (char*)"-serve", const_cast<char*>(addr.data()), (char*)"-index", idx.data(), (char*)"-pics", (char*)"./pics" };
+			if(!cdb.empty()) { argv.push_back((char*)"-cdb"); argv.push_back(cdb.data()); }
+			if(!scr.empty()) { argv.push_back((char*)"-scripts"); argv.push_back(scr.data()); }
+			if(!lf.empty()) { argv.push_back((char*)"-lflists"); argv.push_back(lf.data()); }
+			argv.push_back(nullptr);
+			execvp(argv[0], argv.data());
+			_exit(127);
+		} else if(pid > 0) {
+			webui_pgid_ = static_cast<int>(pid);
+		}
+	}
+	return true;
+#endif
+}
+
+void EdopbotManager::StopDeckOptWebUI() {
+#if defined(_WIN32)
+	if(webui_job_handle_) {
+		CloseHandle(static_cast<HANDLE>(webui_job_handle_));
+		webui_job_handle_ = nullptr;
+	}
+	if(webui_proc_handle_) {
+		TerminateProcess(static_cast<HANDLE>(webui_proc_handle_), 0);
+		WaitForSingleObject(static_cast<HANDLE>(webui_proc_handle_), 500);
+		CloseHandle(static_cast<HANDLE>(webui_proc_handle_));
+		webui_proc_handle_ = nullptr;
+	}
+#else
+	if(webui_pgid_ > 0) {
+		kill(-static_cast<pid_t>(webui_pgid_), SIGTERM);
+		int st = 0;
+		waitpid(static_cast<pid_t>(webui_pgid_), &st, WNOHANG);
+		webui_pgid_ = -1;
+	}
+#endif
 }
 
 } // namespace ygo

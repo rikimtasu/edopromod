@@ -36,6 +36,7 @@ public:
 	ImageDownloader();
 	~ImageDownloader();
 	void AddDownloadResource(PicSource src);
+	void ResetForArtMode(bool prefer_ocg);
 	downloadStatus GetDownloadStatus(uint32_t code, imgType type);
 	epro::path_stringview GetDownloadPath(uint32_t code, imgType type);
 	void AddToDownloadQueue(uint32_t code, imgType type);
@@ -56,6 +57,7 @@ private:
 	epro::mutex pic_download;
 	epro::condition_variable cv;
 	bool stop_threads;
+	std::atomic<bool> prefer_ocg_art{ false };
 	std::vector<PicSource> pic_urls;
 	std::vector<epro::thread> download_threads;
 };

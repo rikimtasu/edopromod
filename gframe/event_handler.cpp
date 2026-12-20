@@ -9,6 +9,7 @@
 #include "game.h"
 #include "duelclient.h"
 #include "data_manager.h"
+#include "image_downloader.h"
 #include "image_manager.h"
 #include "replay_mode.h"
 #include "single_mode.h"
@@ -1985,6 +1986,15 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 			}
 			case CHECKBOX_DRAW_FIELD_SPELLS: {
 				gGameConfig->draw_field_spell = mainGame->gSettings.chkDrawFieldSpells->isChecked();
+				return true;
+			}
+			case CHECKBOX_PREFER_OCG_ART: {
+				gGameConfig->prefer_ocg_art = mainGame->gSettings.chkPreferOcgArt->isChecked();
+				if(gImageDownloader)
+					gImageDownloader->ResetForArtMode(gGameConfig->prefer_ocg_art);
+				mainGame->imageManager.ClearTexture();
+				if(mainGame->showingcard)
+					mainGame->ShowCardInfo(mainGame->showingcard, true);
 				return true;
 			}
 			case CHECKBOX_FILTER_BOT: {

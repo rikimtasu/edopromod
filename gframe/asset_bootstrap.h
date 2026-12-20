@@ -12,6 +12,14 @@ namespace ygo {
 // are available; otherwise sets `out_error`.
 bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error);
 
+// Fast direct-HTTP ETag-cached sync of ONLY Japanese locales/ja-JP/cards.cdb (~12 MB)
+// and locales/ja-JP/strings.conf (~49 KB) into ./config/languages/ja/.
+// Avoids cloning the full multi-language git history of mycard/ygopro-database.
+bool EnsureJapaneseDatabaseFast(bool force_check = false);
+
+// Launches EnsureJapaneseDatabaseFast() on a background thread (non-blocking).
+void StartJapaneseDatabaseSyncAsync();
+
 } // namespace ygo
 
 #endif // ASSET_BOOTSTRAP_H

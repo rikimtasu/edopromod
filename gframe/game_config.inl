@@ -34,17 +34,17 @@ OPTION(bool, noShuffleDeck, false)
 OPTION(bool, noCheckDeckContent, false)
 OPTION(bool, noCheckDeckSize, false)
 OPTION(bool, hideHandsInReplays, false)
-OPTION(ygo::GameConfig::TextFont, textfont, EPRO_TEXT("fonts/Inter-Regular.ttf"), 13, 0)
+OPTION(ygo::GameConfig::TextFont, textfont, EPRO_TEXT("fonts/Inter-Regular.ttf"), 12, 0)
 OPTION(epro::path_string, numfont, EPRO_TEXT("fonts/JetBrainsMono-Medium.ttf"))
 #ifdef YGOPRO_USE_BUNDLED_FONT
 OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts,
-	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 13, 0 },
-	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 13, 0 },
-	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("bundled")}, 13, 0 })
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 12, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 12, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("bundled")}, 12, 0 })
 #else
 OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts,
-	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 13, 0 },
-	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 13, 0 })
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 12, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 12, 0 })
 #endif //YGOPRO_USE_BUNDLED_FONT
 OPTION(std::wstring, serverport, L"7911")
 OPTION(std::wstring, lasthost, L"127.0.0.1")
@@ -64,6 +64,7 @@ OPTION_ALIASED(bool, chkHideSetname, hide_setname, false)
 OPTION_ALIASED(bool, chkHideHintButton, hide_hint_button, true)
 OPTION_ALIASED(bool, chkAutoRPS, auto_rps, false)
 OPTION(bool, draw_field_spell, true)
+OPTION(bool, prefer_ocg_art, false)
 OPTION(bool, quick_animation, false)
 OPTION(bool, alternative_phase_layout, false)
 OPTION(bool, topdown_view, false)

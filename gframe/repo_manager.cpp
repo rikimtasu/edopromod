@@ -178,6 +178,14 @@ void RepoManager::LoadRepositoriesFromJson(const nlohmann::json& configs) {
 			JSON_SET_IF_VALID(is_language, boolean, bool);
 			if(tmp_repo.is_language)
 				JSON_SET_IF_VALID(language, string, std::string);
+			// Prevent slow multi-language full git clone of mycard/ygopro-database;
+			// Japanese ja-JP cards.cdb + strings.conf are fetched directly via fast ETag HTTP.
+			if(tmp_repo.is_language && tmp_repo.language == "ja" &&
+			   tmp_repo.url.find("mycard/ygopro-database") != std::string::npos) {
+				tmp_repo.not_git_repo = true;
+				tmp_repo.should_update = false;
+				tmp_repo.data_path = ".";
+			}
 #ifdef YGOPRO_BUILD_DLL
 			JSON_SET_IF_VALID(has_core, boolean, bool);
 			if(tmp_repo.has_core)

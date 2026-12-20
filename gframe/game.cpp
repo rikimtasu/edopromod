@@ -33,6 +33,7 @@
 #include "CGUIImageButton/CGUIImageButton.h"
 #include "logging.h"
 #include "utils_gui.h"
+#include "asset_bootstrap.h"
 #include "edopbot_manager.h"
 #include "server_pinger.h"
 #include "custom_skin_enum.h"
@@ -250,7 +251,7 @@ void Game::Initialize() {
 		Scale(10, 100, 290, 125), false, true, wVersion);
 	((irr::gui::CGUICustomContextMenu*)mVersion)->addItem(wVersion, -1);
 	//main menu
-	int mainMenuWidth = std::max(280, static_cast<int>(titleWidth / dpi_scale + 15));
+	int mainMenuWidth = std::max(280, static_cast<int>(titleWidth / dpi_scale + 30));
 	mainMenuLeftX = 510 - mainMenuWidth / 2;
 	mainMenuRightX = 510 + mainMenuWidth / 2;
 	wMainMenu = env->addWindow(Scale(mainMenuLeftX, 185, mainMenuRightX, 470), false, EDOPRO_VERSION_STRING);
@@ -264,7 +265,7 @@ void Game::Initialize() {
 	btnLanMode = env->addButton(OFFSET(10, 30, 270, 60), wMainMenu, BUTTON_LAN_MODE, gDataManager->GetSysString(1200).data());
 	defaultStrings.emplace_back(btnLanMode, 1200);
 	offset += 35;
-	btnSoloBotMode = env->addButton(OFFSET(10, 30, 270, 60), wMainMenu, BUTTON_SOLO_BOT_MODE, L"Solo / Bot Duel (edopbot)");
+	btnSoloBotMode = env->addButton(OFFSET(10, 30, 270, 60), wMainMenu, BUTTON_SOLO_BOT_MODE, L"Solo / Bot Duel");
 	offset += 35;
 	btnSingleMode = env->addButton(OFFSET(10, 65, 270, 95), wMainMenu, BUTTON_SINGLE_MODE, gDataManager->GetSysString(1201).data());
 	defaultStrings.emplace_back(btnSingleMode, 1201);
@@ -280,30 +281,31 @@ void Game::Initialize() {
 	offset += 35;
 #undef OFFSET
 	// Solo / Bot Duel (edopbot managed loopback sidecar)
-	wSoloBot = env->addWindow(Scale(280, 150, 740, 475), false, L"Solo / Bot Duel (edopbot)");
+	wSoloBot = env->addWindow(Scale(250, 140, 770, 480), false, L"Solo / Bot Duel (edopbot)");
 	wSoloBot->getCloseButton()->setVisible(false);
 	wSoloBot->setVisible(false);
-	env->addStaticText(L"Bot Deck (.ydk):", Scale(15, 35, 160, 58), false, false, wSoloBot);
-	cbSoloBotDeck = AddComboBox(env, Scale(165, 32, 445, 58), wSoloBot, -1);
-	env->addStaticText(L"Autobuild Query:", Scale(15, 72, 160, 95), false, false, wSoloBot);
-	ebSoloBotAutobuild = env->addEditBox(L"", Scale(165, 68, 330, 94), true, wSoloBot, -1);
+	env->addStaticText(L"Bot Deck (.ydk):", Scale(15, 35, 165, 58), false, false, wSoloBot);
+	cbSoloBotDeck = AddComboBox(env, Scale(170, 32, 505, 58), wSoloBot, -1);
+	env->addStaticText(L"Autobuild Query:", Scale(15, 72, 165, 95), false, false, wSoloBot);
+	ebSoloBotAutobuild = env->addEditBox(L"", Scale(170, 68, 380, 94), true, wSoloBot, -1);
 	ebSoloBotAutobuild->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
-	cbSoloBotFormat = AddComboBox(env, Scale(338, 68, 445, 94), wSoloBot, -1);
+	cbSoloBotFormat = AddComboBox(env, Scale(388, 68, 505, 94), wSoloBot, -1);
 	cbSoloBotFormat->addItem(L"ocg");
 	cbSoloBotFormat->addItem(L"tcg");
 	cbSoloBotFormat->addItem(L"md");
 	cbSoloBotFormat->addItem(L"none");
 	cbSoloBotFormat->setSelected(0);
-	env->addStaticText(L"Difficulty (Think):", Scale(15, 108, 160, 132), false, false, wSoloBot);
-	cbSoloBotDifficulty = AddComboBox(env, Scale(165, 104, 445, 130), wSoloBot, -1);
+	env->addStaticText(L"Difficulty (Think):", Scale(15, 108, 165, 132), false, false, wSoloBot);
+	cbSoloBotDifficulty = AddComboBox(env, Scale(170, 104, 505, 130), wSoloBot, -1);
 	cbSoloBotDifficulty->addItem(L"Fast (100ms)", 100);
 	cbSoloBotDifficulty->addItem(L"Standard (400ms)", 400);
 	cbSoloBotDifficulty->addItem(L"Strong (1200ms)", 1200);
 	cbSoloBotDifficulty->setSelected(1);
-	chkSoloBotGoFirst = env->addCheckBox(true, Scale(15, 144, 445, 168), wSoloBot, -1, L"Bot chooses to go first when winning RPS (-go-first)");
-	stSoloBotStatus = env->addStaticText(L"Ready. Leave Autobuild empty to use selected .ydk deck.", Scale(15, 180, 445, 260), true, true, wSoloBot);
-	btnSoloBotStart = env->addButton(Scale(165, 275, 300, 308), wSoloBot, BUTTON_SOLO_BOT_START, L"Start Duel");
-	btnSoloBotCancel = env->addButton(Scale(310, 275, 445, 308), wSoloBot, BUTTON_SOLO_BOT_CANCEL, L"Cancel");
+	chkSoloBotGoFirst = env->addCheckBox(true, Scale(15, 144, 505, 168), wSoloBot, -1, L"Bot goes first on RPS win");
+	stSoloBotStatus = irr::gui::CGUICustomText::addCustomText(L"Ready. Leave Autobuild empty to use the selected .ydk deck.", true, env, wSoloBot, -1, Scale(15, 180, 505, 275));
+	stSoloBotStatus->setWordWrap(true);
+	btnSoloBotStart = env->addButton(Scale(215, 290, 355, 322), wSoloBot, BUTTON_SOLO_BOT_START, L"Start Duel");
+	btnSoloBotCancel = env->addButton(Scale(365, 290, 505, 322), wSoloBot, BUTTON_SOLO_BOT_CANCEL, L"Cancel");
 	//lan mode
 	wLanWindow = env->addWindow(Scale(220, 100, 800, 520), false, gDataManager->GetSysString(1200).data());
 	defaultStrings.emplace_back(wLanWindow, 1200);
@@ -682,6 +684,58 @@ void Game::Initialize() {
 	defaultStrings.emplace_back(tmpptr, 2087);
 	tmpptr = env->addButton(nextYdkeManageRow(), wYdkeManage, BUTTON_CLOSE_YDKE_WINDOW, gDataManager->GetSysString(1210).data());
 	defaultStrings.emplace_back(tmpptr, 1210);
+
+	// Deck Assistant (edopbot deckopt: Analyze / Optimize / Auto-Build / Brew / Web Lab)
+	btnDeckAssistant = AlignElementWithParent(env->addButton(Scale(205, 236, 295, 270), 0, BUTTON_DECK_ASSISTANT, L"Deck AI / Opt"));
+	btnDeckAssistant->setVisible(false);
+
+	wDeckAssistant = env->addWindow(Scale(192, 75, 832, 565), false, L"Deck Assistant (edopbot)");
+	wDeckAssistant->getCloseButton()->setVisible(false);
+	wDeckAssistant->setVisible(false);
+	env->addStaticText(L"Query / Archetype:", Scale(15, 34, 140, 54), false, false, wDeckAssistant);
+	ebDeckOptQuery = env->addEditBox(L"", Scale(145, 30, 455, 56), true, wDeckAssistant, -1);
+	ebDeckOptQuery->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
+	env->addStaticText(L"Format:", Scale(465, 34, 520, 54), false, false, wDeckAssistant);
+	cbDeckOptFormat = AddComboBox(env, Scale(525, 30, 625, 56), wDeckAssistant, -1);
+	cbDeckOptFormat->addItem(L"ocg");
+	cbDeckOptFormat->addItem(L"tcg");
+	cbDeckOptFormat->addItem(L"md");
+	cbDeckOptFormat->addItem(L"none");
+	cbDeckOptFormat->setSelected(0);
+
+	env->addStaticText(L"Main Size:", Scale(15, 68, 90, 88), false, false, wDeckAssistant);
+	ebDeckOptTargetSize = env->addEditBox(L"40", Scale(95, 64, 145, 90), true, wDeckAssistant, EDITBOX_NUMERIC);
+	ebDeckOptTargetSize->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
+	env->addStaticText(L"Sim Hands:", Scale(160, 68, 235, 88), false, false, wDeckAssistant);
+	cbDeckOptSimHands = AddComboBox(env, Scale(240, 64, 325, 90), wDeckAssistant, -1);
+	cbDeckOptSimHands->addItem(L"0 (Fast)", 0);
+	cbDeckOptSimHands->addItem(L"32", 32);
+	cbDeckOptSimHands->addItem(L"64", 64);
+	cbDeckOptSimHands->addItem(L"128", 128);
+	cbDeckOptSimHands->setSelected(1);
+	chkDeckOptGA = env->addCheckBox(true, Scale(340, 65, 515, 89), wDeckAssistant, -1, L"GA Ratio Polish");
+	btnDeckOptWebUI = env->addButton(Scale(525, 64, 625, 90), wDeckAssistant, BUTTON_DECKOPT_WEBUI, L"Web Lab");
+
+	btnDeckOptAnalyze = env->addButton(Scale(15, 98, 160, 128), wDeckAssistant, BUTTON_DECKOPT_ANALYZE, L"Analyze Deck");
+	btnDeckOptOptimize = env->addButton(Scale(170, 98, 315, 128), wDeckAssistant, BUTTON_DECKOPT_OPTIMIZE, L"Optimize Ratios");
+	btnDeckOptAutobuild = env->addButton(Scale(325, 98, 470, 128), wDeckAssistant, BUTTON_DECKOPT_AUTOBUILD, L"Auto-Build");
+	btnDeckOptBrew = env->addButton(Scale(480, 98, 625, 128), wDeckAssistant, BUTTON_DECKOPT_BREW, L"Brew Hybrid");
+
+	stDeckOptReport = irr::gui::CGUICustomText::addCustomText(
+		L"Ready. Choose an action above:\n"
+		L" - Analyze Deck: Going 1st/2nd odds, Garnets, Extra Audit, Turn-1 Sim.\n"
+		L" - Optimize Ratios: GA + hill-climbing optimizer, auto-loads into editor.\n"
+		L" - Auto-Build: Enter archetype ('Blue-Eyes' or 'A + B') or leave empty to complete current deck seeds.\n"
+		L" - Brew Hybrid: Discovers off-meta combos (optional seed card in Query).\n"
+		L" - Web Lab: Launches edopbot's full local browser Deck Lab.",
+		true, env, wDeckAssistant, -1, Scale(15, 138, 625, 440));
+	((irr::gui::CGUICustomText*)stDeckOptReport)->setWordWrap(true);
+	((irr::gui::CGUICustomText*)stDeckOptReport)->enableScrollBar();
+	if(adFont)
+		stDeckOptReport->setOverrideFont(adFont);
+
+	env->addStaticText(L"Tip: Leave Query empty + Auto-Build to complete your current deck.", Scale(15, 452, 505, 474), false, false, wDeckAssistant);
+	btnDeckOptClose = env->addButton(Scale(515, 448, 625, 478), wDeckAssistant, BUTTON_DECKOPT_CLOSE, L"Close");
 	//
 	scrFilter = AlignElementWithParent(env->addScrollBar(false, Scale(999, 161, 1019, 629), 0, SCROLL_FILTER));
 	scrFilter->setLargeStep(DECK_SEARCH_SCROLL_STEP);
@@ -949,16 +1003,16 @@ void Game::Initialize() {
 	defaultStrings.emplace_back(statictext, 2041);
 	statictext->setOverrideColor(roomlistcolor);
 	serverChoice = AddComboBox(env, Scale(90, 25, 385, 50), wRoomListPlaceholder, SERVER_CHOICE);
-	stServerPing = env->addStaticText(L"Ping: --", Scale(280, 55, 385, 80), true, false, wRoomListPlaceholder, -1, true);
+	stServerPing = env->addStaticText(L"Ping: --", Scale(240, 55, 385, 80), true, false, wRoomListPlaceholder, -1, true);
 	stServerPing->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	if(numFont)
-		stServerPing->setOverrideFont(numFont);
+	if(adFont)
+		stServerPing->setOverrideFont(adFont);
 
 	//online nickname
 	statictext = env->addStaticText(gDataManager->GetSysString(1220).data(), Scale(10, 60, 110, 80), false, false, wRoomListPlaceholder, -1, false); // 1220 = Nickname:
 	defaultStrings.emplace_back(statictext, 1220);
 	statictext->setOverrideColor(roomlistcolor);
-	ebNickNameOnline = env->addEditBox(gGameConfig->nickname.data(), Scale(90, 55, 275, 80), true, wRoomListPlaceholder, EDITBOX_NICKNAME);
+	ebNickNameOnline = env->addEditBox(gGameConfig->nickname.data(), Scale(90, 55, 235, 80), true, wRoomListPlaceholder, EDITBOX_NICKNAME);
 
 	//top right host online game button
 	btnCreateHost2 = env->addButton(Scale(904, 25, 1014, 50), wRoomListPlaceholder, BUTTON_CREATE_HOST2, gDataManager->GetSysString(1224).data());
@@ -1690,7 +1744,7 @@ void Game::PopulateSettingsWindow() {
 			gSettings.cbCurrentFont = AddComboBox(env, GetCurrentRectWithXOffset(95, 320), sPanel, COMBOBOX_CURRENT_FONT);
 			ReloadCBCurrentFont();
 			IncrementXorY();
-			gSettings.stFontPreview = env->addStaticText(L"Preview: AaBbCc 0123 \u65E5\u672C\u8A9E \u2460\u2461\u2462", GetCurrentRectWithXOffset(15, 320), true, false, sPanel);
+			gSettings.stFontPreview = env->addStaticText(L"AaBbCc 0123 \u65E5\u672C\u8A9E \u2460\u2461\u2462", GetCurrentRectWithXOffset(15, 320), true, false, sPanel);
 			gSettings.stFontPreview->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 			IncrementXorY();
 		}
@@ -1854,6 +1908,7 @@ void Game::PopulateSettingsWindow() {
 		defaultStrings.emplace_back(gSettings.chkAccurateBackgroundResize, 2062);
 		gSettings.chkDrawFieldSpells = env->addCheckBox(gGameConfig->draw_field_spell, GetNextRect(), sPanel, CHECKBOX_DRAW_FIELD_SPELLS, gDataManager->GetSysString(2068).data());
 		defaultStrings.emplace_back(gSettings.chkDrawFieldSpells, 2068);
+		gSettings.chkPreferOcgArt = env->addCheckBox(gGameConfig->prefer_ocg_art, GetNextRect(), sPanel, CHECKBOX_PREFER_OCG_ART, L"Prefer OCG Card Art (auto-download)");
 		{
 			gSettings.stAntiAlias = env->addStaticText(gDataManager->GetSysString(2075).data(), GetCurrentRectWithXOffset(15, 220), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stAntiAlias, 2075);
@@ -2201,7 +2256,7 @@ bool Game::MainLoop() {
 						const int rtt = static_cast<int>(std::round(metrics.ewma_rtt_ms));
 						const int jit = static_cast<int>(std::round(metrics.jitter_ms));
 						if(metrics.http_ttfb_ms >= 0.0)
-							label = epro::format(L"{}ms \u00B1{} (API {})", rtt, jit, static_cast<int>(std::round(metrics.http_ttfb_ms)));
+							label = epro::format(L"{}ms ({}ms)", rtt, static_cast<int>(std::round(metrics.http_ttfb_ms)));
 						else
 							label = epro::format(L"{}ms \u00B1{}", rtt, jit);
 						if(rtt < 80)
@@ -2213,6 +2268,30 @@ bool Game::MainLoop() {
 					}
 					stServerPing->setText(label.c_str());
 					stServerPing->setOverrideColor(badge_col);
+				}
+			}
+			// Poll background edopbot deckopt job results on main thread
+			if(wDeckAssistant && wDeckAssistant->isVisible() && stDeckOptReport) {
+				DeckOptResult dres;
+				if(gEdopbotManager.PollDeckOptResult(dres)) {
+					std::wstring wrep = BufferIO::DecodeUTF8(dres.report_text);
+					if(dres.success && dres.load_output_deck && !dres.output_ydk.empty() && is_building) {
+						if(deckBuilder.SetCurrentDeckFromFile(dres.output_ydk, true)) {
+							wrep = L"[Loaded deck into editor! Click Save / Save As to keep it.]\n\n" + wrep;
+						}
+					}
+					if(wrep.empty())
+						wrep = dres.success ? L"Completed." : L"deckopt failed with no output.";
+					stDeckOptReport->setText(wrep.c_str());
+				} else if(gEdopbotManager.IsDeckOptRunning()) {
+					auto st = gEdopbotManager.GetDeckOptStatus();
+					if(!st.empty()) {
+						static std::string last_shown_status;
+						if(st != last_shown_status) {
+							last_shown_status = st;
+							stDeckOptReport->setText(BufferIO::DecodeUTF8(st).c_str());
+						}
+					}
 				}
 			}
 		}
@@ -3648,7 +3727,7 @@ void Game::ReloadCBCurrentFont() {
 bool Game::ReloadFonts(bool prefer_japanese) {
 	auto textfont = gGameConfig->textfont;
 	if(textfont.size == 0)
-		textfont.size = 13;
+		textfont.size = 12;
 	textfont.size = static_cast<uint8_t>(std::max<int>(8, Scale(textfont.size)));
 
 	auto fallbackFonts = gGameConfig->fallbackFonts;
@@ -3662,7 +3741,7 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 	ensure_fallback(EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"));
 	ensure_fallback(EPRO_TEXT("fonts/NotoSansJP-Regular.otf"));
 	for(auto& font : fallbackFonts) {
-		if(font.size == 0) font.size = gGameConfig->textfont.size ? gGameConfig->textfont.size : 13;
+		if(font.size == 0) font.size = gGameConfig->textfont.size ? gGameConfig->textfont.size : 12;
 		font.size = static_cast<uint8_t>(std::max<int>(8, Scale(font.size)));
 	}
 
@@ -3713,8 +3792,6 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 		return false;
 	}
 
-	gEdopbotManager.StopBot();
-	gServerPinger.Stop();
 	if(guiFont) guiFont->drop();
 	if(textFont) textFont->drop();
 	if(numFont) numFont->drop();
@@ -3733,6 +3810,10 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 		skin->setFont(guiFont);
 	if(gSettings.stFontPreview)
 		gSettings.stFontPreview->setOverrideFont(guiFont);
+	if(stServerPing)
+		stServerPing->setOverrideFont(adFont);
+	if(stDeckOptReport)
+		stDeckOptReport->setOverrideFont(adFont);
 	if(showingcard)
 		ShowCardInfo(showingcard, true);
 	return true;
@@ -3877,13 +3958,15 @@ void Game::OnResize() {
 	wRoomListPlaceholder->setRelativePosition(irr::core::recti(0, 0, window_size.Width, window_size.Height));
 	wMainMenu->setRelativePosition(ResizeWin(mainMenuLeftX, 185, mainMenuRightX, 470));
 	if(wSoloBot)
-		wSoloBot->setRelativePosition(ResizeWin(280, 150, 740, 475));
+		wSoloBot->setRelativePosition(ResizeWin(250, 140, 770, 480));
 	wBtnSettings->setRelativePosition(ResizeWin(0, 610, 30, 640));
 	SetCentered(wCommitsLog);
 	SetCentered(updateWindow, false);
 
 	SetCentered(wYdkeManage, false);
 	SetCentered(wHandTest, false);
+	if(wDeckAssistant)
+		SetCentered(wDeckAssistant, false);
 
 	wCategories->setRelativePosition(ResizeWin(450, 60, 1000, 270));
 	wLinkMarks->setRelativePosition(ResizeWin(700, 30, 820, 150));
@@ -4242,6 +4325,12 @@ void Game::ApplyLocale(size_t index, bool forced) {
 	if(index > 0) {
 		try {
 			gGameConfig->locale = locales[index - 1].first;
+			const bool is_ja_locale = Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja") }) ||
+									  Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja-JP") }) ||
+									  Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("Japanese") });
+			if(is_ja_locale && !Utils::FileExists(EPRO_TEXT("./config/languages/ja/cards.cdb"))) {
+				EnsureJapaneseDatabaseFast(false);
+			}
 			auto locale = epro::format(EPRO_TEXT("./config/languages/{}"), gGameConfig->locale);
 			for(auto& file : Utils::FindFiles(locale, { EPRO_TEXT("cdb") })) {
 				gDataManager->LoadLocaleDB(epro::format(EPRO_TEXT("{}/{}"), locale, file));

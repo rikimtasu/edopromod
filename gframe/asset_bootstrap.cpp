@@ -57,10 +57,11 @@ constexpr const char* kDefaultConfigsJson = R"JSON({
 			"url": "https://github.com/mycard/ygopro-database",
 			"repo_name": "Japanese Card Database (ja)",
 			"repo_path": "./config/languages/ja",
-			"data_path": "locales/ja-JP",
+			"data_path": ".",
 			"is_language": true,
 			"language": "ja",
-			"should_update": true,
+			"not_git_repo": true,
+			"should_update": false,
 			"should_read": true
 		}
 	],
@@ -163,9 +164,9 @@ constexpr const char* kDefaultSystemConf =
 	"antialias = 0\n"
 	"vsync = 1\n"
 	"maxFPS = 60\n"
-	"textfont = fonts/Inter-Regular.ttf 13\n"
+	"textfont = fonts/Inter-Regular.ttf 12\n"
 	"numfont = fonts/JetBrainsMono-Medium.ttf\n"
-	"fallbackFonts = \"fonts/BIZUDPGothic-Regular.ttf 13\" \"fonts/NotoSansJP-Regular.otf 13\"\n"
+	"fallbackFonts = \"fonts/BIZUDPGothic-Regular.ttf 12\" \"fonts/NotoSansJP-Regular.otf 12\"\n"
 	"language = English\n"
 	"showFPS = 1\n";
 
@@ -318,6 +319,131 @@ bool DownloadUrlToFile(const std::string& url, const std::string& dest_path, con
 	return true;
 }
 
+struct HeaderCapture {
+	std::string etag;
+};
+
+size_t CaptureEtagHeaderCb(char* buffer, size_t size, size_t nitems, void* userdata) {
+	const size_t total = size * nitems;
+	auto* cap = static_cast<HeaderCapture*>(userdata);
+	std::string_view line(buffer, total);
+	if(line.size() > 5) {
+		auto prefix = line.substr(0, 5);
+		bool is_etag = (prefix[0] == 'e' || prefix[0] == 'E') &&
+					   (prefix[1] == 't' || prefix[1] == 'T') &&
+					   (prefix[2] == 'a' || prefix[2] == 'A') &&
+					   (prefix[3] == 'g' || prefix[3] == 'G') &&
+					   prefix[4] == ':';
+		if(is_etag) {
+			std::string val(line.substr(5));
+			while(!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.erase(val.begin());
+			while(!val.empty() && (val.back() == '\r' || val.back() == '\n' || val.back() == ' ')) val.pop_back();
+			if(!val.empty())
+				cap->etag = std::move(val);
+		}
+	}
+	return total;
+}
+
+bool DownloadUrlWithEtag(const std::string& url, const std::string& dest_path, const std::string& etag_path, const std::string& ca_path, bool& out_updated, std::string& err_out) {
+	out_updated = false;
+	std::error_code ec;
+	auto parent = fs::path(dest_path).parent_path();
+	if(!parent.empty())
+		fs::create_directories(parent, ec);
+
+	std::string saved_etag;
+	if(fs::exists(dest_path, ec) && fs::file_size(dest_path, ec) > 0 && fs::exists(etag_path, ec)) {
+		std::ifstream ef(etag_path, std::ios::binary);
+		if(ef) {
+			std::getline(ef, saved_etag);
+			while(!saved_etag.empty() && (saved_etag.back() == '\r' || saved_etag.back() == '\n' || saved_etag.back() == ' '))
+				saved_etag.pop_back();
+		}
+	}
+
+	const std::string tmp_path = dest_path + ".part";
+	FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+	if(!fp) {
+		err_out = "Cannot open for write: " + tmp_path;
+		return false;
+	}
+
+	CURL* curl = curl_easy_init();
+	if(!curl) {
+		std::fclose(fp);
+		fs::remove(tmp_path, ec);
+		err_out = "curl_easy_init failed";
+		return false;
+	}
+
+	struct curl_slist* headers = nullptr;
+	if(!saved_etag.empty()) {
+		std::string hdr = "If-None-Match: " + saved_etag;
+		headers = curl_slist_append(headers, hdr.c_str());
+	}
+
+	HeaderCapture cap;
+	char errbuf[CURL_ERROR_SIZE]{};
+	curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteFileCb);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, fp);
+	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, CaptureEtagHeaderCb);
+	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &cap);
+	if(headers)
+		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);
+	curl_easy_setopt(curl, CURLOPT_USERAGENT, "EDOProMod-Bootstrap/41.0.2");
+	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
+	if(!ca_path.empty() && fs::exists(ca_path, ec))
+		curl_easy_setopt(curl, CURLOPT_CAINFO, ca_path.c_str());
+
+	CURLcode res = curl_easy_perform(curl);
+	long http_code = 0;
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+	if(headers)
+		curl_slist_free_all(headers);
+	curl_easy_cleanup(curl);
+	std::fclose(fp);
+
+	if(res != CURLE_OK) {
+		fs::remove(tmp_path, ec);
+		err_out = epro::format("HTTP error ({}): {}", curl_easy_strerror(res), errbuf);
+		return false;
+	}
+
+	if(http_code == 304) {
+		fs::remove(tmp_path, ec);
+		return true;
+	}
+
+	if(http_code < 200 || http_code >= 300 || !fs::exists(tmp_path, ec) || fs::file_size(tmp_path, ec) == 0) {
+		fs::remove(tmp_path, ec);
+		err_out = epro::format("HTTP {} downloading {}", http_code, url);
+		return false;
+	}
+
+	fs::rename(tmp_path, dest_path, ec);
+	if(ec) {
+		fs::copy_file(tmp_path, dest_path, fs::copy_options::overwrite_existing, ec);
+		fs::remove(tmp_path, ec);
+		if(ec) {
+			err_out = "Failed moving downloaded file to " + dest_path;
+			return false;
+		}
+	}
+
+	if(!cap.etag.empty()) {
+		std::ofstream ef(etag_path, std::ios::binary | std::ios::trunc);
+		if(ef) ef << cap.etag << "\n";
+	}
+	out_updated = true;
+	return true;
+}
+
 struct AssetSpec {
 	std::string rel_path;
 	std::vector<std::string> urls;
@@ -332,7 +458,7 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 			"config", "config/languages", "config/languages/ja",
 			"fonts", "skin", "skin/Nordic", "skin/Nordic/textures",
 			"textures", "deck", "replay", "pics", "pics/temp",
-			"pics/field", "pics/cover", "puzzles", "repositories" }) {
+			"pics/field", "pics/cover", "pics/ocg", "pics/ocg/field", "puzzles", "repositories" }) {
 		fs::create_directories(dir, ec);
 	}
 
@@ -437,8 +563,10 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		if(!fs::exists(item.rel_path, ec) || fs::file_size(item.rel_path, ec) == 0)
 			missing.push_back(item);
 	}
-	if(missing.empty())
+	if(missing.empty()) {
+		StartJapaneseDatabaseSyncAsync();
 		return true;
+	}
 
 	epro::print("[EDOProMod] Auto-downloading {} missing runtime assets...\n", missing.size());
 
@@ -487,7 +615,62 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		return false;
 	}
 	epro::print("[EDOProMod] Asset bootstrap complete!\n");
+	StartJapaneseDatabaseSyncAsync();
 	return true;
+}
+
+bool EnsureJapaneseDatabaseFast(bool force_check) {
+	static std::mutex ja_sync_mtx;
+	std::lock_guard<std::mutex> lock(ja_sync_mtx);
+
+	std::error_code ec;
+	fs::create_directories("config/languages/ja", ec);
+	const std::string ca_path = "./cacert.pem";
+	ExportSystemCaBundle(ca_path);
+
+	const std::string cdb_dest = "config/languages/ja/cards.cdb";
+	const std::string str_dest = "config/languages/ja/strings.conf";
+
+	// If an older git clone already placed ja-JP files in locales/ja-JP/, copy them into place first.
+	const std::string legacy_cdb = "config/languages/ja/locales/ja-JP/cards.cdb";
+	const std::string legacy_str = "config/languages/ja/locales/ja-JP/strings.conf";
+	if(!fs::exists(cdb_dest, ec) && fs::exists(legacy_cdb, ec) && fs::file_size(legacy_cdb, ec) > 0)
+		fs::copy_file(legacy_cdb, cdb_dest, fs::copy_options::overwrite_existing, ec);
+	if(!fs::exists(str_dest, ec) && fs::exists(legacy_str, ec) && fs::file_size(legacy_str, ec) > 0)
+		fs::copy_file(legacy_str, str_dest, fs::copy_options::overwrite_existing, ec);
+
+	const bool has_local = fs::exists(cdb_dest, ec) && fs::file_size(cdb_dest, ec) > 1024 * 1024 &&
+						   fs::exists(str_dest, ec) && fs::file_size(str_dest, ec) > 1024;
+	if(has_local && !force_check)
+		return true;
+
+	bool str_updated = false;
+	bool cdb_updated = false;
+	std::string err1, err2;
+	const bool ok1 = DownloadUrlWithEtag(
+		"https://raw.githubusercontent.com/mycard/ygopro-database/master/locales/ja-JP/strings.conf",
+		str_dest, "config/languages/ja/.strings.conf.etag", ca_path, str_updated, err1);
+	const bool ok2 = DownloadUrlWithEtag(
+		"https://raw.githubusercontent.com/mycard/ygopro-database/master/locales/ja-JP/cards.cdb",
+		cdb_dest, "config/languages/ja/.cards.cdb.etag", ca_path, cdb_updated, err2);
+
+	if(!ok1)
+		ErrorLog("Fast JA strings.conf sync failed: {}", err1);
+	if(!ok2)
+		ErrorLog("Fast JA cards.cdb sync failed: {}", err2);
+	if(str_updated || cdb_updated)
+		epro::print("[EDOProMod] Japanese Card Database synced via fast HTTP (strings={}, cdb={})\n", str_updated, cdb_updated);
+
+	return (ok1 && ok2) || has_local;
+}
+
+void StartJapaneseDatabaseSyncAsync() {
+	static std::atomic<bool> started{ false };
+	if(started.exchange(true))
+		return;
+	std::thread([]() {
+		EnsureJapaneseDatabaseFast(true);
+	}).detach();
 }
 
 } // namespace ygo

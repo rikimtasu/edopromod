@@ -1,5 +1,6 @@
 #include "game_config.h"
 #include <algorithm>
+#include <fstream>
 #include <functional>
 #include <sstream>
 #include <unordered_map>
@@ -15,6 +16,7 @@
 #include "duelclient.h"
 #include "single_mode.h"
 #include "client_card.h"
+#include "edopbot_manager.h"
 #include "fmt.h"
 
 namespace ygo {
@@ -72,6 +74,8 @@ void DeckBuilder::Initialize(bool refresh) {
 	mainGame->btnHandTest->setVisible(true);
 	mainGame->btnHandTestSettings->setVisible(true);
 	mainGame->btnYdkeManage->setVisible(true);
+	if(mainGame->btnDeckAssistant)
+		mainGame->btnDeckAssistant->setVisible(true);
 	filterList = &gdeckManager->_lfList[mainGame->cbDBLFList->getSelected()];
 	if(refresh) {
 		ClearSearch();
@@ -117,6 +121,10 @@ void DeckBuilder::Terminate(bool showmenu) {
 	mainGame->btnHandTestSettings->setVisible(false);
 	mainGame->btnYdkeManage->setVisible(false);
 	mainGame->wYdkeManage->setVisible(false);
+	if(mainGame->btnDeckAssistant)
+		mainGame->btnDeckAssistant->setVisible(false);
+	if(mainGame->wDeckAssistant)
+		mainGame->wDeckAssistant->setVisible(false);
 	mainGame->wHandTest->setVisible(false);
 	mainGame->device->setEventReceiver(&mainGame->menuHandler);
 	mainGame->wACMessage->setVisible(false);
@@ -233,6 +241,104 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 			case BUTTON_CLOSE_YDKE_WINDOW: {
 				mainGame->HideElement(mainGame->wYdkeManage);
 				mainGame->env->setFocus(mainGame->btnYdkeManage);
+				break;
+			}
+			case BUTTON_DECK_ASSISTANT: {
+				if(mainGame->wDeckAssistant)
+					mainGame->PopupElement(mainGame->wDeckAssistant);
+				break;
+			}
+			case BUTTON_DECKOPT_CLOSE: {
+				if(mainGame->wDeckAssistant)
+					mainGame->HideElement(mainGame->wDeckAssistant);
+				if(mainGame->btnDeckAssistant)
+					mainGame->env->setFocus(mainGame->btnDeckAssistant);
+				break;
+			}
+			case BUTTON_DECKOPT_WEBUI: {
+				std::string url, err;
+				if(gEdopbotManager.LaunchDeckOptWebUI(url, err)) {
+					if(mainGame->stDeckOptReport)
+						mainGame->stDeckOptReport->setText(BufferIO::DecodeUTF8("Opened edopbot Web Deck Lab at " + url + "\n(Runs locally and stops automatically when EDOProMod exits.)").c_str());
+				} else if(mainGame->stDeckOptReport) {
+					mainGame->stDeckOptReport->setText(BufferIO::DecodeUTF8("Error: " + err).c_str());
+				}
+				break;
+			}
+			case BUTTON_DECKOPT_ANALYZE:
+			case BUTTON_DECKOPT_OPTIMIZE:
+			case BUTTON_DECKOPT_AUTOBUILD:
+			case BUTTON_DECKOPT_BREW: {
+				auto save_temp_deck = [](const std::string& path, const Deck& d) -> bool {
+					std::ofstream f(path, std::ios::binary | std::ios::trunc);
+					if(!f) return false;
+					f << "#created by EDOProMod\n#main\n";
+					for(const auto* c : d.main) if(c) f << c->getRealCode() << "\n";
+					f << "#extra\n";
+					for(const auto* c : d.extra) if(c) f << c->getRealCode() << "\n";
+					f << "!side\n";
+					for(const auto* c : d.side) if(c) f << c->getRealCode() << "\n";
+					return true;
+				};
+
+				DeckOptRequest req;
+				req.input_ydk = EPRO_TEXT("./config/deckopt_in.ydk");
+				req.output_ydk = EPRO_TEXT("./config/deckopt_out.ydk");
+				if(mainGame->ebDeckOptQuery)
+					req.query = mainGame->ebDeckOptQuery->getText();
+				while(!req.query.empty() && (req.query.front() == L' ' || req.query.front() == L'\t'))
+					req.query.erase(req.query.begin());
+				while(!req.query.empty() && (req.query.back() == L' ' || req.query.back() == L'\t'))
+					req.query.pop_back();
+
+				if(mainGame->cbDeckOptFormat && mainGame->cbDeckOptFormat->getSelected() >= 0)
+					req.format = BufferIO::EncodeUTF8(mainGame->cbDeckOptFormat->getItem(mainGame->cbDeckOptFormat->getSelected()));
+				if(mainGame->ebDeckOptTargetSize) {
+					try { req.target_size = std::stoi(mainGame->ebDeckOptTargetSize->getText()); } catch(...) { req.target_size = 40; }
+				}
+				if(mainGame->cbDeckOptSimHands && mainGame->cbDeckOptSimHands->getSelected() >= 0)
+					req.sim_hands = static_cast<int>(mainGame->cbDeckOptSimHands->getItemData(mainGame->cbDeckOptSimHands->getSelected()));
+				if(mainGame->chkDeckOptGA)
+					req.optimize = mainGame->chkDeckOptGA->isChecked();
+
+				bool needs_current_deck = false;
+				if(id == BUTTON_DECKOPT_ANALYZE) {
+					req.action = DeckOptAction::ANALYZE;
+					needs_current_deck = true;
+				} else if(id == BUTTON_DECKOPT_OPTIMIZE) {
+					req.action = DeckOptAction::OPTIMIZE;
+					needs_current_deck = true;
+				} else if(id == BUTTON_DECKOPT_AUTOBUILD) {
+					if(req.query.empty()) {
+						req.action = DeckOptAction::AUTOBUILD_FROM_DECK;
+						needs_current_deck = true;
+					} else {
+						req.action = DeckOptAction::AUTOBUILD;
+					}
+				} else {
+					req.action = DeckOptAction::BREW;
+				}
+
+				if(needs_current_deck) {
+					if(current_deck.main.empty() && current_deck.extra.empty() && current_deck.side.empty()) {
+						if(mainGame->stDeckOptReport)
+							mainGame->stDeckOptReport->setText(L"Current deck is empty. Add seed cards or enter an archetype in Query.");
+						break;
+					}
+					if(!save_temp_deck("./config/deckopt_in.ydk", current_deck)) {
+						if(mainGame->stDeckOptReport)
+							mainGame->stDeckOptReport->setText(L"Failed writing temporary deck ./config/deckopt_in.ydk.");
+						break;
+					}
+				}
+
+				std::string err;
+				if(gEdopbotManager.StartDeckOptJob(req, err)) {
+					if(mainGame->stDeckOptReport)
+						mainGame->stDeckOptReport->setText(L"Running edopbot deckopt...");
+				} else if(mainGame->stDeckOptReport) {
+					mainGame->stDeckOptReport->setText(BufferIO::DecodeUTF8("Error: " + err).c_str());
+				}
 				break;
 			}
 			case BUTTON_CLEAR_DECK: {

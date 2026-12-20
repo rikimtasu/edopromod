@@ -671,7 +671,25 @@ ImageManager::load_return ImageManager::LoadCardTexture(uint32_t code, imgType t
 			ret.texture = img;
 		}
 		return ret;
-	} else if(status == ImageDownloader::downloadStatus::NONE) {
+	} else if(status == ImageDownloader::downloadStatus::NONE ||
+			  (status == ImageDownloader::downloadStatus::DOWNLOAD_ERROR && type == imgType::ART && gGameConfig->prefer_ocg_art)) {
+		if(status == ImageDownloader::downloadStatus::NONE && type == imgType::ART && gGameConfig->prefer_ocg_art) {
+			for(auto extension : { EPRO_TEXT(".png"), EPRO_TEXT(".jpg") }) {
+				if(call_timestamp_id != source_timestamp_id.load())
+					return ret;
+				epro::path_string file = epro::format(EPRO_TEXT("./pics/ocg/{}{}"), code, extension);
+				irr::video::IImage* base_img = driver->createImageFromFile({ file.data(), static_cast<irr::u32>(file.size()) });
+				if((img = LoadImg(base_img)) != nullptr) {
+					ret.status = loadStatus::LOAD_OK;
+					ret.path = file;
+					ret.texture = img;
+					return ret;
+				}
+			}
+			gImageDownloader->AddToDownloadQueue(code, type);
+			ret.status = loadStatus::WAIT_DOWNLOAD;
+			return ret;
+		}
 		for(auto& path : (type == imgType::ART) ? mainGame->pic_dirs : mainGame->cover_dirs) {
 			for(auto extension : { EPRO_TEXT(".png"), EPRO_TEXT(".jpg") }) {
 				if(call_timestamp_id != source_timestamp_id.load())
@@ -700,8 +718,10 @@ ImageManager::load_return ImageManager::LoadCardTexture(uint32_t code, imgType t
 				}
 			}
 		}
-		gImageDownloader->AddToDownloadQueue(code, type);
-		ret.status = loadStatus::WAIT_DOWNLOAD;
+		if(status == ImageDownloader::downloadStatus::NONE) {
+			gImageDownloader->AddToDownloadQueue(code, type);
+			ret.status = loadStatus::WAIT_DOWNLOAD;
+		}
 		return ret;
 	}
 	return ret;
@@ -802,6 +822,18 @@ irr::video::ITexture* ImageManager::GetTextureField(uint32_t code) {
 			tFields.emplace(code, downloaded);
 			return downloaded;
 		}
+		if(!(status == ImageDownloader::downloadStatus::DOWNLOAD_ERROR && gGameConfig->prefer_ocg_art))
+			return nullptr;
+	}
+	if(status == ImageDownloader::downloadStatus::NONE && gGameConfig->prefer_ocg_art) {
+		for(auto extension : { EPRO_TEXT(".png"), EPRO_TEXT(".jpg") }) {
+			auto img = driver->getTexture(epro::format(EPRO_TEXT("./pics/ocg/field/{}{}"), code, extension).data());
+			if(img) {
+				tFields.emplace(code, img);
+				return img;
+			}
+		}
+		gImageDownloader->AddToDownloadQueue(code, imgType::FIELD);
 		return nullptr;
 	}
 	for(auto& path : mainGame->field_dirs) {
@@ -821,7 +853,8 @@ irr::video::ITexture* ImageManager::GetTextureField(uint32_t code) {
 			}
 		}
 	}
-	gImageDownloader->AddToDownloadQueue(code, imgType::FIELD);
+	if(status == ImageDownloader::downloadStatus::NONE)
+		gImageDownloader->AddToDownloadQueue(code, imgType::FIELD);
 	return nullptr;
 }
 
