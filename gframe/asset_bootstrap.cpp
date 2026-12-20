@@ -707,6 +707,14 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		true
 	});
 	manifest.push_back({
+		"fonts/Inter-SemiBold.ttf",
+		{
+			kModBase + "fonts/Inter-SemiBold.ttf",
+			"https://cdn.jsdelivr.net/fontsource/fonts/inter@latest/latin-600-normal.ttf"
+		},
+		false
+	});
+	manifest.push_back({
 		"fonts/BIZUDPGothic-Regular.ttf",
 		{
 			kModBase + "fonts/BIZUDPGothic-Regular.ttf",

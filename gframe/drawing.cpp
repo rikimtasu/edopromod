@@ -1255,28 +1255,58 @@ void Game::DrawDeckBd() {
 		return epro::to_wstring(deck.size());
 	};
 	const auto& current_deck = deckBuilder.GetCurrentDeck();
+	auto* hdrFont = cardMetaFont ? cardMetaFont : textFont;
+
+	auto card_accent_color = [](uint32_t type) -> irr::video::SColor {
+		if(type & TYPE_FUSION)   return irr::video::SColor(255, 166, 109, 212); // Violet
+		if(type & TYPE_SYNCHRO)  return irr::video::SColor(255, 224, 232, 244); // Silver-White
+		if(type & TYPE_XYZ)      return irr::video::SColor(255, 212, 178,  84); // Gold
+		if(type & TYPE_LINK)     return irr::video::SColor(255,  72, 148, 242); // Link Blue
+		if(type & TYPE_RITUAL)   return irr::video::SColor(255, 102, 174, 240); // Ritual Sky
+		if(type & TYPE_SPELL)    return irr::video::SColor(255,  46, 192, 160); // Emerald Teal
+		if(type & TYPE_TRAP)     return irr::video::SColor(255, 214,  94, 154); // Magenta Rose
+		if(type & TYPE_PENDULUM) return irr::video::SColor(255,  56, 206, 186); // Pendulum Teal
+		if(type & TYPE_EFFECT)   return irr::video::SColor(255, 224, 145,  74); // Effect Amber
+		return irr::video::SColor(255, 228, 198, 122);                          // Normal Sand
+	};
+
+	auto draw_section_header = [&](const irr::core::recti& bar, epro::wstringview label, const std::wstring& count_str, const std::wstring& right_str, irr::video::SColor accent) {
+		driver->draw2DRectangle(accent, irr::core::recti(bar.UpperLeftCorner.X, bar.UpperLeftCorner.Y, bar.UpperLeftCorner.X + Scale(3), bar.LowerRightCorner.Y));
+		std::wstring clean_label(label);
+		while(!clean_label.empty() && (clean_label.back() == L':' || clean_label.back() == L'\uFF1A' || clean_label.back() == L' '))
+			clean_label.pop_back();
+		const auto labelDim = hdrFont->getDimensionustring(clean_label);
+		const int lx = bar.UpperLeftCorner.X + Scale(10);
+		DrawShadowText(hdrFont, clean_label, irr::core::recti(lx, bar.UpperLeftCorner.Y, lx + labelDim.Width + Scale(4), bar.LowerRightCorner.Y),
+					   irr::core::recti(0, 1, 0, 1), irr::video::SColor(255, 242, 245, 250), 0xaa000000, false, true);
+		const auto countDim = hdrFont->getDimensionustring(count_str);
+		const int pillX = lx + static_cast<int>(labelDim.Width) + Scale(8);
+		const int pillW = std::max<int>(Scale(24), static_cast<int>(countDim.Width) + Scale(12));
+		const int padY = std::max<int>(2, (bar.getHeight() - static_cast<int>(countDim.Height) - Scale(4)) / 2);
+		const irr::core::recti pill(pillX, bar.UpperLeftCorner.Y + padY, pillX + pillW, bar.LowerRightCorner.Y - padY);
+		driver->draw2DRectangle(irr::video::SColor(230, 38, 56, 74), pill);
+		driver->draw2DRectangleOutline(pill, irr::video::SColor(220, 108, 152, 184));
+		DrawShadowText(hdrFont, count_str, pill, irr::core::recti(0, 1, 0, 1), irr::video::SColor(255, 168, 224, 244), 0xaa000000, true, true);
+		if(!right_str.empty()) {
+			const auto rDim = hdrFont->getDimensionustring(right_str);
+			const irr::core::recti rPos(bar.LowerRightCorner.X - static_cast<int>(rDim.Width) - Scale(10), bar.UpperLeftCorner.Y,
+										bar.LowerRightCorner.X - Scale(4), bar.LowerRightCorner.Y);
+			DrawShadowText(hdrFont, right_str, rPos, irr::core::recti(0, 1, 0, 1), irr::video::SColor(255, 206, 216, 232), 0xaa000000, false, true);
+		}
+	};
 
 	//main deck
 	{
 		DRAWRECT(MAIN_INFO, 310, 137, 797, 157);
 		DRAWOUTLINE(MAIN_INFO, 309, 136, 797, 157);
 
-		DrawShadowText(textFont, gDataManager->GetSysString(1330), Resize(314, 136, 409, 156), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
 		const auto main_deck_size_str = GetDeckSizeStr(current_deck.main, gdeckManager->pre_deck.main);
-		DrawShadowText(numFont, main_deck_size_str, Resize(379, 137, 439, 157), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
-		const auto main_types_count_str = epro::format(L"{} {} {} {} {} {}",
+		const auto main_types_count_str = epro::format(L"{} {}  \u00B7  {} {}  \u00B7  {} {}",
 													  gDataManager->GetSysString(1312), deckBuilder.main_monster_count,
 													  gDataManager->GetSysString(1313), deckBuilder.main_spell_count,
 													  gDataManager->GetSysString(1314), deckBuilder.main_trap_count);
-
-		const auto mainpos = Resize(310, 137, 797, 157);
-		const auto mainDeckTypeSize = textFont->getDimensionustring(main_types_count_str);
-		const auto pos = irr::core::recti(mainpos.LowerRightCorner.X - mainDeckTypeSize.Width - 5, mainpos.UpperLeftCorner.Y,
-										  mainpos.LowerRightCorner.X, mainpos.LowerRightCorner.Y);
-
-		DrawShadowText(textFont, main_types_count_str, pos, irr::core::recti{ 1, 1, 1, 1 }, 0xffffffff, 0xff000000, false, true);
+		draw_section_header(Resize(310, 137, 797, 157), gDataManager->GetSysString(1330), main_deck_size_str, main_types_count_str,
+							irr::video::SColor(255, 136, 192, 208));
 
 		DRAWRECT(MAIN, 310, 160, 797, 436);
 		DRAWOUTLINE(MAIN, 309, 159, 797, 436);
@@ -1304,24 +1334,14 @@ void Game::DrawDeckBd() {
 		DRAWRECT(EXTRA_INFO, 310, 440, 797, 460);
 		DRAWOUTLINE(EXTRA_INFO, 309, 439, 797, 460);
 
-		DrawShadowText(textFont, gDataManager->GetSysString(1331), Resize(314, 439, 409, 459), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
 		const auto extra_deck_size_str = GetDeckSizeStr(current_deck.extra, gdeckManager->pre_deck.extra);
-		DrawShadowText(numFont, extra_deck_size_str, Resize(379, 440, 439, 460), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
-		const auto extra_types_count_str = epro::format(L"{} {} {} {} {} {} {} {} {} {}",
+		const auto extra_types_count_str = epro::format(L"{} {}  \u00B7  {} {}  \u00B7  {} {}  \u00B7  {} {}",
 													   gDataManager->GetSysString(1056), deckBuilder.extra_fusion_count,
 													   gDataManager->GetSysString(1073), deckBuilder.extra_xyz_count,
 													   gDataManager->GetSysString(1063), deckBuilder.extra_synchro_count,
-													   gDataManager->GetSysString(1076), deckBuilder.extra_link_count,
-													   gDataManager->GetSysString(1057), deckBuilder.extra_rush_ritual_count);
-
-		const auto extrapos = Resize(310, 440, 797, 460);
-		const auto extraDeckTypeSize = textFont->getDimensionustring(extra_types_count_str);
-		const auto pos = irr::core::recti(extrapos.LowerRightCorner.X - extraDeckTypeSize.Width - 5, extrapos.UpperLeftCorner.Y,
-										  extrapos.LowerRightCorner.X, extrapos.LowerRightCorner.Y);
-
-		DrawShadowText(textFont, extra_types_count_str, pos, irr::core::recti{ 1, 1, 1, 1 }, 0xffffffff, 0xff000000, false, true);
+													   gDataManager->GetSysString(1076), deckBuilder.extra_link_count);
+		draw_section_header(Resize(310, 440, 797, 460), gDataManager->GetSysString(1331), extra_deck_size_str, extra_types_count_str,
+							irr::video::SColor(255, 166, 109, 212));
 
 		DRAWRECT(EXTRA, 310, 463, 797, 533);
 		DRAWOUTLINE(EXTRA, 309, 462, 797, 533);
@@ -1348,22 +1368,14 @@ void Game::DrawDeckBd() {
 		DRAWRECT(SIDE_INFO, 310, 537, 797, 557);
 		DRAWOUTLINE(SIDE_INFO, 309, 536, 797, 557);
 
-		DrawShadowText(textFont, gDataManager->GetSysString(1332), Resize(314, 536, 409, 556), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
 		const auto side_deck_size_str = GetDeckSizeStr(current_deck.side, gdeckManager->pre_deck.side);
-		DrawShadowText(numFont, side_deck_size_str, Resize(379, 536, 439, 556), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
-		const auto side_types_count_str = epro::format(L"{} {} {} {} {} {}",
+		const auto side_types_count_str = epro::format(L"{} {}  \u00B7  {} {}  \u00B7  {} {}",
 													  gDataManager->GetSysString(1312), deckBuilder.side_monster_count,
 													  gDataManager->GetSysString(1313), deckBuilder.side_spell_count,
 													  gDataManager->GetSysString(1314), deckBuilder.side_trap_count);
+		draw_section_header(Resize(310, 537, 797, 557), gDataManager->GetSysString(1332), side_deck_size_str, side_types_count_str,
+							irr::video::SColor(255, 163, 190, 140));
 
-		const auto sidepos = Resize(310, 537, 797, 557);
-		const auto sideDeckTypeSize = textFont->getDimensionustring(side_types_count_str);
-		const auto pos = irr::core::recti(sidepos.LowerRightCorner.X - sideDeckTypeSize.Width - 5, sidepos.UpperLeftCorner.Y,
-										  sidepos.LowerRightCorner.X, sidepos.LowerRightCorner.Y);
-
-		DrawShadowText(textFont, side_types_count_str, pos, irr::core::recti{ 1, 1, 1, 1 }, 0xffffffff, 0xff000000, false, true);
 		DRAWRECT(SIDE, 310, 560, 797, 630);
 		DRAWOUTLINE(SIDE, 309, 559, 797, 630);
 
@@ -1386,15 +1398,10 @@ void Game::DrawDeckBd() {
 	}
 	//search result
 	{
-		DRAWRECT(SEARCH_RESULT_INFO, 805, 137, 915, 157);
-		DRAWOUTLINE(SEARCH_RESULT_INFO, 804, 136, 915, 157);
-
-		DrawShadowText(textFont, gDataManager->GetSysString(1333), Resize(809, 136, 914, 156), Resize(1, 1, 1, 1), 0xffffffff, 0xff000000, false, true);
-
-		const auto tmpstring = gDataManager->GetSysString(1333);
-		const auto size = textFont->getDimensionustring(tmpstring).Width + ResizeX(5);
-		const auto pos = irr::core::recti(ResizeX(809) + size, ResizeY(136), ResizeX(809) + size + 10, ResizeY(156));
-		DrawShadowText(numFont, deckBuilder.result_string, pos, Resize(0, 1, 0, 1), 0xffffffff, 0xff000000, false, true);
+		DRAWRECT(SEARCH_RESULT_INFO, 805, 137, 922, 157);
+		DRAWOUTLINE(SEARCH_RESULT_INFO, 804, 136, 922, 157);
+		draw_section_header(Resize(805, 137, 922, 157), gDataManager->GetSysString(1333), deckBuilder.result_string, L"",
+							irr::video::SColor(255, 235, 203, 139));
 
 		DRAWRECT(SEARCH_RESULT, 805, 160, 1020, 630);
 		DRAWOUTLINE(SEARCH_RESULT, 804, 159, 1020, 630);
@@ -1406,65 +1413,99 @@ void Game::DrawDeckBd() {
 		const int card_position = deckBuilder.scroll_pos;
 		const int height_offset = (scrFilter->getPos() % DECK_SEARCH_SCROLL_STEP) * -1.f * 0.65f;
 		const irr::core::recti rect = Resize(805, 160, 1020, 630);
+		auto* nameFont = cardMetaFont ? cardMetaFont : textFont;
+		auto* subFont = cardTextFont ? cardTextFont : textFont;
 
 		//loads the thumb of one card before and one after to make the scroll smoother
 		int i = (card_position > 0) ? -1 : 0;
 		for(; i < 9 && (i + card_position) < (int)deckBuilder.results.size(); ++i) {
-			auto ptr = deckBuilder.results[i + card_position];
-			if(deckBuilder.hovered_pos == 4 && deckBuilder.hovered_seq == i)
-				driver->draw2DRectangle(skin::DECK_WINDOW_HOVERED_CARD_RESULT_VAL, Resize(806, height_offset + 164 + i * 66, 1019, height_offset + 230 + i * 66), &rect);
-			DrawThumb(ptr, irr::core::vector2di(810, height_offset + 165 + i * 66), deckBuilder.filterList, false, &rect, draw_thumb);
-			if(ptr->type & TYPE_MONSTER) {
-				DrawShadowTextPos(textFont, gDataManager->GetName(ptr->code), Resize(859, height_offset + 164 + i * 66, 955, height_offset + 185 + i * 66),
-								  Resize(860, height_offset + 165 + i * 66, 955, height_offset + 185 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
-				if(ptr->type & TYPE_LINK) {
-					DrawShadowTextPos(textFont, epro::format(L"{}/{}", gDataManager->FormatAttribute(ptr->attribute), gDataManager->FormatRace(ptr->race)),
-									  Resize(859, height_offset + 186 + i * 66, 955, height_offset + 207 + i * 66),
-									  Resize(860, height_offset + 187 + i * 66, 955, height_offset + 207 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
-				} else {
-					const wchar_t* form = L"\u2605";
-					if(ptr->type & TYPE_XYZ) form = L"\u2606";
-					DrawShadowTextPos(textFont, epro::format(L"{}/{} {}{}", gDataManager->FormatAttribute(ptr->attribute), gDataManager->FormatRace(ptr->race), form, ptr->level),
-									  Resize(859, height_offset + 186 + i * 66, 955, height_offset + 207 + i * 66),
-									  Resize(860, height_offset + 187 + i * 66, 955, height_offset + 207 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
-				}
-			} else {
-				DrawShadowTextPos(textFont, gDataManager->GetName(ptr->code), Resize(859, height_offset + 164 + i * 66, 955, height_offset + 185 + i * 66),
-								  Resize(860, height_offset + 165 + i * 66, 955, height_offset + 185 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
-				DrawShadowTextPos(textFont, gDataManager->FormatType(ptr->type), Resize(859, height_offset + 186 + i * 66, 955, height_offset + 207 + i * 66),
-								  Resize(860, height_offset + 187 + i * 66, 955, height_offset + 207 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
+			const int idx = i + card_position;
+			auto ptr = deckBuilder.results[idx];
+			const auto rowRect = Resize(806, height_offset + 163 + i * 66, 998, height_offset + 228 + i * 66);
+			const bool isHovered = (deckBuilder.hovered_pos == 4 && deckBuilder.hovered_seq == i);
+			if(isHovered) {
+				driver->draw2DRectangle(skin::DECK_WINDOW_HOVERED_CARD_RESULT_VAL, rowRect, &rect);
+			} else if((idx & 1) == 1) {
+				driver->draw2DRectangle(irr::video::SColor(70, 38, 46, 62), rowRect, &rect);
 			}
+			const auto accent = card_accent_color(ptr->type);
+			driver->draw2DRectangle(accent, irr::core::recti(rowRect.UpperLeftCorner.X, rowRect.UpperLeftCorner.Y + 2,
+															 rowRect.UpperLeftCorner.X + Scale(isHovered ? 4 : 3), rowRect.LowerRightCorner.Y - 2), &rect);
+			driver->draw2DRectangle(irr::video::SColor(180, 44, 53, 70),
+									irr::core::recti(rowRect.UpperLeftCorner.X + Scale(4), rowRect.LowerRightCorner.Y - 1,
+													 rowRect.LowerRightCorner.X, rowRect.LowerRightCorner.Y), &rect);
+
+			DrawThumb(ptr, irr::core::vector2di(812, height_offset + 165 + i * 66), deckBuilder.filterList, false, &rect, draw_thumb);
+
+			const int textX = ResizeX(861);
+			const int textRight = ResizeX(995);
+			const int rowTop = rowRect.UpperLeftCorner.Y;
+			const int rowH = rowRect.getHeight();
+			const int line1Y = rowTop + rowH / 10;
+			const int line2Y = rowTop + (rowH * 40) / 100;
+			const int line3Y = rowTop + (rowH * 68) / 100;
+
+			DrawShadowTextPos(nameFont, gDataManager->GetName(ptr->code),
+							  irr::core::recti(textX, line1Y, textRight, line2Y),
+							  irr::core::recti(textX + 1, line1Y + 1, textRight, line2Y),
+							  irr::video::SColor(255, 244, 247, 252), 0xaa000000, false, false, &rect);
+
+			if(ptr->type & TYPE_MONSTER) {
+				std::wstring line2;
+				if(ptr->type & TYPE_LINK) {
+					line2 = epro::format(L"{} \u00B7 {} \u00B7 LINK-{}", gDataManager->FormatAttribute(ptr->attribute), gDataManager->FormatRace(ptr->race), ptr->level);
+				} else {
+					const wchar_t* form = (ptr->type & TYPE_XYZ) ? L"\u2606" : L"\u2605";
+					line2 = epro::format(L"{} \u00B7 {} \u00B7 {}{}", gDataManager->FormatAttribute(ptr->attribute), gDataManager->FormatRace(ptr->race), form, ptr->level);
+				}
+				DrawShadowTextPos(subFont, line2,
+								  irr::core::recti(textX, line2Y, textRight, line3Y),
+								  irr::core::recti(textX + 1, line2Y + 1, textRight, line3Y),
+								  irr::video::SColor(255, 148, 214, 236), 0xaa000000, false, false, &rect);
+			} else {
+				DrawShadowTextPos(subFont, gDataManager->FormatType(ptr->type),
+								  irr::core::recti(textX, line2Y, textRight, line3Y),
+								  irr::core::recti(textX + 1, line2Y + 1, textRight, line3Y),
+								  accent, 0xaa000000, false, false, &rect);
+			}
+
 			auto GetScopeString = [&ptr]()->std::wstring {
 				auto scope = gDataManager->FormatScope(ptr->ot, true);
 				if(ptr->type & TYPE_MONSTER) {
 					std::wstring buffer;
 					if(ptr->type & TYPE_LINK) {
-						if(ptr->attack < 0)
-							buffer = epro::format(L"?/Link {}\t", ptr->level);
-						else
-							buffer = epro::format(L"{}/Link {}\t", ptr->attack, ptr->level);
+						buffer = (ptr->attack < 0) ? L"ATK ?" : epro::format(L"ATK {}", ptr->attack);
 					} else {
 						if(ptr->attack < 0 && ptr->defense < 0)
-							buffer = L"?/?";
+							buffer = L"? / ?";
 						else if(ptr->attack < 0)
-							buffer = epro::format(L"?/{}", ptr->defense);
+							buffer = epro::format(L"? / {}", ptr->defense);
 						else if(ptr->defense < 0)
-							buffer = epro::format(L"{}/?", ptr->attack);
+							buffer = epro::format(L"{} / ?", ptr->attack);
 						else
-							buffer = epro::format(L"{}/{}", ptr->attack, ptr->defense);
+							buffer = epro::format(L"{} / {}", ptr->attack, ptr->defense);
 					}
-					if(ptr->type & TYPE_PENDULUM)
-						buffer.append(epro::format(L" {}/{}", ptr->lscale, ptr->rscale));
+					if(ptr->type & TYPE_PENDULUM) {
+						if(ptr->lscale == ptr->rscale)
+							buffer.append(epro::format(L"  \u00B7  S{}", ptr->lscale));
+						else
+							buffer.append(epro::format(L"  \u00B7  S{}/{}", ptr->lscale, ptr->rscale));
+					}
 					if(!scope.empty())
-						return epro::format(L"{} [{}]", buffer, scope);
+						return epro::format(L"{}  [{}]", buffer, scope);
 					return buffer;
 				}
 				if(!scope.empty())
 					return epro::format(L"[{}]", scope);
 				return L"";
 			};
-			DrawShadowTextPos(textFont, GetScopeString(), Resize(859, height_offset + 208 + i * 66, 955, height_offset + 229 + i * 66),
-							  Resize(860, height_offset + 209 + i * 66, 955, height_offset + 229 + i * 66), 0xffffffff, 0xff000000, false, false, &rect);
+			const auto line3 = GetScopeString();
+			if(!line3.empty()) {
+				DrawShadowTextPos(subFont, line3,
+								  irr::core::recti(textX, line3Y, textRight, rowRect.LowerRightCorner.Y),
+								  irr::core::recti(textX + 1, line3Y + 1, textRight, rowRect.LowerRightCorner.Y),
+								  irr::video::SColor(255, 186, 226, 162), 0xaa000000, false, false, &rect);
+			}
 		}
 	}
 	if(deckBuilder.is_draging)

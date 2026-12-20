@@ -627,6 +627,7 @@ public:
 	void ReloadCBCurrentSkin();
 	void ReloadCBCurrentFont();
 	bool ReloadFonts(bool prefer_japanese = false);
+	void ReloadResponsiveCardFonts();
 	void ReloadCBCoreLogOutput();
 	void ReloadCBVsync();
 	void ReloadElementsStrings();
@@ -763,9 +764,13 @@ public:
 	irr::gui::IGUIEnvironment* env;
 	irr::gui::CGUITTFont* guiFont;
 	irr::gui::CGUITTFont* textFont;
+	irr::gui::CGUITTFont* titleFont;
+	irr::gui::CGUITTFont* cardTextFont;
+	irr::gui::CGUITTFont* cardMetaFont;
 	irr::gui::CGUITTFont* numFont;
 	irr::gui::CGUITTFont* adFont;
 	irr::gui::CGUITTFont* lpcFont;
+	float last_card_font_scale{ 0.0f };
 	std::map<irr::gui::CGUIImageButton*, uint32_t> imageLoading;
 	//hint text
 	irr::gui::IGUIStaticText* stHintMsg;

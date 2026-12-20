@@ -91,6 +91,12 @@ Game::~Game() {
 		guiFont->drop();
 	if(textFont)
 		textFont->drop();
+	if(titleFont)
+		titleFont->drop();
+	if(cardTextFont)
+		cardTextFont->drop();
+	if(cardMetaFont)
+		cardMetaFont->drop();
 	if(numFont)
 		numFont->drop();
 	if(adFont)
@@ -174,9 +180,13 @@ void Game::Initialize() {
 	env->getRootGUIElement()->setRelativePosition({ {}, {(irr::s32)(1024 * dpi_scale), (irr::s32)(640 * dpi_scale) } });
 	guiFont = nullptr;
 	textFont = nullptr;
+	titleFont = nullptr;
+	cardTextFont = nullptr;
+	cardMetaFont = nullptr;
 	numFont = nullptr;
 	adFont = nullptr;
 	lpcFont = nullptr;
+	last_card_font_scale = 0.0f;
 	if(!ReloadFonts(Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja") }) ||
 					Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("Japanese") })))
 		throw std::runtime_error("Failed to load text/numbers font");
@@ -1525,28 +1535,42 @@ void Game::PopulateTabSettingsWindow() {
 		irr::gui::IGUITab* tabInfo = wInfos->addTab(gDataManager->GetSysString(1270).data());
 		defaultStrings.emplace_back(tabInfo, 1270);
 		{
-			auto name = irr::gui::CGUICustomText::addCustomText(L"", true, env, tabInfo, -1, Scale(10, 10, 287, 32));
-			name->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
+			auto name = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 8, 288, 34));
+			name->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
 			name->setTextAutoScrolling(irr::gui::CGUICustomText::LEFT_TO_RIGHT_BOUNCING, 0, 1.0f, 0, 120, 300);
+			name->setOverrideColor(irr::video::SColor(255, 245, 248, 252));
+			if(titleFont)
+				name->setOverrideFont(titleFont);
 			stName = name;
 		}
-		stInfo = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(15, 37, 287, 60));
+		stInfo = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 36, 288, 56));
 		stInfo->setWordWrap(true);
 		stInfo->setOverrideColor(skin::CARDINFO_TYPES_COLOR_VAL);
-		stDataInfo = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(15, 60, 287, 83));
+		if(cardMetaFont)
+			stInfo->setOverrideFont(cardMetaFont);
+		stDataInfo = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 56, 288, 76));
 		stDataInfo->setWordWrap(true);
 		stDataInfo->setOverrideColor(skin::CARDINFO_STATS_COLOR_VAL);
-		stSetName = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(15, 83, 287, 106));
+		if(cardMetaFont)
+			stDataInfo->setOverrideFont(cardMetaFont);
+		stSetName = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 76, 288, 96));
 		stSetName->setWordWrap(true);
 		stSetName->setOverrideColor(skin::CARDINFO_ARCHETYPE_TEXT_COLOR_VAL);
+		if(cardMetaFont)
+			stSetName->setOverrideFont(cardMetaFont);
 		stSetName->setVisible(!gGameConfig->chkHideSetname);
-		stPasscodeScope = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(15, 106, 287, 129));
+		stPasscodeScope = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 96, 288, 116));
 		stPasscodeScope->setWordWrap(true);
 		stPasscodeScope->setOverrideColor(skin::CARDINFO_PASSCODE_SCOPE_TEXT_COLOR_VAL);
-		stPasscodeScope->setVisible(!gGameConfig->hidePasscodeScope);
+		if(cardMetaFont)
+			stPasscodeScope->setOverrideFont(cardMetaFont);
+		stPasscodeScope->setVisible(false);
 		{
-			auto text = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(15, 129, 287, 324));
+			auto text = irr::gui::CGUICustomText::addCustomText(L"", false, env, tabInfo, -1, Scale(12, 118, 288, 324));
 			text->enableScrollBar();
+			text->setOverrideColor(irr::video::SColor(255, 232, 237, 245));
+			if(cardTextFont)
+				text->setOverrideFont(cardTextFont);
 			stText = text;
 		}
 		stText->setWordWrap(true);
@@ -3031,7 +3055,7 @@ void Game::ShowCardInfo(uint32_t code, bool resize, imgType type) {
 	if(resize) {
 		//Update the text fields beforehand when resizing so that their horizontal size
 		//is correct when the text is set and is then broken into pieces
-		const auto widthRect = irr::core::recti(Scale(15), 0, Scale(287 * window_scale.X), 10);
+		const auto widthRect = irr::core::recti(Scale(12), 0, Scale(288 * window_scale.X), 10);
 		stInfo->setRelativePosition(widthRect);
 		stDataInfo->setRelativePosition(widthRect);
 		stSetName->setRelativePosition(widthRect);
@@ -3063,8 +3087,80 @@ void Game::ShowCardInfo(uint32_t code, bool resize, imgType type) {
 	auto tmp_code = code;
 	if(cd->IsInArtworkOffsetRange())
 		tmp_code = cd->alias;
+	auto replace_pipes = [](std::wstring s) {
+		std::wstring out;
+		out.reserve(s.size() + 8);
+		for(wchar_t ch : s) {
+			if(ch == L'|')
+				out.append(L" \u00B7 ");
+			else
+				out.push_back(ch);
+		}
+		return out;
+	};
+	auto prettify_card_text = [](std::wstring_view raw) {
+		std::wstring out;
+		out.reserve(raw.size() + 16);
+		size_t pos = 0;
+		bool first_line = true;
+		while(pos <= raw.size()) {
+			size_t nl = raw.find(L'\n', pos);
+			std::wstring_view line = (nl == std::wstring_view::npos) ? raw.substr(pos) : raw.substr(pos, nl - pos);
+			if(!line.empty() && line.back() == L'\r')
+				line.remove_suffix(1);
+			// Strip ugly ASCII separator rows like "----------------------------------------"
+			bool is_dashes = line.size() >= 6;
+			for(wchar_t c : line) {
+				if(c != L'-' && c != L'=' && c != L'_' && c != L' ') {
+					is_dashes = false;
+					break;
+				}
+			}
+			if(is_dashes) {
+				if(!out.empty() && out.back() != L'\n')
+					out.push_back(L'\n');
+			} else if(line == L"[ Pendulum Effect ]") {
+				if(!first_line) out.push_back(L'\n');
+				out.append(L"\u00BB Pendulum Effect\n");
+			} else if(line == L"[ Monster Effect ]") {
+				if(!out.empty() && out.back() != L'\n') out.push_back(L'\n');
+				out.append(L"\n\u00BB Monster Effect\n");
+			} else {
+				if(!first_line && !out.empty() && out.back() != L'\n')
+					out.push_back(L'\n');
+				out.append(line);
+			}
+			first_line = false;
+			if(nl == std::wstring_view::npos)
+				break;
+			pos = nl + 1;
+		}
+		return out;
+	};
+
 	stName->setText(gDataManager->GetName(tmp_code).data());
-	stPasscodeScope->setText(epro::format(L"[{:08}] {}", tmp_code, gDataManager->FormatScope(cd->ot)).data());
+	// Subtle card-frame tint on title for instant visual scanning
+	if(cd->type & TYPE_SPELL)
+		stName->setOverrideColor(irr::video::SColor(255, 134, 232, 208));
+	else if(cd->type & TYPE_TRAP)
+		stName->setOverrideColor(irr::video::SColor(255, 240, 168, 206));
+	else if(cd->type & TYPE_FUSION)
+		stName->setOverrideColor(irr::video::SColor(255, 214, 182, 248));
+	else if(cd->type & TYPE_SYNCHRO)
+		stName->setOverrideColor(irr::video::SColor(255, 244, 248, 255));
+	else if(cd->type & TYPE_XYZ)
+		stName->setOverrideColor(irr::video::SColor(255, 246, 224, 160));
+	else if(cd->type & TYPE_LINK)
+		stName->setOverrideColor(irr::video::SColor(255, 152, 206, 255));
+	else
+		stName->setOverrideColor(irr::video::SColor(255, 245, 248, 252));
+
+	const std::wstring scope_suffix = gGameConfig->hidePasscodeScope
+		? std::wstring{}
+		: epro::format(L"  \u2022  #{:08} {}", tmp_code, gDataManager->FormatScope(cd->ot));
+	stPasscodeScope->setText(L"");
+	stPasscodeScope->setVisible(false);
+
 	stSetName->setText(L"");
 	auto setcodes = cd->setcodes;
 	if (cd->alias) {
@@ -3073,62 +3169,73 @@ void Game::ShowCardInfo(uint32_t code, bool resize, imgType type) {
 			setcodes = data->setcodes;
 	}
 	if (setcodes.size()) {
-		stSetName->setText(epro::format(L"{}{}", gDataManager->GetSysString(1329), gDataManager->FormatSetName(setcodes)).data());
+		stSetName->setText(epro::format(L"{}{}", gDataManager->GetSysString(1329), replace_pipes(gDataManager->FormatSetName(setcodes))).data());
 	}
 	if(cd->type & TYPE_MONSTER) {
-		stInfo->setText(epro::format(L"[{}] {} {}", gDataManager->FormatType(cd->type), gDataManager->FormatAttribute(cd->attribute), gDataManager->FormatRace(cd->race)).data());
+		const std::wstring type_str = replace_pipes(gDataManager->FormatType(cd->type));
+		if(cd->type & TYPE_LINK) {
+			stInfo->setText(epro::format(L"{}  \u2022  {} {}  \u2022  LINK-{}", type_str, gDataManager->FormatAttribute(cd->attribute), gDataManager->FormatRace(cd->race), cd->level).data());
+		} else {
+			stInfo->setText(epro::format(L"{}  \u2022  {} {}  \u2022  {}{}", type_str, gDataManager->FormatAttribute(cd->attribute), gDataManager->FormatRace(cd->race), (cd->type & TYPE_XYZ) ? L"\u2606" : L"\u2605", cd->level).data());
+		}
 		std::wstring text;
 		if(cd->type & TYPE_LINK){
 			if(cd->attack < 0)
-				text.append(epro::format(L"?/LINK {}	  ", cd->level));
+				text.append(L"ATK ?  \u2022  ");
 			else
-				text.append(epro::format(L"{}/LINK {}   ", cd->attack, cd->level));
+				text.append(epro::format(L"ATK {}  \u2022  ", cd->attack));
 			text.append(gDataManager->FormatLinkMarker(cd->link_marker));
 		} else {
-			text.append(epro::format(L"[{}{}] ", (cd->type & TYPE_XYZ) ? L"\u2606" : L"\u2605", cd->level));
 			if (cd->attack < 0 && cd->defense < 0)
-				text.append(L"?/?");
+				text.append(L"ATK ? / DEF ?");
 			else if (cd->attack < 0)
-				text.append(epro::format(L"?/{}", cd->defense));
+				text.append(epro::format(L"ATK ? / DEF {}", cd->defense));
 			else if (cd->defense < 0)
-				text.append(epro::format(L"{}/?", cd->attack));
+				text.append(epro::format(L"ATK {} / DEF ?", cd->attack));
 			else
-				text.append(epro::format(L"{}/{}", cd->attack, cd->defense));
+				text.append(epro::format(L"ATK {} / DEF {}", cd->attack, cd->defense));
 		}
 		if(cd->type & TYPE_PENDULUM) {
-			text.append(epro::format(L"   {}/{}", cd->lscale, cd->rscale));
+			if(cd->lscale == cd->rscale)
+				text.append(epro::format(L"  \u2022  Scale {}", cd->lscale));
+			else
+				text.append(epro::format(L"  \u2022  Scale {}/{}", cd->lscale, cd->rscale));
 		}
+		text.append(scope_suffix);
 		stDataInfo->setText(text.data());
 	} else {
 		if(cd->type & TYPE_SKILL) { // TYPE_SKILL created by hints
-			// Hack: Race encodes the character for now
-			stInfo->setText(epro::format(L"[{}|{}]", gDataManager->FormatRace(cd->race, true), gDataManager->FormatType(cd->type)).data());
+			stInfo->setText(epro::format(L"{} \u00B7 {}{}", gDataManager->FormatRace(cd->race, true), replace_pipes(gDataManager->FormatType(cd->type)), scope_suffix).data());
 		} else {
-			stInfo->setText(epro::format(L"[{}]", gDataManager->FormatType(cd->type)).data());
+			stInfo->setText(epro::format(L"{}{}", replace_pipes(gDataManager->FormatType(cd->type)), scope_suffix).data());
 		}
 		if(cd->type & TYPE_LINK) {
-			stDataInfo->setText(epro::format(L"LINK {}   {}", cd->level, gDataManager->FormatLinkMarker(cd->link_marker)).data());
+			stDataInfo->setText(epro::format(L"LINK-{}  \u2022  {}", cd->level, gDataManager->FormatLinkMarker(cd->link_marker)).data());
 		} else
 			stDataInfo->setText(L"");
 	}
 	RefreshCardInfoTextPositions();
-	stText->setText(gDataManager->GetText(code).data());
+	stText->setText(prettify_card_text(gDataManager->GetText(code)).c_str());
 }
 void Game::RefreshCardInfoTextPositions() {
-	const int xLeft = Scale(15);
-	const int xRight = Scale(287 * window_scale.X);
-	int offset = Scale(37);
+	const int xLeft = Scale(12);
+	const int xRight = Scale(288 * window_scale.X);
+	const int titleH = std::max<int>(Scale(26), stName->getTextHeight() + Scale(6));
+	stName->setRelativePosition(irr::core::recti(xLeft, Scale(6), xRight, Scale(6) + titleH));
+	int offset = Scale(8) + titleH;
 	auto offsetIfVisibleWithContent = [&](irr::gui::IGUIStaticText* st) {
 		if (st->isVisible() && wcscmp(st->getText(), L"")) {
-			st->setRelativePosition(irr::core::recti(xLeft, offset, xRight, offset + st->getTextHeight()));
-			offset += st->getTextHeight();
+			const int h = st->getTextHeight() + Scale(2);
+			st->setRelativePosition(irr::core::recti(xLeft, offset, xRight, offset + h));
+			offset += h;
 		}
 	};
 	offsetIfVisibleWithContent(stInfo);
 	offsetIfVisibleWithContent(stDataInfo);
 	offsetIfVisibleWithContent(stSetName);
 	offsetIfVisibleWithContent(stPasscodeScope);
-	stText->setRelativePosition(irr::core::recti(xLeft, offset, xRight, stText->getParent()->getAbsolutePosition().getHeight() - Scale(1)));
+	offset += Scale(6);
+	stText->setRelativePosition(irr::core::recti(xLeft, offset, xRight, stText->getParent()->getAbsolutePosition().getHeight() - Scale(6)));
 }
 void Game::ClearCardInfo(int player) {
 	imgCard->setImage(imageManager.tCover[player]);
@@ -3845,9 +3952,76 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 		stServerPing->setOverrideFont(adFont);
 	if(stDeckOptReport)
 		stDeckOptReport->setOverrideFont(adFont);
+	last_card_font_scale = 0.0f;
+	ReloadResponsiveCardFonts();
 	if(showingcard)
 		ShowCardInfo(showingcard, true);
 	return true;
+}
+void Game::ReloadResponsiveCardFonts() {
+	const float raw_scale = std::min(window_scale.X, window_scale.Y);
+	const float ui_scale = std::clamp(raw_scale > 0.1f ? raw_scale : 1.0f, 1.0f, 1.45f);
+	if(titleFont && cardTextFont && cardMetaFont && std::abs(ui_scale - last_card_font_scale) < 0.08f)
+		return;
+	last_card_font_scale = ui_scale;
+
+	const bool prefer_ja = Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja") }) ||
+						   Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("Japanese") });
+	const uint8_t title_sz = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::round(Scale(14.5f * ui_scale))), 14, 22));
+	const uint8_t body_sz  = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::round(Scale(12.0f * ui_scale))), 12, 16));
+	const uint8_t meta_sz  = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::round(Scale(11.5f * ui_scale))), 11, 14));
+
+	auto build_fallbacks = [&](uint8_t sz) {
+		auto fb = gGameConfig->fallbackFonts;
+		auto ensure_fb = [&](epro::path_stringview p) {
+			for(const auto& f : fb) {
+				if(f.font == p) return;
+			}
+			fb.push_back(GameConfig::TextFont{ epro::path_string{ p }, sz, 0 });
+		};
+		ensure_fb(EPRO_TEXT("fonts/Inter-Regular.ttf"));
+		ensure_fb(EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"));
+		ensure_fb(EPRO_TEXT("fonts/NotoSansJP-Regular.otf"));
+		for(auto& f : fb)
+			f.size = sz;
+		return fb;
+	};
+
+	auto make_font = [&](epro::path_stringview primary, uint8_t sz) -> irr::gui::CGUITTFont* {
+		auto fb = build_fallbacks(sz);
+		epro::path_string chosen = prefer_ja && Utils::FileExists(EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"))
+			? epro::path_string{ EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf") }
+			: (Utils::FileExists(primary) ? epro::path_string{ primary } : gGameConfig->textfont.font);
+		GameConfig::TextFont spec{ chosen, sz, 0 };
+		auto* f = irr::gui::CGUITTFont::createTTFont(env, spec, fb);
+		if(!f && guiFont) {
+			guiFont->grab();
+			return guiFont;
+		}
+		return f;
+	};
+
+	auto* newTitle = make_font(EPRO_TEXT("fonts/Inter-SemiBold.ttf"), title_sz);
+	auto* newBody  = make_font(gGameConfig->textfont.font, body_sz);
+	auto* newMeta  = make_font(EPRO_TEXT("fonts/Inter-SemiBold.ttf"), meta_sz);
+	if(newTitle) {
+		if(titleFont) titleFont->drop();
+		titleFont = newTitle;
+	}
+	if(newBody) {
+		if(cardTextFont) cardTextFont->drop();
+		cardTextFont = newBody;
+	}
+	if(newMeta) {
+		if(cardMetaFont) cardMetaFont->drop();
+		cardMetaFont = newMeta;
+	}
+	if(stName && titleFont) stName->setOverrideFont(titleFont);
+	if(stInfo && cardMetaFont) stInfo->setOverrideFont(cardMetaFont);
+	if(stDataInfo && cardMetaFont) stDataInfo->setOverrideFont(cardMetaFont);
+	if(stSetName && cardMetaFont) stSetName->setOverrideFont(cardMetaFont);
+	if(stPasscodeScope && cardMetaFont) stPasscodeScope->setOverrideFont(cardMetaFont);
+	if(stText && cardTextFont) stText->setOverrideFont(cardTextFont);
 }
 void Game::ReloadCBCoreLogOutput() {
 	gSettings.cbCoreLogOutput->clear();
@@ -4070,6 +4244,7 @@ void Game::OnResize() {
 	btnPSAD->setImage(imageManager.tCover[0]);
 	btnPSDD->setImage(imageManager.tCover[0]);
 
+	ReloadResponsiveCardFonts();
 	ShowCardInfo(showingcard, true);
 
 	tabSystem->setRelativePosition({ {}, tabSystem->getParent()->getAbsolutePosition().getSize() });
