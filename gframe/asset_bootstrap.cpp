@@ -575,6 +575,8 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 	for(const char* dir : {
 			"config", "config/languages", "config/languages/ja",
 			"expansions", "script", "sound", "sound/BGM",
+			"sound/BGM/menu", "sound/BGM/deck", "sound/BGM/duel",
+			"sound/BGM/advantage", "sound/BGM/disadvantage", "sound/BGM/win", "sound/BGM/lose",
 			"fonts", "skin", "skin/Nordic", "skin/Nordic/textures",
 			"textures", "deck", "replay", "pics", "pics/temp",
 			"pics/field", "pics/cover", "pics/ocg", "pics/ocg/field", "puzzles", "repositories" }) {
@@ -638,6 +640,35 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 	for(const char* sfx : kRequiredSounds) {
 		std::string rel = std::string("sound/") + sfx;
 		manifest.push_back({ rel, { kIgnisBase + rel }, false });
+	}
+
+	// Official EDOPro BGM tracks (only download per scene folder if empty so custom user music is preserved)
+	static constexpr std::pair<const char*, const char*> kDefaultBgms[] = {
+		{ "sound/BGM/menu",         "Chad_Crouch_Barefoot.mp3" },
+		{ "sound/BGM/deck",         "Chad_Crouch_Bon_Journe.mp3" },
+		{ "sound/BGM/duel",         "Chad_Crouch_Algorithms.mp3" },
+		{ "sound/BGM/advantage",    "Ketsa_Mission_Ready.mp3" },
+		{ "sound/BGM/disadvantage", "Mid-Air_Machine_Underneath_the_World.mp3" },
+		{ "sound/BGM/win",          "Steve_Combs_Small_Victory.mp3" },
+		{ "sound/BGM/lose",         "littlerobotsoundfactory_jingle-lose.wav" }
+	};
+	for(const auto& [dir, filename] : kDefaultBgms) {
+		bool has_track = false;
+		for(auto& entry : fs::directory_iterator(dir, ec)) {
+			if(!entry.is_regular_file(ec))
+				continue;
+			std::string ext = entry.path().extension().string();
+			for(char& ch : ext)
+				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			if(ext == ".mp3" || ext == ".ogg" || ext == ".wav" || ext == ".flac") {
+				has_track = true;
+				break;
+			}
+		}
+		if(!has_track) {
+			std::string rel = std::string(dir) + "/" + filename;
+			manifest.push_back({ rel, { kIgnisBase + rel }, false });
+		}
 	}
 
 	// Starter decks if ./deck/ has no .ydk files yet
