@@ -1,4 +1,4 @@
-option('sound', type : 'array', choices : ['irrklang', 'sdl-mixer', 'sdl3-mixer', 'sfml', 'miniaudio'], value : [])
+option('sound', type : 'array', choices : ['irrklang', 'sdl-mixer', 'sdl3-mixer', 'sfml', 'miniaudio'], value : ['miniaudio', 'sdl-mixer'])
 option('use-mpg123', type : 'boolean', value : false)
 option('pics', type : 'string', description : 'Default URL for card images')
 option('fields', type : 'string', description : 'Default URL for Field Spell backgrounds')

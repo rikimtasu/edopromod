@@ -4,6 +4,12 @@
 #include "fmt.h"
 #include "logging.h"
 #include "utils.h"
+#include <irrlicht.h>
+#if IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9
+#include "IrrlichtCommonIncludes1.9/CFileSystem.h"
+#else
+#include "IrrlichtCommonIncludes/CFileSystem.h"
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -450,12 +456,125 @@ struct AssetSpec {
 	bool critical = true;
 };
 
+bool ExtractZipStripTopDir(const std::string& zip_path, const std::string& dest_dir) {
+	auto* fsys = new irr::io::CFileSystem();
+	irr::io::IFileArchive* archive = nullptr;
+	auto zip_irr = Utils::ToPathString(zip_path);
+	const bool opened = fsys->addFileArchive({ zip_irr.data(), static_cast<irr::u32>(zip_irr.size()) }, false, false, irr::io::EFAT_ZIP, "", &archive);
+	if(!opened || !archive) {
+		fsys->drop();
+		return false;
+	}
+	archive->grab();
+	auto* filelist = archive->getFileList();
+	const irr::u32 count = filelist->getFileCount();
+	std::vector<char> buf(65536);
+	std::error_code ec;
+	fs::create_directories(dest_dir, ec);
+
+	size_t extracted = 0;
+	for(irr::u32 i = 0; i < count; ++i) {
+		if(filelist->isDirectory(i))
+			continue;
+		const auto raw_name = filelist->getFullFileName(i);
+		std::string rel = Utils::ToUTF8IfNeeded({ raw_name.c_str(), raw_name.size() });
+		for(char& c : rel) if(c == '\\') c = '/';
+		// Strip top-level GitHub archive prefix (e.g. "CardScripts-master/")
+		const size_t slash = rel.find('/');
+		if(slash == std::string::npos || slash + 1 >= rel.size())
+			continue;
+		rel = rel.substr(slash + 1);
+		if(rel.empty() || rel.find("..") != std::string::npos)
+			continue;
+
+		fs::path out_path = fs::path(dest_dir) / fs::path(rel);
+		fs::create_directories(out_path.parent_path(), ec);
+		irr::io::IReadFile* reader = archive->createAndOpenFile(i);
+		if(!reader)
+			continue;
+		std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+		if(out) {
+			long to_read = reader->getSize();
+			while(to_read > 0) {
+				const auto chunk = static_cast<size_t>(std::min<long>(to_read, static_cast<long>(buf.size())));
+				const auto got = reader->read(buf.data(), chunk);
+				if(got <= 0)
+					break;
+				out.write(buf.data(), got);
+				to_read -= got;
+			}
+			++extracted;
+		}
+		reader->drop();
+	}
+
+	archive->drop();
+	fsys->drop();
+	return extracted > 0;
+}
+
+bool EnsureCardScriptsSynced(const std::string& ca_path, bool force_check) {
+	static std::mutex scripts_mtx;
+	std::lock_guard<std::mutex> lk(scripts_mtx);
+
+	std::error_code ec;
+	const bool has_scripts = fs::exists("script/constant.lua", ec) && fs::file_size("script/constant.lua", ec) > 1024;
+	if(has_scripts && !force_check)
+		return true;
+
+	const std::string zip_dest = "expansions/.cardscripts_master.zip";
+	const std::string etag_path = "script/.cardscripts.etag";
+	bool updated = false;
+	std::string err;
+	if(!has_scripts)
+		epro::print("[EDOProMod] Downloading official ProjectIgnis/CardScripts archive...\n");
+	const bool ok = DownloadUrlWithEtag(
+		"https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
+		zip_dest, etag_path, ca_path, updated, err);
+	if(!ok) {
+		ErrorLog("CardScripts sync failed: {}", err);
+		return has_scripts;
+	}
+	if(updated || !has_scripts) {
+		if(fs::exists(zip_dest, ec) && fs::file_size(zip_dest, ec) > 4096) {
+			epro::print("[EDOProMod] Extracting official CardScripts into ./script/...\n");
+			if(ExtractZipStripTopDir(zip_dest, "script")) {
+				epro::print("[EDOProMod] Official CardScripts synced!\n");
+			} else {
+				ErrorLog("Failed extracting CardScripts zip archive.");
+			}
+			fs::remove(zip_dest, ec);
+		}
+	}
+	return fs::exists("script/constant.lua", ec);
+}
+
+void SyncBaseDatabasesWithEtag(const std::string& ca_path) {
+	static std::mutex cdb_mtx;
+	std::lock_guard<std::mutex> lk(cdb_mtx);
+	static constexpr const char* kBabelCdbs[] = {
+		"cards.cdb", "cards-rush.cdb", "cards-skills.cdb", "cards-unofficial.cdb", "goat-entries.cdb"
+	};
+	const std::string kBabelBase = "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/";
+	for(const char* name : kBabelCdbs) {
+		bool updated = false;
+		std::string err;
+		const std::string dest = std::string("expansions/") + name;
+		const std::string etag = std::string("expansions/.") + name + ".etag";
+		if(DownloadUrlWithEtag(kBabelBase + name, dest, etag, ca_path, updated, err)) {
+			if(updated)
+				epro::print("[EDOProMod] Updated base database {}\n", dest);
+		}
+	}
+}
+
 } // namespace
 
 bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 	std::error_code ec;
 	for(const char* dir : {
 			"config", "config/languages", "config/languages/ja",
+			"expansions", "script", "sound", "sound/BGM",
 			"fonts", "skin", "skin/Nordic", "skin/Nordic/textures",
 			"textures", "deck", "replay", "pics", "pics/temp",
 			"pics/field", "pics/cover", "pics/ocg", "pics/ocg/field", "puzzles", "repositories" }) {
@@ -482,7 +601,7 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 
 	std::vector<AssetSpec> manifest;
 
-	// Strings
+	// Strings & ID mappings
 	manifest.push_back({
 		"config/strings.conf",
 		{
@@ -491,6 +610,61 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		},
 		true
 	});
+	manifest.push_back({
+		"config/mappings.json",
+		{
+			"https://raw.githubusercontent.com/ProjectIgnis/DeltaBagooska/master/mappings.json"
+		},
+		false
+	});
+
+	// Official ProjectIgnis/BabelCDB base card databases (loaded from ./expansions/ on startup)
+	const std::string kBabelBase = "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/";
+	static constexpr const char* kBabelCdbs[] = {
+		"cards.cdb", "cards-rush.cdb", "cards-skills.cdb", "cards-unofficial.cdb", "goat-entries.cdb"
+	};
+	for(const char* cdb : kBabelCdbs) {
+		std::string rel = std::string("expansions/") + cdb;
+		manifest.push_back({ rel, { kBabelBase + cdb }, false });
+	}
+
+	// Official EDOPro Sound Effects (sound/*.wav)
+	static constexpr const char* kRequiredSounds[] = {
+		"activate.wav", "addcounter.wav", "attack.wav", "chatmessage.wav", "coinflip.wav",
+		"damage.wav", "destroyed.wav", "diceroll.wav", "draw.wav", "equip.wav",
+		"flip.wav", "gainlp.wav", "nextturn.wav", "phase.wav", "playerenter.wav",
+		"removecounter.wav", "set.wav", "shuffle.wav", "specialsummon.wav", "summon.wav"
+	};
+	for(const char* sfx : kRequiredSounds) {
+		std::string rel = std::string("sound/") + sfx;
+		manifest.push_back({ rel, { kIgnisBase + rel }, false });
+	}
+
+	// Starter decks if ./deck/ has no .ydk files yet
+	bool has_any_deck = false;
+	for(auto& entry : fs::directory_iterator("deck", ec)) {
+		if(entry.is_regular_file(ec) && entry.path().extension() == ".ydk") {
+			has_any_deck = true;
+			break;
+		}
+	}
+	if(!has_any_deck) {
+		manifest.push_back({
+			"deck/[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk",
+			{ kIgnisBase + "deck/%5BTactical-Try%20Deck%5D%20Decisive%20Strike%20Cyber%20Dragon.ydk" },
+			false
+		});
+		manifest.push_back({
+			"deck/[Tactical-Try Deck] Eldlich the Conqueror.ydk",
+			{ kIgnisBase + "deck/%5BTactical-Try%20Deck%5D%20Eldlich%20the%20Conqueror.ydk" },
+			false
+		});
+		manifest.push_back({
+			"deck/[Tactical-Try Deck] Exorcist Angels Exosister.ydk",
+			{ kIgnisBase + "deck/%5BTactical-Try%20Deck%5D%20Exorcist%20Angels%20Exosister.ydk" },
+			false
+		});
+	}
 
 	// Bundled OFL Google Fonts
 	manifest.push_back({
@@ -564,6 +738,7 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 			missing.push_back(item);
 	}
 	if(missing.empty()) {
+		EnsureCardScriptsSynced(ca_path, false);
 		StartJapaneseDatabaseSyncAsync();
 		return true;
 	}
@@ -614,6 +789,7 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		out_error = first_critical_err;
 		return false;
 	}
+	EnsureCardScriptsSynced(ca_path, false);
 	epro::print("[EDOProMod] Asset bootstrap complete!\n");
 	StartJapaneseDatabaseSyncAsync();
 	return true;
@@ -669,7 +845,10 @@ void StartJapaneseDatabaseSyncAsync() {
 	if(started.exchange(true))
 		return;
 	std::thread([]() {
+		const std::string ca_path = "./cacert.pem";
 		EnsureJapaneseDatabaseFast(true);
+		SyncBaseDatabasesWithEtag(ca_path);
+		EnsureCardScriptsSynced(ca_path, true);
 	}).detach();
 }
 

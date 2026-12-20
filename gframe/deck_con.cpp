@@ -65,6 +65,7 @@ void DeckBuilder::Initialize(bool refresh) {
 	mainGame->wDeckEdit->setVisible(true);
 	mainGame->wFilter->setVisible(true);
 	mainGame->wSort->setVisible(true);
+	mainGame->btnLeaveGame->setRelativePosition(mainGame->Resize(205, 5, 295, 60));
 	mainGame->btnLeaveGame->setVisible(true);
 	mainGame->btnLeaveGame->setText(gDataManager->GetSysString(1306).data());
 	mainGame->btnSideOK->setVisible(false);

@@ -119,11 +119,12 @@ EdopbotAssetPaths EdopbotManager::ResolveLiveAssetPaths() {
 	});
 #endif
 
-	// Point directly at EDOPro's live repositories/ without duplicating card DBs
+	// Point directly at EDOPro's live card DBs and scripts without duplicating data
 	p.cdb_path = FindFirstExisting({
+		EPRO_TEXT("./expansions/cards.cdb"),
+		EPRO_TEXT("./cards.cdb"),
 		EPRO_TEXT("./repositories/delta-bagooska/cards.cdb"),
-		EPRO_TEXT("./repositories/cards/cards.cdb"),
-		EPRO_TEXT("./cards.cdb")
+		EPRO_TEXT("./repositories/cards/cards.cdb")
 	});
 	if(p.cdb_path.empty() && Utils::DirectoryExists(EPRO_TEXT("./repositories"))) {
 		std::error_code ec;
@@ -141,10 +142,10 @@ EdopbotAssetPaths EdopbotManager::ResolveLiveAssetPaths() {
 	});
 
 	p.scripts_dir = FindFirstExistingDir({
+		EPRO_TEXT("./script"),
 		EPRO_TEXT("./repositories/delta-bagooska/script"),
 		EPRO_TEXT("./repositories/scripts"),
-		EPRO_TEXT("./repositories/CardScripts"),
-		EPRO_TEXT("./script")
+		EPRO_TEXT("./repositories/CardScripts")
 	});
 	if(p.scripts_dir.empty() && Utils::DirectoryExists(EPRO_TEXT("./repositories"))) {
 		std::error_code ec;
