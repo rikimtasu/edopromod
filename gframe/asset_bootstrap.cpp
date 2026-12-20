@@ -95,7 +95,7 @@ constexpr const char* kDefaultConfigsJson = R"JSON({
 			"roomlistport": 23333,
 			"protocol": "srvpro",
 			"pinned_top": true,
-			"roomlist_type": "http_srvpro"
+			"roomlist_type": "preset_only"
 		},
 		{
 			"name": "KoishiPro / SrvPro 23333",

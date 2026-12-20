@@ -177,8 +177,7 @@ void ServerLobby::GetRoomsThread() {
 	mainGame->serverChoice->setEnabled(false);
 	mainGame->roomListTable->setVisible(false);
 
-	// Preset-only srvpro servers synthesize quick-join rule rooms (M#, T#, AI#, S#)
-	if(serverInfo.IsSrvpro() && serverInfo.roomlist_type == ServerInfo::RoomListType::PRESET_ONLY) {
+	auto populate_srvpro_presets = [&]() {
 		roomsVector.clear();
 		auto add_preset = [&](const char* id, const wchar_t* title, const wchar_t* notes, uint8_t mode) {
 			RoomInfo r{};
@@ -208,6 +207,11 @@ void ServerLobby::GetRoomsThread() {
 		add_preset("AI#", L"[AI] Quick Bot Room (AI#)", L"SrvPro Server AI Duel", 0);
 		has_refreshed = true;
 		is_refreshing = false;
+	};
+
+	// Preset-only srvpro servers synthesize quick-join rule rooms (M#, T#, AI#, S#)
+	if(serverInfo.IsSrvpro() && serverInfo.roomlist_type == ServerInfo::RoomListType::PRESET_ONLY) {
+		populate_srvpro_presets();
 		return;
 	}
 
@@ -234,6 +238,12 @@ void ServerLobby::GetRoomsThread() {
 	}
 	curl_easy_cleanup(curl_handle);
 	if(res != CURLE_OK) {
+		if(serverInfo.IsSrvpro()) {
+			// Public SrvPro servers like s1.ygo233.com return HTTP 403 on anonymous /api/getrooms;
+			// gracefully fall back to quick-join SrvPro rooms (M#, S#, T#, AI#) instead of an empty list.
+			populate_srvpro_presets();
+			return;
+		}
 		if(gGameConfig->logDownloadErrors) {
 			ErrorLog("Error updating the room list:");
 			ErrorLog("Curl error: ({}) {} ({})", res, curl_easy_strerror(res), curl_error_buffer);
