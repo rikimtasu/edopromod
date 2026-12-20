@@ -392,6 +392,7 @@ struct server_lobby_page_elements {
 	irr::gui::IGUITable* roomListTable;
 	irr::gui::IGUIStaticText* wRoomListPlaceholder;
 	irr::gui::IGUIComboBox* serverChoice;
+	irr::gui::IGUIStaticText* stServerPing = nullptr;
 	irr::gui::IGUIEditBox* ebNickNameOnline;
 	irr::gui::IGUIButton* btnCreateHost2;
 	irr::gui::IGUIComboBox* cbFilterRule;

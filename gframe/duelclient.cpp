@@ -40,6 +40,8 @@ uint32_t DuelClient::watching = 0;
 uint8_t DuelClient::selftype = 0;
 bool DuelClient::is_host = false;
 bool DuelClient::is_local_host = false;
+bool DuelClient::srvpro_mode = false;
+srvpro::SessionState DuelClient::srvpro_state{};
 std::atomic<bool> DuelClient::answered{ false };
 event_base* DuelClient::client_base = nullptr;
 bufferevent* DuelClient::client_bev = nullptr;
@@ -266,16 +268,24 @@ catch(...) { what = def; }
 			}
 			SendPacketToServer(CTOS_CREATE_GAME, cscg);
 		} else {
-			CTOS_JoinGame csjg;
-			if (temp_ver)
-				csjg.version = temp_ver;
-			else {
-				csjg.version = PRO_VERSION;
-				csjg.version2 = { EXPAND_VERSION(CLIENT_VERSION) };
+			if(srvpro_mode) {
+				auto payload = srvpro::EncodeJoinGame(
+					srvpro_state.proto_version,
+					mainGame->dInfo.secret.game_id,
+					BufferIO::EncodeUTF8(mainGame->dInfo.secret.pass));
+				SendBufferToServer(CTOS_JOIN_GAME, payload.data(), payload.size());
+			} else {
+				CTOS_JoinGame csjg;
+				if (temp_ver)
+					csjg.version = temp_ver;
+				else {
+					csjg.version = PRO_VERSION;
+					csjg.version2 = { EXPAND_VERSION(CLIENT_VERSION) };
+				}
+				csjg.gameid = mainGame->dInfo.secret.game_id;
+				BufferIO::EncodeUTF16(mainGame->dInfo.secret.pass.data(), csjg.pass, 20);
+				SendPacketToServer(CTOS_JOIN_GAME, csjg);
 			}
-			csjg.gameid = mainGame->dInfo.secret.game_id;
-			BufferIO::EncodeUTF16(mainGame->dInfo.secret.pass.data(), csjg.pass, 20);
-			SendPacketToServer(CTOS_JOIN_GAME, csjg);
 		}
 		connect_state |= 0x2;
 	} else if (events & (BEV_EVENT_EOF | BEV_EVENT_ERROR)) {
@@ -430,7 +440,16 @@ void DuelClient::HandleSTOCPacketLanAsync(const std::vector<uint8_t>& data) {
 	case STOC_GAME_MSG: {
 		analyzeMutex.lock();
 		answered = false;
-		ClientAnalyze(pdata, static_cast<uint32_t>(len - 1));
+		if(srvpro_mode) {
+			std::vector<uint8_t> translated;
+			if(srvpro::TranslateInboundGameMsg(pdata, static_cast<size_t>(len - 1), translated, srvpro_state)) {
+				ClientAnalyze(translated.data(), static_cast<uint32_t>(translated.size()));
+			} else {
+				ClientAnalyze(pdata, static_cast<uint32_t>(len - 1));
+			}
+		} else {
+			ClientAnalyze(pdata, static_cast<uint32_t>(len - 1));
+		}
 		analyzeMutex.unlock();
 		break;
 	}
@@ -690,11 +709,21 @@ void DuelClient::HandleSTOCPacketLanAsync(const std::vector<uint8_t>& data) {
 	}
 	case STOC_JOIN_GAME: {
 		temp_ver = 0;
-		auto pkt = BufferIO::getStruct<STOC_JoinGame>(pdata, len);
+		STOC_JoinGame pkt{};
+		if(srvpro_mode) {
+			std::vector<uint32_t> lf_hashes;
+			lf_hashes.reserve(gdeckManager->_lfList.size());
+			for(const auto& lf : gdeckManager->_lfList)
+				lf_hashes.push_back(lf.hash);
+			if(!srvpro::DecodeJoinGame(pdata, static_cast<size_t>(len - 1), pkt.info, lf_hashes))
+				pkt = BufferIO::getStruct<STOC_JoinGame>(pdata, len);
+		} else {
+			pkt = BufferIO::getStruct<STOC_JoinGame>(pdata, len);
+		}
 		mainGame->dInfo.isInLobby = true;
-		mainGame->dInfo.compat_mode = pkt.info.handshake != SERVER_HANDSHAKE;
+		mainGame->dInfo.compat_mode = srvpro_mode || (pkt.info.handshake != SERVER_HANDSHAKE);
 		mainGame->dInfo.legacy_race_size = mainGame->dInfo.compat_mode || (pkt.info.version.core.major < 10);
-		if(mainGame->dInfo.compat_mode) {
+		if(mainGame->dInfo.compat_mode && !srvpro_mode) {
 			pkt.info.duel_flag_low = 0;
 			pkt.info.duel_flag_high = 0;
 			pkt.info.forbiddentypes = 0;
@@ -4334,7 +4363,16 @@ void DuelClient::SendResponse() {
 		/*if(mainGame->dInfo.time_player == 0)
 			SendPacketToServer(CTOS_TIME_CONFIRM);*/
 		mainGame->dInfo.time_player = 2;
-		SendBufferToServer(CTOS_RESPONSE, response_buf.data(), response_buf.size());
+		if(srvpro_mode) {
+			std::vector<uint8_t> translated;
+			if(srvpro::TranslateOutboundResponse(response_buf.data(), response_buf.size(), translated, srvpro_state)) {
+				SendBufferToServer(CTOS_RESPONSE, translated.data(), translated.size());
+			} else {
+				SendBufferToServer(CTOS_RESPONSE, response_buf.data(), response_buf.size());
+			}
+		} else {
+			SendBufferToServer(CTOS_RESPONSE, response_buf.data(), response_buf.size());
+		}
 	}
 }
 

@@ -94,23 +94,23 @@
 
 ## Phase 5 — `srvpro` Server List, Ping/Delay Display & Crossplay Shim
 ### 5.1 Layered Server List (`config/configs.json`)
-- [ ] Extend `servers` schema with backward-compatible fields: `protocol` (`"srvpro" | "edopro"`), `pinned_top` (`bool`), `roomlist_type` (`"http_srvpro" | "ws_srvpro" | "preset_only"`).
-- [ ] Sort `pinned_top` / `srvpro` servers above stock ProjectIgnis servers with clear protocol badges.
-- [ ] Add defensive `srvpro` `/api/getrooms` parser (handle `roomid` string, `needpass` string `"true"`/`"false"` vs bool, HTTP 200 `"密码错误"` detection, and fallback quick-join rule builder for `M#`, `T#`, `AI#`, `LP`, `TM`, `MR` tokens).
+- [x] Extend `servers` schema with backward-compatible fields: `protocol` (`"srvpro" | "edopro"`), `pinned_top` (`bool`), `roomlist_type` (`"http_srvpro" | "ws_srvpro" | "preset_only"`).
+- [x] Sort `pinned_top` / `srvpro` servers above stock ProjectIgnis servers with clear protocol badges.
+- [x] Add defensive `srvpro` `/api/getrooms` parser (handle `roomid` string, `needpass` string `"true"`/`"false"` vs bool, HTTP 200 `"密码错误"` detection, and fallback quick-join rule builder for `M#`, `T#`, `AI#`, `LP`, `TM`, `MR` tokens).
 
 ### 5.2 Non-Blocking Ping & Delay Display
-- [ ] Add single background `std::jthread` pinger (refreshes every 15–30s when lobby is open, pauses in-duel):
+- [x] Add single background `std::jthread` pinger (refreshes every 15–30s when lobby is open, pauses in-duel):
   - Non-blocking TCP `connect()` RTT to `duelport` (2–3s timeout, `SO_ERROR == 0`, immediate close).
   - 5-sample ring buffer per server for EWMA RTT + jitter (`mean |s[i] - s[i-1]|`).
   - `libcurl` TTFB (`CURLINFO_STARTTRANSFER_TIME_T`) on `/api/getrooms` for HTTP API delay.
-- [ ] Publish metrics via atomics/mutex snapshot and update Irrlicht GUI cells **only on the main render thread** (do not mutate GUI from worker threads).
-- [ ] Color-code latency badges with Nord Aurora: `#A3BE8C` (<80ms), `#EBCB8B` (80–160ms), `#BF616A` (>160ms), `#4C566A` (timeout/error).
+- [x] Publish metrics via atomics/mutex snapshot and update Irrlicht GUI cells **only on the main render thread** (do not mutate GUI from worker threads).
+- [x] Color-code latency badges with Nord Aurora: `#A3BE8C` (<80ms), `#EBCB8B` (80–160ms), `#BF616A` (>160ms), `#4C566A` (timeout/error).
 
 ### 5.3 Client-Side `srvpro` Wire Compatibility Layer
 Reference `diangogav/EDOpro-server-ts` (`src/ygopro/edopro-bridge/` and `src/ygopro/room/domain/RuleMappings.ts`) as a clean-room protocol spec (inverting direction to `srvpro` server -> EDOPro client):
-- [ ] Outbound `CTOS_JOIN_GAME`: omit `ClientVersion version2`, send server-compatible `PRO_VERSION` (`0x1351`/`0x1361`), pack rule tokens + `$pass` into `pass[20]` (<=20 UTF-16 code units).
-- [ ] Inbound `STOC_JOIN_GAME`: synthesize extended EDOPro `HostInfo` defaults and map 1-based `lflist` index.
-- [ ] Outbound `CTOS_UPDATE_DECK`: send legacy flat `mainc = main + extra` counts (blocking Skill cards `0x8000000` with a clear UI notice).
-- [ ] Inbound `STOC_GAME_MSG`: unpack 32-bit packed card locations -> 10-byte EDOPro structs, widen list counts `u8 -> u32`, handle pre-`0x1361` shifts (`CONFIRM_CARDS`, `SELECT_CHAIN`, `SELECT_SUM`).
-- [ ] Outbound `CTOS_RESPONSE`: convert card lists to `[count:u8][idx:u8...]`, prepend forced cards in `SELECT_SUM`, narrow `SELECT_UNSELECT_CARD` and `ANNOUNCE_RACE` (32-bit).
-- [ ] Build automated crossplay test suite using `ygopro-msg-encode` / `koishipro-core.js` test vectors.
+- [x] Outbound `CTOS_JOIN_GAME`: omit `ClientVersion version2`, send server-compatible `PRO_VERSION` (`0x1351`/`0x1361`), pack rule tokens + `$pass` into `pass[20]` (<=20 UTF-16 code units).
+- [x] Inbound `STOC_JOIN_GAME`: synthesize extended EDOPro `HostInfo` defaults and map 1-based `lflist` index.
+- [x] Outbound `CTOS_UPDATE_DECK`: send legacy flat `mainc = main + extra` counts (blocking Skill cards `0x8000000` with a clear UI notice).
+- [x] Inbound `STOC_GAME_MSG`: unpack 32-bit packed card locations -> 10-byte EDOPro structs, widen list counts `u8 -> u32`, handle pre-`0x1361` shifts (`CONFIRM_CARDS`, `SELECT_CHAIN`, `SELECT_SUM`).
+- [x] Outbound `CTOS_RESPONSE`: convert card lists to `[count:u8][idx:u8...]`, prepend forced cards in `SELECT_SUM`, narrow `SELECT_UNSELECT_CARD` and `ANNOUNCE_RACE` (32-bit).
+- [x] Build automated crossplay test suite using `ygopro-msg-encode` / `koishipro-core.js` test vectors.

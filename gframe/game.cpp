@@ -34,6 +34,7 @@
 #include "logging.h"
 #include "utils_gui.h"
 #include "edopbot_manager.h"
+#include "server_pinger.h"
 #include "custom_skin_enum.h"
 #include "joystick_wrapper.h"
 #include "CGUIWindowedTabControl/CGUIWindowedTabControl.h"
@@ -84,6 +85,7 @@ static inline epro::path_string NoSkinLabel() {
 
 Game::~Game() {
 	gEdopbotManager.StopBot();
+	gServerPinger.Stop();
 	if(guiFont)
 		guiFont->drop();
 	if(textFont)
@@ -947,6 +949,10 @@ void Game::Initialize() {
 	defaultStrings.emplace_back(statictext, 2041);
 	statictext->setOverrideColor(roomlistcolor);
 	serverChoice = AddComboBox(env, Scale(90, 25, 385, 50), wRoomListPlaceholder, SERVER_CHOICE);
+	stServerPing = env->addStaticText(L"Ping: --", Scale(280, 55, 385, 80), true, false, wRoomListPlaceholder, -1, true);
+	stServerPing->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
+	if(numFont)
+		stServerPing->setOverrideFont(numFont);
 
 	//online nickname
 	statictext = env->addStaticText(gDataManager->GetSysString(1220).data(), Scale(10, 60, 110, 80), false, false, wRoomListPlaceholder, -1, false); // 1220 = Nickname:
@@ -2178,6 +2184,38 @@ bool Game::MainLoop() {
 			fpsCounter->setRelativePosition(Resize(1024 - fpsCounterWidth, 620, 1024, 640));
 		}
 		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file));
+		{
+			const bool lobby_open = wRoomListPlaceholder && wRoomListPlaceholder->isVisible();
+			gServerPinger.SetActive(lobby_open, dInfo.isInDuel);
+			if(lobby_open && stServerPing && serverChoice) {
+				const int sel = serverChoice->getSelected();
+				if(sel >= 0 && static_cast<size_t>(sel) < ServerLobby::serversVector.size()) {
+					const auto metrics = gServerPinger.GetMetrics(static_cast<size_t>(sel));
+					irr::video::SColor badge_col(255, 76, 86, 106); // #4C566A nord3 timeout/pending
+					std::wstring label;
+					if(!metrics.measured) {
+						label = L"Ping: ...";
+					} else if(!metrics.reachable || metrics.ewma_rtt_ms < 0.0) {
+						label = L"Ping: ERR";
+					} else {
+						const int rtt = static_cast<int>(std::round(metrics.ewma_rtt_ms));
+						const int jit = static_cast<int>(std::round(metrics.jitter_ms));
+						if(metrics.http_ttfb_ms >= 0.0)
+							label = epro::format(L"{}ms \u00B1{} (API {})", rtt, jit, static_cast<int>(std::round(metrics.http_ttfb_ms)));
+						else
+							label = epro::format(L"{}ms \u00B1{}", rtt, jit);
+						if(rtt < 80)
+							badge_col = irr::video::SColor(255, 163, 190, 140); // #A3BE8C nord14
+						else if(rtt <= 160)
+							badge_col = irr::video::SColor(255, 235, 203, 139); // #EBCB8B nord13
+						else
+							badge_col = irr::video::SColor(255, 191, 97, 106);  // #BF616A nord11
+					}
+					stServerPing->setText(label.c_str());
+					stServerPing->setOverrideColor(badge_col);
+				}
+			}
+		}
 		DrawGUI();
 		DrawSpec();
 		if(cardimagetextureloading) {
@@ -2818,6 +2856,8 @@ void Game::UpdateRepoInfo(const GitRepo* repo, RepoGui* grepo) {
 	}
 }
 void Game::LoadServers() {
+	ServerLobby::serversVector.clear();
+	serverChoice->clear();
 	for(auto& _config : { &gGameConfig->user_configs, &gGameConfig->configs }) {
 		auto& config = *_config;
 		auto it = config.find("servers");
@@ -2827,18 +2867,28 @@ void Game::LoadServers() {
 					ServerInfo tmp_server{};
 					tmp_server.name = BufferIO::DecodeUTF8(obj.at("name").get_ref<std::string&>());
 					tmp_server.address = obj.at("address").get<std::string>();
-					tmp_server.roomaddress = obj.at("roomaddress").get<std::string>();
-					tmp_server.roomlistport = obj.at("roomlistport").get<uint16_t>();
+					tmp_server.roomaddress = obj.value("roomaddress", tmp_server.address);
+					tmp_server.roomlistport = obj.value("roomlistport", static_cast<uint16_t>(0));
 					tmp_server.duelport = obj.at("duelport").get<uint16_t>();
-					{
-						auto protocolIt = obj.find("roomlistprotocol");
-						if(protocolIt != obj.end() && protocolIt->is_string()) {
-							tmp_server.protocol = ServerInfo::GetProtocol(protocolIt->get_ref<std::string&>());
-						}
+					if(auto protocolIt = obj.find("roomlistprotocol"); protocolIt != obj.end() && protocolIt->is_string()) {
+						tmp_server.protocol = ServerInfo::GetProtocol(protocolIt->get_ref<std::string&>());
 					}
-					int i = serverChoice->addItem(tmp_server.name.data());
-					if(gGameConfig->lastServer == tmp_server.name)
-						serverChoice->setSelected(i);
+					if(auto wpIt = obj.find("protocol"); wpIt != obj.end() && wpIt->is_string()) {
+						tmp_server.wire_protocol = ServerInfo::ParseWireProtocol(wpIt->get_ref<std::string&>());
+					}
+					if(auto pinIt = obj.find("pinned_top"); pinIt != obj.end() && pinIt->is_boolean()) {
+						tmp_server.pinned_top = pinIt->get<bool>();
+					}
+					if(auto rltIt = obj.find("roomlist_type"); rltIt != obj.end() && rltIt->is_string()) {
+						tmp_server.roomlist_type = ServerInfo::ParseRoomListType(rltIt->get_ref<std::string&>(), tmp_server.wire_protocol);
+					} else {
+						tmp_server.roomlist_type = ServerInfo::ParseRoomListType("", tmp_server.wire_protocol);
+					}
+					if(auto verIt = obj.find("pro_version"); verIt != obj.end() && verIt->is_number_unsigned()) {
+						tmp_server.srvpro_version = verIt->get<uint16_t>();
+					}
+					const wchar_t* badge = tmp_server.IsSrvpro() ? L"[SRVPRO] " : L"[EDOPRO] ";
+					tmp_server.display_name = std::wstring(badge) + tmp_server.name;
 					ServerLobby::serversVector.push_back(std::move(tmp_server));
 				}
 				catch(const std::exception& e) {
@@ -2847,6 +2897,24 @@ void Game::LoadServers() {
 			}
 		}
 	}
+	// Layered sorting: pinned_top first, then srvpro servers above stock ProjectIgnis servers
+	std::stable_sort(ServerLobby::serversVector.begin(), ServerLobby::serversVector.end(),
+		[](const ServerInfo& a, const ServerInfo& b) {
+			if(a.pinned_top != b.pinned_top)
+				return a.pinned_top > b.pinned_top;
+			if(a.IsSrvpro() != b.IsSrvpro())
+				return a.IsSrvpro() > b.IsSrvpro();
+			return false;
+		});
+	std::vector<ServerPingTarget> ping_targets;
+	ping_targets.reserve(ServerLobby::serversVector.size());
+	for(const auto& srv : ServerLobby::serversVector) {
+		int idx = serverChoice->addItem(srv.display_name.c_str());
+		if(gGameConfig->lastServer == srv.name || gGameConfig->lastServer == srv.display_name)
+			serverChoice->setSelected(idx);
+		ping_targets.push_back(ServerPingTarget{ srv.address, srv.duelport });
+	}
+	gServerPinger.SetTargets(std::move(ping_targets));
 }
 void Game::ShowCardInfo(uint32_t code, bool resize, imgType type) {
 	static auto prevtype = imgType::ART;
@@ -3646,6 +3714,7 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 	}
 
 	gEdopbotManager.StopBot();
+	gServerPinger.Stop();
 	if(guiFont) guiFont->drop();
 	if(textFont) textFont->drop();
 	if(numFont) numFont->drop();

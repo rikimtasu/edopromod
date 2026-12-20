@@ -7,6 +7,8 @@
 #include <IGUIWindow.h>
 #include <ICursorControl.h>
 #include "server_lobby.h"
+#include "server_pinger.h"
+#include "srvpro_shim.h"
 #include "utils.h"
 #include "data_manager.h"
 #include "game.h"
@@ -175,6 +177,40 @@ void ServerLobby::GetRoomsThread() {
 	mainGame->serverChoice->setEnabled(false);
 	mainGame->roomListTable->setVisible(false);
 
+	// Preset-only srvpro servers synthesize quick-join rule rooms (M#, T#, AI#, S#)
+	if(serverInfo.IsSrvpro() && serverInfo.roomlist_type == ServerInfo::RoomListType::PRESET_ONLY) {
+		roomsVector.clear();
+		auto add_preset = [&](const char* id, const wchar_t* title, const wchar_t* notes, uint8_t mode) {
+			RoomInfo r{};
+			r.srvpro_roomid = id;
+			r.id = 0;
+			r.name = title;
+			r.description = notes;
+			r.locked = false;
+			r.started = false;
+			r.info.mode = mode;
+			r.info.rule = 0;
+			r.info.duel_rule = 5;
+			r.info.team1 = (mode == 2) ? 2 : 1;
+			r.info.team2 = (mode == 2) ? 2 : 1;
+			r.info.best_of = (mode == 1) ? 3 : 1;
+			r.info.duel_flag_low = DUEL_MODE_MR5;
+			r.info.start_lp = 8000;
+			r.info.start_hand = 5;
+			r.info.draw_count = 1;
+			r.info.time_limit = 180;
+			r.info.sizes = { {40, 60}, {0, 15}, {0, 15} };
+			roomsVector.push_back(std::move(r));
+		};
+		add_preset("M#", L"[Match] Quick Match (M#)", L"SrvPro Match (Best of 3, MR5, 8000 LP)", 1);
+		add_preset("S#", L"[Single] Quick Single (S#)", L"SrvPro Single Duel (MR5, 8000 LP)", 0);
+		add_preset("T#", L"[Tag] Quick Tag (T#)", L"SrvPro 2v2 Tag Duel (MR5)", 2);
+		add_preset("AI#", L"[AI] Quick Bot Room (AI#)", L"SrvPro Server AI Duel", 0);
+		has_refreshed = true;
+		is_refreshing = false;
+		return;
+	}
+
 	std::string retrieved_data;
 	char curl_error_buffer[CURL_ERROR_SIZE];
 	auto curl_handle = curl_easy_init();
@@ -182,7 +218,7 @@ void ServerLobby::GetRoomsThread() {
 	curl_easy_setopt(curl_handle, CURLOPT_FAILONERROR, 1L);
 	curl_easy_setopt(curl_handle, CURLOPT_URL, epro::format("{}://{}:{}/api/getrooms", serverInfo.GetProtocolString(), serverInfo.roomaddress, serverInfo.roomlistport).data());
 	curl_easy_setopt(curl_handle, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
-	curl_easy_setopt(curl_handle, CURLOPT_CONNECTTIMEOUT, 60L);
+	curl_easy_setopt(curl_handle, CURLOPT_CONNECTTIMEOUT, 10L);
 	curl_easy_setopt(curl_handle, CURLOPT_TIMEOUT, 15L);
 	curl_easy_setopt(curl_handle, CURLOPT_WRITEDATA, &retrieved_data);
 	curl_easy_setopt(curl_handle, CURLOPT_USERAGENT, ygo::Utils::GetUserAgent().data());
@@ -192,6 +228,10 @@ void ServerLobby::GetRoomsThread() {
 		curl_easy_setopt(curl_handle, CURLOPT_CAINFO, gGameConfig->ssl_certificate_path.data());
 
 	auto res = curl_easy_perform(curl_handle);
+	curl_off_t ttfb_us = 0;
+	if(res == CURLE_OK && curl_easy_getinfo(curl_handle, CURLINFO_STARTTRANSFER_TIME_T, &ttfb_us) == CURLE_OK && ttfb_us > 0) {
+		gServerPinger.RecordHttpTtfb(static_cast<size_t>(selected), static_cast<double>(ttfb_us) / 1000.0);
+	}
 	curl_easy_cleanup(curl_handle);
 	if(res != CURLE_OK) {
 		if(gGameConfig->logDownloadErrors) {
@@ -209,6 +249,44 @@ void ServerLobby::GetRoomsThread() {
 	}
 
 	roomsVector.clear();
+	if(serverInfo.IsSrvpro()) {
+		std::vector<srvpro::ParsedSrvproRoom> parsed;
+		std::string parse_err;
+		if(!srvpro::ParseSrvproRoomsResponse(retrieved_data, parsed, parse_err)) {
+			ErrorLog("srvpro room list error: {}", parse_err);
+			mainGame->PopupMessage(BufferIO::DecodeUTF8(parse_err));
+			has_refreshed = true;
+			is_refreshing = false;
+			return;
+		}
+		for(const auto& pr : parsed) {
+			RoomInfo room{};
+			room.id = pr.roomid_num;
+			room.srvpro_roomid = pr.roomid_str;
+			room.name = BufferIO::DecodeUTF8(pr.roomname);
+			room.description = BufferIO::DecodeUTF8(pr.roomnotes);
+			room.locked = pr.needpass;
+			room.started = pr.started;
+			room.info.mode = static_cast<uint8_t>(pr.mode);
+			room.info.rule = static_cast<uint8_t>(pr.rule);
+			room.info.duel_rule = static_cast<uint8_t>(pr.duel_rule);
+			room.info.team1 = (pr.mode == 2) ? 2 : 1;
+			room.info.team2 = (pr.mode == 2) ? 2 : 1;
+			room.info.best_of = (pr.mode == 1) ? 3 : 1;
+			room.info.duel_flag_low = DUEL_MODE_MR5;
+			room.info.start_lp = static_cast<uint32_t>(pr.start_lp);
+			room.info.start_hand = static_cast<uint8_t>(pr.start_hand);
+			room.info.draw_count = static_cast<uint8_t>(pr.draw_count);
+			room.info.time_limit = static_cast<uint16_t>(pr.time_limit);
+			room.info.sizes = { {40, 60}, {0, 15}, {0, 15} };
+			for(const auto& p : pr.players)
+				room.players.push_back(BufferIO::DecodeUTF8(p));
+			roomsVector.push_back(std::move(room));
+		}
+		has_refreshed = true;
+		is_refreshing = false;
+		return;
+	}
 	try {
 		auto j = nlohmann::json::parse(retrieved_data);
 		if(j.size()) {
@@ -276,10 +354,21 @@ void ServerLobby::JoinServer(bool host) {
 	mainGame->ebNickName->setText(mainGame->ebNickNameOnline->getText());
 	auto selected = mainGame->serverChoice->getSelected();
 	if (selected < 0) return;
-	const auto& serverinfo = serversVector[selected].Resolved();
+	const auto& srv = serversVector[selected];
+	const auto& serverinfo = srv.Resolved();
 	if(serverinfo.address.family == epro::Address::UNK)
 		return;
+	DuelClient::SetSrvproMode(srv.IsSrvpro(), srv.srvpro_version);
 	if(host) {
+		if(srv.IsSrvpro()) {
+			srvpro::RuleTokenOptions ropts;
+			ropts.mode_prefix = "M";
+			ropts.password = BufferIO::EncodeUTF8(mainGame->ebServerPass->getText());
+			mainGame->dInfo.secret.pass = BufferIO::DecodeUTF8(srvpro::BuildRulePasswordString(ropts));
+			if(!DuelClient::StartClient(serverinfo.address, serverinfo.port, 0, false))
+				return;
+			return;
+		}
 		if(!DuelClient::StartClient(serverinfo.address, serverinfo.port))
 			return;
 	} else {
@@ -296,9 +385,17 @@ void ServerLobby::JoinServer(bool host) {
 			if(*text == L'\0')
 				return;
 			mainGame->wRoomPassword->setVisible(false);
-			mainGame->dInfo.secret.pass = text;
-		} else
+			if(srv.IsSrvpro() && !room->srvpro_roomid.empty()) {
+				std::string combined = room->srvpro_roomid + "$" + BufferIO::EncodeUTF8(text);
+				mainGame->dInfo.secret.pass = BufferIO::DecodeUTF8(combined);
+			} else {
+				mainGame->dInfo.secret.pass = text;
+			}
+		} else if(srv.IsSrvpro() && !room->srvpro_roomid.empty()) {
+			mainGame->dInfo.secret.pass = BufferIO::DecodeUTF8(room->srvpro_roomid);
+		} else {
 			mainGame->dInfo.secret.pass.clear();
+		}
 		if(!DuelClient::StartClient(serverinfo.address, serverinfo.port, room->id, false))
 			return;
 	}

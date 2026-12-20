@@ -19,6 +19,7 @@
 #include "deck_manager.h"
 #include "RNG/mt19937.h"
 #include "replay.h"
+#include "srvpro_shim.h"
 #include "address.h"
 
 namespace ygo {
@@ -50,6 +51,8 @@ public:
 	static uint16_t temp_ver;
 	static bool try_needed;
 	static bool is_local_host;
+	static bool srvpro_mode;
+	static srvpro::SessionState srvpro_state;
 	static std::atomic<bool> answered;
 
 	static void JoinFromDiscord();
@@ -77,6 +80,14 @@ public:
 	static bool IsConnected() {
 		return !!connect_state;
 	};
+	static void SetSrvproMode(bool enabled, uint16_t version = srvpro::PROTO_VER_1361) {
+		srvpro_mode = enabled;
+		srvpro_state = srvpro::SessionState{};
+		srvpro_state.proto_version = version;
+	}
+	static bool IsSrvproMode() {
+		return srvpro_mode;
+	}
 	static void SetResponseB(const void* respB, size_t len) {
 		response_buf.resize(len);
 		memcpy(response_buf.data(), respB, len);

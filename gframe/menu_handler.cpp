@@ -3,6 +3,7 @@
 #include "game_config.h"
 #include "menu_handler.h"
 #include "edopbot_manager.h"
+#include "srvpro_shim.h"
 #include "netserver.h"
 #include "duelclient.h"
 #include "deck_manager.h"
@@ -35,6 +36,25 @@ namespace ygo {
 static void UpdateDeck() {
 	gGameConfig->lastdeck = mainGame->cbDeckSelect->getItem(mainGame->cbDeckSelect->getSelected());
 	const auto& deck = mainGame->deckBuilder.GetCurrentDeck();
+	if(DuelClient::IsSrvproMode()) {
+		std::vector<uint32_t> main_codes, extra_codes, side_codes, main_types;
+		main_codes.reserve(deck.main.size());
+		main_types.reserve(deck.main.size() + deck.extra.size() + deck.side.size());
+		for(const auto& c : deck.main) { main_codes.push_back(c->code); main_types.push_back(c->type); }
+		extra_codes.reserve(deck.extra.size());
+		for(const auto& c : deck.extra) { extra_codes.push_back(c->code); main_types.push_back(c->type); }
+		side_codes.reserve(deck.side.size());
+		for(const auto& c : deck.side) { side_codes.push_back(c->code); main_types.push_back(c->type); }
+		std::vector<uint8_t> payload;
+		std::string err;
+		if(!srvpro::EncodeUpdateDeck(main_codes, extra_codes, side_codes, main_types, payload, err)) {
+			mainGame->PopupMessage(BufferIO::DecodeUTF8(err));
+			return;
+		}
+		DuelClient::SendBufferToServer(CTOS_UPDATE_DECK, payload.data(), payload.size());
+		gdeckManager->sent_deck = mainGame->deckBuilder.GetCurrentDeck();
+		return;
+	}
 	uint8_t deckbuf[0xf000];
 	auto* pdeck = deckbuf;
 	static constexpr auto max_deck_size = sizeof(deckbuf) / sizeof(uint32_t) - 2;
