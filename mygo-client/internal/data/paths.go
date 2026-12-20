@@ -1,0 +1,76 @@
+package data
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// ResolveRuntimeRoot locates the EDOProMod asset root directory containing expansions/, config/, deck/, pics/.
+func ResolveRuntimeRoot() string {
+	candidates := []string{
+		".",
+		"..",
+		filepath.Join("..", "build", "gframe"),
+		filepath.Join("build", "gframe"),
+		filepath.Join("..", "runtime"),
+		"runtime",
+	}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append([]string{
+			exeDir,
+			filepath.Join(exeDir, "..", "build", "gframe"),
+			filepath.Join(exeDir, "build", "gframe"),
+		}, candidates...)
+	}
+	for _, dir := range candidates {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		if fileExists(filepath.Join(abs, "expansions", "cards.cdb")) &&
+			fileExists(filepath.Join(abs, "config", "strings.conf")) {
+			return abs
+		}
+	}
+	// Fallback: any directory containing config/configs.json
+	for _, dir := range candidates {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		if fileExists(filepath.Join(abs, "config", "configs.json")) {
+			return abs
+		}
+	}
+	cwd, _ := os.Getwd()
+	return cwd
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// FindSidecarBinary locates an edopbot sidecar binary (deckopt.exe, edopbot.exe, indexer.exe).
+func FindSidecarBinary(root, name string) string {
+	names := []string{name}
+	if filepath.Ext(name) == "" {
+		names = []string{name + ".exe", name}
+	}
+	dirs := []string{
+		filepath.Join(root, "sidecars", "edopbot"),
+		filepath.Join(root, "runtime", "sidecars", "edopbot"),
+		filepath.Join(root, "..", "runtime", "sidecars", "edopbot"),
+		filepath.Join(root, "..", "..", "runtime", "sidecars", "edopbot"),
+	}
+	for _, d := range dirs {
+		for _, n := range names {
+			c := filepath.Join(d, n)
+			if abs, err := filepath.Abs(c); err == nil && fileExists(abs) {
+				return abs
+			}
+		}
+	}
+	return ""
+}

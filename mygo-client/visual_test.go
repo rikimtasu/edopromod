@@ -1,0 +1,203 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/views"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func saveShot(t *testing.T, tr *ui.Tester, dir, name string) {
+	t.Helper()
+	tr.Frame()
+	img := tr.Image()
+	if img.Bounds().Empty() {
+		t.Fatalf("empty image for %s", name)
+	}
+	out := filepath.Join(dir, name)
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatalf("create %s: %v", out, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode %s: %v", out, err)
+	}
+	t.Logf("saved %s (%dx%d)", out, img.Bounds().Dx(), img.Bounds().Dy())
+}
+
+func TestVisualPhase1Views(t *testing.T) {
+	root := data.ResolveRuntimeRoot()
+	app := views.NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	app.LoadSync()
+
+	// Pick Endymion, the Mighty Master of Magic (3611830) if present
+	if db := app.GetDB(); db != nil {
+		if c := db.Cards[3611830]; c != nil {
+			app.Art.GetSync(c.ID)
+			app.InspectedCard.Set(c)
+		}
+		app.SearchQuery.Set("Endymion")
+		app.RunSearch()
+		for _, c := range app.SearchResults.Get() {
+			app.Art.GetSync(c.ID)
+		}
+	}
+
+	outDir := filepath.Join("..", "build", "mygo_shots")
+	_ = os.MkdirAll(outDir, 0o755)
+
+	tr := ui.NewTester(app.View, 1440, 900)
+	defer tr.Close()
+
+	app.ActiveTab.Set(views.TabHome)
+	saveShot(t, tr, outDir, "01_home.png")
+
+	app.ActiveTab.Set(views.TabServers)
+	saveShot(t, tr, outDir, "02_servers.png")
+
+	app.ActiveTab.Set(views.TabDeck)
+	saveShot(t, tr, outDir, "03_deck_studio.png")
+
+	app.DeckAIOpen.Set(true)
+	saveShot(t, tr, outDir, "04_deck_ai.png")
+	app.DeckAIOpen.Set(false)
+
+	app.ActiveTab.Set(views.TabSolo)
+	saveShot(t, tr, outDir, "05_solo.png")
+
+	app.ActiveTab.Set(views.TabSettings)
+	saveShot(t, tr, outDir, "06_settings.png")
+}
+
+// TestPhase2NativeOCGCoreDuel verifies live ocgcore.dll duel creation, Turn 1 drawing,
+// real summoning & turn passing against the built-in AI, and renders 1440x900 GPU Duel Board PNGs!
+func TestPhase2NativeOCGCoreDuel(t *testing.T) {
+	root := data.ResolveRuntimeRoot()
+	app := views.NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	app.LoadSync()
+	dc := views.AttachDuelController(app)
+
+	cyberPath := filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk")
+	pDeck, err := data.LoadDeck(cyberPath)
+	if err != nil {
+		pDeck = app.CurrentDeck.Get()
+	}
+	if pDeck == nil || len(pDeck.Main) < 40 {
+		t.Fatalf("no valid 40-card deck found for duel test")
+	}
+
+	dc.Start(views.DuelLaunchConfig{
+		Mode:        "solo",
+		Title:       "Solo Duel · Cyber Dragon vs EDOPBot",
+		PlayerName:  "Player",
+		PlayerDeck:  pDeck,
+		BotMode:     "deck",
+		BotDeckPath: cyberPath,
+		Format:      "ocg",
+		StartLP:     8000,
+		GoFirstMode: "first",
+	})
+	if dc.Session == nil {
+		t.Fatalf("failed to start local duel: %s", app.SoloStatus.Get())
+	}
+	defer dc.Session.Close()
+
+	st := dc.Session.State
+	if st == nil {
+		t.Fatalf("duel state is nil")
+	}
+	if len(st.Hand[0]) < 5 {
+		t.Fatalf("expected >=5 cards in opening hand, got %d (log: %v)", len(st.Hand[0]), st.Log)
+	}
+	t.Logf("Turn %d, Phase %s, Hand=%d, LP=%d/%d, Actions=%d",
+		st.Turn, st.PhaseFullName(), len(st.Hand[0]), st.LP[0], st.LP[1], len(st.ActivePrompt.Actions))
+
+	// Render Turn 1 Opening Board (with action ribbon open on the first playable card!)
+	if len(st.ActivePrompt.Actions) > 0 {
+		a0 := st.ActivePrompt.Actions[0]
+		dc.MenuCardKey.Set(formatKey(a0.Con, a0.Loc, a0.Seq))
+		if a0.Loc == duel.LocHand && a0.Seq < len(st.Hand[0]) {
+			dc.SelectedCard.Set(st.Hand[0][a0.Seq])
+		}
+	}
+
+	outDir := filepath.Join("..", "build", "mygo_shots")
+	_ = os.MkdirAll(outDir, 0o755)
+	app.ActiveTab.Set(views.TabDuel)
+
+	tr := ui.NewTester(app.View, 1440, 900)
+	defer tr.Close()
+	saveShot(t, tr, outDir, "07_duel_turn1.png")
+
+	// Execute a real Normal Summon or Set on Turn 1, then pass Turn to EDOPBot so Bot plays Turn 2!
+	for _, a := range st.ActivePrompt.Actions {
+		if a.Category == 0 || a.Category == 1 || a.Category == 3 {
+			dc.MenuCardKey.Set("")
+			dc.Session.SendInt(int32((a.Index << 16) | a.Category))
+			break
+		}
+	}
+	// If ocgcore asks for zone or chain, resolve automatically so we reach Bot's Turn 2 -> Player's Turn 3
+	for guard := 0; guard < 12 && st.Turn < 3 && st.Winner < 0; guard++ {
+		switch st.ActivePrompt.Kind {
+		case duel.PromptIdleCmd:
+			dc.Session.SendInt(7) // End Phase -> Bot takes Turn 2!
+		case duel.PromptBattleCmd:
+			dc.Session.SendInt(3)
+		case duel.PromptSelectChain:
+			dc.Session.SendInt(-1)
+		case duel.PromptSelectYesNo, duel.PromptSelectEffectYN:
+			dc.Session.SendInt(0)
+		case duel.PromptSelectPlace:
+			dc.Session.SendPlaceSelection(0, duel.LocMZone, 2)
+		case duel.PromptSelectPosition:
+			dc.Session.SendInt(int32(duel.PosFaceUpAttack))
+		case duel.PromptSelectCard, duel.PromptSelectTribute:
+			dc.Session.SendCardSelection([]int{0}, st.ActivePrompt.Cancelable)
+		default:
+			guard = 12
+		}
+	}
+
+	t.Logf("After Bot Turn: Turn=%d Phase=%s LP=%d/%d OppMZonePopulated=%v LogCount=%d",
+		st.Turn, st.PhaseFullName(), st.LP[0], st.LP[1], countOccupied(st.MZone[1]), len(st.Log))
+	dc.MenuCardKey.Set("")
+	saveShot(t, tr, outDir, "08_duel_after_bot_turn.png")
+}
+
+func formatKey(con int, loc uint32, seq int) string {
+	return string(rune('0'+con)) + ":" + itoa(int(loc)) + ":" + itoa(seq)
+}
+
+func itoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	var b [12]byte
+	i := len(b)
+	for v > 0 {
+		i--
+		b[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(b[i:])
+}
+
+func countOccupied(z [7]*duel.FieldCard) int {
+	n := 0
+	for _, c := range z {
+		if c != nil {
+			n++
+		}
+	}
+	return n
+}

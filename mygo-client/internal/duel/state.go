@@ -1,0 +1,1035 @@
+package duel
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"edopromod/mygo-client/internal/data"
+)
+
+// Core location / position / phase / MSG constants matching ocgapi_constants.h.
+const (
+	LocDeck    uint32 = 0x01
+	LocHand    uint32 = 0x02
+	LocMZone   uint32 = 0x04
+	LocSZone   uint32 = 0x08
+	LocGrave   uint32 = 0x10
+	LocRemoved uint32 = 0x20
+	LocExtra   uint32 = 0x40
+	LocOverlay uint32 = 0x80
+
+	PosFaceUpAttack    uint32 = 0x1
+	PosFaceDownAttack  uint32 = 0x2
+	PosFaceUpDefense   uint32 = 0x4
+	PosFaceDownDefense uint32 = 0x8
+	PosFaceUp          uint32 = PosFaceUpAttack | PosFaceUpDefense
+	PosFaceDown        uint32 = PosFaceDownAttack | PosFaceDownDefense
+	PosDefense         uint32 = PosFaceUpDefense | PosFaceDownDefense
+
+	PhaseDraw     uint16 = 0x01
+	PhaseStandby  uint16 = 0x02
+	PhaseMain1    uint16 = 0x04
+	PhaseBattleSt uint16 = 0x08
+	PhaseBattle   uint16 = 0x10
+	PhaseDamage   uint16 = 0x20
+	PhaseMain2    uint16 = 0x100
+	PhaseEnd      uint16 = 0x200
+
+	MsgRetry            uint8 = 1
+	MsgHint             uint8 = 2
+	MsgWaiting          uint8 = 3
+	MsgStart            uint8 = 4
+	MsgWin              uint8 = 5
+	MsgUpdateData       uint8 = 6
+	MsgUpdateCard       uint8 = 7
+	MsgSelectBattleCmd  uint8 = 10
+	MsgSelectIdleCmd    uint8 = 11
+	MsgSelectEffectYN   uint8 = 12
+	MsgSelectYesNo      uint8 = 13
+	MsgSelectOption     uint8 = 14
+	MsgSelectCard       uint8 = 15
+	MsgSelectChain      uint8 = 16
+	MsgSelectPlace      uint8 = 18
+	MsgSelectPosition   uint8 = 19
+	MsgSelectTribute    uint8 = 20
+	MsgSelectUnselect   uint8 = 26
+	MsgConfirmCards     uint8 = 31
+	MsgShuffleDeck      uint8 = 32
+	MsgShuffleHand      uint8 = 33
+	MsgShuffleExtra     uint8 = 39
+	MsgNewTurn          uint8 = 40
+	MsgNewPhase         uint8 = 41
+	MsgMove             uint8 = 50
+	MsgPosChange        uint8 = 53
+	MsgSet              uint8 = 54
+	MsgSwap             uint8 = 55
+	MsgSummoning        uint8 = 60
+	MsgSummoned         uint8 = 61
+	MsgSpSummoning      uint8 = 62
+	MsgSpSummoned       uint8 = 63
+	MsgFlipSummoning    uint8 = 64
+	MsgChaining         uint8 = 70
+	MsgDraw             uint8 = 90
+	MsgDamage           uint8 = 91
+	MsgRecover          uint8 = 92
+	MsgLPUpdate         uint8 = 94
+	MsgPayLPCost        uint8 = 100
+	MsgAttack           uint8 = 110
+	MsgBattle           uint8 = 111
+)
+
+// FieldCard represents a single card instance on the duel field or in a zone.
+type FieldCard struct {
+	Code     uint32
+	Con      int
+	Loc      uint32
+	Seq      int
+	Pos      uint32
+	ATK      int32
+	DEF      int32
+	Level    uint32
+	Overlays []uint32
+}
+
+func (c *FieldCard) IsFaceUp() bool  { return c != nil && c.Pos&PosFaceUp != 0 }
+func (c *FieldCard) IsDefense() bool { return c != nil && c.Pos&PosDefense != 0 }
+
+type PromptKind int
+
+const (
+	PromptNone PromptKind = iota
+	PromptIdleCmd
+	PromptBattleCmd
+	PromptSelectCard
+	PromptSelectChain
+	PromptSelectPlace
+	PromptSelectPosition
+	PromptSelectYesNo
+	PromptSelectEffectYN
+	PromptSelectOption
+	PromptSelectTribute
+	PromptGameOver
+)
+
+type ActionOption struct {
+	Category int // 0=Summon, 1=SpSummon, 2=Repos, 3=MSet, 4=SSet, 5=Activate, 6=ToBP, 7=ToEP, 8=Attack
+	Index    int
+	Code     uint32
+	Con      int
+	Loc      uint32
+	Seq      int
+	Desc     uint64
+	Label    string
+}
+
+type CardChoice struct {
+	Index int
+	Code  uint32
+	Con   int
+	Loc   uint32
+	Seq   int
+	Pos   uint32
+	Desc  uint64
+}
+
+type Prompt struct {
+	Kind       PromptKind
+	Player     int // raw engine player (0 or 1)
+	Title      string
+	Cancelable bool
+	Forced     bool
+	Min        int
+	Max        int
+	Actions    []ActionOption
+	CanBP      bool
+	CanM2      bool
+	CanEP      bool
+	Cards      []CardChoice
+	PlaceMask  uint32 // bit=1 means selectable!
+	PosMask    uint8
+	Options    []uint64
+	EffectCode uint32
+}
+
+// DuelState holds the complete, renderable state of an active Yu-Gi-Oh! duel.
+type DuelState struct {
+	DB          *data.CardDB
+	Title       string
+	PlayerNames [2]string
+	LocalPlayer int // which raw team (0 or 1) is the bottom player ("You")
+	IsOnline    bool
+	CompatMode  bool
+
+	LP         [2]int
+	StartLP    int
+	Turn       int
+	TurnPlayer int // mapped to local (0=You, 1=Opponent)
+	Phase      uint16
+	Winner     int // -1=ongoing, 0=You, 1=Opponent, 2=Draw
+	WinReason  int
+
+	MZone      [2][7]*FieldCard // 0..4 MMZ, 5..6 EMZ
+	SZone      [2][8]*FieldCard // 0..4 STZ, 5 Field, 6..7 Pendulum
+	Hand       [2][]*FieldCard
+	Grave      [2][]*FieldCard
+	Removed    [2][]*FieldCard
+	Extra      [2][]*FieldCard
+	DeckCount  [2]int
+	ExtraCount [2]int
+
+	ActivePrompt Prompt
+	SelectedIdxs map[int]bool
+	Log          []string
+	LastBanner   string
+}
+
+func NewDuelState(db *data.CardDB, title, p0Name, p1Name string, startLP int) *DuelState {
+	if startLP <= 0 {
+		startLP = 8000
+	}
+	if p0Name == "" {
+		p0Name = "Player"
+	}
+	if p1Name == "" {
+		p1Name = "EDOPBot"
+	}
+	return &DuelState{
+		DB:           db,
+		Title:        title,
+		PlayerNames:  [2]string{p0Name, p1Name},
+		LP:           [2]int{startLP, startLP},
+		StartLP:      startLP,
+		Winner:       -1,
+		SelectedIdxs: map[int]bool{},
+		LastBanner:   "Duel Initializing...",
+	}
+}
+
+func (s *DuelState) mapPlayer(raw uint8) int {
+	if int(raw)&1 == s.LocalPlayer {
+		return 0
+	}
+	return 1
+}
+
+func (s *DuelState) cardName(code uint32) string {
+	if code == 0 {
+		return "Face-down Card"
+	}
+	if s.DB != nil {
+		if c := s.DB.Cards[code]; c != nil && c.Name != "" {
+			return c.Name
+		}
+	}
+	return fmt.Sprintf("Card #%d", code)
+}
+
+func (s *DuelState) fillStats(fc *FieldCard) {
+	if fc == nil || fc.Code == 0 || s.DB == nil {
+		return
+	}
+	if c := s.DB.Cards[fc.Code]; c != nil {
+		fc.ATK = c.ATK
+		fc.DEF = c.DEF
+		fc.Level = c.Level()
+	}
+}
+
+func (s *DuelState) AddLog(line string) {
+	s.Log = append(s.Log, line)
+	if len(s.Log) > 120 {
+		s.Log = s.Log[len(s.Log)-120:]
+	}
+}
+
+func (s *DuelState) PhaseLabel() string {
+	switch s.Phase {
+	case PhaseDraw:
+		return "DP"
+	case PhaseStandby:
+		return "SP"
+	case PhaseMain1:
+		return "M1"
+	case PhaseBattleSt, PhaseBattle, PhaseDamage:
+		return "BP"
+	case PhaseMain2:
+		return "M2"
+	case PhaseEnd:
+		return "EP"
+	default:
+		return "M1"
+	}
+}
+
+func (s *DuelState) PhaseFullName() string {
+	switch s.Phase {
+	case PhaseDraw:
+		return "Draw Phase"
+	case PhaseStandby:
+		return "Standby Phase"
+	case PhaseMain1:
+		return "Main Phase 1"
+	case PhaseBattleSt, PhaseBattle, PhaseDamage:
+		return "Battle Phase"
+	case PhaseMain2:
+		return "Main Phase 2"
+	case PhaseEnd:
+		return "End Phase"
+	default:
+		return "Standby"
+	}
+}
+
+// ActionsForCard returns all currently available Idle/Battle actions for a specific card location.
+func (s *DuelState) ActionsForCard(con int, loc uint32, seq int) []ActionOption {
+	if s.ActivePrompt.Kind != PromptIdleCmd && s.ActivePrompt.Kind != PromptBattleCmd {
+		return nil
+	}
+	var out []ActionOption
+	for _, a := range s.ActivePrompt.Actions {
+		if a.Con == con && a.Loc == loc && a.Seq == seq {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// IsZoneSelectable reports whether bit for (con, loc, seq) is selectable during MSG_SELECT_PLACE.
+func (s *DuelState) IsZoneSelectable(con int, loc uint32, seq int) bool {
+	if s.ActivePrompt.Kind != PromptSelectPlace {
+		return false
+	}
+	bit := zoneBit(con, loc, seq)
+	if bit < 0 {
+		return false
+	}
+	return (s.ActivePrompt.PlaceMask & (1 << uint(bit))) != 0
+}
+
+func zoneBit(con int, loc uint32, seq int) int {
+	base := 0
+	if con == 1 {
+		base = 16
+	}
+	switch loc {
+	case LocMZone:
+		if seq >= 0 && seq <= 6 {
+			return base + seq
+		}
+	case LocSZone:
+		if seq >= 0 && seq <= 7 {
+			return base + 8 + seq
+		}
+	}
+	return -1
+}
+
+type byteReader struct {
+	b   []byte
+	off int
+}
+
+func (r *byteReader) rem() int { return len(r.b) - r.off }
+func (r *byteReader) u8() uint8 {
+	if r.off >= len(r.b) {
+		return 0
+	}
+	v := r.b[r.off]
+	r.off++
+	return v
+}
+func (r *byteReader) u16() uint16 {
+	if r.off+2 > len(r.b) {
+		r.off = len(r.b)
+		return 0
+	}
+	v := binary.LittleEndian.Uint16(r.b[r.off:])
+	r.off += 2
+	return v
+}
+func (r *byteReader) u32() uint32 {
+	if r.off+4 > len(r.b) {
+		r.off = len(r.b)
+		return 0
+	}
+	v := binary.LittleEndian.Uint32(r.b[r.off:])
+	r.off += 4
+	return v
+}
+func (r *byteReader) u64() uint64 {
+	if r.off+8 > len(r.b) {
+		r.off = len(r.b)
+		return 0
+	}
+	v := binary.LittleEndian.Uint64(r.b[r.off:])
+	r.off += 8
+	return v
+}
+func (r *byteReader) count(compat bool) int {
+	if compat {
+		return int(r.u8())
+	}
+	return int(r.u32())
+}
+func (r *byteReader) seq(compat bool) int {
+	if compat {
+		return int(r.u8())
+	}
+	return int(r.u32())
+}
+func (r *byteReader) desc(compat bool) uint64 {
+	if compat {
+		return uint64(r.u32())
+	}
+	return r.u64()
+}
+
+type wireLoc struct {
+	con uint8
+	loc uint8
+	seq uint32
+	pos uint32
+}
+
+func (r *byteReader) readLoc(compat bool) wireLoc {
+	var wl wireLoc
+	wl.con = r.u8()
+	wl.loc = r.u8()
+	if compat {
+		wl.seq = uint32(r.u8())
+		wl.pos = uint32(r.u8())
+	} else {
+		wl.seq = r.u32()
+		wl.pos = r.u32()
+	}
+	return wl
+}
+
+// ApplyMessage decodes an ocgcore / STOC_GAME_MSG packet and updates DuelState.
+// Returns true if this packet is an interactive prompt requiring a response for rawPlayer.
+func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needsResponse bool, rawPlayer int) {
+	r := &byteReader{b: data}
+	switch msgType {
+	case MsgStart:
+		pt := r.u8()
+		if compat {
+			_ = r.u8()
+		}
+		if pt&0xf != 0 {
+			s.LocalPlayer = 1
+		} else {
+			s.LocalPlayer = 0
+		}
+		lp0 := int(r.u32())
+		lp1 := int(r.u32())
+		s.LP[s.mapPlayer(0)] = lp0
+		s.LP[s.mapPlayer(1)] = lp1
+		if lp0 > 0 {
+			s.StartLP = lp0
+		}
+		d0 := int(r.u16())
+		e0 := int(r.u16())
+		d1 := int(r.u16())
+		e1 := int(r.u16())
+		s.DeckCount[s.mapPlayer(0)] = d0
+		s.ExtraCount[s.mapPlayer(0)] = e0
+		s.DeckCount[s.mapPlayer(1)] = d1
+		s.ExtraCount[s.mapPlayer(1)] = e1
+		s.Turn = 0
+		s.Winner = -1
+		s.LastBanner = "Duel Start!"
+		s.AddLog("Duel started! Starting LP: " + fmt.Sprintf("%d", s.StartLP))
+
+	case MsgWin:
+		w := r.u8()
+		reason := int(r.u8())
+		s.WinReason = reason
+		if w == 2 {
+			s.Winner = 2
+			s.LastBanner = "Draw!"
+		} else {
+			s.Winner = s.mapPlayer(w)
+			if s.Winner == 0 {
+				s.LastBanner = "VICTORY! You won the duel!"
+			} else {
+				s.LastBanner = "DEFEAT — " + s.PlayerNames[1] + " won the duel."
+			}
+		}
+		s.ActivePrompt = Prompt{Kind: PromptGameOver, Title: s.LastBanner}
+		s.AddLog(s.LastBanner)
+
+	case MsgNewTurn:
+		p := r.u8()
+		s.Turn++
+		s.TurnPlayer = s.mapPlayer(p)
+		s.Phase = PhaseDraw
+		who := s.PlayerNames[s.TurnPlayer]
+		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, who)
+		s.AddLog(fmt.Sprintf("── Turn %d (%s) ──", s.Turn, who))
+
+	case MsgNewPhase:
+		ph := r.u16()
+		s.Phase = ph
+		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, s.PhaseFullName())
+		s.AddLog("Phase → " + s.PhaseFullName())
+
+	case MsgDraw:
+		rawP := r.u8()
+		p := s.mapPlayer(rawP)
+		cnt := r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			if !compat {
+				_ = r.u32() // position
+			} else {
+				code &= 0x7fffffff
+			}
+			fc := &FieldCard{
+				Code: code,
+				Con:  p,
+				Loc:  LocHand,
+				Seq:  len(s.Hand[p]),
+				Pos:  PosFaceUpAttack,
+			}
+			if p == 1 {
+				fc.Pos = PosFaceDownAttack
+			}
+			s.fillStats(fc)
+			s.Hand[p] = append(s.Hand[p], fc)
+			if s.DeckCount[p] > 0 {
+				s.DeckCount[p]--
+			}
+		}
+		s.AddLog(fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt))
+
+	case MsgMove:
+		code := r.u32()
+		prev := r.readLoc(compat)
+		curr := r.readLoc(compat)
+		_ = r.u32() // reason
+		pPrev := s.mapPlayer(prev.con)
+		pCurr := s.mapPlayer(curr.con)
+		card := s.removeFrom(pPrev, uint32(prev.loc), int(prev.seq))
+		if card == nil {
+			card = &FieldCard{Code: code}
+		}
+		if code != 0 {
+			card.Code = code
+		}
+		card.Con = pCurr
+		card.Loc = uint32(curr.loc)
+		card.Seq = int(curr.seq)
+		card.Pos = curr.pos
+		s.fillStats(card)
+		s.placeAt(pCurr, uint32(curr.loc), int(curr.seq), card)
+
+		if uint32(curr.loc) == LocMZone && card.IsFaceUp() {
+			s.AddLog(fmt.Sprintf("%s placed %s on field", s.PlayerNames[pCurr], s.cardName(card.Code)))
+		} else if uint32(curr.loc) == LocGrave {
+			s.AddLog(fmt.Sprintf("%s sent to GY", s.cardName(card.Code)))
+		} else if uint32(curr.loc) == LocRemoved {
+			s.AddLog(fmt.Sprintf("%s banished", s.cardName(card.Code)))
+		}
+
+	case MsgPosChange:
+		code := r.u32()
+		con := s.mapPlayer(r.u8())
+		loc := uint32(r.u8())
+		seq := int(r.u8())
+		_ = r.u8() // prev pos
+		newPos := uint32(r.u8())
+		if fc := s.getCard(con, loc, seq); fc != nil {
+			if code != 0 {
+				fc.Code = code
+			}
+			fc.Pos = newPos
+			s.fillStats(fc)
+		}
+
+	case MsgSet:
+		code := r.u32()
+		wl := r.readLoc(compat)
+		con := s.mapPlayer(wl.con)
+		if fc := s.getCard(con, uint32(wl.loc), int(wl.seq)); fc != nil {
+			if code != 0 {
+				fc.Code = code
+			}
+			fc.Pos = wl.pos
+		}
+		s.AddLog(fmt.Sprintf("%s set a card", s.PlayerNames[con]))
+
+	case MsgSummoning, MsgSpSummoning, MsgFlipSummoning:
+		code := r.u32()
+		wl := r.readLoc(compat)
+		con := s.mapPlayer(wl.con)
+		kind := "Normal Summoned"
+		if msgType == MsgSpSummoning {
+			kind = "Special Summoned"
+		} else if msgType == MsgFlipSummoning {
+			kind = "Flip Summoned"
+		}
+		s.AddLog(fmt.Sprintf("%s %s %s", s.PlayerNames[con], kind, s.cardName(code)))
+
+	case MsgChaining:
+		code := r.u32()
+		wl := r.readLoc(compat)
+		con := s.mapPlayer(wl.con)
+		s.AddLog(fmt.Sprintf("%s activated %s!", s.PlayerNames[con], s.cardName(code)))
+
+	case MsgAttack:
+		att := r.readLoc(compat)
+		def := r.readLoc(compat)
+		pAtt := s.mapPlayer(att.con)
+		attCard := s.getCard(pAtt, uint32(att.loc), int(att.seq))
+		attName := "Monster"
+		if attCard != nil {
+			attName = s.cardName(attCard.Code)
+		}
+		if def.loc == 0 {
+			s.AddLog(fmt.Sprintf("%s declares direct attack!", attName))
+		} else {
+			pDef := s.mapPlayer(def.con)
+			defCard := s.getCard(pDef, uint32(def.loc), int(def.seq))
+			defName := "Monster"
+			if defCard != nil {
+				defName = s.cardName(defCard.Code)
+			}
+			s.AddLog(fmt.Sprintf("%s attacks %s!", attName, defName))
+		}
+
+	case MsgDamage:
+		p := s.mapPlayer(r.u8())
+		val := int(r.u32())
+		s.LP[p] -= val
+		if s.LP[p] < 0 {
+			s.LP[p] = 0
+		}
+		s.AddLog(fmt.Sprintf("%s took %d damage (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+
+	case MsgRecover:
+		p := s.mapPlayer(r.u8())
+		val := int(r.u32())
+		s.LP[p] += val
+		s.AddLog(fmt.Sprintf("%s gained %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+
+	case MsgPayLPCost:
+		p := s.mapPlayer(r.u8())
+		val := int(r.u32())
+		s.LP[p] -= val
+		if s.LP[p] < 0 {
+			s.LP[p] = 0
+		}
+		s.AddLog(fmt.Sprintf("%s paid %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+
+	case MsgLPUpdate:
+		p := s.mapPlayer(r.u8())
+		s.LP[p] = int(r.u32())
+
+	case MsgSelectIdleCmd:
+		rp := int(r.u8())
+		pr := Prompt{
+			Kind:   PromptIdleCmd,
+			Player: rp,
+			Title:  "Main Phase — Click a highlighted card or advance phase",
+		}
+		// 0: Normal Summon
+		cnt := r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 0, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Normal Summon",
+			})
+		}
+		// 1: Special Summon
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 1, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Special Summon",
+			})
+		}
+		// 2: Reposition
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := int(r.u8())
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 2, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Change Position",
+			})
+		}
+		// 3: Monster Set
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 3, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Set Monster",
+			})
+		}
+		// 4: Spell/Trap Set
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 4, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Set Spell/Trap",
+			})
+		}
+		// 5: Activate
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			desc := r.desc(compat)
+			if !compat {
+				_ = r.u8() // client mode flag
+			} else {
+				code &= 0x7fffffff
+			}
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 5, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Desc: desc, Label: "Activate Effect",
+			})
+		}
+		pr.CanBP = r.u8() != 0
+		pr.CanEP = r.u8() != 0
+		_ = r.u8() // can shuffle
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		return true, rp
+
+	case MsgSelectBattleCmd:
+		rp := int(r.u8())
+		pr := Prompt{
+			Kind:   PromptBattleCmd,
+			Player: rp,
+			Title:  "Battle Phase — Click a monster to Attack or proceed to M2/EP",
+		}
+		// 0: Activatable
+		cnt := r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			desc := r.desc(compat)
+			if !compat {
+				_ = r.u8()
+			} else {
+				code &= 0x7fffffff
+			}
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 5, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Desc: desc, Label: "Activate",
+			})
+		}
+		// 1: Attackable
+		cnt = r.count(compat)
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := int(r.u8())
+			_ = r.u8() // direct attack flag
+			pr.Actions = append(pr.Actions, ActionOption{
+				Category: 8, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Attack",
+			})
+		}
+		pr.CanM2 = r.u8() != 0
+		pr.CanEP = r.u8() != 0
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		return true, rp
+
+	case MsgSelectCard, MsgSelectTribute:
+		rp := int(r.u8())
+		cancelable := r.u8() != 0
+		minSel := r.count(compat)
+		maxSel := r.count(compat)
+		cnt := r.count(compat)
+		kind := PromptSelectCard
+		title := fmt.Sprintf("Select %d–%d Card(s)", minSel, maxSel)
+		if msgType == MsgSelectTribute {
+			kind = PromptSelectTribute
+			title = fmt.Sprintf("Select %d–%d Tribute(s)", minSel, maxSel)
+		}
+		pr := Prompt{
+			Kind:       kind,
+			Player:     rp,
+			Title:      title,
+			Cancelable: cancelable,
+			Min:        minSel,
+			Max:        maxSel,
+		}
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			if msgType == MsgSelectTribute {
+				con := s.mapPlayer(r.u8())
+				loc := uint32(r.u8())
+				seq := r.seq(compat)
+				_ = r.u8() // release param
+				pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq})
+			} else {
+				wl := r.readLoc(compat)
+				pr.Cards = append(pr.Cards, CardChoice{
+					Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos,
+				})
+			}
+		}
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		return true, rp
+
+	case MsgSelectChain:
+		rp := int(r.u8())
+		var cnt int
+		var forced bool
+		if compat {
+			cnt = int(r.u8())
+			_ = r.u8() // specount
+			_ = r.u32()
+			_ = r.u32()
+		} else {
+			_ = r.u8() // specount
+			forced = r.u8() != 0
+			_ = r.u32()
+			_ = r.u32()
+			cnt = int(r.u32())
+		}
+		pr := Prompt{
+			Kind:       PromptSelectChain,
+			Player:     rp,
+			Title:      "Activate a card effect in Chain?",
+			Cancelable: !forced,
+			Forced:     forced,
+		}
+		for i := 0; i < cnt; i++ {
+			if compat {
+				_ = r.u8()
+				if r.u8() != 0 {
+					pr.Forced = true
+					pr.Cancelable = false
+				}
+			}
+			code := r.u32()
+			wl := r.readLoc(compat)
+			desc := r.desc(compat)
+			if !compat {
+				_ = r.u8() // client mode
+			}
+			pr.Cards = append(pr.Cards, CardChoice{
+				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc,
+			})
+		}
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		return true, rp
+
+	case MsgSelectPlace:
+		rp := int(r.u8())
+		minSel := int(r.u8())
+		if minSel < 1 {
+			minSel = 1
+		}
+		flag := r.u32()
+		if s.mapPlayer(uint8(rp)) == 1 {
+			flag = (flag << 16) | (flag >> 16)
+		}
+		s.ActivePrompt = Prompt{
+			Kind:      PromptSelectPlace,
+			Player:    rp,
+			Title:     "Select a glowing Zone on the field",
+			Min:       minSel,
+			Max:       minSel,
+			PlaceMask: ^flag,
+		}
+		return true, rp
+
+	case MsgSelectPosition:
+		rp := int(r.u8())
+		code := r.u32()
+		positions := r.u8()
+		s.ActivePrompt = Prompt{
+			Kind:       PromptSelectPosition,
+			Player:     rp,
+			Title:      "Choose Battle Position for " + s.cardName(code),
+			EffectCode: code,
+			PosMask:    positions,
+		}
+		return true, rp
+
+	case MsgSelectYesNo:
+		rp := int(r.u8())
+		desc := r.desc(compat)
+		s.ActivePrompt = Prompt{
+			Kind:    PromptSelectYesNo,
+			Player:  rp,
+			Title:   fmt.Sprintf("Confirm Action? (Prompt #%d)", desc),
+			Options: []uint64{desc},
+		}
+		return true, rp
+
+	case MsgSelectEffectYN:
+		rp := int(r.u8())
+		code := r.u32()
+		_ = r.readLoc(compat)
+		desc := r.desc(compat)
+		s.ActivePrompt = Prompt{
+			Kind:       PromptSelectEffectYN,
+			Player:     rp,
+			Title:      "Activate the effect of " + s.cardName(code) + "?",
+			EffectCode: code,
+			Options:    []uint64{desc},
+		}
+		return true, rp
+
+	case MsgSelectOption:
+		rp := int(r.u8())
+		cnt := int(r.u8())
+		var opts []uint64
+		for i := 0; i < cnt; i++ {
+			opts = append(opts, r.desc(compat))
+		}
+		s.ActivePrompt = Prompt{
+			Kind:    PromptSelectOption,
+			Player:  rp,
+			Title:   "Select an Effect Option",
+			Options: opts,
+		}
+		return true, rp
+	}
+
+	return false, 0
+}
+
+func (s *DuelState) getCard(con int, loc uint32, seq int) *FieldCard {
+	if con < 0 || con > 1 {
+		return nil
+	}
+	switch loc {
+	case LocMZone:
+		if seq >= 0 && seq < len(s.MZone[con]) {
+			return s.MZone[con][seq]
+		}
+	case LocSZone:
+		if seq >= 0 && seq < len(s.SZone[con]) {
+			return s.SZone[con][seq]
+		}
+	case LocHand:
+		if seq >= 0 && seq < len(s.Hand[con]) {
+			return s.Hand[con][seq]
+		}
+	case LocGrave:
+		if seq >= 0 && seq < len(s.Grave[con]) {
+			return s.Grave[con][seq]
+		}
+	case LocRemoved:
+		if seq >= 0 && seq < len(s.Removed[con]) {
+			return s.Removed[con][seq]
+		}
+	case LocExtra:
+		if seq >= 0 && seq < len(s.Extra[con]) {
+			return s.Extra[con][seq]
+		}
+	}
+	return nil
+}
+
+func (s *DuelState) removeFrom(con int, loc uint32, seq int) *FieldCard {
+	if con < 0 || con > 1 || loc == 0 {
+		return nil
+	}
+	switch loc {
+	case LocDeck:
+		if s.DeckCount[con] > 0 {
+			s.DeckCount[con]--
+		}
+		return nil
+	case LocExtra:
+		if s.ExtraCount[con] > 0 {
+			s.ExtraCount[con]--
+		}
+		if seq >= 0 && seq < len(s.Extra[con]) {
+			c := s.Extra[con][seq]
+			s.Extra[con] = append(s.Extra[con][:seq], s.Extra[con][seq+1:]...)
+			return c
+		}
+		return nil
+	case LocMZone:
+		if seq >= 0 && seq < len(s.MZone[con]) {
+			c := s.MZone[con][seq]
+			s.MZone[con][seq] = nil
+			return c
+		}
+	case LocSZone:
+		if seq >= 0 && seq < len(s.SZone[con]) {
+			c := s.SZone[con][seq]
+			s.SZone[con][seq] = nil
+			return c
+		}
+	case LocHand:
+		if seq >= 0 && seq < len(s.Hand[con]) {
+			c := s.Hand[con][seq]
+			s.Hand[con] = append(s.Hand[con][:seq], s.Hand[con][seq+1:]...)
+			for i, hc := range s.Hand[con] {
+				hc.Seq = i
+			}
+			return c
+		}
+	case LocGrave:
+		if seq >= 0 && seq < len(s.Grave[con]) {
+			c := s.Grave[con][seq]
+			s.Grave[con] = append(s.Grave[con][:seq], s.Grave[con][seq+1:]...)
+			return c
+		}
+	case LocRemoved:
+		if seq >= 0 && seq < len(s.Removed[con]) {
+			c := s.Removed[con][seq]
+			s.Removed[con] = append(s.Removed[con][:seq], s.Removed[con][seq+1:]...)
+			return c
+		}
+	}
+	return nil
+}
+
+func (s *DuelState) placeAt(con int, loc uint32, seq int, card *FieldCard) {
+	if con < 0 || con > 1 || card == nil || loc == 0 {
+		return
+	}
+	switch loc {
+	case LocDeck:
+		s.DeckCount[con]++
+	case LocExtra:
+		s.ExtraCount[con]++
+		s.Extra[con] = append(s.Extra[con], card)
+	case LocMZone:
+		if seq >= 0 && seq < len(s.MZone[con]) {
+			s.MZone[con][seq] = card
+		}
+	case LocSZone:
+		if seq >= 0 && seq < len(s.SZone[con]) {
+			s.SZone[con][seq] = card
+		}
+	case LocHand:
+		card.Seq = len(s.Hand[con])
+		s.Hand[con] = append(s.Hand[con], card)
+	case LocGrave:
+		card.Seq = len(s.Grave[con])
+		s.Grave[con] = append(s.Grave[con], card)
+	case LocRemoved:
+		card.Seq = len(s.Removed[con])
+		s.Removed[con] = append(s.Removed[con], card)
+	}
+}
