@@ -49,6 +49,8 @@ private:
 	struct texture_map_entry {
 		preloadStatus preload_status;
 		irr::video::ITexture* texture;
+		uint64_t last_used = 0;
+		size_t byte_size = 0;
 	};
 	using texture_map = std::unordered_map<uint32_t, texture_map_entry>;
 	struct load_parameter {
@@ -140,6 +142,7 @@ public:
 #undef A
 private:
 	void ClearFutureObjects();
+	void EvictLRUTexturesIfNeeded();
 	void RefreshCovers();
 	void LoadPic();
 	irr::video::ITexture* loadTextureFixedSize(epro::path_stringview texture_name, int width, int height);
@@ -163,6 +166,8 @@ private:
 	epro::mutex pic_load;
 	//bool stop_threads;
 	std::vector<epro::thread> load_threads;
+	uint64_t lru_clock = 0;
+	size_t total_vram_bytes = 0;
 };
 
 #define CARD_IMG_WIDTH		177

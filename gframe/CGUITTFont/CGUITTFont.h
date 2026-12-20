@@ -190,6 +190,9 @@ public:
 		batch_load_size = batch_size;
 	}
 
+	//! Pre-warms common ASCII, kana, circled-number, and Yu-Gi-Oh! CJK glyphs into the atlas in one batched upload.
+	void prewarmCommonGlyphs();
+
 	//! Sets the maximum texture size for a page of glyphs.
 	void setMaxPageTextureSize(const core::dimension2du& texture_size) {
 		max_page_texture_size = texture_size;

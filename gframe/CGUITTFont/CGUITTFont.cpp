@@ -886,6 +886,51 @@ void CGUITTFont::setInvisibleCharacters(const wchar_t *s) {
 	Invisible = Invisible_w;
 }
 
+void CGUITTFont::prewarmCommonGlyphs() {
+	auto warm_cp = [this](uchar32_t cp) {
+		core::array<SGUITTGlyph>* glyphs = nullptr;
+		core::array<CGUITTGlyphPage*>* pages = nullptr;
+		getGlyphIndexByChar(cp, &glyphs, &pages);
+	};
+	// Printable ASCII
+	for(uchar32_t cp = 0x20; cp <= 0x7E; ++cp)
+		warm_cp(cp);
+	// Circled numbers ①-⑩
+	for(uchar32_t cp = 0x2460; cp <= 0x2469; ++cp)
+		warm_cp(cp);
+	// Hiragana & Katakana
+	for(uchar32_t cp = 0x3041; cp <= 0x3096; ++cp)
+		warm_cp(cp);
+	for(uchar32_t cp = 0x30A1; cp <= 0x30F6; ++cp)
+		warm_cp(cp);
+	// Common Japanese punctuation & high-frequency card text kanji
+	static const uchar32_t kCommonKanji[] = {
+		0x3001, 0x3002, 0x300C, 0x300D, 0x300E, 0x300F, 0x30FB, 0x30FC, 0xFF08, 0xFF09, 0xFF1A,
+		0x52B9, 0x679C, 0x53EC, 0x559A, 0x7279, 0x6B8A, 0x7834, 0x58CA, 0x5893, 0x5730,
+		0x767A, 0x52D5, 0x624B, 0x672D, 0x5834, 0x76F8, 0x81EA, 0x5206, 0x653B, 0x6483,
+		0x5B88, 0x5099, 0x9B54, 0x6CD5, 0x7F60, 0x7121, 0x9664, 0x5916, 0x5BFE, 0x8C61,
+		0x9078, 0x629E, 0x8868, 0x5074, 0x88CF, 0x6570, 0x500D, 0x56DE, 0x4E00, 0x4E8C
+	};
+	for(uchar32_t cp : kCommonKanji)
+		warm_cp(cp);
+	// Flush dirty pages once in a batch
+	auto flush_pages = [](CGUITTFont* f) {
+		while(f) {
+			for(u32 i = 0; i < f->Glyph_Pages.size(); ++i) {
+				auto* p = f->Glyph_Pages[i];
+				if(p && p->dirty) {
+					if(!p->texture)
+						p->createPreloadedPageTexture();
+					if(p->texture)
+						p->updateTexture();
+				}
+			}
+			f = f->fallback;
+		}
+	};
+	flush_pages(this);
+}
+
 video::IImage* CGUITTFont::createTextureFromChar(const uchar32_t& ch) {
 	core::array<SGUITTGlyph>* glyphs = nullptr;
 	core::array<CGUITTGlyphPage*>* glyphpages = nullptr;

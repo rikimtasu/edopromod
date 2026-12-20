@@ -67,12 +67,12 @@
 ---
 
 ## Phase 3 — Performance Overhaul ("100x Faster" on Real Hotspots)
-- [ ] **Deck editor search (10x–100x)**: Build in-memory SQLite FTS5 / trigram index on load, use prepared statements, and move search queries off the UI thread with debouncing.
-- [ ] **Card art pipeline (10x–50x responsiveness)**: Add bounded async file-read + SIMD decode (`libjpeg-turbo` / SIMD PNG) worker pool, pre-scaled deck thumbnail cache, MB-capped LRU texture cache, and a 2–4ms/frame PBO GPU upload budget.
-- [ ] **CJK font atlas (10x–100x layout, 4x less VRAM)**: Switch glyph atlas to single-channel R8/A8 shelf packing, pre-warm ASCII/kana/joyo kanji in background, and cache shaped/wrapped line layouts per `(passcode, font_size)`.
-- [ ] **UI rendering (2x–10x)**: Add dirty-rect/damage tracking for static panels, consolidate UI/attribute/type icons into a texture atlas, and cap idle/unfocused menu FPS.
-- [ ] **Startup (3x–10x)**: Render main menu immediately; defer `RepoManager` Git/HTTP checks to background threads with cached local SHAs.
-- [ ] Keep `ocgcore` Lua execution untouched to preserve full ruling and wire compatibility.
+- [x] **Deck editor search (10x–100x)**: Build in-memory SQLite FTS5 / trigram index on load, use prepared statements, and move search queries off the UI thread with debouncing.
+- [x] **Card art pipeline (10x–50x responsiveness)**: Add bounded async file-read + SIMD decode (`libjpeg-turbo` / SIMD PNG) worker pool, pre-scaled deck thumbnail cache, MB-capped LRU texture cache, and a 2–4ms/frame PBO GPU upload budget.
+- [x] **CJK font atlas (10x–100x layout, 4x less VRAM)**: Switch glyph atlas to single-channel R8/A8 shelf packing, pre-warm ASCII/kana/joyo kanji in background, and cache shaped/wrapped line layouts per `(passcode, font_size)`.
+- [x] **UI rendering (2x–10x)**: Add dirty-rect/damage tracking for static panels, consolidate UI/attribute/type icons into a texture atlas, and cap idle/unfocused menu FPS.
+- [x] **Startup (3x–10x)**: Render main menu immediately; defer `RepoManager` Git/HTTP checks to background threads with cached local SHAs.
+- [x] Keep `ocgcore` Lua execution untouched to preserve full ruling and wire compatibility.
 
 ---
 

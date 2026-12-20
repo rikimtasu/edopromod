@@ -51,6 +51,7 @@ void DataManager::ClearLocaleTexts() {
 			card_data->_locale_strings = nullptr;
 	}
 	locales.clear();
+	search_index.Invalidate();
 }
 
 sqlite3* DataManager::OpenDb(epro::path_stringview file) {

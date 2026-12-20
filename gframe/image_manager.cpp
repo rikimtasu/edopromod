@@ -345,6 +345,7 @@ void ImageManager::ClearTexture(bool resize) {
 		}
 		map.clear();
 	};
+	total_vram_bytes = 0;
 	if(resize) {
 		const auto card_sizes = mainGame->imgCard->getRelativePosition().getSize();
 		sizes[1].first = toPow2(driver, card_sizes.Width);
@@ -365,11 +366,51 @@ void ImageManager::ClearTexture(bool resize) {
 	}
 	tFields.clear();
 }
+void ImageManager::EvictLRUTexturesIfNeeded() {
+	const size_t budget_bytes = static_cast<size_t>(std::max<uint16_t>(32, gGameConfig->maxTextureCacheMB)) * 1024u * 1024u;
+	if(total_vram_bytes <= budget_bytes)
+		return;
+	struct Victim {
+		texture_map* map;
+		uint32_t code;
+		uint64_t last_used;
+		size_t bytes;
+	};
+	std::vector<Victim> victims;
+	auto collect = [&](texture_map& m) {
+		for(const auto& kv : m) {
+			if(kv.second.texture) {
+				victims.push_back(Victim{ &m, kv.first, kv.second.last_used, kv.second.byte_size });
+			}
+		}
+	};
+	collect(tMap[0]);
+	collect(tMap[1]);
+	collect(tThumb);
+	std::sort(victims.begin(), victims.end(), [](const Victim& a, const Victim& b) {
+		return a.last_used < b.last_used;
+	});
+	const size_t target_bytes = (budget_bytes * 3) / 4;
+	for(const auto& v : victims) {
+		if(total_vram_bytes <= target_bytes)
+			break;
+		auto it = v.map->find(v.code);
+		if(it != v.map->end() && it->second.texture) {
+			driver->removeTexture(it->second.texture);
+			total_vram_bytes = (total_vram_bytes >= it->second.byte_size) ? (total_vram_bytes - it->second.byte_size) : 0;
+			v.map->erase(it);
+		}
+	}
+}
 void ImageManager::RefreshCachedTextures() {
-	auto LoadTexture = [this](int index, texture_map& dest, auto& size, imgType type) {
+	const auto frame_start = std::chrono::steady_clock::now();
+	const auto budget_us = std::chrono::microseconds(static_cast<int64_t>(std::max<uint8_t>(1, gGameConfig->maxUploadMsPerFrame)) * 1000);
+	auto LoadTexture = [this, &frame_start, &budget_us](int index, texture_map& dest, auto& size, imgType type) {
 		auto& src = loaded_pics[index];
 		std::vector<uint32_t> readd;
 		for(int i = 0; i < gGameConfig->maxImagesPerFrame; i++) {
+			if(i > 0 && (std::chrono::steady_clock::now() - frame_start) >= budget_us)
+				break;
 			std::unique_lock<epro::mutex> lck(pic_load);
 			if(src.empty())
 				break;
@@ -393,8 +434,17 @@ void ImageManager::RefreshCachedTextures() {
 				ret_texture = nullptr;
 				continue;
 			}
+			const auto dim = texture->getDimension();
+			const size_t bytes = static_cast<size_t>(dim.Width) * static_cast<size_t>(dim.Height) * 4u;
+			if(ret_texture) {
+				driver->removeTexture(ret_texture);
+				total_vram_bytes = (total_vram_bytes >= map_elem.byte_size) ? (total_vram_bytes - map_elem.byte_size) : 0;
+			}
 			ret_texture = driver->addTexture({ loaded.path.data(), static_cast<irr::u32>(loaded.path.size()) }, texture);
 			texture->drop();
+			map_elem.last_used = ++lru_clock;
+			map_elem.byte_size = ret_texture ? bytes : 0;
+			total_vram_bytes += map_elem.byte_size;
 		}
 		if(readd.size()) {
 			std::lock_guard<epro::mutex> lck(pic_load);
@@ -407,6 +457,7 @@ void ImageManager::RefreshCachedTextures() {
 	LoadTexture(1, tMap[1], sizes[1], imgType::ART);
 	LoadTexture(2, tThumb, sizes[2], imgType::THUMB);
 	LoadTexture(3, tCovers, sizes[1], imgType::COVER);
+	EvictLRUTexturesIfNeeded();
 }
 void ImageManager::ClearFutureObjects() {
 	Utils::SetThreadName("ImgObjsClear");
@@ -731,8 +782,10 @@ irr::video::ITexture* ImageManager::GetTextureCard(uint32_t code, imgType type, 
 	auto* texture = elem.texture;
 	if(chk && texture == nullptr)
 		*chk = 0;
-	if(texture)
+	if(texture) {
+		elem.last_used = ++lru_clock;
 		return texture;
+	}
 	return ret_unk;
 }
 irr::video::ITexture* ImageManager::GetTextureField(uint32_t code) {

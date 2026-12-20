@@ -1,5 +1,7 @@
 #include "CGUICustomText.h"
 #include "../cjk_line_break.h"
+#include <unordered_map>
+#include <deque>
 #ifdef _IRR_COMPILE_WITH_GUI_
 
 #include <IGUISkin.h>
@@ -433,6 +435,31 @@ void CGUICustomText::breakText(bool scrollbar_spacing) {
 		return;
 	if(size == 0)
 		return;
+
+	// Bounded wrapped-line layout cache keyed by (font, elWidth, RightToLeft, text)
+	struct WrapCacheKey {
+		const IGUIFont* font;
+		u32 width;
+		bool rtl;
+		std::wstring text;
+		bool operator==(const WrapCacheKey& o) const {
+			return font == o.font && width == o.width && rtl == o.rtl && text == o.text;
+		}
+	};
+	struct WrapCacheHash {
+		size_t operator()(const WrapCacheKey& k) const {
+			size_t h = std::hash<const void*>{}(k.font) ^ (static_cast<size_t>(k.width) * 2654435761u) ^ (k.rtl ? 0x9e3779b9u : 0u);
+			h ^= std::hash<std::wstring>{}(k.text) + 0x9e3779b9u + (h << 6) + (h >> 2);
+			return h;
+		}
+	};
+	static std::unordered_map<WrapCacheKey, core::array<core::stringw>, WrapCacheHash> s_wrap_cache;
+	static std::deque<WrapCacheKey> s_wrap_lru;
+	WrapCacheKey cache_key{ font, elWidth, RightToLeft, std::wstring(Text.c_str(), Text.size()) };
+	if(auto it = s_wrap_cache.find(cache_key); it != s_wrap_cache.end()) {
+		BrokenText = it->second;
+		return;
+	}
 	wchar_t c;
 
 	// We have to deal with right-to-left and left-to-right differently
@@ -631,6 +658,12 @@ void CGUICustomText::breakText(bool scrollbar_spacing) {
 		line = word + line;
 		BrokenText.push_back(line);
 	}
+	if(s_wrap_cache.size() >= 256 && !s_wrap_lru.empty()) {
+		s_wrap_cache.erase(s_wrap_lru.front());
+		s_wrap_lru.pop_front();
+	}
+	s_wrap_lru.push_back(cache_key);
+	s_wrap_cache.emplace(std::move(cache_key), BrokenText);
 }
 
 void CGUICustomText::updateAutoScrollingStuff() {

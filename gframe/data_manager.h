@@ -7,6 +7,7 @@
 #include "common.h"
 #include "text_types.h"
 #include "utils.h"
+#include "card_search_index.h"
 
 struct sqlite3;
 struct sqlite3_stmt;
@@ -135,13 +136,19 @@ public:
 	~DataManager();
 	void ClearLocaleTexts();
 	inline bool LoadLocaleDB(const epro::path_string& file) {
-		return ParseLocaleDB(OpenDb(file));
+		bool ok = ParseLocaleDB(OpenDb(file));
+		if(ok) search_index.Invalidate();
+		return ok;
 	}
 	inline bool LoadDB(epro::path_stringview file) {
-		return ParseDB(OpenDb(file));
+		bool ok = ParseDB(OpenDb(file));
+		if(ok) search_index.Invalidate();
+		return ok;
 	}
 	inline bool LoadDB(irr::io::IReadFile* reader) {
-		return ParseDB(OpenDb(reader));
+		bool ok = ParseDB(OpenDb(reader));
+		if(ok) search_index.Invalidate();
+		return ok;
 	}
 	bool LoadStrings(const epro::path_string& file);
 	bool LoadLocaleStrings(const epro::path_string& file);
@@ -241,6 +248,8 @@ private:
 	LocaleStringHelper _sysStrings;
 	std::string cur_database;
 	std::map<uint32_t, uint32_t> mapped_ids;
+public:
+	CardSearchIndex search_index;
 };
 
 extern DataManager* gDataManager;

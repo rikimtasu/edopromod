@@ -1153,15 +1153,58 @@ void DeckBuilder::FilterCards(bool force_refresh) {
 		if(would_return_nothing)
 			continue;
 		std::vector<const CardDataC*> searchterm_results;
-		for(const auto& card : gDataManager->cards) {
-			if(!CheckCardProperties(card.second))
-				continue;
-			for(const auto& search_parameter : search_parameters) {
-				if(!CheckCardText(card.second, search_parameter))
-					goto skip;
+		// Use in-memory SQLite FTS5 trigram index to narrow candidates when a positive text token >= 3 chars is present
+		std::vector<uint32_t> fts_candidates;
+		bool use_fts_candidates = false;
+		if(!search_parameters.empty()) {
+			gDataManager->search_index.RebuildIfNeeded(gDataManager->cards);
+			for(const auto& sp : search_parameters) {
+				if((sp.modifier & (SEARCH_MODIFIER_NEGATIVE_LOOKUP | SEARCH_MODIFIER_ARCHETYPE_ONLY)) != 0)
+					continue;
+				if(!sp.setcodes.empty() && (sp.modifier & (SEARCH_MODIFIER_NAME_ONLY | SEARCH_MODIFIER_TEXT_ONLY)) == 0)
+					continue;
+				for(const auto& tok : sp.tokens) {
+					if(tok.size() >= 3) {
+						bool name_only = (sp.modifier & SEARCH_MODIFIER_NAME_ONLY) != 0;
+						bool text_only = (sp.modifier & SEARCH_MODIFIER_TEXT_ONLY) != 0;
+						if(gDataManager->search_index.QueryCandidates(tok, name_only, text_only, fts_candidates)) {
+							use_fts_candidates = true;
+							break;
+						}
+					}
+				}
+				if(use_fts_candidates)
+					break;
 			}
-			searchterm_results.push_back(&card.second._data);
-		skip:;
+		}
+		if(use_fts_candidates) {
+			for(uint32_t code : fts_candidates) {
+				auto it = gDataManager->cards.find(code);
+				if(it == gDataManager->cards.end())
+					continue;
+				if(!CheckCardProperties(it->second))
+					continue;
+				bool ok = true;
+				for(const auto& search_parameter : search_parameters) {
+					if(!CheckCardText(it->second, search_parameter)) {
+						ok = false;
+						break;
+					}
+				}
+				if(ok)
+					searchterm_results.push_back(&it->second._data);
+			}
+		} else {
+			for(const auto& card : gDataManager->cards) {
+				if(!CheckCardProperties(card.second))
+					continue;
+				for(const auto& search_parameter : search_parameters) {
+					if(!CheckCardText(card.second, search_parameter))
+						goto skip;
+				}
+				searchterm_results.push_back(&card.second._data);
+			skip:;
+			}
 		}
 		if(searchterm_results.size()) {
 			auto it = searched_terms.find(term_);

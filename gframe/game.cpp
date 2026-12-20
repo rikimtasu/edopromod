@@ -2268,10 +2268,21 @@ bool Game::MainLoop() {
 #if EDOPRO_MACOS
 		// Vsync is a lost cause on MacOS, emulate it by hadrcoding to 60 fps
 		int fpsLimit = gGameConfig->vsync ? 60 / gGameConfig->vsync : gGameConfig->maxFPS;
-		if(fpsLimit > 0) {
 #else
 		int fpsLimit = gGameConfig->maxFPS;
-		if(gGameConfig->maxFPS > 0 && !gGameConfig->vsync) {
+#endif
+		// Idle / unfocused menu FPS throttling to cut CPU & GPU usage
+		const bool isIdleMenu = !dInfo.isInDuel && !is_building && fadingList.empty();
+		const bool isUnfocused = !device->isWindowFocused();
+		if(isUnfocused && !dInfo.isInDuel) {
+			fpsLimit = (fpsLimit > 0) ? std::min(fpsLimit, 15) : 15;
+		} else if(isIdleMenu) {
+			fpsLimit = (fpsLimit > 0) ? std::min(fpsLimit, 30) : 30;
+		}
+#if EDOPRO_MACOS
+		if(fpsLimit > 0) {
+#else
+		if(fpsLimit > 0 && (!gGameConfig->vsync || isUnfocused || isIdleMenu)) {
 #endif
 			int64_t delta = std::round(fps * (1000.0f / fpsLimit) - cur_time);
 			if(delta > 0) {
@@ -3609,6 +3620,7 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 	if(lpcFont) lpcFont->drop();
 
 	guiFont = newGuiFont;
+	guiFont->prewarmCommonGlyphs();
 	textFont = guiFont;
 	textFont->grab();
 	numFont = newNumFont;
