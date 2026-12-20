@@ -35,6 +35,7 @@ DuelMode* NetServer::duel_mode = nullptr;
 uint8_t NetServer::net_server_read[0x20000];
 uint8_t NetServer::net_server_write[0x20000];
 uint16_t NetServer::last_sent = 0;
+bool NetServer::solo_auto_start = false;
 
 static evconnlistener* createIpv6Listener(uint16_t port, struct event_base* net_evbase,
 										  evconnlistener_cb cb) {
@@ -89,6 +90,7 @@ static evconnlistener* createIpv4Listener(uint16_t port, struct event_base* net_
 bool NetServer::StartServer(uint16_t port) {
 	if(net_evbase)
 		return false;
+	solo_auto_start = false;
 	net_evbase = event_base_new();
 	if(!net_evbase)
 		return false;
@@ -100,6 +102,41 @@ bool NetServer::StartServer(uint16_t port) {
 		net_evbase = 0;
 		return false;
 	}
+	evconnlistener_set_error_cb(listener, ServerAcceptError);
+	epro::thread(ServerThread).detach();
+	return true;
+}
+
+bool NetServer::StartLoopbackServer(uint16_t& out_port) {
+	if(net_evbase)
+		return false;
+	net_evbase = event_base_new();
+	if(!net_evbase)
+		return false;
+	sockaddr_in sin{};
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // Strictly 127.0.0.1
+	sin.sin_port = 0; // OS ephemeral port
+	listener = evconnlistener_new_bind(
+		net_evbase, ServerAccept, nullptr,
+		LEV_OPT_CLOSE_ON_FREE | LEV_OPT_REUSEABLE, -1,
+		reinterpret_cast<sockaddr*>(&sin), sizeof(sin));
+	if(!listener) {
+		event_base_free(net_evbase);
+		net_evbase = nullptr;
+		return false;
+	}
+	sockaddr_in bound{};
+	ev_socklen_t len = sizeof(bound);
+	if(getsockname(evconnlistener_get_fd(listener), reinterpret_cast<sockaddr*>(&bound), &len) != 0) {
+		evconnlistener_free(listener);
+		listener = nullptr;
+		event_base_free(net_evbase);
+		net_evbase = nullptr;
+		return false;
+	}
+	out_port = ntohs(bound.sin_port);
+	server_port = out_port;
 	evconnlistener_set_error_cb(listener, ServerAcceptError);
 	epro::thread(ServerThread).detach();
 	return true;
@@ -415,7 +452,11 @@ void NetServer::HandleCTOSPacket(DuelPlayer* dp, uint8_t* data, uint32_t len) {
 	case CTOS_HS_NOTREADY: {
 		if(!duel_mode || duel_mode->pduel)
 			break;
-		duel_mode->PlayerReady(dp, (CTOS_HS_NOTREADY - pktType) != 0);
+		const bool is_ready = (CTOS_HS_NOTREADY - pktType) != 0;
+		duel_mode->PlayerReady(dp, is_ready);
+		if(is_ready && solo_auto_start && duel_mode->host_player) {
+			duel_mode->StartDuel(duel_mode->host_player);
+		}
 		break;
 	}
 	case CTOS_HS_KICK: {

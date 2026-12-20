@@ -33,6 +33,7 @@
 #include "CGUIImageButton/CGUIImageButton.h"
 #include "logging.h"
 #include "utils_gui.h"
+#include "edopbot_manager.h"
 #include "custom_skin_enum.h"
 #include "joystick_wrapper.h"
 #include "CGUIWindowedTabControl/CGUIWindowedTabControl.h"
@@ -82,6 +83,7 @@ static inline epro::path_string NoSkinLabel() {
 }
 
 Game::~Game() {
+	gEdopbotManager.StopBot();
 	if(guiFont)
 		guiFont->drop();
 	if(textFont)
@@ -249,7 +251,7 @@ void Game::Initialize() {
 	int mainMenuWidth = std::max(280, static_cast<int>(titleWidth / dpi_scale + 15));
 	mainMenuLeftX = 510 - mainMenuWidth / 2;
 	mainMenuRightX = 510 + mainMenuWidth / 2;
-	wMainMenu = env->addWindow(Scale(mainMenuLeftX, 200, mainMenuRightX, 450), false, EDOPRO_VERSION_STRING);
+	wMainMenu = env->addWindow(Scale(mainMenuLeftX, 185, mainMenuRightX, 470), false, EDOPRO_VERSION_STRING);
 	wMainMenu->getCloseButton()->setVisible(false);
 	//wMainMenu->setVisible(!is_from_discord);
 #define OFFSET(x1, y1, x2, y2) Scale(10, 30 + offset, mainMenuWidth - 10, 60 + offset)
@@ -259,6 +261,8 @@ void Game::Initialize() {
 	offset += 35;
 	btnLanMode = env->addButton(OFFSET(10, 30, 270, 60), wMainMenu, BUTTON_LAN_MODE, gDataManager->GetSysString(1200).data());
 	defaultStrings.emplace_back(btnLanMode, 1200);
+	offset += 35;
+	btnSoloBotMode = env->addButton(OFFSET(10, 30, 270, 60), wMainMenu, BUTTON_SOLO_BOT_MODE, L"Solo / Bot Duel (edopbot)");
 	offset += 35;
 	btnSingleMode = env->addButton(OFFSET(10, 65, 270, 95), wMainMenu, BUTTON_SINGLE_MODE, gDataManager->GetSysString(1201).data());
 	defaultStrings.emplace_back(btnSingleMode, 1201);
@@ -273,6 +277,31 @@ void Game::Initialize() {
 	defaultStrings.emplace_back(btnModeExit, 1210);
 	offset += 35;
 #undef OFFSET
+	// Solo / Bot Duel (edopbot managed loopback sidecar)
+	wSoloBot = env->addWindow(Scale(280, 150, 740, 475), false, L"Solo / Bot Duel (edopbot)");
+	wSoloBot->getCloseButton()->setVisible(false);
+	wSoloBot->setVisible(false);
+	env->addStaticText(L"Bot Deck (.ydk):", Scale(15, 35, 160, 58), false, false, wSoloBot);
+	cbSoloBotDeck = AddComboBox(env, Scale(165, 32, 445, 58), wSoloBot, -1);
+	env->addStaticText(L"Autobuild Query:", Scale(15, 72, 160, 95), false, false, wSoloBot);
+	ebSoloBotAutobuild = env->addEditBox(L"", Scale(165, 68, 330, 94), true, wSoloBot, -1);
+	ebSoloBotAutobuild->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
+	cbSoloBotFormat = AddComboBox(env, Scale(338, 68, 445, 94), wSoloBot, -1);
+	cbSoloBotFormat->addItem(L"ocg");
+	cbSoloBotFormat->addItem(L"tcg");
+	cbSoloBotFormat->addItem(L"md");
+	cbSoloBotFormat->addItem(L"none");
+	cbSoloBotFormat->setSelected(0);
+	env->addStaticText(L"Difficulty (Think):", Scale(15, 108, 160, 132), false, false, wSoloBot);
+	cbSoloBotDifficulty = AddComboBox(env, Scale(165, 104, 445, 130), wSoloBot, -1);
+	cbSoloBotDifficulty->addItem(L"Fast (100ms)", 100);
+	cbSoloBotDifficulty->addItem(L"Standard (400ms)", 400);
+	cbSoloBotDifficulty->addItem(L"Strong (1200ms)", 1200);
+	cbSoloBotDifficulty->setSelected(1);
+	chkSoloBotGoFirst = env->addCheckBox(true, Scale(15, 144, 445, 168), wSoloBot, -1, L"Bot chooses to go first when winning RPS (-go-first)");
+	stSoloBotStatus = env->addStaticText(L"Ready. Leave Autobuild empty to use selected .ydk deck.", Scale(15, 180, 445, 260), true, true, wSoloBot);
+	btnSoloBotStart = env->addButton(Scale(165, 275, 300, 308), wSoloBot, BUTTON_SOLO_BOT_START, L"Start Duel");
+	btnSoloBotCancel = env->addButton(Scale(310, 275, 445, 308), wSoloBot, BUTTON_SOLO_BOT_CANCEL, L"Cancel");
 	//lan mode
 	wLanWindow = env->addWindow(Scale(220, 100, 800, 520), false, gDataManager->GetSysString(1200).data());
 	defaultStrings.emplace_back(wLanWindow, 1200);
@@ -2718,6 +2747,7 @@ void Game::ParseGithubRepositories(const std::vector<const GitRepo*>& repos) {
 	if(gRepoManager->GetUpdatingReposNumber() == 0) {
 		gdeckManager->StopDummyLoading();
 		ReloadElementsStrings();
+		gEdopbotManager.TriggerBackgroundIndexIfNeeded();
 	}
 }
 void Game::UpdateRepoInfo(const GitRepo* repo, RepoGui* grepo) {
@@ -3027,6 +3057,8 @@ void Game::ClearTextures() {
 	imageManager.ClearTexture();
 }
 void Game::CloseDuelWindow() {
+	gEdopbotManager.StopBot();
+	NetServer::SetSoloAutoStart(false);
 	for(auto wit = fadingList.begin(); wit != fadingList.end(); ++wit) {
 		if(wit->isFadein)
 			wit->autoFadeoutFrame = 1;
@@ -3613,6 +3645,7 @@ bool Game::ReloadFonts(bool prefer_japanese) {
 		return false;
 	}
 
+	gEdopbotManager.StopBot();
 	if(guiFont) guiFont->drop();
 	if(textFont) textFont->drop();
 	if(numFont) numFont->drop();
@@ -3773,7 +3806,9 @@ void Game::OnResize() {
 		stAbout->setRelativePosition(irr::core::recti(10, 10, minwidth, minheight));
 	}
 	wRoomListPlaceholder->setRelativePosition(irr::core::recti(0, 0, window_size.Width, window_size.Height));
-	wMainMenu->setRelativePosition(ResizeWin(mainMenuLeftX, 200, mainMenuRightX, 450));
+	wMainMenu->setRelativePosition(ResizeWin(mainMenuLeftX, 185, mainMenuRightX, 470));
+	if(wSoloBot)
+		wSoloBot->setRelativePosition(ResizeWin(280, 150, 740, 475));
 	wBtnSettings->setRelativePosition(ResizeWin(0, 610, 30, 640));
 	SetCentered(wCommitsLog);
 	SetCentered(updateWindow, false);

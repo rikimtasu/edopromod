@@ -177,6 +177,7 @@ struct main_menu_panel_elements {
 	irr::gui::IGUIStaticText* stCompatVersion;
 	irr::gui::IGUIButton* btnOnlineMode;
 	irr::gui::IGUIButton* btnLanMode;
+	irr::gui::IGUIButton* btnSoloBotMode;
 	irr::gui::IGUIButton* btnSingleMode;
 	irr::gui::IGUIButton* btnReplayMode;
 	irr::gui::IGUIButton* btnTestMode;
@@ -189,6 +190,16 @@ struct main_menu_panel_elements {
 
 struct lan_panel_elements {
 	//lan
+	// Solo / Bot Duel (edopbot sidecar)
+	irr::gui::IGUIWindow* wSoloBot = nullptr;
+	irr::gui::IGUIComboBox* cbSoloBotDeck = nullptr;
+	irr::gui::IGUIEditBox* ebSoloBotAutobuild = nullptr;
+	irr::gui::IGUIComboBox* cbSoloBotFormat = nullptr;
+	irr::gui::IGUICheckBox* chkSoloBotGoFirst = nullptr;
+	irr::gui::IGUIComboBox* cbSoloBotDifficulty = nullptr;
+	irr::gui::IGUIStaticText* stSoloBotStatus = nullptr;
+	irr::gui::IGUIButton* btnSoloBotStart = nullptr;
+	irr::gui::IGUIButton* btnSoloBotCancel = nullptr;
 	irr::gui::IGUIWindow* wLanWindow;
 	irr::gui::IGUIEditBox* ebNickName;
 	irr::gui::IGUIListBox* lstHostList;

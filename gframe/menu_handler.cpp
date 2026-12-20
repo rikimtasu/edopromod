@@ -2,6 +2,7 @@
 #include "client_updater.h"
 #include "game_config.h"
 #include "menu_handler.h"
+#include "edopbot_manager.h"
 #include "netserver.h"
 #include "duelclient.h"
 #include "deck_manager.h"
@@ -364,6 +365,60 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 				mainGame->chkYrp->setEnabled(false);
 				mainGame->ShowElement(mainGame->wReplay);
 				mainGame->RefreshReplay();
+				break;
+			}
+			case BUTTON_SOLO_BOT_MODE: {
+				mainGame->HideElement(mainGame->wMainMenu);
+				mainGame->RefreshDeck(mainGame->cbSoloBotDeck);
+				mainGame->stSoloBotStatus->setText(L"Ready. Leave Autobuild empty to use selected .ydk deck.");
+				mainGame->ShowElement(mainGame->wSoloBot);
+				break;
+			}
+			case BUTTON_SOLO_BOT_CANCEL: {
+				mainGame->HideElement(mainGame->wSoloBot);
+				mainGame->ShowElement(mainGame->wMainMenu);
+				break;
+			}
+			case BUTTON_SOLO_BOT_START: {
+				uint16_t loopback_port = 0;
+				NetServer::StopServer();
+				if(!NetServer::StartLoopbackServer(loopback_port)) {
+					mainGame->stSoloBotStatus->setText(L"Error: Failed to bind loopback 127.0.0.1:0 server.");
+					break;
+				}
+				const std::string room_pass = EdopbotManager::GenerateRandomPassword(12);
+				gGameConfig->roompass = BufferIO::DecodeUTF8(room_pass);
+				mainGame->ebJoinPass->setText(gGameConfig->roompass.c_str());
+				mainGame->ebServerName->setText(gGameConfig->roompass.c_str());
+				NetServer::SetSoloAutoStart(true);
+
+				EdopbotLaunchOptions opts;
+				opts.port = loopback_port;
+				opts.password = room_pass;
+				if(mainGame->cbSoloBotDeck->getSelected() >= 0)
+					opts.deck_name = mainGame->cbSoloBotDeck->getItem(mainGame->cbSoloBotDeck->getSelected());
+				opts.autobuild_query = mainGame->ebSoloBotAutobuild->getText();
+				if(mainGame->cbSoloBotFormat->getSelected() >= 0)
+					opts.format = BufferIO::EncodeUTF8(mainGame->cbSoloBotFormat->getItem(mainGame->cbSoloBotFormat->getSelected()));
+				opts.go_first = mainGame->chkSoloBotGoFirst->isChecked();
+				if(mainGame->cbSoloBotDifficulty->getSelected() >= 0)
+					opts.think_ms = static_cast<int>(mainGame->cbSoloBotDifficulty->getItemData(mainGame->cbSoloBotDifficulty->getSelected()));
+
+				std::string err;
+				if(!gEdopbotManager.LaunchBot(opts, err)) {
+					NetServer::StopServer();
+					mainGame->stSoloBotStatus->setText(BufferIO::DecodeUTF8("Bot launch error: " + err).c_str());
+					break;
+				}
+				const auto ip = 0x100007F; // 127.0.0.1 in network byte order
+				if(!DuelClient::StartClient({ &ip, epro::Address::INET }, loopback_port)) {
+					gEdopbotManager.StopBot();
+					NetServer::StopServer();
+					mainGame->stSoloBotStatus->setText(L"Error: Failed to connect local client to loopback host.");
+					break;
+				}
+				DuelClient::is_local_host = true;
+				mainGame->HideElement(mainGame->wSoloBot);
 				break;
 			}
 			case BUTTON_SINGLE_MODE: {

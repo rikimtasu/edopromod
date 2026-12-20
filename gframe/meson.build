@@ -38,6 +38,7 @@ ygopro_sources = [
 	'dllinterface.cpp',
 	'drawing.cpp',
 	'duelclient.cpp',
+	'edopbot_manager.cpp',
 	'edopro_main.cpp',
 	'event_handler.cpp',
 	'font_enumerator.cpp',

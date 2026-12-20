@@ -22,9 +22,13 @@ private:
 	static uint8_t net_server_read[0x20000];
 	static uint8_t net_server_write[0x20000];
 	static uint16_t last_sent;
+	static bool solo_auto_start;
 
 public:
 	static bool StartServer(uint16_t port);
+	static bool StartLoopbackServer(uint16_t& out_port);
+	static void SetSoloAutoStart(bool enabled) { solo_auto_start = enabled; }
+	static uint16_t GetServerPort() { return server_port; }
 	static bool StartBroadcast();
 	static void StopServer();
 	static void StopBroadcast();

@@ -77,18 +77,18 @@
 ---
 
 ## Phase 4 — Built-in `edopbot` Integration (`rikimtasu/edopbot`)
-- [ ] Build/stage `edopbot` and `indexer` binaries (plus optional `deckopt`; omit `edopgui` to save size and avoid WebView2/WebKitGTK deps).
-- [ ] Add **Solo / Bot Duel** menu UI:
+- [x] Build/stage `edopbot` and `indexer` binaries (plus optional `deckopt`; omit `edopgui` to save size and avoid WebView2/WebKitGTK deps).
+- [x] Add **Solo / Bot Duel** menu UI:
   - Local `.ydk` deck picker (`deck/`)
   - **Autobuild** query input (`-autobuild "<DeckType>" -format <tcg|ocg|md|none>`)
   - Turn-order toggle (`-go-first`)
   - Difficulty slider mapped to `-think` (`100ms` / `400ms` / `1200ms`)
-- [ ] Implement managed loopback sidecar launcher:
+- [x] Implement managed loopback sidecar launcher:
   - Bind internal LAN host strictly to `127.0.0.1:0` (OS ephemeral port) with random `-pass`.
   - Spawn `edopbot` with `CREATE_NO_WINDOW` attached to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) or POSIX process group.
   - Pipe `stdout`/`stderr` for in-game error reporting; auto-start duel on `CTOS_HS_READY`.
-- [ ] Point `edopbot` directly at EDOPro's live `repositories/` (`-cdb`, `-scripts`, `-lflists`)—do not duplicate card DBs.
-- [ ] Auto-run `indexer` in the background whenever `cards.cdb` or `CardScripts` updates to refresh `card_index.db`.
+- [x] Point `edopbot` directly at EDOPro's live `repositories/` (`-cdb`, `-scripts`, `-lflists`)—do not duplicate card DBs.
+- [x] Auto-run `indexer` in the background whenever `cards.cdb` or `CardScripts` updates to refresh `card_index.db`.
 
 ---
 
