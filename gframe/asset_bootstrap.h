@@ -17,8 +17,9 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error);
 // Avoids cloning the full multi-language git history of mycard/ygopro-database.
 bool EnsureJapaneseDatabaseFast(bool force_check = false);
 
-// Launches EnsureJapaneseDatabaseFast() on a background thread (non-blocking).
-void StartJapaneseDatabaseSyncAsync();
+// Launches background ETag updates (Japanese DB + BabelCDB + CardScripts).
+// Must be called AFTER DataHandler::LoadDatabases() completes to avoid file contention.
+void StartBackgroundAssetUpdatesAsync();
 
 } // namespace ygo
 

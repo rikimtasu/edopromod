@@ -172,6 +172,7 @@ DataHandler::DataHandler() {
 	LoadPicUrls();
 	deckManager->LoadLFList();
 	dataManager->LoadIdsMapping(EPRO_TEXT("./config/mappings.json"));
+	StartBackgroundAssetUpdatesAsync();
 }
 DataHandler::~DataHandler() {
 	if(filesystem)

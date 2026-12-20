@@ -169,6 +169,14 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 #endif
 	if(configs->driver_type == irr::video::EDT_COUNT)
 		params.DriverType = getDefaultDriver(params.DeviceType);
+#if EDOPRO_WINDOWS && (IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
+	else if(configs->driver_type == irr::video::EDT_DIRECT3D9_ON_12) {
+		// Direct3D 9on12 presents a blank white swapchain on Windows 11 / modern drivers; rescue to OpenGL.
+		epro::print("[EDOProMod] Direct3D 9on12 is incompatible with Irrlicht 1.9 on this platform; falling back to OpenGL.\n");
+		configs->driver_type = irr::video::EDT_OPENGL;
+		params.DriverType = irr::video::EDT_OPENGL;
+	}
+#endif
 	else
 		params.DriverType = configs->driver_type;
 	irr::IrrlichtDevice* device = irr::createDeviceEx(params);
@@ -177,6 +185,9 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 	const auto driver = device->getVideoDriver();
 	if(!driver)
 		throw std::runtime_error("Failed to create video driver!");
+	// Immediately clear the fresh window to Nord Polar Night (#2E3440) so startup never flashes white.
+	driver->beginScene(true, true, irr::video::SColor(255, 46, 52, 64));
+	driver->endScene();
 	Utils::irrTimer = device->getTimer();
 #if EDOPRO_ANDROID
 	auto filesystem = device->getFileSystem();

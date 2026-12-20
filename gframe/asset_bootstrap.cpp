@@ -739,7 +739,6 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 	}
 	if(missing.empty()) {
 		EnsureCardScriptsSynced(ca_path, false);
-		StartJapaneseDatabaseSyncAsync();
 		return true;
 	}
 
@@ -791,7 +790,6 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 	}
 	EnsureCardScriptsSynced(ca_path, false);
 	epro::print("[EDOProMod] Asset bootstrap complete!\n");
-	StartJapaneseDatabaseSyncAsync();
 	return true;
 }
 
@@ -840,7 +838,7 @@ bool EnsureJapaneseDatabaseFast(bool force_check) {
 	return (ok1 && ok2) || has_local;
 }
 
-void StartJapaneseDatabaseSyncAsync() {
+void StartBackgroundAssetUpdatesAsync() {
 	static std::atomic<bool> started{ false };
 	if(started.exchange(true))
 		return;
