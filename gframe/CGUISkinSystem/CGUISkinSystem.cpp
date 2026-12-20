@@ -133,13 +133,15 @@ gui::CImageGUISkin* CGUISkinSystem::loadSkinFromFile(const fschar_t *skinname) {
 	device->getGUIEnvironment()->setSkin(fallbackSkin);
 	fallbackSkin->drop();
 
-	skin = new gui::CImageGUISkin(device->getVideoDriver(), device->getGUIEnvironment()->getSkin());
+	skin = new gui::CImageGUISkin(device->getVideoDriver(), device->getGUIEnvironment()->getSkin(), device->getGUIEnvironment());
 	workingDir = path;
 	//fs->changeWorkingDirectoryTo(path.data());
 	ParseGUIElementStyle(skinConfig.Button, "Button");
+	ParseGUIElementStyle(skinConfig.ButtonFocused, "Button/Focused");
 	ParseGUIElementStyle(skinConfig.ButtonPressed, "Button/Pressed");
 	ParseGUIElementStyle(skinConfig.ButtonDisabled, "Button/ButtonDisabled");
 	ParseGUIElementStyle(skinConfig.SunkenPane, "SunkenPane");
+	ParseGUIElementStyle(skinConfig.SunkenPaneFocused, "SunkenPane/Focused");
 	ParseGUIElementStyle(skinConfig.Window, "Window");
 	ParseGUIElementStyle(skinConfig.ProgressBar, "ProgressBar", true);
 	ParseGUIElementStyle(skinConfig.ProgressBarFilled, "ProgressBar/Filled", true);
@@ -155,6 +157,10 @@ gui::CImageGUISkin* CGUISkinSystem::loadSkinFromFile(const fschar_t *skinname) {
 	ParseGUIElementStyle(skinConfig.ComboBoxDisabled, "ComboBox/ComboBoxDisabled");
 
 	skinConfig.CheckBoxColor = registry->getValueAsColor(L"Skin/Global/CheckBoxColor");
+	{
+		core::stringc directCol = registry->getValueAsCStr(L"data", L"Skin/Properties/DirectTextureColor");
+		skinConfig.DirectTextureColor = directCol.equals_ignore_case("true") || directCol == "1";
+	}
 
 	// If there was no progress bar colors set, set them in the config to the defaults
 	// otherwise their 0,0,0,0. This is neccicary for the old klagui.

@@ -1285,9 +1285,18 @@ void Game::DrawDeckBd() {
 		const float dx = 436.0f / (cards_per_row - 1);
 
 		for(int i = 0; i < static_cast<int>(current_deck.main.size()); ++i) {
-			DrawThumb(current_deck.main[i], irr::core::vector2di(314 + (i % cards_per_row) * dx, 164 + (i / cards_per_row) * 68), deckBuilder.filterList);
 			if(deckBuilder.hovered_pos == 1 && deckBuilder.hovered_seq == i)
-				driver->draw2DRectangleOutline(Resize(313 + (i % cards_per_row) * dx, 163 + (i / cards_per_row) * 68, 359 + (i % cards_per_row) * dx, 228 + (i / cards_per_row) * 68), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+				continue;
+			DrawThumb(current_deck.main[i], irr::core::vector2di(314 + (i % cards_per_row) * dx, 164 + (i / cards_per_row) * 68), deckBuilder.filterList);
+		}
+		if(deckBuilder.hovered_pos == 1 && deckBuilder.hovered_seq >= 0 && deckBuilder.hovered_seq < static_cast<int>(current_deck.main.size())) {
+			const int i = deckBuilder.hovered_seq;
+			const int bx = static_cast<int>(314 + (i % cards_per_row) * dx);
+			const int by = 164 + (i / cards_per_row) * 68;
+			driver->draw2DRectangle(irr::video::SColor(130, 0, 0, 0), Resize(bx + 2, by + 2, bx + CARD_THUMB_WIDTH + 3, by + CARD_THUMB_HEIGHT + 3));
+			DrawThumb(current_deck.main[i], irr::core::vector2di(bx, by - 3), deckBuilder.filterList);
+			driver->draw2DRectangleOutline(Resize(bx - 1, by - 4, bx + CARD_THUMB_WIDTH + 1, by + CARD_THUMB_HEIGHT - 2), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+			driver->draw2DRectangleOutline(Resize(bx - 2, by - 5, bx + CARD_THUMB_WIDTH + 2, by + CARD_THUMB_HEIGHT - 1), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
 		}
 	}
 	//extra deck
@@ -1320,9 +1329,18 @@ void Game::DrawDeckBd() {
 		const float dx = (current_deck.extra.size() <= 10) ? (436.0f / 9.0f) : (436.0f / (current_deck.extra.size() - 1));
 
 		for(size_t i = 0; i < current_deck.extra.size(); ++i) {
-			DrawThumb(current_deck.extra[i], irr::core::vector2di(314 + i * dx, 466), deckBuilder.filterList);
 			if(deckBuilder.hovered_pos == 2 && deckBuilder.hovered_seq == (int)i)
-				driver->draw2DRectangleOutline(Resize(313 + i * dx, 465, 359 + i * dx, 531), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+				continue;
+			DrawThumb(current_deck.extra[i], irr::core::vector2di(314 + i * dx, 466), deckBuilder.filterList);
+		}
+		if(deckBuilder.hovered_pos == 2 && deckBuilder.hovered_seq >= 0 && deckBuilder.hovered_seq < static_cast<int>(current_deck.extra.size())) {
+			const int i = deckBuilder.hovered_seq;
+			const int bx = static_cast<int>(314 + i * dx);
+			const int by = 466;
+			driver->draw2DRectangle(irr::video::SColor(130, 0, 0, 0), Resize(bx + 2, by + 2, bx + CARD_THUMB_WIDTH + 3, by + CARD_THUMB_HEIGHT + 3));
+			DrawThumb(current_deck.extra[i], irr::core::vector2di(bx, by - 3), deckBuilder.filterList);
+			driver->draw2DRectangleOutline(Resize(bx - 1, by - 4, bx + CARD_THUMB_WIDTH + 1, by + CARD_THUMB_HEIGHT - 2), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+			driver->draw2DRectangleOutline(Resize(bx - 2, by - 5, bx + CARD_THUMB_WIDTH + 2, by + CARD_THUMB_HEIGHT - 1), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
 		}
 	}
 	//side deck
@@ -1352,9 +1370,18 @@ void Game::DrawDeckBd() {
 		const float dx = (current_deck.side.size() <= 10) ? (436.0f / 9.0f) : (436.0f / (current_deck.side.size() - 1));
 
 		for(size_t i = 0; i < current_deck.side.size(); ++i) {
-			DrawThumb(current_deck.side[i], irr::core::vector2di(314 + i * dx, 564), deckBuilder.filterList);
 			if(deckBuilder.hovered_pos == 3 && deckBuilder.hovered_seq == (int)i)
-				driver->draw2DRectangleOutline(Resize(313 + i * dx, 563, 359 + i * dx, 629), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+				continue;
+			DrawThumb(current_deck.side[i], irr::core::vector2di(314 + i * dx, 564), deckBuilder.filterList);
+		}
+		if(deckBuilder.hovered_pos == 3 && deckBuilder.hovered_seq >= 0 && deckBuilder.hovered_seq < static_cast<int>(current_deck.side.size())) {
+			const int i = deckBuilder.hovered_seq;
+			const int bx = static_cast<int>(314 + i * dx);
+			const int by = 564;
+			driver->draw2DRectangle(irr::video::SColor(130, 0, 0, 0), Resize(bx + 2, by + 2, bx + CARD_THUMB_WIDTH + 3, by + CARD_THUMB_HEIGHT + 3));
+			DrawThumb(current_deck.side[i], irr::core::vector2di(bx, by - 3), deckBuilder.filterList);
+			driver->draw2DRectangleOutline(Resize(bx - 1, by - 4, bx + CARD_THUMB_WIDTH + 1, by + CARD_THUMB_HEIGHT - 2), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
+			driver->draw2DRectangleOutline(Resize(bx - 2, by - 5, bx + CARD_THUMB_WIDTH + 2, by + CARD_THUMB_HEIGHT - 1), skin::DECK_WINDOW_HOVERED_CARD_OUTLINE_VAL);
 		}
 	}
 	//search result

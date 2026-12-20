@@ -13,6 +13,7 @@ class ITexture;
 }
 namespace gui {
 
+class IGUIEnvironment;
 class IGUISpriteBank;
 
 struct SImageGUIElementStyle {
@@ -29,13 +30,14 @@ struct SImageGUIElementStyle {
 };
 
 struct SImageGUISkinConfig {
-	SImageGUIElementStyle SunkenPane, Window, Button, ButtonPressed, ButtonDisabled, ProgressBar, ProgressBarFilled, TabButton, TabButtonPressed, TabBody, MenuBar, MenuPane, MenuPressed, CheckBox, CheckBoxDisabled, ComboBox, ComboBoxDisabled;
+	SImageGUIElementStyle SunkenPane, SunkenPaneFocused, Window, Button, ButtonFocused, ButtonPressed, ButtonDisabled, ProgressBar, ProgressBarFilled, TabButton, TabButtonPressed, TabBody, MenuBar, MenuPane, MenuPressed, CheckBox, CheckBoxDisabled, ComboBox, ComboBoxDisabled;
 	video::SColor CheckBoxColor;
+	bool DirectTextureColor = false;
 };
 
 class CImageGUISkin final : public IGUISkin {
 public:
-	CImageGUISkin(video::IVideoDriver* videoDriver, IGUISkin* fallbackSkin);
+	CImageGUISkin(video::IVideoDriver* videoDriver, IGUISkin* fallbackSkin, IGUIEnvironment* guiEnv = nullptr);
 	~CImageGUISkin() override;
 
 	void loadConfig(const SImageGUISkinConfig& config);
@@ -140,6 +142,7 @@ private:
 
 	video::IVideoDriver* VideoDriver;
 	IGUISkin* FallbackSkin;
+	IGUIEnvironment* GuiEnv;
 	SImageGUISkinConfig Config;
 
 	core::map<core::stringw, core::stringw> properties;

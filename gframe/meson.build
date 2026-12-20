@@ -39,6 +39,7 @@ ygopro_sources = [
 	'duelclient.cpp',
 	'edopro_main.cpp',
 	'event_handler.cpp',
+	'font_enumerator.cpp',
 	'game_config.cpp',
 	'game.cpp',
 	'generic_duel.cpp',

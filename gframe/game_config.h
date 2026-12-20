@@ -23,7 +23,8 @@ struct GameConfig
 {
 	struct TextFont {
 		epro::path_string font;
-		uint8_t size;
+		uint8_t size = 13;
+		uint32_t face_index = 0;
 	};
 	using FallbackFonts = std::list<TextFont>;
 	struct MaxFPSConfig {};

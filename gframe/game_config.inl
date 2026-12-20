@@ -34,12 +34,17 @@ OPTION(bool, noShuffleDeck, false)
 OPTION(bool, noCheckDeckContent, false)
 OPTION(bool, noCheckDeckSize, false)
 OPTION(bool, hideHandsInReplays, false)
-OPTION(ygo::GameConfig::TextFont, textfont, EPRO_TEXT("fonts/NotoSansJP-Regular.otf"), 12)
-OPTION(epro::path_string, numfont, EPRO_TEXT("fonts/NotoSansJP-Regular.otf"))
+OPTION(ygo::GameConfig::TextFont, textfont, EPRO_TEXT("fonts/Inter-Regular.ttf"), 13, 0)
+OPTION(epro::path_string, numfont, EPRO_TEXT("fonts/JetBrainsMono-Medium.ttf"))
 #ifdef YGOPRO_USE_BUNDLED_FONT
-OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts, ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("bundled")}, 12 })
+OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts,
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 13, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 13, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("bundled")}, 13, 0 })
 #else
-OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts, )
+OPTION(ygo::GameConfig::FallbackFonts, fallbackFonts,
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf")}, 13, 0 },
+	ygo::GameConfig::TextFont{ epro::path_string{EPRO_TEXT("fonts/NotoSansJP-Regular.otf")}, 13, 0 })
 #endif //YGOPRO_USE_BUNDLED_FONT
 OPTION(std::wstring, serverport, L"7911")
 OPTION(std::wstring, lasthost, L"127.0.0.1")
@@ -81,7 +86,8 @@ OPTION(float, dpi_scale, 2.f)
 #else
 OPTION(float, dpi_scale, 1.f)
 #endif
-OPTION(epro::path_string, skin, EPRO_TEXT("none"))
+OPTION(bool, auto_dpi_scale, true)
+OPTION(epro::path_string, skin, EPRO_TEXT("Nordic"))
 OPTION(std::string, override_ssl_certificate_path, "")
 OPTION_ALIASED(epro::path_string, locale, language, EPRO_TEXT("English"))
 OPTION(bool, scale_background, true)

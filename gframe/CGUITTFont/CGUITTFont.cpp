@@ -215,19 +215,20 @@ CGUITTFont* CGUITTFont::createTTFont(IrrlichtDevice* device, IGUIEnvironment* en
 
 	CGUITTFont* font = new CGUITTFont(env);
 	font->Device = device;
-	bool ret = font->load(font_info.font, font_info.size, antialias, transparency);
+	bool ret = font->load(font_info.font, font_info.size, antialias, transparency, font_info.face_index);
 	if(!ret) {
 		font->drop();
 		return nullptr;
 	}
 
-	if(fallback_begin != fallback_end) {
+	while(fallback_begin != fallback_end) {
 		const auto& fallback_font = *fallback_begin;
-		font->fallback = createTTFont(device, env, fallback_font, ++fallback_begin, fallback_end, antialias, transparency);
-		if(!font->fallback) {
-			font->drop();
-			return nullptr;
-		}
+		auto next = fallback_begin;
+		++next;
+		font->fallback = createTTFont(device, env, fallback_font, next, fallback_end, antialias, transparency);
+		if(font->fallback)
+			break;
+		fallback_begin = next;
 	}
 
 	return font;
@@ -271,7 +272,7 @@ static void CloseFTStream(FT_Stream stream) {
 	delete stream;
 }
 
-static SGUITTFace* OpenFileStreamFont(FT_Library library, io::IReadFile* file) {
+static SGUITTFace* OpenFileStreamFont(FT_Library library, io::IReadFile* file, FT_Long face_index = 0) {
 	FT_Open_Args args{};
 	args.flags = FT_OPEN_STREAM;
 	args.stream = new FT_StreamRec{};
@@ -282,7 +283,7 @@ static SGUITTFace* OpenFileStreamFont(FT_Library library, io::IReadFile* file) {
 	stream.read = ReadFTStream;
 	stream.close = CloseFTStream;
 	FT_Face freetype_face = nullptr;
-	if(FT_Open_Face(library, &args, 0, &freetype_face) != FT_Err_Ok)
+	if(FT_Open_Face(library, &args, face_index, &freetype_face) != FT_Err_Ok)
 		return nullptr;
 	return new SGUITTFace{ freetype_face };
 }
@@ -296,7 +297,7 @@ static SGUITTFace* OpenMemoryStreamFont(FT_Library library, const void* data, si
 }
 #endif
 
-bool CGUITTFont::load(const io::path& font_filename, const u32 font_size, const bool antialias, const bool transparency) {
+bool CGUITTFont::load(const io::path& font_filename, const u32 font_size, const bool antialias, const bool transparency, const u32 face_index) {
 	// Some sanity checks.
 	if(Environment == nullptr || Driver == nullptr) return false;
 	if(font_size == 0) return false;
@@ -316,12 +317,19 @@ bool CGUITTFont::load(const io::path& font_filename, const u32 font_size, const 
 	if(logger)
 		logger->log(L"CGUITTFont", core::stringw(core::stringw(L"Creating new font: ") + core::stringc(font_filename) + L" " + core::stringc(font_size) + L"pt " + (antialias ? L"+antialias " : L"-antialias ") + (transparency ? L"+transparency" : L"-transparency")).c_str(), irr::ELL_INFORMATION);
 
+	io::path cache_key = font_filename;
+	if(face_index > 0) {
+		cache_key += _IRR_TEXT("#");
+		cache_key += core::stringc(face_index).c_str();
+	}
+	filename = cache_key;
+
 	// Grab the face.
 	SGUITTFace* face = nullptr;
-	auto* node = c_faces.find(font_filename);
+	auto* node = c_faces.find(cache_key);
 	if(node == nullptr) {
 #ifdef YGOPRO_USE_BUNDLED_FONT
-		if(filename.equals_ignore_case(_IRR_TEXT("bundled")))
+		if(font_filename.equals_ignore_case(_IRR_TEXT("bundled")))
 			face = OpenMemoryStreamFont(c_library, bundled_font, bundled_font_len);
 		else
 #endif //YGOPRO_USE_BUNDLED_FONT
@@ -332,14 +340,14 @@ bool CGUITTFont::load(const io::path& font_filename, const u32 font_size, const 
 				if(logger) logger->log(L"CGUITTFont", L"Failed to open the file.", irr::ELL_INFORMATION);
 				return false;
 			}
-			face = OpenFileStreamFont(c_library, file);
+			face = OpenFileStreamFont(c_library, file, static_cast<FT_Long>(face_index));
 		}
 		// Create the face.
 		if(face == nullptr) {
 			if(logger) logger->log(L"CGUITTFont", L"OpenFileStreamFont failed.", irr::ELL_INFORMATION);
 			return false;
 		}
-		c_faces.set(font_filename, face);
+		c_faces.set(cache_key, face);
 	} else {
 		// Using another instance of this face.
 		face = node->getValue();

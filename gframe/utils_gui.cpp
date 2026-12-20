@@ -78,6 +78,55 @@ static inline irr::video::E_DRIVER_TYPE getDefaultDriver([[maybe_unused]] irr::E
 #endif
 }
 
+float GUIUtils::DetectSystemDpiScale(irr::IrrlichtDevice* device) {
+#if EDOPRO_WINDOWS
+	HMODULE user32 = GetModuleHandleW(L"user32.dll");
+	if(user32) {
+		if(device && device->getVideoDriver()) {
+			using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+			auto fn = reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"));
+			HWND hwnd = GetWindowHandle(device->getVideoDriver());
+			if(fn && hwnd) {
+				UINT dpi = fn(hwnd);
+				if(dpi >= 96)
+					return std::max(1.0f, static_cast<float>(dpi) / 96.0f);
+			}
+		}
+		using GetDpiForSystemFn = UINT(WINAPI*)();
+		auto sysFn = reinterpret_cast<GetDpiForSystemFn>(GetProcAddress(user32, "GetDpiForSystem"));
+		if(sysFn) {
+			UINT dpi = sysFn();
+			if(dpi >= 96)
+				return std::max(1.0f, static_cast<float>(dpi) / 96.0f);
+		}
+	}
+	if(HDC hdc = GetDC(nullptr)) {
+		int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+		ReleaseDC(nullptr, hdc);
+		if(dpi >= 96)
+			return std::max(1.0f, static_cast<float>(dpi) / 96.0f);
+	}
+	return 1.0f;
+#elif EDOPRO_LINUX
+	if(const char* gdk = getenv("GDK_SCALE")) {
+		float val = std::strtof(gdk, nullptr);
+		if(val >= 1.0f && val <= 4.0f)
+			return val;
+	}
+	if(const char* qt = getenv("QT_SCALE_FACTOR")) {
+		float val = std::strtof(qt, nullptr);
+		if(val >= 1.0f && val <= 4.0f)
+			return val;
+	}
+	return 1.0f;
+#elif EDOPRO_MACOS
+	return 1.0f;
+#else
+	(void)device;
+	return 1.0f;
+#endif
+}
+
 std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs) {
 	irr::SIrrlichtCreationParameters params{};
 	params.AntiAlias = configs->antialias;
@@ -85,8 +134,8 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 #if (IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
 	// This correspond to the program's class name, used by window managers and
 	// desktop environments to group multiple instances with their desktop file
-	params.ClassName = EPRO_TEXT("edopro");
-	params.WindowCaption = EPRO_TEXT("Project Ignis: EDOPro");
+	params.ClassName = EPRO_TEXT("edopromod");
+	params.WindowCaption = EPRO_TEXT("EDOProMod");
 	params.OGLES2ShaderPath = EPRO_TEXT("BUNDLED");
 	params.WindowResizable = true;
 #if EDOPRO_WINDOWS
@@ -145,22 +194,28 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 #if EDOPRO_ANDROID || EDOPRO_IOS
 	device->getGUIEnvironment()->setOSOperator(Utils::OSOperator);
 #endif
-#if (IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
-	if(auto driver_type = driver->getDriverType(); driver_type == irr::video::EDT_OGLES1 || driver_type == irr::video::EDT_OGLES2) {
+	{
+		// Keep 2D GUI passes pixel-snapped with MSAA disabled so small card text stays sharp.
 		auto& InitMaterial2D = driver->getMaterial2D();
-		for (auto& layer : InitMaterial2D.TextureLayer)
-		{
-			layer.TextureWrapU = irr::video::ETC_CLAMP_TO_EDGE;
-			layer.TextureWrapV = irr::video::ETC_CLAMP_TO_EDGE;
-			layer.TextureWrapW = irr::video::ETC_CLAMP_TO_EDGE;
+		InitMaterial2D.AntiAliasing = irr::video::EAAM_OFF;
+		InitMaterial2D.TextureLayer[0].BilinearFilter = false;
+		InitMaterial2D.TextureLayer[0].TrilinearFilter = false;
+#if (IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
+		if(auto driver_type = driver->getDriverType(); driver_type == irr::video::EDT_OGLES1 || driver_type == irr::video::EDT_OGLES2) {
+			for (auto& layer : InitMaterial2D.TextureLayer)
+			{
+				layer.TextureWrapU = irr::video::ETC_CLAMP_TO_EDGE;
+				layer.TextureWrapV = irr::video::ETC_CLAMP_TO_EDGE;
+				layer.TextureWrapW = irr::video::ETC_CLAMP_TO_EDGE;
+			}
 		}
+#endif
 		driver->enableMaterial2D(true);
 	}
-#endif
 	driver->setTextureCreationFlag(irr::video::ETCF_CREATE_MIP_MAPS, false);
 	driver->setTextureCreationFlag(irr::video::ETCF_OPTIMIZED_FOR_QUALITY, true);
 #if !(IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
-	device->setWindowCaption(L"Project Ignis: EDOPro");
+	device->setWindowCaption(L"EDOProMod");
 	device->setResizable(true);
 #if EDOPRO_WINDOWS
 	auto hInstance = static_cast<HINSTANCE>(GetModuleHandle(nullptr));

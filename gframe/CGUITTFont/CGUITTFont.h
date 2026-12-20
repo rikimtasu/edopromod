@@ -167,9 +167,10 @@ public:
 	struct FontInfo {
 		const io::path font;
 		const u32 size;
+		const u32 face_index;
 		template<typename T>
-		FontInfo(const T& other) : font({ other.font.data(), (u32)other.font.size() }), size(other.size) {}
-		FontInfo(epro::path_stringview _filename, u32 _size) : font({ _filename.data(), (u32)_filename.size() }), size(_size) {}
+		FontInfo(const T& other) : font({ other.font.data(), (u32)other.font.size() }), size(other.size), face_index(other.face_index) {}
+		FontInfo(epro::path_stringview _filename, u32 _size, u32 _face_index = 0) : font({ _filename.data(), (u32)_filename.size() }), size(_size), face_index(_face_index) {}
 	};
 	using FallbackFonts = std::list<FontInfo>;
 	template<typename T>
@@ -317,7 +318,7 @@ private:
 	static core::map<io::path, SGUITTFace*> c_faces;
 
 	explicit CGUITTFont(IGUIEnvironment *env);
-	bool load(const io::path& filename, const u32 size, const bool antialias, const bool transparency);
+	bool load(const io::path& filename, const u32 size, const bool antialias, const bool transparency, const u32 face_index = 0);
 	void reset_images();
 	void update_glyph_pages() const;
 	void update_load_flags() {

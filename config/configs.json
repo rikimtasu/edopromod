@@ -1,0 +1,129 @@
+{
+	"repos": [
+		{
+			"url": "https://github.com/ProjectIgnis/DeltaBagooska",
+			"repo_name": "Project Ignis updates",
+			"repo_path": "./repositories/delta-bagooska",
+			"has_core": true,
+			"core_path": "bin",
+			"data_path": "",
+			"script_path": "script",
+			"should_update": true,
+			"should_read": true
+		},
+		{
+			"url": "https://github.com/ProjectIgnis/LFLists",
+			"repo_name": "Forbidden & Limited Card Lists",
+			"repo_path": "./repositories/lflists",
+			"lflist_path": ".",
+			"should_update": true,
+			"should_read": true
+		},
+		{
+			"url": "https://github.com/ProjectIgnis/Puzzles",
+			"repo_name": "Project Ignis puzzles",
+			"repo_path": "./puzzles/Canon collection",
+			"should_update": true,
+			"should_read": true
+		},
+		{
+			"url": "https://github.com/mycard/ygopro-database",
+			"repo_name": "Japanese Card Database (ja)",
+			"repo_path": "./config/languages/ja",
+			"data_path": "locales/ja-JP",
+			"is_language": true,
+			"language": "ja",
+			"should_update": true,
+			"should_read": true
+		}
+	],
+	"urls": [
+		{
+			"url": "default",
+			"type": "pic"
+		},
+		{
+			"url": "default",
+			"type": "field"
+		},
+		{
+			"url": "default",
+			"type": "cover"
+		}
+	],
+	"servers": [
+		{
+			"name": "MyCard / SrvPro OCG (Casual)",
+			"address": "s1.ygo233.com",
+			"duelport": 233,
+			"roomaddress": "s1.ygo233.com",
+			"roomlistprotocol": "http",
+			"roomlistport": 23333,
+			"protocol": "srvpro",
+			"pinned_top": true,
+			"roomlist_type": "http_srvpro"
+		},
+		{
+			"name": "KoishiPro / SrvPro 23333",
+			"address": "s1.ygo233.com",
+			"duelport": 23333,
+			"roomaddress": "s1.ygo233.com",
+			"roomlistprotocol": "http",
+			"roomlistport": 23333,
+			"protocol": "srvpro",
+			"pinned_top": true,
+			"roomlist_type": "preset_only"
+		},
+		{
+			"name": "EU Central (Casual)",
+			"address": "eu.projectignis.org",
+			"duelport": 7912,
+			"roomaddress": "eu.projectignis.org",
+			"roomlistprotocol": "http",
+			"roomlistport": 7923,
+			"protocol": "edopro",
+			"pinned_top": false
+		},
+		{
+			"name": "EU Central (Competitive)",
+			"address": "eu.projectignis.org",
+			"duelport": 7911,
+			"roomaddress": "eu.projectignis.org",
+			"roomlistprotocol": "http",
+			"roomlistport": 7922,
+			"protocol": "edopro",
+			"pinned_top": false
+		},
+		{
+			"name": "US West (Casual)",
+			"address": "us.projectignis.org",
+			"duelport": 7911,
+			"roomaddress": "us.projectignis.org",
+			"roomlistprotocol": "http",
+			"roomlistport": 7922,
+			"protocol": "edopro",
+			"pinned_top": false
+		},
+		{
+			"name": "US West (Competitive)",
+			"address": "us.projectignis.org",
+			"duelport": 7912,
+			"roomaddress": "us.projectignis.org",
+			"roomlistprotocol": "http",
+			"roomlistport": 7923,
+			"protocol": "edopro",
+			"pinned_top": false
+		},
+		{
+			"name": "Asia Central (Casual/Competitive)",
+			"address": "ignis-duel.ygopro.cn",
+			"duelport": 44444,
+			"roomaddress": "ignis-room.ygopro.cn",
+			"roomlistprotocol": "https",
+			"roomlistport": 443,
+			"protocol": "edopro",
+			"pinned_top": false
+		}
+	],
+	"posixPathExtension": "/usr/local/bin:/Library/Frameworks/Mono.framework/Versions/Current/Commands"
+}

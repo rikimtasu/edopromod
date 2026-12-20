@@ -100,9 +100,23 @@ Game::~Game() {
 
 void Game::Initialize() {
 	dpi_scale = gGameConfig->dpi_scale;
+	if(gGameConfig->auto_dpi_scale && dpi_scale <= 1.01f) {
+		const float detected = GUIUtils::DetectSystemDpiScale(nullptr);
+		if(detected > 1.01f) {
+			dpi_scale = detected;
+			gGameConfig->dpi_scale = detected;
+		}
+	}
 	duel_param = gGameConfig->lastDuelParam;
 	if(!device)
 		device = GUIUtils::CreateDevice(gGameConfig);
+	if(gGameConfig->auto_dpi_scale) {
+		const float win_dpi = GUIUtils::DetectSystemDpiScale(device.get());
+		if(win_dpi > 1.01f && std::abs(win_dpi - dpi_scale) > 0.05f) {
+			dpi_scale = win_dpi;
+			gGameConfig->dpi_scale = win_dpi;
+		}
+	}
 #if !EDOPRO_ANDROID && !EDOPRO_IOS
 	device->enableDragDrop(true, [](irr::core::vector2di pos, bool isFile) ->bool {
 		if(isFile) {
@@ -153,24 +167,14 @@ void Game::Initialize() {
 	PopulateResourcesDirectories();
 	env = device->getGUIEnvironment();
 	env->getRootGUIElement()->setRelativePosition({ {}, {(irr::s32)(1024 * dpi_scale), (irr::s32)(640 * dpi_scale) } });
-	auto textfont = gGameConfig->textfont;
-	textfont.size = Scale(textfont.size);
-	auto fallbackFonts = gGameConfig->fallbackFonts;
-	for(auto& font : fallbackFonts)
-		font.size = Scale(font.size);
-	guiFont = irr::gui::CGUITTFont::createTTFont(env, textfont, fallbackFonts);
-	if(!guiFont)
-		throw std::runtime_error("Failed to load text font");
-	textFont = guiFont;
-	textFont->grab();
-	GameConfig::TextFont numfont{ gGameConfig->numfont, (uint8_t)Scale(16) };
-	numFont = irr::gui::CGUITTFont::createTTFont(env, numfont, fallbackFonts);
-	numfont.size = Scale(12);
-	adFont = irr::gui::CGUITTFont::createTTFont(env, numfont, fallbackFonts);
-	numfont.size = Scale(48);
-	lpcFont = irr::gui::CGUITTFont::createTTFont(env, numfont, fallbackFonts);
-	if(!numFont || !adFont || !lpcFont)
-		throw std::runtime_error("Failed to load numbers font");
+	guiFont = nullptr;
+	textFont = nullptr;
+	numFont = nullptr;
+	adFont = nullptr;
+	lpcFont = nullptr;
+	if(!ReloadFonts(Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja") }) ||
+					Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("Japanese") })))
+		throw std::runtime_error("Failed to load text/numbers font");
 	if(!ApplySkin(gGameConfig->skin, false, true)) {
 		gGameConfig->skin = NoSkinLabel();
 		ApplySkin(gGameConfig->skin, false, true);
@@ -1644,6 +1648,15 @@ void Game::PopulateSettingsWindow() {
 				}
 			}
 			gSettings.cbCurrentLocale->setSelected(selectedLocale);
+			IncrementXorY();
+		}
+		{
+			gSettings.stCurrentFont = env->addStaticText(L"Font", GetCurrentRectWithXOffset(15, 90), false, true, sPanel);
+			gSettings.cbCurrentFont = AddComboBox(env, GetCurrentRectWithXOffset(95, 320), sPanel, COMBOBOX_CURRENT_FONT);
+			ReloadCBCurrentFont();
+			IncrementXorY();
+			gSettings.stFontPreview = env->addStaticText(L"Preview: AaBbCc 0123 \u65E5\u672C\u8A9E \u2460\u2461\u2462", GetCurrentRectWithXOffset(15, 320), true, false, sPanel);
+			gSettings.stFontPreview->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 			IncrementXorY();
 		}
 		gSettings.btnReloadSkin = env->addButton(GetNextRect(), sPanel, BUTTON_RELOAD_SKIN, gDataManager->GetSysString(2066).data());
@@ -3506,6 +3519,110 @@ void Game::ReloadCBCurrentSkin() {
 	}
 	gSettings.cbCurrentSkin->setSelected(selectedSkin);
 }
+void Game::ReloadCBCurrentFont() {
+	if(!gSettings.cbCurrentFont)
+		return;
+	available_fonts = EnumerateSystemFonts(EPRO_TEXT("fonts"));
+	gSettings.cbCurrentFont->clear();
+	int selected = 0;
+	for(size_t i = 0; i < available_fonts.size(); ++i) {
+		const auto& entry = available_fonts[i];
+		auto idx = gSettings.cbCurrentFont->addItem(entry.display_name.c_str(), static_cast<irr::u32>(i));
+		if(entry.file_path == gGameConfig->textfont.font && entry.face_index == gGameConfig->textfont.face_index)
+			selected = idx;
+	}
+	if(gSettings.cbCurrentFont->getItemCount() > 0)
+		gSettings.cbCurrentFont->setSelected(selected);
+}
+bool Game::ReloadFonts(bool prefer_japanese) {
+	auto textfont = gGameConfig->textfont;
+	if(textfont.size == 0)
+		textfont.size = 13;
+	textfont.size = static_cast<uint8_t>(std::max<int>(8, Scale(textfont.size)));
+
+	auto fallbackFonts = gGameConfig->fallbackFonts;
+	// Ensure bundled CJK fallbacks are always present in the chain
+	auto ensure_fallback = [&](epro::path_stringview p) {
+		for(const auto& f : fallbackFonts) {
+			if(f.font == p) return;
+		}
+		fallbackFonts.push_back(GameConfig::TextFont{ epro::path_string{ p }, textfont.size, 0 });
+	};
+	ensure_fallback(EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"));
+	ensure_fallback(EPRO_TEXT("fonts/NotoSansJP-Regular.otf"));
+	for(auto& font : fallbackFonts) {
+		if(font.size == 0) font.size = gGameConfig->textfont.size ? gGameConfig->textfont.size : 13;
+		font.size = static_cast<uint8_t>(std::max<int>(8, Scale(font.size)));
+	}
+
+	// When Japanese locale is active, prioritize BIZUDPGothic at the front of the text stack
+	if(prefer_japanese && Utils::FileExists(EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"))) {
+		fallbackFonts.push_front(textfont);
+		textfont.font = EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf");
+		textfont.face_index = 0;
+	}
+
+	auto try_create_text = [&](const GameConfig::TextFont& primary) -> irr::gui::CGUITTFont* {
+		return irr::gui::CGUITTFont::createTTFont(env, primary, fallbackFonts);
+	};
+
+	auto* newGuiFont = try_create_text(textfont);
+	if(!newGuiFont) {
+		for(const auto* alt : { EPRO_TEXT("fonts/Inter-Regular.ttf"), EPRO_TEXT("fonts/BIZUDPGothic-Regular.ttf"), EPRO_TEXT("fonts/NotoSansJP-Regular.otf") }) {
+			GameConfig::TextFont altFont{ alt, textfont.size, 0 };
+			newGuiFont = try_create_text(altFont);
+			if(newGuiFont) break;
+		}
+	}
+	if(!newGuiFont)
+		return false;
+
+	auto try_create_num = [&](uint8_t sz) -> irr::gui::CGUITTFont* {
+		GameConfig::TextFont nf{ gGameConfig->numfont, sz, 0 };
+		auto* res = irr::gui::CGUITTFont::createTTFont(env, nf, fallbackFonts);
+		if(!res) {
+			nf.font = EPRO_TEXT("fonts/JetBrainsMono-Medium.ttf");
+			res = irr::gui::CGUITTFont::createTTFont(env, nf, fallbackFonts);
+		}
+		if(!res) {
+			nf.font = EPRO_TEXT("fonts/NotoSansJP-Regular.otf");
+			res = irr::gui::CGUITTFont::createTTFont(env, nf, fallbackFonts);
+		}
+		return res;
+	};
+
+	auto* newNumFont = try_create_num(static_cast<uint8_t>(Scale(16)));
+	auto* newAdFont = try_create_num(static_cast<uint8_t>(Scale(12)));
+	auto* newLpcFont = try_create_num(static_cast<uint8_t>(Scale(48)));
+	if(!newNumFont || !newAdFont || !newLpcFont) {
+		newGuiFont->drop();
+		if(newNumFont) newNumFont->drop();
+		if(newAdFont) newAdFont->drop();
+		if(newLpcFont) newLpcFont->drop();
+		return false;
+	}
+
+	if(guiFont) guiFont->drop();
+	if(textFont) textFont->drop();
+	if(numFont) numFont->drop();
+	if(adFont) adFont->drop();
+	if(lpcFont) lpcFont->drop();
+
+	guiFont = newGuiFont;
+	textFont = guiFont;
+	textFont->grab();
+	numFont = newNumFont;
+	adFont = newAdFont;
+	lpcFont = newLpcFont;
+
+	if(auto* skin = env->getSkin())
+		skin->setFont(guiFont);
+	if(gSettings.stFontPreview)
+		gSettings.stFontPreview->setOverrideFont(guiFont);
+	if(showingcard)
+		ShowCardInfo(showingcard, true);
+	return true;
+}
 void Game::ReloadCBCoreLogOutput() {
 	gSettings.cbCoreLogOutput->clear();
 	for (uint32_t i = CORE_LOG_NONE; i <= 3; i++) {
@@ -4029,6 +4146,12 @@ void Game::ApplyLocale(size_t index, bool forced) {
 		}
 	} else
 		gGameConfig->locale = EPRO_TEXT("en");
+	{
+		const bool is_ja = Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja") }) ||
+						   Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("ja-JP") }) ||
+						   Utils::CompareIgnoreCase(gGameConfig->locale, epro::path_string{ EPRO_TEXT("Japanese") });
+		ReloadFonts(is_ja);
+	}
 	ReloadElementsStrings();
 }
 

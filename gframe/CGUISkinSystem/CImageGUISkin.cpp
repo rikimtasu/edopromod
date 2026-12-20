@@ -2,15 +2,17 @@
 #include <IVideoDriver.h>
 #include <ITexture.h>
 #include <IGUIElement.h>
+#include <IGUIEnvironment.h>
 #include <IGUISpriteBank.h>
 #include "clipRects.h"
 
 namespace irr {
 namespace gui {
 
-CImageGUISkin::CImageGUISkin(video::IVideoDriver* driver, IGUISkin* fallbackSkin) {
+CImageGUISkin::CImageGUISkin(video::IVideoDriver* driver, IGUISkin* fallbackSkin, IGUIEnvironment* guiEnv) {
 	VideoDriver = driver;
 	FallbackSkin = fallbackSkin;
+	GuiEnv = guiEnv;
 	FallbackSkin->grab();
 }
 
@@ -93,7 +95,14 @@ void CImageGUISkin::setIcon(EGUI_DEFAULT_ICON icon, u32 index) {
 }
 
 void CImageGUISkin::draw3DButtonPaneStandard(IGUIElement* element, const core::rect<s32>& rect, const core::rect<s32>* clip) {
-	if(element->isEnabled()) {
+	if(element && element->isEnabled()) {
+		bool isFocused = false;
+		if(Config.ButtonFocused.Texture && GuiEnv)
+			isFocused = GuiEnv->hasFocus(element);
+		if(isFocused) {
+			drawElementStyle(Config.ButtonFocused, rect, clip);
+			return;
+		}
 		if(!Config.Button.Texture) {
 			FallbackSkin->draw3DButtonPaneStandard(element, rect, clip);
 			return;
@@ -129,6 +138,17 @@ void CImageGUISkin::draw3DButtonPaneDisabled(IGUIElement* element,
 		draw3DSunkenPane(element,
 						 getColor(EGDC_WINDOW).getInterpolated(0xFFFFFFFF, 0.9f)
 						 , false, true, rect, clip);
+		return;
+	}
+
+	if(Config.DirectTextureColor) {
+		// Flat modern border + face without legacy 3D bevels
+		VideoDriver->draw2DRectangle(getColor(EGDC_3D_SHADOW), rect, clip);
+		rect.UpperLeftCorner.X += 1;
+		rect.UpperLeftCorner.Y += 1;
+		rect.LowerRightCorner.X -= 1;
+		rect.LowerRightCorner.Y -= 1;
+		VideoDriver->draw2DRectangle(getColor(EGDC_APP_WORKSPACE), rect, clip);
 		return;
 	}
 
@@ -190,24 +210,25 @@ void CImageGUISkin::draw3DSunkenPane(IGUIElement* element,
 
 			drawElementStyle(Config.CheckBoxDisabled, rect, clip);
 		}
-	} else if(element->getType() == EGUIET_COMBO_BOX) {
+	} else if(element && element->getType() == EGUIET_COMBO_BOX) {
 		if(element->isEnabled()) {
 			if(!Config.ComboBox.Texture) {
 				FallbackSkin->draw3DSunkenPane(element, bgcolor, flat, fillBackGround, rect, clip);
 				return;
 			}
 
-			if(fillBackGround)
+			if(fillBackGround && !Config.DirectTextureColor)
 				FallbackSkin->draw2DRectangle(element, bgcolor, rect, clip);
 
-			drawElementStyle(Config.ComboBox, rect, clip);
+			bool isFocused = Config.SunkenPaneFocused.Texture && GuiEnv && GuiEnv->hasFocus(element);
+			drawElementStyle(isFocused ? Config.SunkenPaneFocused : Config.ComboBox, rect, clip);
 		} else {
 			if(!Config.ComboBoxDisabled.Texture) {
 				FallbackSkin->draw3DSunkenPane(element, bgcolor, flat, fillBackGround, rect, clip);
 				return;
 			}
 
-			if(fillBackGround)
+			if(fillBackGround && !Config.DirectTextureColor)
 				FallbackSkin->draw2DRectangle(element, bgcolor, rect, clip);
 
 			drawElementStyle(Config.ComboBoxDisabled, rect, clip);
@@ -218,10 +239,11 @@ void CImageGUISkin::draw3DSunkenPane(IGUIElement* element,
 			return;
 		}
 
-		if(fillBackGround)
+		if(fillBackGround && !Config.DirectTextureColor)
 			FallbackSkin->draw2DRectangle(element, bgcolor, rect, clip);
 
-		drawElementStyle(Config.SunkenPane, rect, clip);
+		bool isFocused = element && Config.SunkenPaneFocused.Texture && GuiEnv && GuiEnv->hasFocus(element);
+		drawElementStyle(isFocused ? Config.SunkenPaneFocused : Config.SunkenPane, rect, clip);
 	}
 }
 
@@ -300,14 +322,14 @@ void CImageGUISkin::draw3DTabBody(IGUIElement* element, bool border, bool backgr
 	}
 	if(!border && !background)
 		return;
-	newclip.LowerRightCorner.set(clip->LowerRightCorner);
-	newclip.UpperLeftCorner.set(clip->UpperLeftCorner.X, clip->UpperLeftCorner.Y + tabHeight);
-
+	const core::rect<s32>& baseRect = clip ? *clip : rect;
+	newclip.LowerRightCorner.set(baseRect.LowerRightCorner);
+	newclip.UpperLeftCorner.set(baseRect.UpperLeftCorner.X, baseRect.UpperLeftCorner.Y + (tabHeight > 0 ? tabHeight : 0));
 
 	newrect.LowerRightCorner.set(rect.LowerRightCorner);
-	newrect.UpperLeftCorner.set(rect.UpperLeftCorner.X, rect.LowerRightCorner.Y + tabHeight);
+	newrect.UpperLeftCorner.set(rect.UpperLeftCorner.X, rect.UpperLeftCorner.Y + (tabHeight > 0 ? tabHeight : 0));
 
-	drawElementStyle(Config.TabBody, newclip, &newclip);
+	drawElementStyle(Config.TabBody, newrect, &newclip);
 
 }
 
@@ -386,11 +408,13 @@ void CImageGUISkin::drawElementStyle(const SImageGUIElementStyle& elem, const co
 	if(pcolor)
 		color = *pcolor;
 
-	video::SColor faceColor = getColor(EGDC_3D_FACE);
-	color.setRed((u8)(color.getRed() * faceColor.getRed() / 255));
-	color.setGreen((u8)(color.getGreen() * faceColor.getGreen() / 255));
-	color.setBlue((u8)(color.getBlue() * faceColor.getBlue() / 255));
-	color.setAlpha((u8)(color.getAlpha() * faceColor.getAlpha() / 255));
+	if(!Config.DirectTextureColor) {
+		video::SColor faceColor = getColor(EGDC_3D_FACE);
+		color.setRed((u8)(color.getRed() * faceColor.getRed() / 255));
+		color.setGreen((u8)(color.getGreen() * faceColor.getGreen() / 255));
+		color.setBlue((u8)(color.getBlue() * faceColor.getBlue() / 255));
+		color.setAlpha((u8)(color.getAlpha() * faceColor.getAlpha() / 255));
+	}
 
 	video::SColor colors[4] = { color, color, color, color };
 

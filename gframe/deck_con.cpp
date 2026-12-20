@@ -6,6 +6,7 @@
 #include <irrlicht.h>
 #include "config.h"
 #include "deck_con.h"
+#include "romaji_kana.h"
 #include "utils.h"
 #include "data_manager.h"
 #include "deck_manager.h"
@@ -1344,11 +1345,31 @@ bool DeckBuilder::CheckCardText(const CardDataM& data, const SearchParameter& se
 			return !res;
 		return res;
 	};
+	const auto matches_with_kana = [](const std::wstring& haystack, const std::vector<epro::wstringview>& tokens) -> bool {
+		if(Utils::ContainsSubstring(haystack, tokens))
+			return true;
+		if(tokens.empty())
+			return false;
+		// Kana-normalized + Romaji fallback search for Japanese card text without IME
+		std::wstring norm_haystack = romaji::NormalizeKana(haystack);
+		size_t pos = 0;
+		for(const auto& tok : tokens) {
+			std::wstring query = romaji::NormalizeKana(tok);
+			std::wstring hira = romaji::ToHiragana(tok);
+			size_t found = norm_haystack.find(query, pos);
+			if(found == std::wstring::npos && !hira.empty())
+				found = norm_haystack.find(hira, pos);
+			if(found == std::wstring::npos)
+				return false;
+			pos = found + 1;
+		}
+		return true;
+	};
 	const auto& strings = data.GetStrings();
 	if(search_parameter.modifier & SEARCH_MODIFIER_NAME_ONLY) {
-		return checkNeg(Utils::ContainsSubstring(strings.uppercase_name, search_parameter.tokens));
+		return checkNeg(matches_with_kana(strings.uppercase_name, search_parameter.tokens));
 	} else if(search_parameter.modifier & SEARCH_MODIFIER_TEXT_ONLY) {
-		return checkNeg(Utils::ContainsSubstring(strings.uppercase_text, search_parameter.tokens));
+		return checkNeg(matches_with_kana(strings.uppercase_text, search_parameter.tokens));
 	} else if(search_parameter.modifier & SEARCH_MODIFIER_ARCHETYPE_ONLY) {
 		const auto& setcodes = CardSetcodes(data._data);
 		if(search_parameter.setcodes.empty())
@@ -1356,8 +1377,8 @@ bool DeckBuilder::CheckCardText(const CardDataM& data, const SearchParameter& se
 		return checkNeg(check_set_code(setcodes, search_parameter.setcodes));
 	} else {
 		return checkNeg((search_parameter.setcodes.size() && check_set_code(CardSetcodes(data._data), search_parameter.setcodes))
-						|| Utils::ContainsSubstring(strings.uppercase_name, search_parameter.tokens)
-						|| Utils::ContainsSubstring(strings.uppercase_text, search_parameter.tokens));
+						|| matches_with_kana(strings.uppercase_name, search_parameter.tokens)
+						|| matches_with_kana(strings.uppercase_text, search_parameter.tokens));
 	}
 }
 void DeckBuilder::ClearSearch() {

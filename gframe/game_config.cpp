@@ -110,13 +110,25 @@ irr::video::E_DRIVER_TYPE parseOption<irr::video::E_DRIVER_TYPE>(std::string& va
 template<>
 ygo::GameConfig::TextFont parseOption<ygo::GameConfig::TextFont>(std::string& value) {
 	ygo::GameConfig::TextFont ret;
-	auto pos = value.find(' ');
-	if(pos == std::string::npos) {
-		ret.font = Utils::ToPathString(value);
-		return ret;
+	std::string path_part = value;
+	auto pos = value.rfind(' ');
+	if(pos != std::string::npos) {
+		try {
+			auto sz = std::stoi(value.substr(pos + 1));
+			if(sz > 0 && sz <= 255) {
+				ret.size = static_cast<uint8_t>(sz);
+				path_part = value.substr(0, pos);
+			}
+		} catch(...) {}
 	}
-	ret.font = Utils::ToPathString(value.substr(0, pos));
-	ret.size = static_cast<uint8_t>(std::stoi(value.substr(pos)));
+	auto hash_pos = path_part.rfind('#');
+	if(hash_pos != std::string::npos) {
+		try {
+			ret.face_index = static_cast<uint32_t>(std::stoul(path_part.substr(hash_pos + 1)));
+			path_part = path_part.substr(0, hash_pos);
+		} catch(...) {}
+	}
+	ret.font = Utils::ToPathString(path_part);
 	return ret;
 }
 
@@ -210,6 +222,8 @@ std::string serializeOption<std::wstring>(const std::wstring& value) {
 
 template<>
 std::string serializeOption(const ygo::GameConfig::TextFont& value) {
+	if(value.face_index > 0)
+		return epro::format("{}#{} {:d}", Utils::ToUTF8IfNeeded(value.font), value.face_index, value.size);
 	return epro::format("{} {:d}", Utils::ToUTF8IfNeeded(value.font), value.size);
 }
 

@@ -2142,6 +2142,16 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 				mainGame->ApplyLocale(mainGame->gSettings.cbCurrentLocale->getSelected());
 				return true;
 			}
+			case COMBOBOX_CURRENT_FONT: {
+				const int sel = mainGame->gSettings.cbCurrentFont->getSelected();
+				if(sel >= 0 && static_cast<size_t>(sel) < mainGame->available_fonts.size()) {
+					const auto& chosen = mainGame->available_fonts[sel];
+					gGameConfig->textfont.font = chosen.file_path;
+					gGameConfig->textfont.face_index = chosen.face_index;
+					mainGame->ReloadFonts();
+				}
+				return true;
+			}
 			case COMBOBOX_CORE_LOG_OUTPUT: {
 				int selected = mainGame->gSettings.cbCoreLogOutput->getSelected();
 				if (selected < 0) return true;
@@ -2173,8 +2183,11 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 				mainGame->should_reload_skin = true;
 				return true;
 			}
-			if(!event.KeyInput.PressedDown && !mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX))
-				mainGame->textFont->setTransparency(true);
+			if(!event.KeyInput.PressedDown && !mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX)) {
+				mainGame->ReloadFonts();
+				if(mainGame->textFont)
+					mainGame->textFont->setTransparency(true);
+			}
 			return true;
 		}
 		case irr::KEY_KEY_O: {

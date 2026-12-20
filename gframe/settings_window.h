@@ -62,6 +62,9 @@ struct SettingsWindow {
 	irr::gui::IGUIButton* btnReloadSkin;
 	irr::gui::IGUIStaticText* stCurrentLocale;
 	irr::gui::IGUIComboBox* cbCurrentLocale;
+	irr::gui::IGUIStaticText* stCurrentFont;
+	irr::gui::IGUIComboBox* cbCurrentFont;
+	irr::gui::IGUIStaticText* stFontPreview;
 	irr::gui::IGUIStaticText* stDpiScale;
 	irr::gui::IGUIEditBox* ebDpiScale;
 	irr::gui::IGUIButton* btnRestart;

@@ -22,6 +22,7 @@ struct GameConfig;
 namespace GUIUtils {
 
 std::shared_ptr<irr::IrrlichtDevice> CreateDevice(GameConfig* configs);
+float DetectSystemDpiScale(irr::IrrlichtDevice* device = nullptr);
 void ChangeCursor(irr::IrrlichtDevice* device, /*irr::gui::ECURSOR_ICON*/ int icon);
 bool TakeScreenshot(irr::IrrlichtDevice* device);
 void ToggleFullscreen(irr::IrrlichtDevice* device, bool& fullscreen);

@@ -1,4 +1,5 @@
 #include "CGUICustomText.h"
+#include "../cjk_line_break.h"
 #ifdef _IRR_COMPILE_WITH_GUI_
 
 #include <IGUISkin.h>
@@ -438,7 +439,7 @@ void CGUICustomText::breakText(bool scrollbar_spacing) {
 	// However, most parts of the following code is the same, it's just
 	// some order and boundaries which change.
 	if(!RightToLeft) {
-		// regular (left-to-right)
+		// regular (left-to-right) with UAX #14 / Kinsoku Shori CJK line-breaking
 		for(s32 i = 0; i < size; ++i) {
 			c = Text[i];
 			bool lineBreak = false;
@@ -446,7 +447,7 @@ void CGUICustomText::breakText(bool scrollbar_spacing) {
 			if(c == L'\r') // Mac or Windows breaks
 			{
 				lineBreak = true;
-				if(Text[i + 1] == L'\n') // Windows breaks
+				if(i + 1 < size && Text[i + 1] == L'\n') // Windows breaks
 				{
 					Text.erase(i + 1);
 					--size;
@@ -459,12 +460,25 @@ void CGUICustomText::breakText(bool scrollbar_spacing) {
 			}
 
 			bool isWhitespace = (c == L' ' || c == 0);
+			bool cjkBreakAfter = false;
 			if(!isWhitespace) {
-				// part of a word
+				// part of a word (keep UTF-16 surrogate pairs intact)
+				size_t step = 1;
+				char32_t cur_cp = ygo::cjk::DecodeCodepoint(Text.c_str(), static_cast<size_t>(size), static_cast<size_t>(i), step);
 				word += c;
+				if(step == 2 && i + 1 < size) {
+					word += Text[++i];
+				}
+				if(i + 1 < size) {
+					size_t next_step = 1;
+					char32_t next_cp = ygo::cjk::DecodeCodepoint(Text.c_str(), static_cast<size_t>(size), static_cast<size_t>(i + 1), next_step);
+					if(next_cp != U'\r' && next_cp != U'\n' && next_cp != U' ' && ygo::cjk::CanBreakBetween(cur_cp, next_cp)) {
+						cjkBreakAfter = true;
+					}
+				}
 			}
 
-			if(isWhitespace || i == (size - 1)) {
+			if(isWhitespace || cjkBreakAfter || i == (size - 1)) {
 				if(word.size()) {
 					// here comes the next whitespace, look if
 					// we must break the last word to the next line.

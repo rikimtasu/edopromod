@@ -86,24 +86,36 @@ private:
 				out[1] = static_cast<char>(((first_codepoint >> 6) & 0x3fu) | 0x80u);
 				out[2] = static_cast<char>(((first_codepoint) & 0x3fu) | 0x80u);
 				break;
-			case 4:
+			case 4: {
 				char32_t unicode_codepoint = 0;
 				if constexpr(isUtf16) {
-					if(source.empty())
-						break;
-					auto second_codepoint = static_cast<char32_t>(*source.begin());
-					source.remove_prefix(1);
-					unicode_codepoint |= (first_codepoint & 0x3ffu) << 10;
-					unicode_codepoint |= second_codepoint & 0x3ffu;
-					unicode_codepoint += 0x10000u;
+					if(first_codepoint >= 0xd800u && first_codepoint <= 0xdbffu && !source.empty()) {
+						auto second_codepoint = static_cast<char32_t>(*source.begin());
+						if(second_codepoint >= 0xdc00u && second_codepoint <= 0xdfffu) {
+							source.remove_prefix(1);
+							unicode_codepoint = (((first_codepoint - 0xd800u) << 10) | (second_codepoint - 0xdc00u)) + 0x10000u;
+						} else {
+							unicode_codepoint = 0xfffdu;
+						}
+					} else {
+						unicode_codepoint = 0xfffdu;
+					}
 				} else {
 					unicode_codepoint = first_codepoint;
+				}
+				if(unicode_codepoint <= 0xffffu) {
+					out[0] = static_cast<char>(((unicode_codepoint >> 12) & 0xfu) | 0xe0u);
+					out[1] = static_cast<char>(((unicode_codepoint >> 6) & 0x3fu) | 0x80u);
+					out[2] = static_cast<char>((unicode_codepoint & 0x3fu) | 0x80u);
+					out += 3;
+					continue;
 				}
 				out[0] = static_cast<char>(((unicode_codepoint >> 18) & 0x7u) | 0xf0u);
 				out[1] = static_cast<char>(((unicode_codepoint >> 12) & 0x3fu) | 0x80u);
 				out[2] = static_cast<char>(((unicode_codepoint >> 6) & 0x3fu) | 0x80u);
 				out[3] = static_cast<char>((unicode_codepoint & 0x3fu) | 0x80u);
 				break;
+			}
 			}
 			out += codepoint_size;
 		}
@@ -141,17 +153,23 @@ private:
 				auto [second_codepoint, third_codepoint] = [data = source.data()] {return std::make_tuple(data[0], data[1]);}();
 				*out = static_cast<wchar_t>(((first_codepoint & 0xfu) << 12) | ((second_codepoint & 0x3fu) << 6) | (third_codepoint & 0x3f));
 				source.remove_prefix(2);
-			} else if((first_codepoint & 0xf8u) == 0xf0) {
+			} else if((first_codepoint & 0xf8u) == 0xf0u) {
 				if(source.size() < 3)
 					break;
-				auto [second_codepoint, third_codepoint, fourth_codepoint] = [data = source.data()]{return std::make_tuple(data[0], data[1], data[2]);}();
+				auto second_codepoint = static_cast<unsigned char>(source[0]);
+				auto third_codepoint = static_cast<unsigned char>(source[1]);
+				auto fourth_codepoint = static_cast<unsigned char>(source[2]);
 				char32_t unicode_codepoint = ((first_codepoint & 0x7u) << 18) | ((second_codepoint & 0x3fu) << 12) | ((third_codepoint & 0x3fu) << 6) | (fourth_codepoint & 0x3fu);
-				if constexpr(isUtf16) {
-					unicode_codepoint -= 0x10000u;
-					*out++ = static_cast<wchar_t>((unicode_codepoint >> 10) | 0xd800u);
-					*out = static_cast<wchar_t>((unicode_codepoint & 0x3ffu) | 0xdc00u);
+				if(unicode_codepoint >= 0x10000u && unicode_codepoint <= 0x10ffffu) {
+					if constexpr(isUtf16) {
+						unicode_codepoint -= 0x10000u;
+						*out++ = static_cast<wchar_t>((unicode_codepoint >> 10) | 0xd800u);
+						*out = static_cast<wchar_t>((unicode_codepoint & 0x3ffu) | 0xdc00u);
+					} else {
+						*out = static_cast<wchar_t>(unicode_codepoint);
+					}
 				} else {
-					*out = static_cast<wchar_t>(unicode_codepoint);
+					*out = static_cast<wchar_t>(0xfffdu);
 				}
 				source.remove_prefix(3);
 			}
@@ -175,8 +193,8 @@ public:
 		return DecodeUTF8internal<true>(src, out, size);
 	}
 	static std::wstring DecodeUTF8(epro::stringview source) {
-		std::wstring res(source.size() + 1, '\0');
-		res.resize(DecodeUTF8internal<false>(source.data(), &res[0]));
+		std::wstring res(source.size() + 1, L'\0');
+		res.resize(DecodeUTF8internal<false>(source, &res[0]));
 		return res;
 	}
 	static int DecodeUTF16(const uint16_t* source, wchar_t* out, size_t size) {

@@ -8,6 +8,7 @@
 #include <atomic>
 #include "materials.h"
 #include "settings_window.h"
+#include "font_enumerator.h"
 #include "config.h"
 #include "common.h"
 #include "mysignal.h"
@@ -597,6 +598,8 @@ public:
 	void ReloadCBDuelRule(irr::gui::IGUIComboBox* cb = nullptr);
 	void ReloadCBRule();
 	void ReloadCBCurrentSkin();
+	void ReloadCBCurrentFont();
+	bool ReloadFonts(bool prefer_japanese = false);
 	void ReloadCBCoreLogOutput();
 	void ReloadCBVsync();
 	void ReloadElementsStrings();
@@ -724,6 +727,7 @@ public:
 	std::wstring queued_msg;
 	std::wstring queued_caption;
 	bool should_reload_skin;
+	std::vector<SystemFontEntry> available_fonts;
 	bool should_refresh_hands;
 	bool current_topdown;
 	bool current_keep_aspect_ratio;

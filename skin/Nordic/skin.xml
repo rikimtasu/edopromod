@@ -1,0 +1,260 @@
+<?xml version="1.0"?>
+<Skin>
+	<Properties>
+		<Name data="Nordic" />
+		<Author data="EDOProMod (Nordic Palette)" />
+		<Version data="1.0" />
+		<Date data="2026-12-20" />
+		<Desc data="Nordic Polar Night &amp; Frost flat rounded-rect theme for EDOProMod." />
+		<Fallback skin="EGST_WINDOWS_CLASSIC" />
+		<DirectTextureColor data="true" />
+	</Properties>
+
+	<Global guialpha="255">
+		<!-- Canvas / Inputs: #2E3440 (nord0) -->
+		<EGDC_APP_WORKSPACE a="255" r="46" g="52" b="64" />
+		<EGDC_EDITABLE a="255" r="46" g="52" b="64" />
+		<EGDC_3D_DARK_SHADOW a="255" r="46" g="52" b="64" />
+
+		<!-- Panels / Tooltips: #3B4252 (nord1) -->
+		<EGDC_WINDOW a="255" r="59" g="66" b="82" />
+		<EGDC_3D_FACE a="255" r="59" g="66" b="82" />
+		<EGDC_TOOLTIP_BACKGROUND a="245" r="59" g="66" b="82" />
+
+		<!-- Hover / Active Tab surface: #434C5E (nord2) -->
+		<EGDC_3D_LIGHT a="255" r="67" g="76" b="94" />
+		<EGDC_3D_HIGH_LIGHT a="255" r="67" g="76" b="94" />
+
+		<!-- Borders / Dividers / Scrollbar: #4C566A (nord3) -->
+		<EGDC_3D_SHADOW a="255" r="76" g="86" b="106" />
+		<EGDC_INACTIVE_BORDER a="255" r="76" g="86" b="106" />
+		<EGDC_SCROLLBAR a="255" r="76" g="86" b="106" />
+
+		<!-- Primary Text: #ECEFF4 (nord6) / #D8DEE9 (nord4) -->
+		<EGDC_BUTTON_TEXT a="255" r="236" g="239" b="244" />
+		<EGDC_ACTIVE_CAPTION a="255" r="236" g="239" b="244" />
+		<EGDC_TOOLTIP a="255" r="236" g="239" b="244" />
+		<EGDC_WINDOW_SYMBOL a="255" r="236" g="239" b="244" />
+		<EGDC_ICON a="255" r="216" g="222" b="233" />
+
+		<!-- Muted Text: #8E95A4 -->
+		<EGDC_GRAY_TEXT a="255" r="142" g="149" b="164" />
+		<EGDC_INACTIVE_CAPTION a="255" r="142" g="149" b="164" />
+		<EGDC_GRAY_WINDOW_SYMBOL a="255" r="142" g="149" b="164" />
+		<EGDC_GRAY_EDITABLE a="255" r="142" g="149" b="164" />
+
+		<!-- Focus / Selection: #88C0D0 (nord8), Text #2E3440 (nord0) -->
+		<EGDC_HIGH_LIGHT a="255" r="136" g="192" b="208" />
+		<EGDC_HIGH_LIGHT_TEXT a="255" r="46" g="52" b="64" />
+		<EGDC_ACTIVE_BORDER a="255" r="136" g="192" b="208" />
+		<EGDC_FOCUSED_EDITABLE a="255" r="136" g="192" b="208" />
+		<EGDC_ICON_HIGH_LIGHT a="255" r="136" g="192" b="208" />
+
+		<Caption tbardistancex="8" tbardistancey="5" />
+		<WindowButton width="22" />
+		<CheckBoxColor a="255" r="136" g="192" b="208" />
+	</Global>
+
+	<Custom>
+		<!-- Card Info Panel -->
+		<CARDINFO_IMAGE_BACKGROUND a="255" r="46" g="52" b="64" />
+		<CARDINFO_TYPES_COLOR a="255" r="136" g="192" b="208" />
+		<CARDINFO_STATS_COLOR a="255" r="163" g="190" b="140" />
+		<CARDINFO_ARCHETYPE_TEXT_COLOR a="255" r="235" g="203" b="139" />
+		<CARDINFO_PASSCODE_SCOPE_TEXT_COLOR a="255" r="143" g="188" b="187" />
+
+		<!-- Deck Builder Panels (nord0/nord1 with nord3 borders) -->
+		<DECK_WINDOW_MAIN_INFO_TOP_LEFT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_MAIN_INFO_TOP_RIGHT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_MAIN_INFO_BOTTOM_LEFT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_INFO_BOTTOM_RIGHT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_INFO_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_MAIN_TOP_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_TOP_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_BOTTOM_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_BOTTOM_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_MAIN_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_EXTRA_INFO_TOP_LEFT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_EXTRA_INFO_TOP_RIGHT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_EXTRA_INFO_BOTTOM_LEFT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_INFO_BOTTOM_RIGHT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_INFO_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_EXTRA_TOP_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_TOP_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_BOTTOM_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_BOTTOM_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_EXTRA_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_SIDE_INFO_TOP_LEFT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_SIDE_INFO_TOP_RIGHT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_SIDE_INFO_BOTTOM_LEFT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_INFO_BOTTOM_RIGHT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_INFO_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_SIDE_TOP_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_TOP_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_BOTTOM_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_BOTTOM_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SIDE_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_SEARCH_RESULT_INFO_TOP_LEFT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_SEARCH_RESULT_INFO_TOP_RIGHT a="235" r="59" g="66" b="82" />
+		<DECK_WINDOW_SEARCH_RESULT_INFO_BOTTOM_LEFT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_INFO_BOTTOM_RIGHT a="235" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_INFO_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_SEARCH_RESULT_TOP_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_TOP_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_BOTTOM_LEFT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_BOTTOM_RIGHT a="225" r="46" g="52" b="64" />
+		<DECK_WINDOW_SEARCH_RESULT_OUTLINE a="255" r="76" g="86" b="106" />
+
+		<DECK_WINDOW_HOVERED_CARD_RESULT a="220" r="67" g="76" b="94" />
+		<DECK_WINDOW_HOVERED_CARD_OUTLINE a="255" r="136" g="192" b="208" />
+
+		<!-- LP Bars (Nord Frost & Aurora) -->
+		<LPBAR_1_TOP_LEFT a="255" r="136" g="192" b="208" />
+		<LPBAR_1_TOP_RIGHT a="255" r="94" g="129" b="172" />
+		<LPBAR_1_BOTTOM_LEFT a="255" r="129" g="161" b="193" />
+		<LPBAR_1_BOTTOM_RIGHT a="255" r="94" g="129" b="172" />
+
+		<LPBAR_2_TOP_LEFT a="255" r="191" g="97" b="106" />
+		<LPBAR_2_TOP_RIGHT a="255" r="208" g="135" b="112" />
+		<LPBAR_2_BOTTOM_LEFT a="255" r="191" g="97" b="106" />
+		<LPBAR_2_BOTTOM_RIGHT a="255" r="180" g="142" b="173" />
+
+		<!-- Duel Field Tooltips & Highlights -->
+		<DUELFIELD_TOOLTIP_TEXT_COLOR a="255" r="236" g="239" b="244" />
+		<DUELFIELD_TOOLTIP_TEXT_BACKGROUND_COLOR a="235" r="59" g="66" b="82" />
+		<DUELFIELD_ANNOUNCE_TEXT_BACKGROUND_COLOR a="230" r="46" g="52" b="64" />
+		<DUELFIELD_ANNOUNCE_TEXT_COLOR a="255" r="236" g="239" b="244" />
+		<DUELFIELD_HIGHLIGHTING_CARD_OUTLINE a="255" r="136" g="192" b="208" />
+		<DUELFIELD_SELECTABLE_CARD_OUTLINE a="255" r="235" g="203" b="139" />
+		<DUELFIELD_CARD_SELF_WINDOW_BACKGROUND a="255" r="94" g="129" b="172" />
+		<DUELFIELD_CARD_OPPONENT_WINDOW_BACKGROUND a="255" r="191" g="97" b="106" />
+		<DUELFIELD_CARD_SELECT_WINDOW_SET_TEXT a="255" r="136" g="192" b="208" />
+		<DUELFIELD_CARD_SELECT_WINDOW_OVERLAY_TEXT a="255" r="235" g="203" b="139" />
+		<DUELFIELD_HIGHER_CARD_ATK a="255" r="163" g="190" b="140" />
+		<DUELFIELD_LOWER_CARD_ATK a="255" r="191" g="97" b="106" />
+		<DUELFIELD_HIGHER_CARD_DEF a="255" r="163" g="190" b="140" />
+		<DUELFIELD_LOWER_CARD_DEF a="255" r="191" g="97" b="106" />
+		<DUELFIELD_LP_1 a="255" r="236" g="239" b="244" />
+		<DUELFIELD_LP_2 a="255" r="236" g="239" b="244" />
+
+		<!-- Room List Semantic Badges -->
+		<ROOMLIST_CUSTOM_ROOM a="120" r="191" g="97" b="106" />
+		<ROOMLIST_NORMAL_ROOM a="0" r="59" g="66" b="82" />
+		<ROOMLIST_STARTED_ROOM a="120" r="76" g="86" b="106" />
+		<ROOMLIST_TEXTS_COLOR a="255" r="236" g="239" b="244" />
+
+		<!-- Progress Bars -->
+		<PROGRESSBAR_EMPTY_COLOR a="255" r="46" g="52" b="64" />
+		<PROGRESSBAR_FILL_COLOR a="255" r="136" g="192" b="208" />
+	</Custom>
+
+	<Button texture="button.png">
+		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<Color a="255" r="255" g="255" b="255" />
+		<Focused texture="ButtonFocused.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</Focused>
+		<Pressed texture="ButtonPressed.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</Pressed>
+		<ButtonDisabled texture="ButtonDisabled.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</ButtonDisabled>
+	</Button>
+
+	<MenuBar texture="MenuBar.png">
+		<SrcBorder tlx="4" tly="4" brx="4" bry="4" />
+		<DstBorder tlx="4" tly="4" brx="4" bry="4" />
+		<Color a="255" r="255" g="255" b="255" />
+		<MenuPane texture="MenuPane.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</MenuPane>
+		<MenuPressed texture="MenuPressed.png">
+			<SrcBorder tlx="6" tly="6" brx="6" bry="6" />
+			<DstBorder tlx="6" tly="6" brx="6" bry="6" />
+			<Color a="255" r="255" g="255" b="255" />
+		</MenuPressed>
+	</MenuBar>
+
+	<CheckBox texture="CheckBox.png">
+		<SrcBorder tlx="5" tly="5" brx="5" bry="5" />
+		<DstBorder tlx="5" tly="5" brx="5" bry="5" />
+		<Color a="255" r="255" g="255" b="255" />
+		<CheckBoxDisabled texture="CheckBoxDisabled.png">
+			<SrcBorder tlx="5" tly="5" brx="5" bry="5" />
+			<DstBorder tlx="5" tly="5" brx="5" bry="5" />
+			<Color a="255" r="255" g="255" b="255" />
+		</CheckBoxDisabled>
+	</CheckBox>
+
+	<ComboBox texture="sunkenpane.png">
+		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<Color a="255" r="255" g="255" b="255" />
+		<ComboBoxDisabled texture="ButtonDisabled.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</ComboBoxDisabled>
+	</ComboBox>
+
+	<SunkenPane texture="sunkenpane.png">
+		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<Color a="255" r="255" g="255" b="255" />
+		<Focused texture="SunkenPaneFocused.png">
+			<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+			<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+			<Color a="255" r="255" g="255" b="255" />
+		</Focused>
+	</SunkenPane>
+
+	<TabControl texture="TabControl.png">
+		<SrcBorder tlx="8" tly="8" brx="8" bry="8" />
+		<DstBorder tlx="8" tly="8" brx="8" bry="8" />
+		<Color a="255" r="255" g="255" b="255" />
+		<TabButton texture="TabButton.png">
+			<SrcBorder tlx="7" tly="7" brx="7" bry="2" />
+			<DstBorder tlx="7" tly="7" brx="7" bry="2" />
+			<Color a="255" r="255" g="255" b="255" />
+		</TabButton>
+		<TabButtonPressed texture="TabButtonPressed.png">
+			<SrcBorder tlx="7" tly="7" brx="7" bry="2" />
+			<DstBorder tlx="7" tly="7" brx="7" bry="2" />
+			<Color a="255" r="255" g="255" b="255" />
+		</TabButtonPressed>
+	</TabControl>
+
+	<Window texture="windowbg.png">
+		<Color a="255" r="255" g="255" b="255" />
+		<SrcBorder tlx="24" tly="10" brx="10" bry="10" />
+		<DstBorder tlx="24" tly="10" brx="10" bry="10" />
+	</Window>
+
+	<ProgressBar texture="gauge1.png">
+		<SrcBorder tlx="7" tly="7" brx="7" bry="7" />
+		<DstBorder tlx="7" tly="7" brx="7" bry="7" />
+		<Color a="255" r="255" g="255" b="255" />
+		<Filled texture="gauge2.png">
+			<SrcBorder tlx="7" tly="7" brx="7" bry="7" />
+			<DstBorder tlx="7" tly="7" brx="7" bry="7" />
+			<Color a="255" r="255" g="255" b="255" />
+		</Filled>
+	</ProgressBar>
+</Skin>

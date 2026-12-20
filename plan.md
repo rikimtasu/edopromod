@@ -31,7 +31,7 @@
 
 ## Phase 2 — Nordic Theme, Visual Overhaul, Typography & Japanese Card Text
 ### 2.1 Nordic Theme (`EliverLara/Nordic`)
-- [ ] Create `skin/Nordic/skin.xml` mapping Irrlicht `EGDC_*` color slots:
+- [x] Create `skin/Nordic/skin.xml` mapping Irrlicht `EGDC_*` color slots:
   - Canvas / Inputs (`EGDC_APP_WORKSPACE`, `EGDC_EDITABLE`): `#2E3440` (`nord0`)
   - Panels / Tooltips (`EGDC_WINDOW`, `EGDC_3D_FACE`, `EGDC_TOOLTIP_BACKGROUND`): `#3B4252` (`nord1`)
   - Hover / Active Tab (`EGDC_ACTIVE_CAPTION`): `#434C5E` (`nord2`)
@@ -40,29 +40,29 @@
   - Muted Text (`EGDC_GRAY_TEXT`): `#8E95A4`
   - Focus / Selection (`EGDC_HIGH_LIGHT`, `EGDC_ACTIVE_BORDER`, `EGDC_FOCUSED_EDITABLE`): `#88C0D0` (`nord8`), text `#2E3440` (`nord0`)
   - Semantic Badges (Banlist / Ping / Status): `#BF616A` (`nord11`), `#EBCB8B` (`nord13`), `#A3BE8C` (`nord14`)
-- [ ] Override Irrlicht 3D bevel drawing (`draw3DRectangle`, `draw3DButtonPane*`) with 9-slice rounded-rect textures (6–8px radius, 1px `nord3` border, `nord8` focus ring).
-- [ ] Add HiDPI scaling (`GetDpiForWindow` on Windows, Wayland/`GDK_SCALE` on Linux, backing scale on macOS).
-- [ ] Keep 2D GUI passes pixel-snapped with MSAA disabled so small card text stays sharp.
-- [ ] Add card hover preview elevation + Nord Aurora banlist status badges.
+- [x] Override Irrlicht 3D bevel drawing (`draw3DRectangle`, `draw3DButtonPane*`) with 9-slice rounded-rect textures (6–8px radius, 1px `nord3` border, `nord8` focus ring).
+- [x] Add HiDPI scaling (`GetDpiForWindow` on Windows, Wayland/`GDK_SCALE` on Linux, backing scale on macOS).
+- [x] Keep 2D GUI passes pixel-snapped with MSAA disabled so small card text stays sharp.
+- [x] Add card hover preview elevation + Nord Aurora banlist status badges.
 
 ### 2.2 Google Fonts Bundle & Native OS Font Picker
-- [ ] Bundle OFL Google Fonts under `fonts/`:
+- [x] Bundle OFL Google Fonts under `fonts/`:
   - Latin UI & EN Card Text: `Inter-Regular.ttf` (alt: `IBMPlexSans-Regular.ttf`)
   - Japanese CJK Card Text: `BIZUDPGothic-Regular.ttf` + `NotoSansJP-Regular.otf` fallback (covers rare kanji and `①`–`⑩`)
   - Monospace (ATK/DEF/LP/Timer/Ping): `JetBrainsMono-Medium.ttf` (alt: `IBMPlexMono-Medium.ttf`)
-- [ ] Set default `config/system.conf` font stack (`textfont`, `fallbackFonts`, `numfont`).
-- [ ] Implement native OS font enumerator returning `(display_name, file_path, face_index)` for FreeType (`FT_New_Face`):
+- [x] Set default `config/system.conf` font stack (`textfont`, `fallbackFonts`, `numfont`).
+- [x] Implement native OS font enumerator returning `(display_name, file_path, face_index)` for FreeType (`FT_New_Face`):
   - Windows: DirectWrite (`IDWriteFactory::GetSystemFontCollection`)
   - Linux: Fontconfig (`FcFontList` + `FcLangSet`)
   - macOS: CoreText (`CTFontCollectionCreateFromAvailableFonts`)
-- [ ] Wire in-game Settings font dropdown + live preview to EDOPro's hot font-reload (`R` path).
+- [x] Wire in-game Settings font dropdown + live preview to EDOPro's hot font-reload (`R` path).
 
 ### 2.3 Japanese Card Text Support
-- [ ] Add auto-updating Japanese language repo entry (`"is_language": true`, `"language": "ja"`, stored in `config/languages/ja/`) backed by `mycard/ygopro-database` / `moecube/ygopro-database` `.cdb` + `strings.conf`.
-- [ ] Implement UAX #14 / Kinsoku Shori line-breaking in `CGUITTFont` (allow CJK breaks; forbid line-start `。、」』）！？・` and line-end `「『（`).
-- [ ] Verify UTF-8 -> UTF-16 surrogate pair conversion on Windows (`wchar_t`).
-- [ ] Implement hot language switching (reload `DataManager` text tables + `strings.conf` and reorder `BIZUDPGothic` to front without touching `ocgcore` / card stats).
-- [ ] Test IME input (and add passcode/romaji fallback search in deck editor).
+- [x] Add auto-updating Japanese language repo entry (`"is_language": true`, `"language": "ja"`, stored in `config/languages/ja/`) backed by `mycard/ygopro-database` / `moecube/ygopro-database` `.cdb` + `strings.conf`.
+- [x] Implement UAX #14 / Kinsoku Shori line-breaking in `CGUITTFont` (allow CJK breaks; forbid line-start `。、」』）！？・` and line-end `「『（`).
+- [x] Verify UTF-8 -> UTF-16 surrogate pair conversion on Windows (`wchar_t`).
+- [x] Implement hot language switching (reload `DataManager` text tables + `strings.conf` and reorder `BIZUDPGothic` to front without touching `ocgcore` / card stats).
+- [x] Test IME input (and add passcode/romaji fallback search in deck editor).
 
 ---
 
