@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/bits"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -15,21 +16,25 @@ import (
 
 // Session manages Solo Bot Duels, Online/SrvPro TCP Duels, Deck Hand Tests, Lua Puzzles, and .yrpX Replays.
 type Session struct {
-	mu       sync.Mutex
-	Root     string
-	Mode     string // "solo", "online", "handtest", "puzzle", "replay"
-	State    *DuelState
-	native   *NativeDuel
-	netCli   *NetClient
-	closed   bool
-	onChange func()
+	mu        sync.Mutex
+	Root      string
+	Mode      string // "solo", "online", "handtest", "puzzle", "replay"
+	State     *DuelState
+	native    *NativeDuel
+	botBridge *BotBridge
+	asyncPump bool
+	pumping   bool
+	netCli    *NetClient
+	closed    bool
+	onChange  func()
 
 	// Chain prompt policy: "auto", "on", "off"
 	ChainMode string
 
 	// Replay recording (all local & online game packets)
-	Recorded       []RawPacket
-	AutoSaveReplay bool
+	Recorded            []RawPacket
+	AutoSaveReplay      bool
+	LastSavedReplayPath string
 
 	// Replay playback state
 	ReplayFile   *ReplayFile
@@ -39,11 +44,28 @@ type Session struct {
 	replayStop   chan struct{}
 
 	// Online Waiting Room & Side Decking state
-	Lobby       LobbyState
-	ActiveDeck  *data.Deck
+	Lobby      LobbyState
+	ActiveDeck *data.Deck
 }
 
-// StartLocalSolo boots a full MR5 local duel directly on ocgcore.dll with a tactical AI opponent!
+// SoloOptions configures a local Solo Bot Duel (EDOPBot sidecar or built-in fallback AI).
+type SoloOptions struct {
+	Title        string
+	PlayerName   string
+	PlayerDeck   *data.Deck
+	BotDeck      *data.Deck
+	BotDeckPath  string
+	BotArchetype string
+	Format       string
+	StartLP      int
+	GoFirstMode  string // "first", "second", "rps"
+	NoShuffle    bool
+	BotEngine    string // "edopbot" (default) or "builtin"
+	BotThinkMs   int    // 100, 400, 1200
+	AsyncPump    bool   // true when caller has a thread-safe UI dispatcher
+}
+
+// StartLocalSolo boots a full MR5 local duel directly on ocgcore.dll with a tactical AI opponent.
 func StartLocalSolo(
 	root string,
 	db *data.CardDB,
@@ -55,18 +77,83 @@ func StartLocalSolo(
 	goFirst string,
 	onChange func(),
 ) (*Session, error) {
+	return StartLocalSoloWithOptions(root, db, runner, SoloOptions{
+		Title:        title,
+		PlayerName:   playerName,
+		PlayerDeck:   playerDeck,
+		BotDeck:      botDeck,
+		BotArchetype: botArchetype,
+		Format:       format,
+		StartLP:      startLP,
+		GoFirstMode:  goFirst,
+		BotEngine:    "edopbot",
+		BotThinkMs:   400,
+	}, onChange)
+}
+
+// StartLocalSoloWithOptions boots a local Solo Duel using edopbot.exe (with automatic fallback to built-in AI).
+func StartLocalSoloWithOptions(
+	root string,
+	db *data.CardDB,
+	runner *deckopt.Runner,
+	opts SoloOptions,
+	onChange func(),
+) (*Session, error) {
 	core, err := LoadOCGCore(root)
 	if err != nil {
 		return nil, err
 	}
+	if opts.StartLP <= 0 {
+		opts.StartLP = 8000
+	}
+	if opts.BotThinkMs <= 0 {
+		opts.BotThinkMs = 400
+	}
+	playerDeck := opts.PlayerDeck
+	botDeck := opts.BotDeck
 
-	// If AI Auto-Build bot deck requested and no deck loaded, build one via deckopt.exe
-	if botDeck == nil && botArchetype != "" && runner != nil && runner.Available() {
+	st := NewDuelState(db, opts.Title, opts.PlayerName, "EDOPBot", opts.StartLP)
+
+	var bridge *BotBridge
+	if opts.BotEngine != "builtin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		b, bErr := StartBotBridge(ctx, BotBridgeConfig{
+			Root:         root,
+			DB:           db,
+			Runner:       runner,
+			PlayerName:   opts.PlayerName,
+			BotDeckPath:  opts.BotDeckPath,
+			BotArchetype: opts.BotArchetype,
+			Format:       opts.Format,
+			StartLP:      opts.StartLP,
+			GoFirstMode:  opts.GoFirstMode,
+			NoShuffle:    opts.NoShuffle,
+			ThinkMs:      opts.BotThinkMs,
+			OnLog: func(line string) {
+				st.AddLog(line)
+			},
+		})
+		cancel()
+		if bErr == nil && b != nil {
+			bridge = b
+			if b.BotDeck != nil && len(b.BotDeck.Main) > 0 {
+				botDeck = b.BotDeck
+			}
+			if b.BotName != "" {
+				st.PlayerNames[1] = b.BotName
+			}
+		} else if bErr != nil {
+			st.AddLog("EDOPBot unavailable (" + bErr.Error() + ") — using built-in AI")
+		}
+	}
+
+	// Fallback AI Auto-Build via deckopt.exe if edopbot didn't supply a deck
+	if botDeck == nil && opts.BotArchetype != "" && runner != nil && runner.Available() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res := runner.Run(ctx, deckopt.Request{
 			Action:   deckopt.ActionAutoBuild,
-			Query:    botArchetype,
-			Format:   format,
+			Query:    opts.BotArchetype,
+			Format:   opts.Format,
 			MainSize: 40,
 			SideSize: 0,
 			SimHands: 8,
@@ -80,18 +167,27 @@ func StartLocalSolo(
 		botDeck = playerDeck.Clone()
 	}
 
-	st := NewDuelState(db, title, playerName, "EDOPBot", startLP)
-	nd, err := core.NewDuel(root, db, uint32(startLP), func(msg string) {
+	flags := DUEL_MODE_MR5
+	if opts.NoShuffle {
+		flags |= DUEL_PSEUDO_SHUFFLE
+	}
+	nd, err := core.NewDuelWithOptions(root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
 	if err != nil {
+		if bridge != nil {
+			bridge.Close()
+		}
 		return nil, err
 	}
 
-	// Assign team 0/1 based on GoFirst preference
+	// Assign team 0/1 based on bridge negotiation or GoFirst preference
 	playerTeam := uint8(0)
 	botTeam := uint8(1)
-	if goFirst == "second" {
+	if bridge != nil {
+		playerTeam = bridge.PlayerTeam
+		botTeam = bridge.BotTeam
+	} else if opts.GoFirstMode == "second" {
 		playerTeam = 1
 		botTeam = 0
 	}
@@ -103,6 +199,20 @@ func StartLocalSolo(
 
 	nd.AddDeck(playerTeam, playerDeck)
 	nd.AddDeck(botTeam, botDeck)
+
+	if bridge != nil {
+		var deck0, extra0, deck1, extra1 uint16
+		if playerTeam == 0 {
+			deck0, extra0 = uint16(len(playerDeck.Main)), uint16(len(playerDeck.Extra))
+			deck1, extra1 = uint16(len(botDeck.Main)), uint16(len(botDeck.Extra))
+		} else {
+			deck0, extra0 = uint16(len(botDeck.Main)), uint16(len(botDeck.Extra))
+			deck1, extra1 = uint16(len(playerDeck.Main)), uint16(len(playerDeck.Extra))
+		}
+		_ = bridge.SendStartMsg(uint32(opts.StartLP), deck0, extra0, deck1, extra1)
+		_ = bridge.SendUpdateData(botTeam, uint8(LocExtra), nd.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
+	}
+
 	nd.Start()
 
 	sess := &Session{
@@ -110,14 +220,27 @@ func StartLocalSolo(
 		Mode:           "solo",
 		State:          st,
 		native:         nd,
+		botBridge:      bridge,
+		asyncPump:      bridge != nil && opts.AsyncPump,
 		onChange:       onChange,
 		ChainMode:      "auto",
 		AutoSaveReplay: true,
 	}
-	st.AddLog(fmt.Sprintf("Loaded ocgcore.dll · %s (%d/%d) vs EDOPBot (%d/%d)",
-		playerDeck.Name, len(playerDeck.Main), len(playerDeck.Extra),
-		len(botDeck.Main), len(botDeck.Extra)))
-	sess.pumpLocal()
+	if bridge != nil {
+		st.AddLog(fmt.Sprintf("Connected to EDOPBot (think %dms) · %s (%d/%d) vs %s (%d/%d)",
+			opts.BotThinkMs, playerDeck.Name, len(playerDeck.Main), len(playerDeck.Extra),
+			st.PlayerNames[1], len(botDeck.Main), len(botDeck.Extra)))
+		if sess.asyncPump {
+			go sess.pumpLocal()
+		} else {
+			sess.pumpLocal()
+		}
+	} else {
+		st.AddLog(fmt.Sprintf("Loaded ocgcore.dll · %s (%d/%d) vs Built-in AI (%d/%d)",
+			playerDeck.Name, len(playerDeck.Main), len(playerDeck.Extra),
+			len(botDeck.Main), len(botDeck.Extra)))
+		sess.pumpLocal()
+	}
 	return sess, nil
 }
 
@@ -355,13 +478,18 @@ func (s *Session) replayLoop() {
 		}
 		paused := s.ReplayPaused
 		spd := s.ReplaySpeed
-		if spd <= 0 {
-			spd = 1
-		}
 		done := s.ReplayIdx >= len(s.ReplayFile.Packets)
 		s.mu.Unlock()
 
-		delay := time.Duration(650/spd) * time.Millisecond
+		delay := 650 * time.Millisecond
+		switch spd {
+		case 0:
+			delay = 1300 * time.Millisecond // 0.5x slow motion
+		case 2:
+			delay = 325 * time.Millisecond
+		case 4:
+			delay = 160 * time.Millisecond
+		}
 		select {
 		case <-s.replayStop:
 			return
@@ -412,8 +540,9 @@ func (s *Session) ReplayTogglePause() {
 	}
 }
 
+// ReplaySetSpeed sets replay speed (0 = 0.5x, 1 = 1x, 2 = 2x, 4 = 4x).
 func (s *Session) ReplaySetSpeed(mult int) {
-	if mult != 1 && mult != 2 && mult != 4 {
+	if mult != 0 && mult != 1 && mult != 2 && mult != 4 {
 		mult = 1
 	}
 	s.mu.Lock()
@@ -425,14 +554,149 @@ func (s *Session) ReplaySetSpeed(mult int) {
 	}
 }
 
+// ReplayStepTurn advances replay playback directly to the start of the next turn.
+func (s *Session) ReplayStepTurn() {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil || s.ReplayIdx >= len(s.ReplayFile.Packets) {
+		s.mu.Unlock()
+		return
+	}
+	origAudio := s.State.OnAudio
+	s.State.OnAudio = nil
+	for s.ReplayIdx < len(s.ReplayFile.Packets) {
+		p := s.ReplayFile.Packets[s.ReplayIdx]
+		s.ReplayIdx++
+		s.State.ApplyMessage(p.Type, p.Data, false)
+		if p.Type == MsgNewTurn || p.Type == MsgWin {
+			break
+		}
+	}
+	s.State.OnAudio = origAudio
+	if s.ReplayIdx >= len(s.ReplayFile.Packets) && s.State.Winner < 0 {
+		s.State.LastBanner = "Replay Finished"
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+// ReplayTurnMarker locates a turn boundary inside a loaded replay stream.
+type ReplayTurnMarker struct {
+	Turn   int
+	PktIdx int // packet index right after MsgNewTurn
+	Player int // raw turn player (0 or 1)
+}
+
+// ReplayTurnMarkers returns all turn boundaries in the active replay for clickable timeline scrubbing.
+func (s *Session) ReplayTurnMarkers() []ReplayTurnMarker {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ReplayFile == nil {
+		return nil
+	}
+	var out []ReplayTurnMarker
+	turn := 0
+	for i, p := range s.ReplayFile.Packets {
+		if p.Type == MsgNewTurn {
+			turn++
+			pl := 0
+			if len(p.Data) > 0 {
+				pl = int(p.Data[0])
+			}
+			out = append(out, ReplayTurnMarker{
+				Turn:   turn,
+				PktIdx: i + 1,
+				Player: pl,
+			})
+		}
+	}
+	return out
+}
+
+// ReplayJumpTo seeks replay playback directly to any packet index (0..len(Packets)), rewinding cleanly if needed.
+func (s *Session) ReplayJumpTo(targetIdx int) {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil {
+		s.mu.Unlock()
+		return
+	}
+	total := len(s.ReplayFile.Packets)
+	if targetIdx < 0 {
+		targetIdx = 0
+	}
+	if targetIdx > total {
+		targetIdx = total
+	}
+	origAudio := s.State.OnAudio
+	origVisual := s.State.OnVisual
+	if targetIdx < s.ReplayIdx {
+		startLP := int(s.ReplayFile.StartLP)
+		if startLP <= 0 {
+			startLP = 8000
+		}
+		s.State = NewDuelState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1], startLP)
+		s.ReplayIdx = 0
+	} else {
+		s.State.OnAudio = nil
+		s.State.OnVisual = nil
+	}
+	if targetIdx == 0 {
+		s.stepReplaySetupLocked()
+	} else {
+		for s.ReplayIdx < targetIdx && s.ReplayIdx < total {
+			p := s.ReplayFile.Packets[s.ReplayIdx]
+			s.ReplayIdx++
+			s.State.ApplyMessage(p.Type, p.Data, false)
+		}
+	}
+	s.State.OnAudio = origAudio
+	s.State.OnVisual = origVisual
+	if s.ReplayIdx >= total && s.State.Winner < 0 {
+		s.State.LastBanner = "Replay Finished"
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+// ReplayRewindTurn rewinds replay playback to the start of the previous turn.
+func (s *Session) ReplayRewindTurn() {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil {
+		s.mu.Unlock()
+		return
+	}
+	// Find the start of the previous turn before current ReplayIdx.
+	targetIdx := 0
+	seenTurns := 0
+	for i := s.ReplayIdx - 2; i >= 0; i-- {
+		if s.ReplayFile.Packets[i].Type == MsgNewTurn {
+			seenTurns++
+			if seenTurns >= 2 {
+				targetIdx = i + 1
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+	s.ReplayJumpTo(targetIdx)
+}
+
 func (s *Session) ReplayRestart() {
 	s.mu.Lock()
 	if s.ReplayFile == nil {
 		s.mu.Unlock()
 		return
 	}
+	origAudio := s.State.OnAudio
+	origVisual := s.State.OnVisual
 	st := NewDuelState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1], 8000)
-	st.OnAudio = s.State.OnAudio
+	st.OnAudio = origAudio
+	st.OnVisual = origVisual
 	s.State = st
 	s.ReplayIdx = 0
 	s.ReplayPaused = false
@@ -463,6 +727,9 @@ func (s *Session) SaveReplay(name string) (string, error) {
 	if err := SaveYRPX(dest, p0, p1, pkts); err != nil {
 		return "", err
 	}
+	s.mu.Lock()
+	s.LastSavedReplayPath = dest
+	s.mu.Unlock()
 	return dest, nil
 }
 
@@ -501,6 +768,7 @@ func StartOnline(
 		IsSrvPro: isSrvPro,
 		Name:     playerName,
 		Deck:     sess.ActiveDeck,
+		DB:       db,
 		OnStatus: func(status string) {
 			sess.mu.Lock()
 			st.LastBanner = status
@@ -582,8 +850,8 @@ func StartOnline(
 			sess.mu.Lock()
 			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 			st.ApplyMessage(msgType, payload, compat)
-			// Auto-decline optional chains if user set ChainMode == "off"
-			if sess.ChainMode == "off" && st.ActivePrompt.Kind == PromptSelectChain && st.ActivePrompt.Cancelable {
+			// Auto-decline optional chains under active ChainMode preset (Off / Smart)
+			if ShouldAutoDeclineChain(sess.ChainMode, st) {
 				st.ActivePrompt = Prompt{Kind: PromptNone}
 				cli := sess.netCli
 				sess.mu.Unlock()
@@ -626,12 +894,20 @@ func (s *Session) SendBytes(resp []byte) {
 		s.mu.Unlock()
 		return
 	}
+	if s.State.ActivePrompt.Kind != PromptNone {
+		s.State.LastPrompt = s.State.ActivePrompt
+	}
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.State.SelectedIdxs = map[int]bool{}
 	if s.native != nil {
 		s.native.SetResponse(resp)
+		asyncBot := s.asyncPump
 		s.mu.Unlock()
-		s.pumpLocal()
+		if asyncBot {
+			go s.pumpLocal()
+		} else {
+			s.pumpLocal()
+		}
 		return
 	}
 	cli := s.netCli
@@ -673,24 +949,115 @@ func (s *Session) SendCardSelection(indices []int, cancel bool) {
 	s.SendBytes(buf)
 }
 
-// SendPlaceSelection sends a 3-byte [player, loc, seq] response for MSG_SELECT_PLACE.
-func (s *Session) SendPlaceSelection(con int, loc uint32, seq int) {
-	s.mu.Lock()
-	rawP := uint8(s.State.LocalPlayer)
-	if con == 1 {
-		rawP ^= 1
-	}
-	s.mu.Unlock()
-	s.SendBytes([]byte{rawP, uint8(loc), uint8(seq)})
+// PlaceChoice represents one board zone picked for MSG_SELECT_PLACE / MSG_SELECT_DISFIELD.
+type PlaceChoice struct {
+	Con int
+	Loc uint32
+	Seq int
 }
 
-// SendUnselectCard toggles a card index (or finishes with cancel=true) for MSG_SELECT_UNSELECT_CARD.
-func (s *Session) SendUnselectCard(idx int, finish bool) {
-	if finish {
-		s.SendInt(-1)
+// encodePlaceResponse encodes one or more board zones into ocgcore's 3-byte-per-zone wire format.
+func encodePlaceResponse(localPlayer int, choices []PlaceChoice) []byte {
+	buf := make([]byte, 0, len(choices)*3)
+	for _, ch := range choices {
+		rawP := uint8(localPlayer)
+		if ch.Con == 1 {
+			rawP ^= 1
+		}
+		buf = append(buf, rawP, uint8(ch.Loc), uint8(ch.Seq))
+	}
+	return buf
+}
+
+// SendPlaceSelection sends a single 3-byte [player, loc, seq] response for MSG_SELECT_PLACE.
+func (s *Session) SendPlaceSelection(con int, loc uint32, seq int) {
+	s.SendPlaceSelections([]PlaceChoice{{Con: con, Loc: loc, Seq: seq}})
+}
+
+// SendPlaceSelections sends one or more 3-byte [player, loc, seq] tuples for MSG_SELECT_PLACE / MSG_SELECT_DISFIELD.
+func (s *Session) SendPlaceSelections(choices []PlaceChoice) {
+	if len(choices) == 0 {
 		return
 	}
-	s.SendCardSelection([]int{idx}, false)
+	s.mu.Lock()
+	localPlayer := s.State.LocalPlayer
+	s.mu.Unlock()
+	s.SendBytes(encodePlaceResponse(localPlayer, choices))
+}
+
+// encodeUnselectResponse encodes MSG_SELECT_UNSELECT_CARD response for native ocgcore v11 or SrvPro compat.
+// Native ocgcore expects {int32(1), int32(idx)} (8 bytes); compat expects {uint8(1), uint8(idx)}.
+func encodeUnselectResponse(idx int, finish bool, compat bool) []byte {
+	if finish {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], ^uint32(0)) // int32(-1)
+		return b[:]
+	}
+	if compat {
+		return []byte{1, uint8(idx)}
+	}
+	var b [8]byte
+	binary.LittleEndian.PutUint32(b[0:4], 1)
+	binary.LittleEndian.PutUint32(b[4:8], uint32(idx))
+	return b[:]
+}
+
+// SendUnselectCard toggles a card index (or finishes with finish=true) for MSG_SELECT_UNSELECT_CARD.
+func (s *Session) SendUnselectCard(idx int, finish bool) {
+	s.mu.Lock()
+	compat := s.State.CompatMode
+	s.mu.Unlock()
+	s.SendBytes(encodeUnselectResponse(idx, finish, compat))
+}
+
+// encodeSumResponse encodes MSG_SELECT_SUM optional card indices for native ocgcore v11 or SrvPro compat.
+// Native ocgcore parses only optional card indices (must_select_cards are implicitly included by the engine).
+// Classic YGOPro/SrvPro compat prefixes mustCount dummy zero bytes before optional indices.
+func encodeSumResponse(mustCount int, optIndices []int, compat bool) []byte {
+	sorted := append([]int(nil), optIndices...)
+	sort.Ints(sorted)
+	if compat {
+		if mustCount < 0 {
+			mustCount = 0
+		}
+		buf := make([]byte, 1+mustCount+len(sorted))
+		buf[0] = uint8(mustCount + len(sorted))
+		for i, idx := range sorted {
+			buf[1+mustCount+i] = uint8(idx)
+		}
+		return buf
+	}
+	buf := make([]byte, 8+4*len(sorted))
+	binary.LittleEndian.PutUint32(buf[0:4], 0)
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(sorted)))
+	for i, idx := range sorted {
+		binary.LittleEndian.PutUint32(buf[8+i*4:], uint32(idx))
+	}
+	return buf
+}
+
+// SendSumSelection sends optional material indices for MSG_SELECT_SUM.
+func (s *Session) SendSumSelection(mustCount int, optIndices []int) {
+	s.mu.Lock()
+	compat := s.State.CompatMode
+	s.mu.Unlock()
+	s.SendBytes(encodeSumResponse(mustCount, optIndices, compat))
+}
+
+// SendAnnounceRace encodes a declared monster-type bitmask (32-bit for SrvPro compat, 64-bit for native EDOPro).
+func (s *Session) SendAnnounceRace(mask uint64) {
+	s.mu.Lock()
+	compat := s.State.CompatMode
+	s.mu.Unlock()
+	if compat {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(mask))
+		s.SendBytes(b[:])
+		return
+	}
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], mask)
+	s.SendBytes(b[:])
 }
 
 // SendCounterSelection sends per-card counter removal counts for MSG_SELECT_COUNTER.
@@ -702,18 +1069,34 @@ func (s *Session) SendCounterSelection(counts []uint16) {
 	s.SendBytes(buf)
 }
 
+// encodeSortResponse converts a pick-order slice (pickOrder[rank] = cardIdx) into ocgcore's
+// per-card rank map (resp[cardIdx] = rank). Passing autoOrder=true returns int32(-1).
+func encodeSortResponse(pickOrder []int, autoOrder bool) []byte {
+	if autoOrder || len(pickOrder) == 0 {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], ^uint32(0)) // int32(-1), byte 0 is 0xff
+		return b[:]
+	}
+	n := len(pickOrder)
+	buf := make([]byte, n)
+	seen := make([]bool, n)
+	for rank, cardIdx := range pickOrder {
+		if cardIdx < 0 || cardIdx >= n || seen[cardIdx] {
+			var b [4]byte
+			binary.LittleEndian.PutUint32(b[:], ^uint32(0))
+			return b[:]
+		}
+		seen[cardIdx] = true
+		buf[cardIdx] = uint8(rank)
+	}
+	return buf
+}
+
 // SendSortSelection sends a card/chain order for MSG_SORT_CARD / MSG_SORT_CHAIN.
-// Passing autoOrder=true sends the vanilla 0xff auto-sort sentinel.
-func (s *Session) SendSortSelection(order []int, autoOrder bool) {
-	if autoOrder || len(order) == 0 {
-		s.SendBytes([]byte{0xff})
-		return
-	}
-	buf := make([]byte, len(order))
-	for i, idx := range order {
-		buf[i] = uint8(idx)
-	}
-	s.SendBytes(buf)
+// pickOrder lists card indices from top/first (#1) to bottom/last (#N).
+// Passing autoOrder=true sends the vanilla -1 auto-sort sentinel.
+func (s *Session) SendSortSelection(pickOrder []int, autoOrder bool) {
+	s.SendBytes(encodeSortResponse(pickOrder, autoOrder))
 }
 
 // SendRPS sends Rock (2) / Scissors (1) / Paper (3) for both online STOC_SELECT_HAND and native MSG_ROCK_PAPER_SCISSORS.
@@ -845,17 +1228,19 @@ func (s *Session) SendChat(msg string) {
 	}
 }
 
-// CycleChainMode switches between Auto -> Hold (On) -> Ignore (Off) like vanilla EDOPro!
+// SetChainMode sets the active duel chain preset (auto, on, smart, off).
+func (s *Session) SetChainMode(mode string) string {
+	s.mu.Lock()
+	s.ChainMode = NormalizeChainMode(mode)
+	m := s.ChainMode
+	s.mu.Unlock()
+	return m
+}
+
+// CycleChainMode switches between Auto -> On -> Smart -> Off.
 func (s *Session) CycleChainMode() string {
 	s.mu.Lock()
-	switch s.ChainMode {
-	case "auto":
-		s.ChainMode = "on"
-	case "on":
-		s.ChainMode = "off"
-	default:
-		s.ChainMode = "auto"
-	}
+	s.ChainMode = NextChainMode(s.ChainMode)
 	m := s.ChainMode
 	s.mu.Unlock()
 	return m
@@ -891,6 +1276,8 @@ func (s *Session) Close() {
 	root := s.Root
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
+	bridge := s.botBridge
+	s.botBridge = nil
 	if s.native != nil {
 		s.native.Close()
 		s.native = nil
@@ -901,6 +1288,9 @@ func (s *Session) Close() {
 	}
 	s.mu.Unlock()
 
+	if bridge != nil {
+		bridge.Close()
+	}
 	if autoSave {
 		_ = SaveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts)
 	}
@@ -908,12 +1298,55 @@ func (s *Session) Close() {
 
 // pumpLocal steps ocgcore.dll until either the human player (LocalPlayer) has a prompt or the duel ends!
 // Any prompt targeting the Bot is answered automatically by our tactical MR5 AI (or passes in Hand Test).
+func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer int) {
+	b := s.botBridge
+	if b == nil || b.IsClosed() || s.native == nil {
+		return
+	}
+	botTeam := b.BotTeam
+	// Refresh board zones before key decision/turn packets, mirroring GenericDuel::BeforeParsing.
+	switch pkt.Type {
+	case MsgSelectIdleCmd, MsgSelectBattleCmd:
+		for _, t := range []uint8{0, 1} {
+			_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
+			_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
+			_ = b.SendUpdateData(t, uint8(LocGrave), s.native.QueryLocationRaw(t, LocGrave, DefaultBotQueryFlags))
+			_ = b.SendUpdateData(t, uint8(LocRemoved), s.native.QueryLocationRaw(t, LocRemoved, DefaultBotQueryFlags))
+		}
+		_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
+		_ = b.SendUpdateData(botTeam, uint8(LocExtra), s.native.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
+	case MsgSelectChain, MsgNewTurn:
+		for _, t := range []uint8{0, 1} {
+			_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
+			_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
+		}
+		_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
+	}
+
+	// Only send interactive prompts to edopbot when they target the bot's team.
+	if isPrompt && promptPlayer != int(botTeam) {
+		return
+	}
+	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
+		ht := pkt.Data[0]
+		if (ht == 1 || ht == 2 || ht == 3 || ht == 5) && pkt.Data[1] != botTeam {
+			return
+		}
+	}
+	if pkt.Type == MsgDraw && len(pkt.Data) >= 5 && pkt.Data[0] != botTeam {
+		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponent(pkt.Data))
+		return
+	}
+	_ = b.SendGameMsg(pkt.Type, pkt.Data)
+}
+
 func (s *Session) pumpLocal() {
 	s.mu.Lock()
-	if s.native == nil || s.closed {
+	if s.native == nil || s.closed || s.pumping {
 		s.mu.Unlock()
 		return
 	}
+	s.pumping = true
 	for steps := 0; steps < 400; steps++ {
 		status := s.native.Process()
 		pkts := s.native.PopMessages()
@@ -923,6 +1356,7 @@ func (s *Session) pumpLocal() {
 		for _, pkt := range pkts {
 			s.Recorded = append(s.Recorded, RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)})
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, false)
+			s.forwardToBotLocked(pkt, needs, rp)
 			if needs {
 				pendingPrompt = true
 				promptPlayer = rp
@@ -935,15 +1369,17 @@ func (s *Session) pumpLocal() {
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
 			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && len(s.Recorded) > 4 {
-				_ = SaveYRPX(filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX"),
-					s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded)
+				dest := filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX")
+				if err := SaveYRPX(dest, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded); err == nil {
+					s.LastSavedReplayPath = dest
+				}
 			}
 			break
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && pendingPrompt {
 			if promptPlayer == s.State.LocalPlayer {
-				// Auto-decline optional chains when user set ChainMode == "off"
-				if s.ChainMode == "off" && s.State.ActivePrompt.Kind == PromptSelectChain && s.State.ActivePrompt.Cancelable {
+				// Auto-decline optional chains under active ChainMode preset (Off / Smart)
+				if ShouldAutoDeclineChain(s.ChainMode, s.State) {
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
 					s.native.SetResponseInt(-1)
 					continue
@@ -952,12 +1388,34 @@ func (s *Session) pumpLocal() {
 				s.native.SyncFromCore(s.State)
 				break
 			}
-			// Opponent AI response (in Hand Test mode, training dummy simply passes turns!)
+			// Opponent AI response: prefer live edopbot sidecar when active.
 			var resp []byte
 			if s.Mode == "handtest" {
 				resp = computePassDummyResponse(s.State)
+			} else if s.botBridge != nil && !s.botBridge.IsClosed() {
+				bridge := s.botBridge
+				cb := s.onChange
+				s.native.SyncFromCore(s.State)
+				s.State.LastBanner = "EDOPBot is thinking..."
+				s.mu.Unlock()
+				if cb != nil {
+					cb()
+				}
+				botResp, err := bridge.WaitResponse(15 * time.Second)
+				s.mu.Lock()
+				if s.closed || s.native == nil {
+					s.pumping = false
+					s.mu.Unlock()
+					return
+				}
+				if err != nil {
+					s.State.AddLog("[edopbot] " + err.Error() + " — falling back to built-in move")
+					resp = computeBotResponse(s.State, steps)
+				} else {
+					resp = botResp
+				}
 			} else {
-				resp = computeBotResponse(s.State)
+				resp = computeBotResponse(s.State, steps)
 			}
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
 			s.native.SetResponse(resp)
@@ -967,6 +1425,7 @@ func (s *Session) pumpLocal() {
 			s.native.SetResponseInt(0)
 		}
 	}
+	s.pumping = false
 	cb := s.onChange
 	s.mu.Unlock()
 
@@ -991,12 +1450,12 @@ func computePassDummyResponse(st *DuelState) []byte {
 		binary.LittleEndian.PutUint32(b[:], 0)
 		return b[:]
 	default:
-		return computeBotResponse(st)
+		return computeBotResponse(st, 0)
 	}
 }
 
 // computeBotResponse chooses strong legal MR5 moves for the local AI opponent.
-func computeBotResponse(st *DuelState) []byte {
+func computeBotResponse(st *DuelState, loopStep int) []byte {
 	pr := st.ActivePrompt
 	intResp := func(v int32) []byte {
 		var b [4]byte
@@ -1065,6 +1524,10 @@ func computeBotResponse(st *DuelState) []byte {
 		return intResp(-1) // Decline optional chains unless forced
 
 	case PromptSelectYesNo, PromptSelectEffectYN:
+		// Prevent infinite optional-trigger loops when a card repeatedly prompts within one pump cycle.
+		if loopStep > 80 {
+			return intResp(0)
+		}
 		return intResp(1)
 
 	case PromptSelectPosition:
@@ -1080,22 +1543,31 @@ func computeBotResponse(st *DuelState) []byte {
 		return intResp(1)
 
 	case PromptSelectPlace:
-		// Pick first available bit in PlaceMask
+		// Pick pr.Min distinct available bits in PlaceMask
+		need := pr.Min
+		if need < 1 {
+			need = 1
+		}
 		mask := pr.PlaceMask
-		if mask != 0 {
+		var choices []PlaceChoice
+		for len(choices) < need && mask != 0 {
 			bit := bits.TrailingZeros32(mask)
-			rawCon := uint8(st.LocalPlayer)
+			mask &^= 1 << uint(bit)
+			con := 0
 			if bit >= 16 {
-				rawCon ^= 1
+				con = 1
 				bit -= 16
 			}
-			loc := uint8(LocMZone)
-			seq := uint8(bit)
+			loc := LocMZone
+			seq := bit
 			if bit >= 8 {
-				loc = uint8(LocSZone)
-				seq = uint8(bit - 8)
+				loc = LocSZone
+				seq = bit - 8
 			}
-			return []byte{rawCon, loc, seq}
+			choices = append(choices, PlaceChoice{Con: con, Loc: loc, Seq: seq})
+		}
+		if len(choices) > 0 {
+			return encodePlaceResponse(st.LocalPlayer, choices)
 		}
 		return []byte{uint8(pr.Player), uint8(LocMZone), 0}
 
@@ -1115,11 +1587,126 @@ func computeBotResponse(st *DuelState) []byte {
 		}
 		return buf
 
-	case PromptSelectOption:
+	case PromptSelectUnselect:
+		if pr.Cancelable {
+			return encodeUnselectResponse(0, true, st.CompatMode)
+		}
+		if len(pr.Cards) > 0 {
+			return encodeUnselectResponse(0, false, st.CompatMode)
+		}
+		return encodeUnselectResponse(0, true, st.CompatMode)
+
+	case PromptSelectSum:
+		if optIdxs := solveBotSelectSum(pr); len(optIdxs) > 0 || pr.MustCount > 0 {
+			return encodeSumResponse(pr.MustCount, optIdxs, st.CompatMode)
+		}
+		return intResp(0)
+
+	case PromptSelectCounter:
+		counts := make([]uint16, len(pr.Cards))
+		rem := int(pr.TargetSum)
+		for i, ch := range pr.Cards {
+			if rem <= 0 {
+				break
+			}
+			take := int(ch.Value)
+			if take > rem {
+				take = rem
+			}
+			counts[i] = uint16(take)
+			rem -= take
+		}
+		buf := make([]byte, len(counts)*2)
+		for i, c := range counts {
+			binary.LittleEndian.PutUint16(buf[i*2:], c)
+		}
+		return buf
+
+	case PromptAnnounceRace:
+		mask := pickLowestBits(pr.AvailMask, pr.Min)
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], mask)
+		return b[:]
+
+	case PromptAnnounceAttrib:
+		mask := pickLowestBits(pr.AvailMask, pr.Min)
+		return intResp(int32(mask))
+
+	case PromptAnnounceCard:
+		if st.DB != nil {
+			for _, c := range st.DB.Sorted {
+				if MatchesAnnounceFilter(c, pr.AnnounceOpcodes) {
+					return intResp(int32(c.ID))
+				}
+			}
+		}
+		return intResp(0)
+
+	case PromptSelectOption, PromptAnnounceNumber:
 		return intResp(0)
 
 	case PromptSortCard, PromptSortChain:
-		return []byte{0xff}
+		return encodeSortResponse(nil, true)
 	}
 	return intResp(0)
+}
+
+func pickLowestBits(avail uint64, count int) uint64 {
+	if count <= 0 {
+		count = 1
+	}
+	var out uint64
+	picked := 0
+	for bit := uint(0); bit < 64 && picked < count; bit++ {
+		if avail&(1<<bit) != 0 {
+			out |= 1 << bit
+			picked++
+		}
+	}
+	return out
+}
+
+// solveBotSelectSum returns the optional card indices (0..optCnt-1) satisfying MSG_SELECT_SUM.
+func solveBotSelectSum(pr Prompt) []int {
+	var optCards []CardChoice
+	for _, ch := range pr.Cards {
+		if !ch.Selected {
+			optCards = append(optCards, ch)
+		}
+	}
+	// Try subsets of optional cards (bounded for speed).
+	maxOpt := len(optCards)
+	if maxOpt > 16 {
+		maxOpt = 16
+	}
+	sel := make(map[int]bool, len(optCards))
+	if IsValidSumSelection(pr, sel) {
+		return nil
+	}
+	var chosenOpt []int
+	var dfs func(pos int) bool
+	dfs = func(pos int) bool {
+		if pr.SumMode == 0 && pr.Max > 0 && len(chosenOpt) > pr.Max {
+			return false
+		}
+		if (pr.SumMode == 1 || len(chosenOpt) >= pr.Min) && len(chosenOpt) > 0 && IsValidSumSelection(pr, sel) {
+			return true
+		}
+		if pos >= maxOpt {
+			return false
+		}
+		idx := optCards[pos].Index
+		sel[idx] = true
+		chosenOpt = append(chosenOpt, idx)
+		if dfs(pos + 1) {
+			return true
+		}
+		chosenOpt = chosenOpt[:len(chosenOpt)-1]
+		delete(sel, idx)
+		return dfs(pos + 1)
+	}
+	if dfs(0) {
+		return append([]int(nil), chosenOpt...)
+	}
+	return nil
 }

@@ -1,0 +1,730 @@
+package duel
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/deckopt"
+)
+
+const (
+	// Wire packet IDs not already declared in protocol.go
+	stocHandResult uint8 = 0x05
+)
+
+// EdopbotPaths holds resolved live asset paths for launching edopbot.exe.
+type EdopbotPaths struct {
+	BotExe     string
+	IndexerExe string
+	CDBPath    string
+	ScriptsDir string
+	LflistsDir string
+	IndexDB    string
+}
+
+// ResolveEdopbotPaths locates edopbot.exe and live EDOPro assets under root.
+func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
+	p := EdopbotPaths{
+		BotExe:     data.FindSidecarBinary(root, "edopbot"),
+		IndexerExe: data.FindSidecarBinary(root, "indexer"),
+		IndexDB:    filepath.Join(root, "config", "card_index.db"),
+	}
+	if runner != nil {
+		if p.BotExe == "" {
+			p.BotExe = runner.EdopBotExe
+		}
+		if p.IndexerExe == "" {
+			p.IndexerExe = runner.IndexerExe
+		}
+	}
+	for _, cand := range []string{
+		filepath.Join(root, "expansions", "cards.cdb"),
+		filepath.Join(root, "cards.cdb"),
+		filepath.Join(root, "repositories", "delta-bagooska", "cards.cdb"),
+	} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			p.CDBPath = cand
+			break
+		}
+	}
+	for _, cand := range []string{
+		filepath.Join(root, "repositories", "delta-bagooska", "script"),
+		filepath.Join(root, "script"),
+	} {
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			p.ScriptsDir = cand
+			break
+		}
+	}
+	for _, cand := range []string{
+		filepath.Join(root, "repositories", "lflists"),
+		filepath.Join(root, "lflists"),
+	} {
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			p.LflistsDir = cand
+			break
+		}
+	}
+	return p
+}
+
+// BotBridgeConfig configures an in-process loopback host + edopbot.exe sidecar.
+type BotBridgeConfig struct {
+	Root         string
+	DB           *data.CardDB
+	Runner       *deckopt.Runner
+	PlayerName   string
+	BotDeckPath  string
+	BotArchetype string
+	Format       string
+	StartLP      int
+	GoFirstMode  string // "first", "second", "rps"
+	NoShuffle    bool
+	ThinkMs      int
+	OnLog        func(string)
+}
+
+// BuildEdopbotArgs constructs the exact edopbot CLI flags matching gframe/edopbot_manager.cpp.
+func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, paths EdopbotPaths) []string {
+	thinkMs := cfg.ThinkMs
+	if thinkMs < 50 {
+		thinkMs = 400
+	}
+	format := strings.TrimSpace(cfg.Format)
+	if format == "" {
+		format = "ocg"
+	}
+	// When human chooses "second", tell edopbot to prefer going first upon winning RPS.
+	botGoFirst := cfg.GoFirstMode != "first"
+
+	args := []string{
+		"-host", host,
+		"-port", strconv.Itoa(port),
+		"-mode", "join",
+		"-protocol", "edopro",
+		"-name", "EDOPBot",
+		"-wait=true",
+		"-rematch=false",
+	}
+	if pass != "" {
+		args = append(args, "-pass", pass)
+	}
+	if botGoFirst {
+		args = append(args, "-go-first=true")
+	} else {
+		args = append(args, "-go-first=false")
+	}
+	args = append(args, "-think", fmt.Sprintf("%dms", thinkMs))
+
+	if strings.TrimSpace(cfg.BotArchetype) != "" {
+		args = append(args, "-autobuild", strings.TrimSpace(cfg.BotArchetype), "-format", format)
+	} else if strings.TrimSpace(cfg.BotDeckPath) != "" {
+		args = append(args, "-deck", strings.TrimSpace(cfg.BotDeckPath), "-format", format)
+	} else {
+		args = append(args, "-autobuild", "Blue-Eyes", "-format", format)
+	}
+
+	if paths.CDBPath != "" {
+		args = append(args, "-cdb", paths.CDBPath)
+	}
+	if paths.ScriptsDir != "" {
+		args = append(args, "-scripts", paths.ScriptsDir)
+	}
+	if paths.LflistsDir != "" {
+		args = append(args, "-lflists", paths.LflistsDir)
+	}
+	if paths.IndexDB != "" {
+		args = append(args, "-index", paths.IndexDB)
+	}
+	return args
+}
+
+// EncodeHostInfo encodes the 68-byte EDOPro HostInfo wire struct (matching gframe/network.h).
+func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
+	if startLP == 0 {
+		startLP = 8000
+	}
+	buf := make([]byte, 68)
+	binary.LittleEndian.PutUint32(buf[0:4], 0) // lflist
+	buf[4] = 5                                 // rule: OCG/TCG
+	buf[5] = 0                                 // mode: single
+	buf[6] = 5                                 // duel_rule: MR5
+	buf[7] = 1                                 // no_check_deck_content
+	if noShuffle {
+		buf[8] = 1
+	}
+	// bytes 9..11: struct alignment padding
+	binary.LittleEndian.PutUint32(buf[12:16], startLP)
+	buf[16] = 5                                // start_hand
+	buf[17] = 1                                // draw_count
+	binary.LittleEndian.PutUint16(buf[18:20], 0) // time_limit (unlimited in solo)
+	binary.LittleEndian.PutUint32(buf[20:24], 0) // duel_flag_high
+	binary.LittleEndian.PutUint32(buf[24:28], 0) // handshake
+	// ClientVersion: client 41.0, core 11.0
+	buf[28] = 41
+	buf[29] = 0
+	buf[30] = 11
+	buf[31] = 0
+	binary.LittleEndian.PutUint32(buf[32:36], 1)                     // team1
+	binary.LittleEndian.PutUint32(buf[36:40], 1)                     // team2
+	binary.LittleEndian.PutUint32(buf[40:44], 1)                     // best_of
+	binary.LittleEndian.PutUint32(buf[44:48], uint32(DUEL_MODE_MR5)) // duel_flag_low
+	binary.LittleEndian.PutUint32(buf[48:52], 0)                     // forbiddentypes
+	binary.LittleEndian.PutUint16(buf[52:54], 0)                     // extra_rules
+	// DeckSizes: main 40..60, extra 0..15, side 0..15
+	binary.LittleEndian.PutUint16(buf[54:56], 40)
+	binary.LittleEndian.PutUint16(buf[56:58], 60)
+	binary.LittleEndian.PutUint16(buf[58:60], 0)
+	binary.LittleEndian.PutUint16(buf[60:62], 15)
+	binary.LittleEndian.PutUint16(buf[62:64], 0)
+	binary.LittleEndian.PutUint16(buf[64:66], 15)
+	return buf
+}
+
+// DecodeUpdateDeck parses CTOS_UPDATE_DECK payload into a Deck, separating Main and Extra cards via db.
+func DecodeUpdateDeck(payload []byte, db *data.CardDB) *data.Deck {
+	if len(payload) < 8 {
+		return nil
+	}
+	mainExtraCount := int(binary.LittleEndian.Uint32(payload[0:4]))
+	sideCount := int(binary.LittleEndian.Uint32(payload[4:8]))
+	total := mainExtraCount + sideCount
+	if mainExtraCount < 0 || sideCount < 0 || total > (len(payload)-8)/4 {
+		return nil
+	}
+	d := &data.Deck{Name: "EDOPBot"}
+	off := 8
+	for i := 0; i < mainExtraCount; i++ {
+		code := binary.LittleEndian.Uint32(payload[off : off+4])
+		off += 4
+		if code == 0 {
+			continue
+		}
+		if db != nil {
+			if c := db.Cards[code]; c != nil && c.IsExtra() {
+				d.Extra = append(d.Extra, code)
+				continue
+			}
+		}
+		d.Main = append(d.Main, code)
+	}
+	for i := 0; i < sideCount; i++ {
+		code := binary.LittleEndian.Uint32(payload[off : off+4])
+		off += 4
+		if code != 0 {
+			d.Side = append(d.Side, code)
+		}
+	}
+	return d
+}
+
+// BotBridge hosts a loopback-only EDOPro server for a managed edopbot.exe process.
+type BotBridge struct {
+	mu       sync.Mutex
+	listener net.Listener
+	conn     net.Conn
+	cmd      *exec.Cmd
+	job      *sidecarJob
+	closed   bool
+	doneCh   chan struct{}
+	respCh   chan []byte
+	onLog    func(string)
+
+	BotName    string
+	BotDeck    *data.Deck
+	PlayerTeam uint8
+	BotTeam    uint8
+}
+
+// StartBotBridge binds 127.0.0.1:0, launches edopbot.exe, and completes the EDOPro lobby/RPS handshake.
+func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error) {
+	paths := ResolveEdopbotPaths(cfg.Root, cfg.Runner)
+	if paths.BotExe == "" {
+		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/ or ./sidecars/edopbot/")
+	}
+
+	// Ensure card_index.db exists when autobuilding and indexer.exe is available.
+	if paths.IndexDB != "" && paths.IndexerExe != "" && paths.CDBPath != "" && paths.ScriptsDir != "" {
+		if st, err := os.Stat(paths.IndexDB); err != nil || st.Size() < 4096 {
+			if cfg.OnLog != nil {
+				cfg.OnLog("[edopbot] Building card_index.db...")
+			}
+			idxCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			idxCmd := exec.CommandContext(idxCtx, paths.IndexerExe,
+				"-cdb", paths.CDBPath,
+				"-scripts", paths.ScriptsDir,
+				"-out", paths.IndexDB,
+			)
+			idxCmd.Dir = cfg.Root
+			configureHiddenCmd(idxCmd)
+			_ = idxCmd.Run()
+			cancel()
+		}
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("loopback listen failed: %w", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	pass := generateRandomPass(12)
+
+	args := BuildEdopbotArgs("127.0.0.1", port, pass, cfg, paths)
+	cmd := exec.Command(paths.BotExe, args...)
+	cmd.Dir = cfg.Root
+	configureHiddenCmd(cmd)
+
+	pipeR, pipeW := io.Pipe()
+	cmd.Stdout = pipeW
+	cmd.Stderr = pipeW
+
+	if err := cmd.Start(); err != nil {
+		_ = pipeR.Close()
+		_ = pipeW.Close()
+		_ = ln.Close()
+		return nil, fmt.Errorf("failed starting edopbot: %w", err)
+	}
+	job := attachProcessToKillJob(cmd.Process.Pid)
+
+	b := &BotBridge{
+		listener: ln,
+		cmd:      cmd,
+		job:      job,
+		doneCh:   make(chan struct{}),
+		respCh:   make(chan []byte, 8),
+		onLog:    cfg.OnLog,
+		BotName:  "EDOPBot",
+	}
+
+	go func() {
+		sc := bufio.NewScanner(pipeR)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line != "" && cfg.OnLog != nil {
+				cfg.OnLog("[edopbot] " + line)
+			}
+		}
+	}()
+	go func() {
+		_ = cmd.Wait()
+		_ = pipeW.Close()
+		_ = pipeR.Close()
+	}()
+
+	// Accept loopback connection from edopbot with deadline.
+	conn, err := acceptWithContext(ctx, ln)
+	if err != nil {
+		b.Close()
+		return nil, fmt.Errorf("edopbot did not connect: %w", err)
+	}
+	b.conn = conn
+
+	if err := b.performHandshake(ctx, cfg, pass); err != nil {
+		b.Close()
+		return nil, err
+	}
+
+	go b.readLoop()
+	return b, nil
+}
+
+// NewBotBridgeFromConn attaches a BotBridge to an existing net.Conn and runs the handshake (used by tests).
+func NewBotBridgeFromConn(ctx context.Context, conn net.Conn, cfg BotBridgeConfig, expectedPass string) (*BotBridge, error) {
+	b := &BotBridge{
+		conn:    conn,
+		doneCh:  make(chan struct{}),
+		respCh:  make(chan []byte, 8),
+		onLog:   cfg.OnLog,
+		BotName: "EDOPBot",
+	}
+	if err := b.performHandshake(ctx, cfg, expectedPass); err != nil {
+		b.Close()
+		return nil, err
+	}
+	go b.readLoop()
+	return b, nil
+}
+
+func acceptWithContext(ctx context.Context, ln net.Listener) (net.Conn, error) {
+	if tcpLn, ok := ln.(*net.TCPListener); ok {
+		if dl, has := ctx.Deadline(); has {
+			_ = tcpLn.SetDeadline(dl)
+		} else {
+			_ = tcpLn.SetDeadline(time.Now().Add(20 * time.Second))
+		}
+		defer tcpLn.SetDeadline(time.Time{})
+	}
+	ch := make(chan struct {
+		c   net.Conn
+		err error
+	}, 1)
+	go func() {
+		c, err := ln.Accept()
+		ch <- struct {
+			c   net.Conn
+			err error
+		}{c, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		return res.c, res.err
+	}
+}
+
+func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, expectedPass string) error {
+	if dl, has := ctx.Deadline(); has {
+		_ = b.conn.SetDeadline(dl)
+	} else {
+		_ = b.conn.SetDeadline(time.Now().Add(25 * time.Second))
+	}
+	defer b.conn.SetDeadline(time.Time{})
+
+	joined := false
+	ready := false
+	for !ready {
+		proto, payload, err := readFrame(b.conn)
+		if err != nil {
+			return fmt.Errorf("edopbot handshake read failed: %w", err)
+		}
+		switch proto {
+		case CTOSPlayerInfo:
+			if name := decodeUTF16Z(payload); name != "" {
+				b.BotName = name
+			}
+		case CTOSJoinGame:
+			if expectedPass != "" && len(payload) >= 48 {
+				gotPass := decodeUTF16Z(payload[8:48])
+				if gotPass != expectedPass {
+					return fmt.Errorf("edopbot password mismatch")
+				}
+			}
+			startLP := uint32(cfg.StartLP)
+			if startLP == 0 {
+				startLP = 8000
+			}
+			if err := b.sendFrame(STOCJoinGame, EncodeHostInfo(startLP, cfg.NoShuffle)); err != nil {
+				return err
+			}
+			// Bot joins as duelist slot 1 (non-host)
+			if err := b.sendFrame(STOCTypeChange, []byte{0x01}); err != nil {
+				return err
+			}
+			// Announce human (slot 0) and bot (slot 1)
+			pName := cfg.PlayerName
+			if pName == "" {
+				pName = "Duelist"
+			}
+			if err := b.sendPlayerEnter(pName, 0); err != nil {
+				return err
+			}
+			if err := b.sendPlayerEnter(b.BotName, 1); err != nil {
+				return err
+			}
+			// Mark human slot 0 ready
+			if err := b.sendFrame(STOCHSPlayerChange, []byte{(0 << 4) | PlayerChangeReady}); err != nil {
+				return err
+			}
+			joined = true
+		case CTOSUpdateDeck:
+			if d := DecodeUpdateDeck(payload, cfg.DB); d != nil {
+				b.BotDeck = d
+			}
+		case CTOSHSReady:
+			if !joined {
+				continue
+			}
+			_ = b.sendFrame(STOCHSPlayerChange, []byte{(1 << 4) | PlayerChangeReady})
+			ready = true
+		}
+	}
+
+	// Start duel & run standard RPS / TP negotiation so edopbot's state machine advances cleanly.
+	if err := b.sendFrame(STOCDuelStart, nil); err != nil {
+		return err
+	}
+	if err := b.sendFrame(STOCSelectHand, nil); err != nil {
+		return err
+	}
+
+	botHand := uint8(1)
+	for {
+		proto, payload, err := readFrame(b.conn)
+		if err != nil {
+			return fmt.Errorf("edopbot RPS read failed: %w", err)
+		}
+		if proto == CTOSHandResult && len(payload) >= 1 {
+			botHand = payload[0]
+			if botHand < 1 || botHand > 3 {
+				botHand = 1
+			}
+			break
+		}
+	}
+
+	// RPS rules in EDOPro: 1=Scissors, 2=Rock, 3=Paper (2 beats 1, 3 beats 2, 1 beats 3).
+	beat := func(h uint8) uint8 { return (h % 3) + 1 }
+	lose := func(h uint8) uint8 { return ((h + 1) % 3) + 1 }
+
+	botWinsRPS := false
+	switch cfg.GoFirstMode {
+	case "second":
+		botWinsRPS = true
+	case "rps":
+		var rb [1]byte
+		_, _ = rand.Read(rb[:])
+		botWinsRPS = (rb[0] & 1) == 1
+	default: // "first"
+		botWinsRPS = false
+	}
+
+	var humanHand uint8
+	if botWinsRPS {
+		humanHand = lose(botHand)
+	} else {
+		humanHand = beat(botHand)
+	}
+	// STOC_HAND_RESULT from bot's perspective: [botHand, humanHand]
+	if err := b.sendFrame(stocHandResult, []byte{botHand, humanHand}); err != nil {
+		return err
+	}
+
+	if botWinsRPS {
+		if err := b.sendFrame(STOCSelectTP, nil); err != nil {
+			return err
+		}
+		botChoseFirst := true
+		for {
+			proto, payload, err := readFrame(b.conn)
+			if err != nil {
+				return fmt.Errorf("edopbot TP read failed: %w", err)
+			}
+			if proto == CTOSTPResult && len(payload) >= 1 {
+				botChoseFirst = payload[0] == 1
+				break
+			}
+		}
+		if botChoseFirst {
+			b.BotTeam = 0
+			b.PlayerTeam = 1
+		} else {
+			b.BotTeam = 1
+			b.PlayerTeam = 0
+		}
+	} else {
+		b.PlayerTeam = 0
+		b.BotTeam = 1
+	}
+
+	return nil
+}
+
+func (b *BotBridge) sendPlayerEnter(name string, pos uint8) error {
+	buf := make([]byte, 41)
+	copy(buf[0:40], encodeUTF16Fixed(name, 20))
+	buf[40] = pos
+	return b.sendFrame(STOCHSPlayerEnter, buf)
+}
+
+func (b *BotBridge) readLoop() {
+	defer close(b.doneCh)
+	for {
+		proto, payload, err := readFrame(b.conn)
+		if err != nil {
+			return
+		}
+		switch proto {
+		case CTOSResponse:
+			cp := append([]byte(nil), payload...)
+			select {
+			case b.respCh <- cp:
+			default:
+				// Drain stale response and push latest
+				select {
+				case <-b.respCh:
+				default:
+				}
+				b.respCh <- cp
+			}
+		case CTOSSurrender, CTOSLeaveGame:
+			return
+		}
+	}
+}
+
+// SendStartMsg sends the 18-byte MSG_START packet to edopbot with its assigned team perspective.
+func (b *BotBridge) SendStartMsg(startLP uint32, deck0, extra0, deck1, extra1 uint16) error {
+	payload := make([]byte, 17)
+	payload[0] = b.BotTeam
+	binary.LittleEndian.PutUint32(payload[1:5], startLP)
+	binary.LittleEndian.PutUint32(payload[5:9], startLP)
+	binary.LittleEndian.PutUint16(payload[9:11], deck0)
+	binary.LittleEndian.PutUint16(payload[11:13], extra0)
+	binary.LittleEndian.PutUint16(payload[13:15], deck1)
+	binary.LittleEndian.PutUint16(payload[15:17], extra1)
+	return b.SendGameMsg(MsgStart, payload)
+}
+
+// SendGameMsg wraps a duel message [msgType][payload...] in STOC_GAME_MSG.
+func (b *BotBridge) SendGameMsg(msgType uint8, payload []byte) error {
+	body := make([]byte, 1+len(payload))
+	body[0] = msgType
+	copy(body[1:], payload)
+	return b.sendFrame(STOCGameMsg, body)
+}
+
+// SendUpdateData sends MSG_UPDATE_DATA with raw OCG_DuelQueryLocation bytes.
+func (b *BotBridge) SendUpdateData(player, loc uint8, rawQuery []byte) error {
+	if len(rawQuery) == 0 {
+		return nil
+	}
+	body := make([]byte, 3+len(rawQuery))
+	body[0] = MsgUpdateData
+	body[1] = player
+	body[2] = loc
+	copy(body[3:], rawQuery)
+	return b.sendFrame(STOCGameMsg, body)
+}
+
+// WaitResponse waits for edopbot's next CTOS_RESPONSE packet up to timeout.
+func (b *BotBridge) WaitResponse(timeout time.Duration) ([]byte, error) {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case resp := <-b.respCh:
+		return resp, nil
+	case <-b.doneCh:
+		return nil, fmt.Errorf("edopbot disconnected")
+	case <-timer.C:
+		return nil, fmt.Errorf("edopbot response timed out after %v", timeout)
+	}
+}
+
+// IsClosed reports whether the bridge or edopbot connection has closed.
+func (b *BotBridge) IsClosed() bool {
+	if b == nil {
+		return true
+	}
+	select {
+	case <-b.doneCh:
+		return true
+	default:
+	}
+	b.mu.Lock()
+	c := b.closed
+	b.mu.Unlock()
+	return c
+}
+
+// Close shuts down the loopback socket and kills edopbot.exe cleanly via its Job Object.
+func (b *BotBridge) Close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
+	conn := b.conn
+	ln := b.listener
+	job := b.job
+	cmd := b.cmd
+	b.conn = nil
+	b.listener = nil
+	b.job = nil
+	b.mu.Unlock()
+
+	if conn != nil {
+		// Bound the shutdown write so Close() never deadlocks if edopbot already exited or stopped reading.
+		_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		_ = writeFrame(conn, STOCDuelEnd, nil)
+		_ = conn.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	if job != nil {
+		job.Close()
+	} else if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
+func (b *BotBridge) sendFrame(proto uint8, payload []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.conn == nil {
+		return fmt.Errorf("bot bridge closed")
+	}
+	return writeFrame(b.conn, proto, payload)
+}
+
+func writeFrame(w io.Writer, proto uint8, payload []byte) error {
+	pktLen := uint16(1 + len(payload))
+	frame := make([]byte, 2+int(pktLen))
+	binary.LittleEndian.PutUint16(frame[0:2], pktLen)
+	frame[2] = proto
+	copy(frame[3:], payload)
+	_, err := w.Write(frame)
+	return err
+}
+
+func readFrame(r io.Reader) (uint8, []byte, error) {
+	var hdr [2]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return 0, nil, err
+	}
+	sz := int(binary.LittleEndian.Uint16(hdr[:]))
+	if sz <= 0 {
+		return 0, nil, fmt.Errorf("empty packet frame")
+	}
+	body := make([]byte, sz)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return 0, nil, err
+	}
+	return body[0], body[1:], nil
+}
+
+func generateRandomPass(n int) string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = alphabet[int(buf[i])%len(alphabet)]
+	}
+	return string(out)
+}
+
+// maskDrawForOpponent returns a copy of a MSG_DRAW payload with card codes zeroed
+// so edopbot sees opponent draw count without peeking at hidden cards.
+func maskDrawForOpponent(payload []byte) []byte {
+	if len(payload) < 5 {
+		return payload
+	}
+	out := append([]byte(nil), payload...)
+	count := int(binary.LittleEndian.Uint32(out[1:5]))
+	for i := 0; i < count && 5+(i+1)*4 <= len(out); i++ {
+		binary.LittleEndian.PutUint32(out[5+i*4:], 0)
+	}
+	return out
+}

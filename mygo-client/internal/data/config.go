@@ -16,6 +16,7 @@ type SystemConfig struct {
 	LastServer    string
 	PreferOCGArt  bool
 	Language      string
+	UILanguage    string
 	EnableSound   bool
 	EnableMusic   bool
 	SoundVolume   float64
@@ -42,6 +43,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		LastServer:     "[SRVPRO] MyCard / SrvPro OCG (Casual)",
 		PreferOCGArt:   true,
 		Language:       "English",
+		UILanguage:     "en",
 		EnableSound:    true,
 		EnableMusic:    true,
 		SoundVolume:    0.8,
@@ -90,6 +92,10 @@ func LoadSystemConfig(root string) *SystemConfig {
 		case "locale":
 			if v != "" {
 				cfg.Language = v
+			}
+		case "ui_language":
+			if v != "" {
+				cfg.UILanguage = v
 			}
 		case "enable_sound":
 			cfg.EnableSound = v != "0"
@@ -159,6 +165,7 @@ func (c *SystemConfig) Save() error {
 	set("lastServer", c.LastServer)
 	set("prefer_ocg_art", b2s(c.PreferOCGArt))
 	set("locale", c.Language)
+	set("ui_language", c.UILanguage)
 	set("enable_sound", b2s(c.EnableSound))
 	set("enable_music", b2s(c.EnableMusic))
 	set("sound_volume", strconv.Itoa(int(c.SoundVolume*100+0.5)))

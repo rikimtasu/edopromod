@@ -1,7 +1,6 @@
 package views
 
 import (
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,10 +29,11 @@ func (a *App) renderSolo() {
 				m := mode
 				ui.Dynamic(func() {
 					active := a.SoloSubMode.Get() == m
-					label := m
+					label := a.T("solo.bot_duel")
 					if m == "Puzzles" {
+						label = a.T("solo.puzzles")
 						if n := len(a.Puzzles.Get()); n > 0 {
-							label = fmt.Sprintf("Puzzles (%d)", n)
+							label = a.Tf("solo.puzzles_count", n)
 						}
 					}
 					if active {
@@ -85,42 +85,54 @@ func (a *App) renderSoloBotForm() {
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
 				).Children(func() {
-					ui.Text("Solo Bot Duel").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 
-					formRow("Your Deck", func() {
+					formRow(a.T("solo.your_deck"), func() {
 						ui.Dynamic(func() {
 							names := a.DeckNames.Get()
 							if len(names) == 0 {
-								names = []string{"(No decks)"}
+								names = []string{a.T("common.no_decks")}
 							}
 							ui.Select(a.SoloPlayerDeck, names).Style(ctrlW)
 						})
 					})
-					formRow("Bot Source", func() {
+					formRow(a.T("solo.ai_engine"), func() {
+						ui.Dynamic(func() {
+							if a.SoloBotEngine.Get() == "EDOPBot" {
+								ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
+									ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(s.Grow(1), s.MinWidth(0))
+									ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(s.Grow(1), s.MinWidth(0))
+								})
+							} else {
+								ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(ctrlW)
+							}
+						})
+					})
+					formRow(a.T("solo.bot_source"), func() {
 						ui.Select(a.SoloBotMode, []string{"Deck File", "AI Auto-Build"}).Style(ctrlW)
 					})
 					ui.Dynamic(func() {
 						if a.SoloBotMode.Get() == "AI Auto-Build" {
-							formRow("Bot Archetype", func() {
+							formRow(a.T("solo.bot_archetype"), func() {
 								ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(ctrlW)
 							})
 						} else {
-							formRow("Bot Deck", func() {
+							formRow(a.T("solo.bot_deck"), func() {
 								names := a.DeckNames.Get()
 								if len(names) == 0 {
-									names = []string{"(No decks)"}
+									names = []string{a.T("common.no_decks")}
 								}
 								ui.Select(a.SoloBotDeck, names).Style(ctrlW)
 							})
 						}
 					})
-					formRow("Format & Order", func() {
+					formRow(a.T("solo.format_order"), func() {
 						ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
 							ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Grow(1), s.MinWidth(0))
 							ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
 						})
 					})
-					formRow("Starting LP", func() {
+					formRow(a.T("solo.starting_lp"), func() {
 						ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(ctrlW)
 					})
 
@@ -129,7 +141,7 @@ func (a *App) renderSoloBotForm() {
 						if compact {
 							btnStyle = s.Width(s.Fill)
 						}
-						ui.PrimaryButton("Start Duel").Style(btnStyle, s.FontWeight(s.Semibold)).OnClick(func() {
+						ui.PrimaryButton(a.T("solo.start_duel")).Style(btnStyle, s.FontWeight(s.Semibold)).OnClick(func() {
 							a.startSoloDuel()
 						})
 					})
@@ -171,7 +183,7 @@ func (a *App) renderPuzzleBrowser() {
 								ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 								ui.Text(chosen.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
 							})
-							ui.PrimaryButton("Start").Style(s.Padding(theme.Sp2, theme.Sp4), s.Shrink(0)).OnClick(func() {
+							ui.PrimaryButton(a.T("common.start")).Style(s.Padding(theme.Sp2, theme.Sp4), s.Shrink(0)).OnClick(func() {
 								a.LaunchDuel(DuelLaunchConfig{
 									Mode:       "puzzle",
 									Title:      "Puzzle · " + chosen.Name,
@@ -203,7 +215,7 @@ func (a *App) renderPuzzleBrowser() {
 				ui.Dynamic(func() {
 					pz := a.SelectedPuzzle.Get()
 					if pz == nil {
-						ui.Text("Select a puzzle").Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("solo.select_puzzle")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 						return
 					}
 					chosen := *pz
@@ -218,19 +230,24 @@ func (a *App) renderPuzzleBrowser() {
 						s.Gap(theme.Sp4),
 					).Children(func() {
 						ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
-							ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								if data.IsPuzzleSolved(a.SolvedPuzzles.Get(), chosen.Path) {
+									ui.Text("✓ " + a.T("solo.solved")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
+								}
+							})
 							ui.Text(chosen.Name).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						})
 						ui.Divider()
 						desc := chosen.Description
 						if desc == "" {
-							desc = "Solve the duel puzzle using the cards on the field and in your hand."
+							desc = a.T("solo.puzzle_fallback")
 						}
 						ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(260)).Children(func() {
 							ui.Text(desc).Style(s.FontSize(theme.TypeMD), s.LineHeight(1.5), s.TextColor(theme.InkSecondary))
 						})
 						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-							ui.PrimaryButton("Start Puzzle").Style(s.Padding(theme.Sp2, theme.Sp5), s.FontWeight(s.Semibold)).OnClick(func() {
+							ui.PrimaryButton(a.T("solo.start_puzzle")).Style(s.Padding(theme.Sp2, theme.Sp5), s.FontWeight(s.Semibold)).OnClick(func() {
 								a.LaunchDuel(DuelLaunchConfig{
 									Mode:       "puzzle",
 									Title:      "Puzzle · " + chosen.Name,
@@ -266,28 +283,51 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 		}
 	}
 	ui.Column().Style(colAttrs...).Children(func() {
-		ui.Row().Style(
+		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Padding(theme.Sp2, theme.Sp3),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorder),
 			s.Gap(theme.Sp2),
 		).Children(func() {
-			ui.TextInput(a.PuzzleQuery).Placeholder("Search puzzles...").Style(s.Grow(1), s.MinWidth(0))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+				ui.TextInput(a.PuzzleQuery).Placeholder("Search puzzles...").Style(s.Grow(1), s.MinWidth(0))
+				ui.Dynamic(func() {
+					ui.Select(a.PuzzleCategory, a.PuzzleCategories.Get()).Style(s.Width(132))
+				})
+			})
 			ui.Dynamic(func() {
-				ui.Select(a.PuzzleCategory, a.PuzzleCategories.Get()).Style(s.Width(132))
+				all := a.Puzzles.Get()
+				solved := a.SolvedPuzzles.Get()
+				hide := a.HideSolvedPuzzles.Get()
+				solvedCnt := data.CountSolvedPuzzles(all, solved)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(a.Tf("solo.solved_count", solvedCnt, len(all))).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#3FA982")))
+					hideCol := theme.InkMuted
+					if hide {
+						hideCol = theme.ColorAccent
+					}
+					ui.Text(a.T("solo.hide_solved")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(hideCol), s.Cursor(s.CursorPointer)).OnClick(func() {
+						a.HideSolvedPuzzles.Set(!hide)
+					})
+				})
 			})
 		})
 
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				all := a.Puzzles.Get()
+				solved := a.SolvedPuzzles.Get()
+				hideSolved := a.HideSolvedPuzzles.Get()
 				q := strings.ToLower(strings.TrimSpace(a.PuzzleQuery.Get()))
 				cat := a.PuzzleCategory.Get()
 				sel := a.SelectedPuzzle.Get()
 
 				var filtered []data.PuzzleEntry
 				for _, pz := range all {
+					if hideSolved && data.IsPuzzleSolved(solved, pz.Path) {
+						continue
+					}
 					if cat != "" && cat != "All" && pz.Category != cat {
 						continue
 					}
@@ -336,6 +376,9 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 								ui.Text(pz.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(nameC), s.SingleLine(true))
 								ui.Text(pz.Category).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							})
+							if data.IsPuzzleSolved(solved, pz.Path) {
+								ui.Text("✓").Style(s.Padding(0, theme.Sp3), s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")), s.Shrink(0))
+							}
 						})
 					}
 				})
@@ -398,17 +441,39 @@ func (a *App) startSoloDuel() {
 	case "Random":
 		goMode = "rps"
 	}
+	botEngine := "edopbot"
+	botLabel := "EDOPBot"
+	if a.SoloBotEngine.Get() == "Built-in AI" {
+		botEngine = "builtin"
+		botLabel = "Built-in AI"
+	}
+	thinkMs := 400
+	switch a.SoloBotDifficulty.Get() {
+	case "Fast (100ms)":
+		thinkMs = 100
+	case "Strong (1200ms)":
+		thinkMs = 1200
+	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:         "solo",
-		Title:        pDeckName + " vs EDOPBot",
+		Title:        pDeckName + " vs " + botLabel,
 		PlayerName:   a.SetNickname.Get(),
 		PlayerDeck:   pDeck,
 		BotMode:      botMode,
 		BotDeckPath:  botPath,
 		BotArchetype: botArch,
+		BotEngine:    botEngine,
+		BotThinkMs:   thinkMs,
 		Format:       a.SoloFormat.Get(),
 		StartLP:      lp,
 		GoFirstMode:  goMode,
 		NoShuffle:    a.SetNoShuffle.Get(),
 	})
+}
+
+func defaultSoloBotEngine(root string) string {
+	if data.FindSidecarBinary(root, "edopbot") != "" {
+		return "EDOPBot"
+	}
+	return "Built-in AI"
 }

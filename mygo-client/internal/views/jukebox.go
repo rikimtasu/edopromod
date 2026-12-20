@@ -30,6 +30,7 @@ func (a *App) renderJukeboxModal() {
 		st := eng.PlaybackStatus()
 		tracks := eng.ListAllBGMTracks()
 		filter := strings.ToLower(strings.TrimSpace(a.JukeboxFilter.Get()))
+		query := strings.ToLower(strings.TrimSpace(a.JukeboxQuery.Get()))
 
 		modalW := s.Width(580)
 		pad := theme.Sp5
@@ -56,18 +57,21 @@ func (a *App) renderJukeboxModal() {
 				s.Radius(8),
 				s.Padding(pad),
 				s.Gap(theme.Sp3),
+				s.Enter(s.Opacity(0), s.Scale(0.95), s.Y(12)),
+				s.Exit(s.Opacity(0), s.Scale(0.96), s.Y(8)),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
 			).Children(func() {
 				// Header
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 						ui.Icon(theme.IconMusic).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorAccent))
-						ui.Text("BGM Jukebox").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("jukebox.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						ui.Button("+ Track").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(a.T("jukebox.add_track")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 							go a.pickAndAddJukeboxTrack()
 						})
-						ui.Button("Close").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(a.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 							a.JukeboxOpen.Set(false)
 						})
 					})
@@ -76,20 +80,21 @@ func (a *App) renderJukeboxModal() {
 				// Now Playing Deck + Flat Progress Bar + Transport Controls
 				a.renderJukeboxNowPlaying(eng, st)
 
-				// Category Filter Row (wraps cleanly on 390px)
+				// Track Search + Category Filter Row (wraps cleanly on 390px)
+				ui.TextInput(a.JukeboxQuery).Placeholder(a.T("jukebox.search_hint")).Style(s.Width(s.Fill))
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp1), s.Wrap(true)).Children(func() {
 					cats := []struct {
 						id, label string
 					}{
-						{"", "All"},
-						{"menu", "Menu"},
-						{"deck", "Deck"},
-						{"duel", "Duel"},
-						{"advantage", "Advantage"},
-						{"disadvantage", "Disadv"},
-						{"win", "Win"},
-						{"lose", "Lose"},
-						{"custom", "Custom"},
+						{"", a.T("common.all")},
+						{"menu", a.T("jukebox.menu")},
+						{"deck", a.T("jukebox.deck")},
+						{"duel", a.T("jukebox.duel")},
+						{"advantage", a.T("jukebox.advantage")},
+						{"disadvantage", a.T("jukebox.disadv")},
+						{"win", a.T("jukebox.win")},
+						{"lose", a.T("jukebox.lose")},
+						{"custom", a.T("jukebox.custom")},
 					}
 					for _, c := range cats {
 						cat := c
@@ -118,11 +123,14 @@ func (a *App) renderJukeboxModal() {
 				})
 
 				// Track Library List
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(280)).Children(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(230)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
 						shown := 0
 						for _, tr := range tracks {
 							if filter != "" && string(tr.Category) != filter {
+								continue
+							}
+							if query != "" && !strings.Contains(strings.ToLower(tr.Title), query) && !strings.Contains(strings.ToLower(tr.Format), query) {
 								continue
 							}
 							shown++
@@ -204,7 +212,7 @@ func (a *App) renderJukeboxNowPlaying(eng *audio.Engine, st audio.JukeboxStatus)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 			title := st.Title
 			if title == "" {
-				title = "No Track Playing"
+				title = a.T("jukebox.no_track")
 			}
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 				ui.Text(title).Style(
@@ -220,36 +228,63 @@ func (a *App) renderJukeboxNowPlaying(eng *audio.Engine, st audio.JukeboxStatus)
 			)
 		})
 
-		// Flat Solid Progress Gauge (zero gradients)
-		ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(2)).Draw(func(p *ui.Painter, r ui.Rect) {
-			live := eng.PlaybackStatus()
-			p.Fill(r, theme.ColorBorder, 2)
-			if live.Progress > 0 {
-				fr := ui.Rect{X: r.X, Y: r.Y, W: r.W * live.Progress, H: r.H}
-				p.Fill(fr, theme.ColorAccent, 2)
-			}
-			if !live.Paused && live.DurationSec > 0 {
-				p.RepaintAfter(250 * time.Millisecond)
+		// Interactive 20-segment Seek Scrubber + Live Progress Repaint
+		ui.Row().Style(s.Width(s.Fill), s.Height(10), s.Gap(2), s.Align(s.Center)).Children(func() {
+			const segs = 20
+			for i := 0; i < segs; i++ {
+				idx := i
+				frac := float32(idx) / float32(segs)
+				ui.Box().Style(s.Grow(1), s.Height(6), s.Radius(2), s.Cursor(s.CursorPointer)).OnClick(func() {
+					eng.SeekBGM(frac)
+					a.bumpAudioUI()
+				}).Draw(func(p *ui.Painter, r ui.Rect) {
+					live := eng.PlaybackStatus()
+					segEnd := float32(idx+1) / float32(segs)
+					col := theme.ColorBorder
+					if live.Progress >= segEnd || (live.Progress > frac && idx == 0) {
+						col = theme.ColorAccent
+					} else if live.Progress > frac {
+						p.Fill(r, theme.ColorBorder, 2)
+						fillRatio := (live.Progress - frac) * float32(segs)
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fillRatio, H: r.H}, theme.ColorAccent, 2)
+						if !live.Paused && live.DurationSec > 0 && idx == 0 {
+							p.RepaintAfter(250 * time.Millisecond)
+						}
+						return
+					}
+					p.Fill(r, col, 2)
+					if !live.Paused && live.DurationSec > 0 && idx == 0 {
+						p.RepaintAfter(250 * time.Millisecond)
+					}
+				})
 			}
 		})
 
-		// Wrapped Transport + Playback Mode Controls (clean at 1440px and 390px)
+		// Wrapped Transport + Mute + Playback Mode Controls (clean at 1440px and 390px)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-				ui.Button("Prev").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+				ui.Button(a.T("jukebox.prev")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 					eng.PlayPrevTrack()
 					a.bumpAudioUI()
 				})
-				playLbl := "Pause"
+				playLbl := a.T("jukebox.pause")
 				if st.Paused {
-					playLbl = "Play"
+					playLbl = a.T("jukebox.play")
 				}
 				ui.PrimaryButton(playLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 					eng.TogglePauseBGM()
 					a.bumpAudioUI()
 				})
-				ui.Button("Next").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+				ui.Button(a.T("jukebox.next")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 					eng.PlayNextTrack()
+					a.bumpAudioUI()
+				})
+				muteLbl := a.T("jukebox.mute")
+				if eng.IsMuted() {
+					muteLbl = a.T("jukebox.unmute")
+				}
+				ui.Button(muteLbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					a.ToggleMute()
 					a.bumpAudioUI()
 				})
 			})
@@ -259,10 +294,10 @@ func (a *App) renderJukeboxNowPlaying(eng *audio.Engine, st audio.JukeboxStatus)
 					m     audio.JukeboxMode
 					label string
 				}{
-					{audio.JukeboxAuto, "Auto"},
-					{audio.JukeboxLock, "Lock"},
-					{audio.JukeboxLoopOne, "Loop 1"},
-					{audio.JukeboxShuffle, "Shuffle"},
+					{audio.JukeboxAuto, a.T("jukebox.mode_auto")},
+					{audio.JukeboxLock, a.T("jukebox.mode_lock")},
+					{audio.JukeboxLoopOne, a.T("jukebox.mode_loop1")},
+					{audio.JukeboxShuffle, a.T("jukebox.mode_shuffle")},
 				}
 				for _, md := range modes {
 					item := md
@@ -288,6 +323,60 @@ func (a *App) renderJukeboxNowPlaying(eng *audio.Engine, st audio.JukeboxStatus)
 				}
 			})
 		})
+
+		// 1-Click Per-State Duel/Screen BGM Override Strip
+		if st.Path != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+				ui.Text(a.T("jukebox.pin_state")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+				states := []struct {
+					cat   audio.BGMCategory
+					label string
+				}{
+					{audio.BGMMenu, a.T("jukebox.menu")},
+					{audio.BGMDeck, a.T("jukebox.deck")},
+					{audio.BGMDuel, a.T("jukebox.duel")},
+					{audio.BGMAdvantage, a.T("jukebox.advantage")},
+					{audio.BGMDisadvantage, a.T("jukebox.disadv")},
+					{audio.BGMWin, a.T("jukebox.win")},
+					{audio.BGMLose, a.T("jukebox.lose")},
+				}
+				for _, sc := range states {
+					item := sc
+					pinned := eng.IsTrackAssignedTo(item.cat, st.Path)
+					bg := theme.ColorSurface
+					fg := theme.InkSecondary
+					bc := theme.ColorBorder
+					lbl := item.label
+					if pinned {
+						bg = s.Hex("#1E3A30")
+						fg = s.Hex("#3FA982")
+						bc = s.Hex("#3FA982")
+						lbl = "✓ " + item.label
+					}
+					ui.Box().Style(
+						s.Padding(2, 7),
+						s.Radius(4),
+						s.Background(bg),
+						s.BorderWidth(1),
+						s.BorderColor(bc),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						if pinned {
+							if err := eng.ClearCustomBGM(item.cat); err == nil {
+								a.ShowToast(a.Tf("jukebox.unpinned_toast", item.label))
+							}
+						} else {
+							if err := eng.SetCustomBGM(item.cat, st.Path); err == nil {
+								a.ShowToast(a.Tf("jukebox.pinned_toast", item.label))
+							}
+						}
+						a.bumpAudioUI()
+					}).Children(func() {
+						ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+					})
+				}
+			})
+		}
 	})
 }
 

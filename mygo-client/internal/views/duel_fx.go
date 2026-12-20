@@ -9,19 +9,32 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// DuelFX renders Shadowverse: Worlds Beyond-inspired 60fps GPU animations over the Duel Arena
+// Analytical spring and cubic-bezier presets modeled after perceptual spring dynamics
+// (SwiftUI / Shadowverse: Worlds Beyond / Master Duel game-feel curves).
+var (
+	springSlam   = ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.24}
+	springBanner = ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.14}
+	springPop    = ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.34}
+	easeSnappy   = ui.CubicBezier(0.16, 1.0, 0.3, 1.0)
+	easeAccel    = ui.CubicBezier(0.65, 0.0, 0.35, 1.0)
+)
+
+// DuelFX renders 60fps spring-physics GPU animations over the Duel Arena
 // strictly using the 5-color flat token system (zero gradients) and the 5-step type scale.
 type DuelFX struct {
 	mu            sync.Mutex
 	art           *data.ArtCache
+	langFn        func() string
 	events        []fxEvent
 	dispLP        [2]float64
+	velLP         [2]float64
 	targetLP      [2]int
 	lpInitialized bool
 	lastFrame     time.Time
@@ -35,10 +48,25 @@ type fxEvent struct {
 	isBoss   bool
 	accent   s.Color
 	tag      string
+	kindTag  string // "fusion", "synchro", "xyz", "link", "ritual", "special", "flip", "normal"
 }
 
 func NewDuelFX(art *data.ArtCache) *DuelFX {
 	return &DuelFX{art: art}
+}
+
+// SetLangProvider sets an optional callback returning the active UI language label/code.
+func (fx *DuelFX) SetLangProvider(fn func() string) {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	fx.langFn = fn
+}
+
+func (fx *DuelFX) currentLang() string {
+	if fx.langFn != nil {
+		return fx.langFn()
+	}
+	return i18n.LocaleEN
 }
 
 func (fx *DuelFX) Clear() {
@@ -46,6 +74,7 @@ func (fx *DuelFX) Clear() {
 	defer fx.mu.Unlock()
 	fx.events = nil
 	fx.lpInitialized = false
+	fx.velLP = [2]float64{}
 }
 
 func (fx *DuelFX) SetFixedNow(t time.Time) {
@@ -62,52 +91,54 @@ func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 
-	dur := 650 * time.Millisecond
+	dur := 680 * time.Millisecond
 	accent := theme.ColorAccent
 	tag := ""
+	kindTag := "normal"
 	isBoss := false
+	lang := fx.currentLang()
 
 	switch ev.Kind {
 	case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
-		accent, tag, isBoss = summonAccent(ev)
+		accent, tag, kindTag, isBoss = summonMeta(ev, lang)
 		if isBoss {
-			dur = 1280 * time.Millisecond
+			dur = 1320 * time.Millisecond
 		} else {
-			dur = 880 * time.Millisecond
+			dur = 900 * time.Millisecond
 		}
 	case duel.VisualAttack:
-		dur = 780 * time.Millisecond
+		dur = 820 * time.Millisecond
 		if ev.FromCon == 1 {
 			accent = theme.ColorInk
 		}
 	case duel.VisualChain:
-		dur = 960 * time.Millisecond
+		dur = 980 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualDraw:
-		dur = 460 * time.Millisecond
+		dur = 480 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualMove:
-		dur = 440 * time.Millisecond
+		dur = 460 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualDestroy:
-		dur = 700 * time.Millisecond
+		dur = 740 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualDamage:
-		dur = 940 * time.Millisecond
+		dur = 960 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualRecover:
-		dur = 940 * time.Millisecond
+		dur = 960 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualTurn:
-		dur = 820 * time.Millisecond
+		dur = 860 * time.Millisecond
 		if ev.ToCon == 1 {
 			accent = theme.ColorInk
 		}
 	case duel.VisualPhase:
-		dur = 640 * time.Millisecond
+		dur = 660 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualWin:
-		dur = 1600 * time.Millisecond
+		dur = 1650 * time.Millisecond
 		if ev.ToCon != 0 {
 			accent = theme.ColorInk
 		}
@@ -130,6 +161,7 @@ func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 		isBoss:   isBoss,
 		accent:   accent,
 		tag:      tag,
+		kindTag:  kindTag,
 	})
 	if len(fx.events) > 24 {
 		fx.events = fx.events[len(fx.events)-24:]
@@ -148,11 +180,13 @@ func (fx *DuelFX) ActiveCount(now time.Time) int {
 	return n
 }
 
+// DisplayLP smoothly rolls displayed Life Points using a critically-damped spring integrator.
 func (fx *DuelFX) DisplayLP(target [2]int, now time.Time) ([2]int, bool) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	if !fx.lpInitialized {
 		fx.dispLP = [2]float64{float64(target[0]), float64(target[1])}
+		fx.velLP = [2]float64{}
 		fx.targetLP = target
 		fx.lpInitialized = true
 		fx.lastFrame = now
@@ -162,28 +196,27 @@ func (fx *DuelFX) DisplayLP(target [2]int, now time.Time) ([2]int, bool) {
 	if dt < 0 {
 		dt = 0
 	}
-	if dt > 0.1 {
+	if dt > 0.08 {
 		dt = 0.016
 	}
 	fx.lastFrame = now
 	fx.targetLP = target
 
+	// Critically-damped spring (omega = 15 rad/s) gives fast snap without ugly overshoot.
+	const omega = 15.0
 	rolling := false
 	var out [2]int
 	for i := 0; i < 2; i++ {
-		diff := float64(target[i]) - fx.dispLP[i]
-		if math.Abs(diff) < 1.5 {
+		diff := fx.dispLP[i] - float64(target[i])
+		if math.Abs(diff) < 1.0 && math.Abs(fx.velLP[i]) < 8.0 {
 			fx.dispLP[i] = float64(target[i])
+			fx.velLP[i] = 0
 		} else {
-			step := diff * math.Min(1.0, dt*10.5)
-			if math.Abs(step) < 12 && math.Abs(diff) > 12 {
-				if diff > 0 {
-					step = 12
-				} else {
-					step = -12
-				}
-			}
-			fx.dispLP[i] += step
+			exp := math.Exp(-omega * dt)
+			c1 := diff
+			c2 := fx.velLP[i] + omega*diff
+			fx.dispLP[i] = float64(target[i]) + (c1+c2*dt)*exp
+			fx.velLP[i] = (c2 - omega*(c1+c2*dt)) * exp
 			rolling = true
 		}
 		out[i] = int(math.Round(fx.dispLP[i]))
@@ -217,46 +250,50 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 
 	reduce := p.ReduceMotion()
 
+	// Exponentially damped spring camera impulse (replaces raw sine jitter).
 	var shakeX, shakeY float32
 	if !reduce {
 		for _, it := range snapshot {
-			t := clamp01(float32(now.Sub(it.start).Seconds() / it.duration.Seconds()))
-			if (it.isBoss && t >= 0.22 && t <= 0.42) || (it.ev.Kind == duel.VisualAttack && t >= 0.34 && t <= 0.52) {
-				amp := float32(6.0)
-				if it.isBoss {
-					amp = 8.0
-				}
-				decay := float32(1.0)
-				if it.ev.Kind == duel.VisualAttack {
-					decay = 1.0 - (t-0.34)/0.18
-				} else {
-					decay = 1.0 - (t-0.22)/0.20
-				}
-				phase := float64(t * 70)
-				shakeX += float32(math.Sin(phase*1.7)) * amp * clamp01(decay)
-				shakeY += float32(math.Cos(phase*2.3)) * amp * 0.65 * clamp01(decay)
+			elapsed := now.Sub(it.start)
+			t := clamp01(float32(elapsed.Seconds() / it.duration.Seconds()))
+			switch {
+			case it.isBoss && t >= 0.24 && t <= 0.48:
+				dt := float64(t-0.24) * it.duration.Seconds()
+				env := math.Exp(-14.0 * dt)
+				shakeX += float32(env * math.Sin(dt*58.0) * 9.0)
+				shakeY += float32(env * math.Cos(dt*74.0) * 6.5)
+			case it.ev.Kind == duel.VisualAttack && t >= 0.36 && t <= 0.58:
+				dt := float64(t-0.36) * it.duration.Seconds()
+				env := math.Exp(-16.0 * dt)
+				shakeX += float32(env * math.Sin(dt*66.0) * 7.0)
+				shakeY += float32(env * math.Cos(dt*82.0) * 4.5)
+			case it.ev.Kind == duel.VisualDamage && it.ev.Amount >= 2000 && t <= 0.28:
+				dt := elapsed.Seconds()
+				env := math.Exp(-18.0 * dt)
+				shakeX += float32(env * math.Sin(dt*72.0) * 5.0)
 			}
 		}
 	}
 
 	drawAll := func() {
 		for _, it := range snapshot {
-			t := clamp01(float32(now.Sub(it.start).Seconds() / it.duration.Seconds()))
+			elapsed := now.Sub(it.start)
+			t := clamp01(float32(elapsed.Seconds() / it.duration.Seconds()))
 			switch it.ev.Kind {
 			case duel.VisualDraw, duel.VisualMove:
 				fx.paintFlightTrail(p, r, it, t, reduce)
 			case duel.VisualDestroy:
 				fx.paintDestroyShatter(p, r, it, t, reduce)
 			case duel.VisualChain:
-				fx.paintChainVortex(p, r, it, t, reduce)
+				fx.paintChainVortex(p, r, it, t, elapsed, reduce)
 			case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
-				fx.paintSummonImpact(p, r, it, t, reduce)
+				fx.paintSummonImpact(p, r, it, t, elapsed, reduce)
 			case duel.VisualAttack:
 				fx.paintAttackSlash(p, r, it, t, reduce)
 			case duel.VisualDamage, duel.VisualRecover:
-				fx.paintLPBurst(p, r, it, t, reduce)
+				fx.paintLPBurst(p, r, it, t, elapsed, reduce)
 			case duel.VisualTurn, duel.VisualPhase, duel.VisualWin:
-				fx.paintSlashBanner(p, r, it, t, reduce)
+				fx.paintSlashBanner(p, r, it, t, elapsed, reduce)
 			}
 		}
 	}
@@ -275,30 +312,82 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 	}
 }
 
-func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
+func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
 	cx, cy := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	accent := it.accent
 
-	if t >= 0.20 {
-		bt := clamp01((t - 0.20) / 0.80)
-		ease := easeOutCubic(bt)
+	// 1. Pre-impact summon-type choreography (0.00 -> 0.24)
+	if !reduce && t < 0.30 {
+		preT := clamp01(t / 0.24)
+		preFade := clamp01(1.0 - max32(0, t-0.22)/0.08)
+		switch it.kindTag {
+		case "fusion":
+			// Twin counter-orbiting rings spiraling inward
+			orbit := (1.0 - easeSnappy(preT)) * 56
+			ang := float64(preT) * math.Pi * 2.4
+			x1 := cx + float32(math.Cos(ang))*orbit
+			y1 := cy + float32(math.Sin(ang))*orbit
+			x2 := cx - float32(math.Cos(ang))*orbit
+			y2 := cy - float32(math.Sin(ang))*orbit
+			p.StrokePath(circlePath(x1, y1, 22), 2.2, accent.Alpha(0.85*preFade))
+			p.StrokePath(circlePath(x2, y2, 22), 2.2, theme.ColorInk.Alpha(0.80*preFade))
+		case "synchro":
+			// Expanding tuning rings
+			for i := 0; i < 3; i++ {
+				rad := 18 + easeSnappy(preT)*float32(34+i*24)
+				p.StrokePath(circlePath(cx, cy, rad), 1.8, theme.ColorInk.Alpha(0.75*preFade))
+			}
+		case "xyz":
+			// Imploding dark vortex rings collapsing into zone center
+			for i := 0; i < 2; i++ {
+				rad := (1.0-easeSnappy(preT))*float32(95+i*30) + 12
+				p.StrokePath(polygonPath(cx, cy, rad, 6, float64(preT)*3.5+float64(i)), 2.2, accent.Alpha(0.82*preFade))
+			}
+		case "link":
+			// Hexagonal circuit nodes pulsing outward
+			hexRad := 24 + easeSnappy(preT)*52
+			p.StrokePath(polygonPath(cx, cy, hexRad, 6, math.Pi/6), 2.0, accent.Alpha(0.88*preFade))
+			for i := 0; i < 6; i++ {
+				ang := math.Pi/6 + float64(i)*(math.Pi/3)
+				nx := cx + float32(math.Cos(ang))*hexRad
+				ny := cy + float32(math.Sin(ang))*hexRad
+				p.Fill(ui.Rect{X: nx - 3, Y: ny - 3, W: 6, H: 6}, accent.Alpha(0.95*preFade), 3)
+			}
+		case "ritual":
+			// Ceremonial rotating octagon
+			rad := 26 + easeSnappy(preT)*48
+			p.StrokePath(polygonPath(cx, cy, rad, 8, float64(preT)*1.8), 2.0, theme.ColorInk.Alpha(0.82*preFade))
+		}
+	}
+
+	// 2. Impact Hitstop Flash (0.21 -> 0.27) + Shockwave Rings & Rays (0.22 -> 1.00)
+	if t >= 0.21 && t <= 0.27 && !reduce {
+		hitU := 1.0 - float32(math.Abs(float64(t-0.24))/0.03)
+		flashR := float32(46)
+		if it.isBoss {
+			flashR = 68
+		}
+		p.StrokePath(circlePath(cx, cy, flashR), 4.0, theme.ColorInk.Alpha(0.90*clamp01(hitU)))
+	}
+
+	if t >= 0.22 {
+		bt := clamp01((t - 0.22) / 0.78)
+		ease := easeSnappy(bt)
 		fade := clamp01(1.0 - bt*bt)
 
-		maxRad := float32(140)
+		maxRad := float32(148)
 		if it.isBoss {
-			maxRad = 210
+			maxRad = 224
 		}
-		rad := 24 + ease*maxRad
+		rad := 22 + ease*maxRad
 
-		// Crisp flat shockwave rings (zero gradients)
-		ring := circlePath(cx, cy, rad)
-		p.StrokePath(ring, 3.0*(1-bt*0.5), accent.Alpha(0.92*fade))
+		// Primary & secondary crisp shockwave rings
+		p.StrokePath(circlePath(cx, cy, rad), 3.2*(1-bt*0.55), accent.Alpha(0.92*fade))
 
-		if bt > 0.08 {
-			bt2 := clamp01((bt - 0.08) / 0.92)
-			rad2 := 16 + easeOutCubic(bt2)*maxRad*0.72
-			ring2 := circlePath(cx, cy, rad2)
-			p.StrokePath(ring2, 1.8, theme.ColorInk.Alpha(0.75*(1-bt2)))
+		if bt > 0.07 {
+			bt2 := clamp01((bt - 0.07) / 0.93)
+			rad2 := 14 + easeSnappy(bt2)*maxRad*0.74
+			p.StrokePath(circlePath(cx, cy, rad2), 1.8, theme.ColorInk.Alpha(0.76*(1-bt2)))
 		}
 
 		if !reduce {
@@ -307,59 +396,51 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 				rayCount = 16
 			}
 			for i := 0; i < rayCount; i++ {
-				ang := float64(i)*(2*math.Pi/float64(rayCount)) + float64(bt)*0.18
-				inner := 22 + ease*maxRad*0.42
-				outer := inner + (28+float32(i%3)*20)*(1-bt*0.45)
+				ang := float64(i)*(2*math.Pi/float64(rayCount)) + float64(bt)*0.16
+				inner := 20 + ease*maxRad*0.44
+				outer := inner + (32+float32(i%3)*22)*(1-bt*0.5)
 				x0 := cx + float32(math.Cos(ang))*inner
 				y0 := cy + float32(math.Sin(ang))*inner
 				x1 := cx + float32(math.Cos(ang))*outer
 				y1 := cy + float32(math.Sin(ang))*outer
-				p.Line(x0, y0, x1, y1, 2.0, accent.Alpha(0.85*fade))
+				p.Line(x0, y0, x1, y1, 2.2*(1-bt*0.4), accent.Alpha(0.86*fade))
 			}
 
 			emberCount := 10
 			if it.isBoss {
-				emberCount = 14
+				emberCount = 16
 			}
 			for i := 0; i < emberCount; i++ {
 				seed := float64(i)*1.93 + 0.4
-				dx := float32(math.Sin(seed*3.1)) * (40 + ease*80)
-				dy := float32(math.Cos(seed*2.2))*24 - ease*(60+float32(i%4)*24)
-				sz := (3.0 + float32(i%3)*1.6) * (1 - bt*0.55)
-				paintDiamond(p, cx+dx, cy+dy, sz, accent.Alpha(0.88*fade))
+				dx := float32(math.Sin(seed*3.1)) * (42 + ease*88)
+				dy := float32(math.Cos(seed*2.2))*24 - ease*(66+float32(i%4)*26)
+				sz := (3.2 + float32(i%3)*1.7) * (1 - bt*0.55)
+				paintDiamond(p, cx+dx, cy+dy, sz, accent.Alpha(0.90*fade))
 			}
 		}
 	}
 
-	// 3D perspective card slam-in
-	if t < 0.76 && fx.art != nil && it.ev.Code != 0 {
+	// 3. Spring-physics 3D perspective card slam-in
+	if t < 0.78 && fx.art != nil && it.ev.Code != 0 {
 		bm := fx.art.Get(it.ev.Code)
 		if bm != nil {
+			baseScale := float32(1.0)
+			startScale := float32(2.05)
+			if it.isBoss {
+				baseScale = 1.16
+				startScale = 2.45
+			}
 			var scale, alpha, tiltY, liftY float32
-			if t < 0.26 {
-				u := easeOutCubic(t / 0.26)
-				scale = 2.1 - 1.1*u
-				if it.isBoss {
-					scale = 2.4 - 1.25*u
-				}
-				alpha = clamp01(t / 0.10)
-				tiltY = (1 - u) * 0.0014
-				liftY = -(1 - u) * 48
-			} else if t < 0.36 {
-				u := (t - 0.26) / 0.10
-				baseScale := float32(1.0)
-				if it.isBoss {
-					baseScale = 1.15
-				}
-				scale = baseScale + float32(math.Sin(float64(u)*math.Pi))*0.08
-				alpha = 1.0
+			if t < 0.44 {
+				// Analytical spring settle from elevated airborne scale -> crisp bounce settle
+				sp := float32(springSlam.Progress(elapsed))
+				scale = startScale + (baseScale-startScale)*sp
+				alpha = clamp01(t / 0.08)
+				tiltY = clamp01(1-sp) * 0.0015
+				liftY = -(1 - sp) * 52
 			} else {
-				u := (t - 0.36) / 0.40
-				baseScale := float32(1.0)
-				if it.isBoss {
-					baseScale = 1.15
-				}
-				scale = baseScale - u*0.12
+				u := clamp01((t - 0.44) / 0.34)
+				scale = baseScale - easeAccel(u)*0.12
 				alpha = clamp01(1.0 - u)
 			}
 
@@ -368,13 +449,18 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 			box := ui.Rect{X: cx - cw*0.5, Y: cy - ch*0.5 + liftY, W: cw, H: ch}
 
 			drawCard := func() {
-				p.Fill(ui.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}, accent.Alpha(0.92*alpha), 5)
+				// Crisp shadow plate offset while airborne
+				if liftY < -2 {
+					shadowOff := -liftY * 0.35
+					p.Fill(ui.Rect{X: box.X + 4, Y: box.Y + shadowOff, W: box.W, H: box.H}, theme.ColorCanvas.Alpha(0.55*alpha), 5)
+				}
+				p.Fill(ui.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}, accent.Alpha(0.94*alpha), 5)
 				p.Clip(box, 4, func() {
 					p.Image(bm, box, ui.Cover)
-					if t >= 0.22 && t <= 0.56 {
-						su := (t - 0.22) / 0.34
-						sx := box.X - box.W*0.4 + su*box.W*1.8
-						p.Line(sx, box.Y-10, sx-box.W*0.45, box.Y+box.H+10, 14, theme.ColorInk.Alpha(0.45*(1-su)))
+					if t >= 0.24 && t <= 0.58 {
+						su := easeSnappy((t - 0.24) / 0.34)
+						sx := box.X - box.W*0.4 + su*box.W*1.85
+						p.Line(sx, box.Y-10, sx-box.W*0.45, box.Y+box.H+10, 14, theme.ColorInk.Alpha(0.48*(1-su)))
 					}
 				})
 			}
@@ -387,17 +473,21 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 		}
 	}
 
-	// Flat solid summon ribbon tag (zero gradients)
+	// 4. Spring-entered flat summon ribbon tag
 	if (it.isBoss || it.ev.Kind == duel.VisualSpSummon) && t >= 0.16 && t <= 0.94 {
-		uIn := clamp01((t - 0.16) / 0.14)
-		uOut := clamp01((0.94 - t) / 0.20)
-		a := float32(math.Min(float64(uIn), float64(uOut)))
+		ribbonElapsed := elapsed - time.Duration(float64(it.duration)*0.16)
+		spIn := float32(springBanner.Progress(ribbonElapsed))
+		uOut := clamp01((0.94 - t) / 0.18)
+		a := clamp01(float32(math.Min(float64(clamp01(spIn)), float64(uOut))))
 
-		tagW := float32(236)
-		tagH := float32(42)
+		tagW := float32(244)
+		tagH := float32(44)
 		tx := clampFloat(cx-tagW*0.5, r.X+16, r.X+r.W-tagW-16)
 		ty := clampFloat(cy+68, r.Y+52, r.Y+r.H-128)
-		slide := (1 - easeOutCubic(uIn)) * 24
+		slide := (1 - spIn) * 28
+		if reduce {
+			slide = 0
+		}
 
 		ribbon := ui.Rect{X: tx + slide, Y: ty, W: tagW, H: tagH}
 		p.Fill(ribbon, theme.ColorSurface.Alpha(0.96*a), 6)
@@ -407,11 +497,11 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 		p.Text(lTag, ribbon.X+(ribbon.W-lTag.Width)*0.5, ribbon.Y+5, accent.Alpha(a))
 
 		name := it.ev.CardName
-		if len(name) > 26 {
-			name = name[:25] + "…"
+		if len([]rune(name)) > 24 {
+			name = string([]rune(name)[:23]) + "…"
 		}
 		lName := p.ShapeText(name, s.Of(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold)), 0)
-		p.Text(lName, ribbon.X+(ribbon.W-lName.Width)*0.5, ribbon.Y+20, theme.ColorInk.Alpha(a))
+		p.Text(lName, ribbon.X+(ribbon.W-lName.Width)*0.5, ribbon.Y+21, theme.ColorInk.Alpha(a))
 	}
 }
 
@@ -430,126 +520,209 @@ func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 
 	accent := it.accent
-	mx := (sx+tx)*0.5 + (sy-ty)*0.16
-	my := (sy+ty)*0.5 - (tx-sx)*0.10
+	mx := (sx+tx)*0.5 + (sy-ty)*0.18
+	my := (sy+ty)*0.5 - (tx-sx)*0.12
 
-	if t < 0.62 {
-		head := clamp01(easeOutCubic(t / 0.36))
-		tail := clamp01((t - 0.14) / 0.44)
+	// Anticipation windup ring at attacker before lunge (0.00 -> 0.14)
+	if t < 0.16 && !reduce {
+		wu := clamp01(t / 0.14)
+		rad := 34 - easeSnappy(wu)*14
+		p.StrokePath(circlePath(sx, sy, rad), 2.0, accent.Alpha(0.75*wu))
+	}
+
+	// Explosive lunge trail (0.10 -> 0.64)
+	if t >= 0.08 && t < 0.64 {
+		lt := clamp01((t - 0.08) / 0.28)
+		head := easeSnappy(lt)
+		tail := clamp01((t - 0.20) / 0.42)
 		if head > tail {
 			var path ui.Path
 			path.MoveTo(sx, sy).QuadTo(mx, my, tx, ty).Trim(tail, head)
-			fade := clamp01(1.0 - max32(0, t-0.36)/0.26)
-			p.StrokePath(&path, 6.0, accent.Alpha(0.85*fade))
-			p.StrokePath(&path, 2.0, theme.ColorInk.Alpha(0.95*fade))
+			fade := clamp01(1.0 - max32(0, t-0.38)/0.26)
+			p.StrokePath(&path, 6.5, accent.Alpha(0.86*fade))
+			p.StrokePath(&path, 2.2, theme.ColorInk.Alpha(0.96*fade))
 
 			px, py := quadBezier(sx, sy, mx, my, tx, ty, head)
-			paintDiamond(p, px, py, 8.5*fade, theme.ColorInk.Alpha(0.95*fade))
+			paintDiamond(p, px, py, 9.5*fade, theme.ColorInk.Alpha(0.96*fade))
 		}
 	}
 
-	if t >= 0.32 {
-		bt := clamp01((t - 0.32) / 0.68)
+	// Impact Hitstop Flash + Curved Sword Slash + Directional Sparks (0.34 -> 1.00)
+	if t >= 0.34 {
+		bt := clamp01((t - 0.34) / 0.66)
 		fade := clamp01(1.0 - bt*bt)
-		slashGrow := easeOutCubic(clamp01(bt / 0.24))
+		slashGrow := easeSnappy(clamp01(bt / 0.20))
 
-		// Crisp expanding hit ring (zero gradients)
-		rad := 18 + easeOutCubic(bt)*76
-		p.StrokePath(circlePath(tx, ty, rad), 2.0, accent.Alpha(0.65*fade))
+		// Brief hitstop flash ring at exact contact
+		if bt < 0.10 && !reduce {
+			p.StrokePath(circlePath(tx, ty, 38), 4.0, theme.ColorInk.Alpha(0.92*(1-bt/0.10)))
+		}
 
-		// Razor diagonal sword arc across the target
-		span := float32(72) * slashGrow
+		// Crisp expanding hit ring
+		rad := 16 + easeSnappy(bt)*82
+		p.StrokePath(circlePath(tx, ty, rad), 2.2, accent.Alpha(0.68*fade))
+
+		// Dual-stroke razor diagonal sword arc across the target
+		span := float32(78) * slashGrow
 		var slash ui.Path
-		slash.MoveTo(tx-span, ty+span*0.65).QuadTo(tx-10, ty-14, tx+span, ty-span*0.65)
-		p.StrokePath(&slash, 5.0*(1-bt*0.4), accent.Alpha(0.95*fade))
-		p.StrokePath(&slash, 2.0, theme.ColorInk.Alpha(0.98*fade))
+		slash.MoveTo(tx-span, ty+span*0.65).QuadTo(tx-12, ty-16, tx+span, ty-span*0.65)
+		p.StrokePath(&slash, 5.5*(1-bt*0.42), accent.Alpha(0.96*fade))
+		p.StrokePath(&slash, 2.2, theme.ColorInk.Alpha(0.98*fade))
 
 		var cross ui.Path
-		cross.MoveTo(tx-span*0.52, ty-span*0.42).LineTo(tx+span*0.52, ty+span*0.42)
-		p.StrokePath(&cross, 2.0, theme.ColorInk.Alpha(0.80*fade))
+		cross.MoveTo(tx-span*0.54, ty-span*0.44).LineTo(tx+span*0.54, ty+span*0.44)
+		p.StrokePath(&cross, 2.0, theme.ColorInk.Alpha(0.82*fade))
 
 		if !reduce {
-			for i := 0; i < 12; i++ {
-				ang := float64(i)*0.52 + 0.2
-				dist := (16 + float32(i%4)*14) + easeOutCubic(bt)*88
+			for i := 0; i < 14; i++ {
+				ang := float64(i)*0.45 + 0.18
+				dist := (14 + float32(i%4)*14) + easeSnappy(bt)*94
 				px := tx + float32(math.Cos(ang))*dist
 				py := ty + float32(math.Sin(ang))*dist
-				sz := (3.2 + float32(i%3)*1.6) * (1 - bt*0.6)
-				paintDiamond(p, px, py, sz, accent.Alpha(0.92*fade))
+				tailDist := max32(6, dist-14*(1-bt))
+				lx := tx + float32(math.Cos(ang))*tailDist
+				ly := ty + float32(math.Sin(ang))*tailDist
+				p.Line(lx, ly, px, py, 2.0*(1-bt*0.5), accent.Alpha(0.92*fade))
 			}
 		}
 	}
 }
 
-func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
+func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
 	cx, cy := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
-	uIn := easeOutCubic(clamp01(t / 0.20))
-	fade := clamp01(1.0 - max32(0, t-0.65)/0.35)
-	rad := float32(44) + uIn*22
+	sp := float32(springPop.Progress(elapsed))
+	fade := clamp01(1.0 - max32(0, t-0.66)/0.34)
+	rad := float32(42) + sp*24
 	rot := float64(0)
 	if !reduce {
-		rot = float64(t) * 4.2
+		rot = float64(t) * 4.6
 	}
 
-	// Flat geometric outer ring + counter-rotating hexagons (zero gradients)
-	p.StrokePath(circlePath(cx, cy, rad), 2.5, theme.ColorAccent.Alpha(0.92*fade))
-	p.StrokePath(polygonPath(cx, cy, rad*0.80, 6, rot), 1.8, theme.ColorInk.Alpha(0.75*fade))
-	p.StrokePath(polygonPath(cx, cy, rad*0.60, 6, -rot*0.7), 1.2, theme.ColorAccent.Alpha(0.65*fade))
+	// Flat geometric outer ring + counter-rotating hexagons
+	p.StrokePath(circlePath(cx, cy, rad), 2.6, theme.ColorAccent.Alpha(0.94*fade))
+	p.StrokePath(polygonPath(cx, cy, rad*0.80, 6, rot), 1.8, theme.ColorInk.Alpha(0.78*fade))
+	p.StrokePath(polygonPath(cx, cy, rad*0.60, 6, -rot*0.75), 1.2, theme.ColorAccent.Alpha(0.68*fade))
 
 	badge := fmt.Sprintf("CL %d", max(1, it.ev.LinkNo))
 	l := p.ShapeText(badge, s.Of(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.LetterSpacing(1.2)), 0)
-	bw := l.Width + 16
-	bh := l.Height + 8
+	popScale := float32(0.85) + 0.15*sp
+	if reduce {
+		popScale = 1.0
+	}
+	bw := (l.Width + 16) * popScale
+	bh := (l.Height + 8) * popScale
 	br := ui.Rect{X: cx - bw*0.5, Y: cy - bh*0.5, W: bw, H: bh}
 	p.Fill(br, theme.ColorSurface.Alpha(0.96*fade), 6)
 	p.Border(br, theme.ColorAccent.Alpha(fade), 1.5, 6)
-	p.Text(l, br.X+8, br.Y+4, theme.ColorAccent.Alpha(fade))
+	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, theme.ColorAccent.Alpha(fade))
 }
 
 func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
 	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
 	tx, ty := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
-	mx := (sx+tx)*0.5
-	my := (sy+ty)*0.5 - 52
 
-	head := easeOutCubic(t)
-	tail := clamp01(head - 0.34)
-	fade := clamp01(1.0 - max32(0, t-0.70)/0.30)
+	// Cubic Bezier control points creating an organic elevated arc
+	dx := tx - sx
+	dy := ty - sy
+	c1x := sx + dx*0.28
+	c1y := sy + dy*0.18 - 64
+	c2x := sx + dx*0.74
+	c2y := sy + dy*0.82 - 44
 
+	head := easeSnappy(t)
+	tail := clamp01(head - 0.36)
+	fade := clamp01(1.0 - max32(0, t-0.72)/0.28)
+
+	// Layered velocity ribbon trail sampled cleanly along the cubic Bezier arc
 	var path ui.Path
-	path.MoveTo(sx, sy).QuadTo(mx, my, tx, ty).Trim(tail, head)
-	p.StrokePath(&path, 3.0, it.accent.Alpha(0.85*fade))
+	const segs = 18
+	for i := 0; i <= segs; i++ {
+		u := tail + (head-tail)*float32(i)/segs
+		bx, by := cubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, u)
+		if i == 0 {
+			path.MoveTo(bx, by)
+		} else {
+			path.LineTo(bx, by)
+		}
+	}
+	p.StrokePath(&path, 4.0, it.accent.Alpha(0.55*fade))
+	p.StrokePath(&path, 1.6, theme.ColorInk.Alpha(0.88*fade))
 
-	px, py := quadBezier(sx, sy, mx, my, tx, ty, head)
-	cardBox := ui.Rect{X: px - 14, Y: py - 20, W: 28, H: 40}
-	p.Fill(cardBox, theme.ColorSurface.Alpha(0.92*fade), 3)
-	p.Border(cardBox, it.accent.Alpha(fade), 1.5, 3)
+	px, py := cubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, head)
+	// Airborne lift scale peaks at mid-arc
+	lift := float32(math.Sin(float64(head) * math.Pi))
+	scale := 1.0 + lift*0.26
+	if reduce {
+		scale = 1.0
+	}
+	cw := float32(34) * scale
+	ch := float32(50) * scale
+	cardBox := ui.Rect{X: px - cw*0.5, Y: py - ch*0.5, W: cw, H: ch}
+
+	// Compute velocity tangent for subtle natural banking rotation
+	var rot float64
+	if !reduce {
+		vx, vy := cubicBezierDeriv(sx, sy, c1x, c1y, c2x, c2y, tx, ty, head)
+		rot = clampAngle(math.Atan2(float64(vx), -float64(vy))*0.28, -0.35, 0.35)
+	}
+
+	drawFlyingCard := func() {
+		// Shadow projected onto the mat below the airborne card
+		if !reduce && lift > 0.05 {
+			shY := lift * 14
+			p.Fill(ui.Rect{X: cardBox.X + 3, Y: cardBox.Y + shY, W: cardBox.W, H: cardBox.H}, theme.ColorCanvas.Alpha(0.45*fade), 4)
+		}
+		p.Fill(cardBox, theme.ColorSurface.Alpha(0.95*fade), 4)
+		if fx.art != nil && it.ev.Code != 0 {
+			if bm := fx.art.Get(it.ev.Code); bm != nil {
+				p.Clip(cardBox, 3, func() {
+					p.Image(bm, cardBox, ui.Cover)
+				})
+			}
+		}
+		p.Border(cardBox, it.accent.Alpha(fade), 1.5, 4)
+	}
+
+	if !reduce && math.Abs(rot) > 0.005 {
+		p.Transform(rotateAround(px, py, float32(rot)), drawFlyingCard)
+	} else {
+		drawFlyingCard()
+	}
 }
 
 func (fx *DuelFX) paintDestroyShatter(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
 	cx, cy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
-	ease := easeOutCubic(t)
+	ease := easeSnappy(t)
 	fade := clamp01(1.0 - t*t)
 
-	p.StrokePath(circlePath(cx, cy, 16+ease*72), 2.0, theme.ColorAccent.Alpha(0.75*fade))
+	// Initial fracture cross + expanding shock ring
+	if t < 0.22 && !reduce {
+		fu := 1.0 - t/0.22
+		p.Line(cx-26, cy-32, cx+26, cy+32, 2.5, theme.ColorInk.Alpha(0.90*fu))
+		p.Line(cx+22, cy-28, cx-22, cy+28, 2.0, theme.ColorAccent.Alpha(0.85*fu))
+	}
+	p.StrokePath(circlePath(cx, cy, 14+ease*78), 2.2*(1-t*0.5), theme.ColorAccent.Alpha(0.78*fade))
 	if reduce {
 		return
 	}
-	for i := 0; i < 12; i++ {
-		ang := float64(i)*(2*math.Pi/12.0) + 0.3
-		dist := 10 + ease*(60+float32(i%3)*22)
+
+	// Faceted rotating triangular shards with ballistic gravity arc
+	for i := 0; i < 14; i++ {
+		ang := float64(i)*(2*math.Pi/14.0) + 0.25 + float64(i%3)*0.11
+		dist := 10 + ease*(64+float32(i%4)*20)
 		px := cx + float32(math.Cos(ang))*dist
-		py := cy + float32(math.Sin(ang))*dist + ease*ease*20
-		sz := (5.0 + float32(i%3)*2.0) * (1 - t*0.5)
+		py := cy + float32(math.Sin(ang))*dist + t*t*34
+		sz := (5.5 + float32(i%3)*2.2) * (1 - t*0.55)
+		spin := float64(t)*(4.5+float64(i%4)*1.8) + float64(i)
 		c := theme.ColorInk
 		if i%2 == 0 {
 			c = theme.ColorAccent
 		}
-		paintDiamond(p, px, py, sz, c.Alpha(0.90*fade))
+		p.FillPath(polygonPath(px, py, sz, 3, spin), c.Alpha(0.92*fade))
 	}
 }
 
-func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
+func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
 	isHeal := it.ev.Kind == duel.VisualRecover
 	col := theme.ColorInk
 	sign := "-"
@@ -558,23 +731,38 @@ func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, 
 		sign = "+"
 	}
 
-	alpha := clamp01(t/0.12) * clamp01((1.0-t)/0.28)
-	rise := easeOutCubic(t) * 52
+	sp := float32(springPop.Progress(elapsed))
+	alpha := clamp01(t/0.10) * clamp01((1.0-t)/0.28)
+	rise := easeSnappy(t) * 58
 	cx := r.X + r.W*0.5
 	cy := r.Y + r.H*0.66 - rise
 	if it.ev.ToCon == 1 {
 		cy = r.Y + r.H*0.24 - rise
 	}
 
+	// Spring pop scale overshoots slightly on impact then settles cleanly to 1.0
+	scale := float32(0.55) + 0.45*sp
+	if reduce {
+		scale = 1.0
+	}
+
 	txt := fmt.Sprintf("%s%d", sign, it.ev.Amount)
 	l := p.ShapeText(txt, s.Of(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.LetterSpacing(1.0)), 0)
-	tx := cx - l.Width*0.5
-	p.Text(l, tx+2, cy+2, theme.ColorCanvas.Alpha(0.92*alpha))
-	p.Text(l, tx, cy, col.Alpha(alpha))
+	drawNum := func() {
+		tx := cx - l.Width*0.5
+		p.Text(l, tx+2, cy+2, theme.ColorCanvas.Alpha(0.92*alpha))
+		p.Text(l, tx, cy, col.Alpha(alpha))
+	}
+	if !reduce && math.Abs(float64(scale-1.0)) > 0.01 {
+		p.Transform(scaleAround(cx, cy+l.Height*0.5, scale), drawNum)
+	} else {
+		drawNum()
+	}
 }
 
-func (fx *DuelFX) paintSlashBanner(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
-	uIn := easeOutCubic(clamp01(t / 0.18))
+func (fx *DuelFX) paintSlashBanner(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
+	spIn := float32(springBanner.Progress(elapsed))
+	uIn := clamp01(spIn)
 	uOut := clamp01((1.0 - t) / 0.22)
 	alpha := uIn * uOut
 	if alpha <= 0.01 {
@@ -582,24 +770,27 @@ func (fx *DuelFX) paintSlashBanner(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 
 	cy := r.Y + r.H*0.465
-	bh := float32(56)
+	bh := float32(58)
 	if it.ev.Kind == duel.VisualWin {
-		bh = 76
+		bh = 78
 	} else if it.ev.Kind == duel.VisualPhase {
 		bh = 44
 	}
 
-	// Flat solid angled banner polygon (zero gradients)
+	// Flat solid angled banner polygon with spring settle
 	var ribbon ui.Path
 	skew := float32(24)
-	inset := (1 - uIn) * 80
+	inset := (1 - spIn) * 86
+	if reduce {
+		inset = 0
+	}
 	x0 := r.X + inset
 	x1 := r.X + r.W - inset
 	y0 := cy - bh*0.5
 	y1 := cy + bh*0.5
 	ribbon.MoveTo(x0+skew, y0).LineTo(x1, y0).LineTo(x1-skew, y1).LineTo(x0, y1).Close()
 
-	p.FillPath(&ribbon, theme.ColorSurface.Alpha(0.94*alpha))
+	p.FillPath(&ribbon, theme.ColorSurface.Alpha(0.95*alpha))
 	p.Line(x0+skew, y0, x1, y0, 2.0, it.accent.Alpha(alpha))
 	p.Line(x0, y1, x1-skew, y1, 1.5, it.accent.Alpha(0.75*alpha))
 
@@ -607,7 +798,7 @@ func (fx *DuelFX) paintSlashBanner(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	if it.ev.Kind == duel.VisualWin {
 		fontSize = theme.TypeXL
 	}
-	slideX := (1 - uIn) * 24
+	slideX := (1 - spIn) * 28
 	if reduce {
 		slideX = 0
 	}
@@ -695,26 +886,26 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 	return cx, r.Y + r.H*0.465
 }
 
-func summonAccent(ev duel.VisualEvent) (s.Color, string, bool) {
+func summonMeta(ev duel.VisualEvent, lang string) (s.Color, string, string, bool) {
 	t := ev.CardType
 	isBoss := ev.ATK >= 2500
 	switch {
 	case t&data.TypeFusion != 0:
-		return theme.ColorAccent, "FUSION SUMMON", true
+		return theme.ColorAccent, i18n.T(lang, "duel.summon_fusion"), "fusion", true
 	case t&data.TypeSynchro != 0:
-		return theme.ColorInk, "SYNCHRO SUMMON", true
+		return theme.ColorInk, i18n.T(lang, "duel.summon_synchro"), "synchro", true
 	case t&data.TypeXyz != 0:
-		return theme.ColorAccent, "XYZ SUMMON", true
+		return theme.ColorAccent, i18n.T(lang, "duel.summon_xyz"), "xyz", true
 	case t&data.TypeLink != 0:
-		return theme.ColorAccent, "LINK SUMMON", true
+		return theme.ColorAccent, i18n.T(lang, "duel.summon_link"), "link", true
 	case t&data.TypeRitual != 0:
-		return theme.ColorInk, "RITUAL SUMMON", true
+		return theme.ColorInk, i18n.T(lang, "duel.summon_ritual"), "ritual", true
 	case ev.Kind == duel.VisualSpSummon:
-		return theme.ColorAccent, "SPECIAL SUMMON", isBoss
+		return theme.ColorAccent, i18n.T(lang, "duel.summon_special"), "special", isBoss
 	case ev.Kind == duel.VisualFlipSummon:
-		return theme.ColorInk, "FLIP SUMMON", isBoss
+		return theme.ColorInk, i18n.T(lang, "duel.summon_flip"), "flip", isBoss
 	default:
-		return theme.ColorAccent, "NORMAL SUMMON", isBoss
+		return theme.ColorAccent, i18n.T(lang, "duel.summon_normal"), "normal", isBoss
 	}
 }
 
@@ -771,14 +962,51 @@ func perspectiveAround(cx, cy, tiltY float32) ui.Matrix {
 	return toOrigin.Then(persp).Then(back)
 }
 
+func rotateAround(cx, cy, rad float32) ui.Matrix {
+	c := float32(math.Cos(float64(rad)))
+	sn := float32(math.Sin(float64(rad)))
+	toOrigin := ui.Matrix{A: 1, D: 1, X: -cx, Y: -cy}
+	rot := ui.Matrix{A: c, B: sn, C: -sn, D: c}
+	back := ui.Matrix{A: 1, D: 1, X: cx, Y: cy}
+	return toOrigin.Then(rot).Then(back)
+}
+
+func scaleAround(cx, cy, sc float32) ui.Matrix {
+	toOrigin := ui.Matrix{A: 1, D: 1, X: -cx, Y: -cy}
+	scale := ui.Matrix{A: sc, D: sc}
+	back := ui.Matrix{A: 1, D: 1, X: cx, Y: cy}
+	return toOrigin.Then(scale).Then(back)
+}
+
 func quadBezier(x0, y0, cx, cy, x1, y1, t float32) (float32, float32) {
 	u := 1 - t
 	return u*u*x0 + 2*u*t*cx + t*t*x1, u*u*y0 + 2*u*t*cy + t*t*y1
 }
 
-func easeOutCubic(t float32) float32 {
-	u := 1 - clamp01(t)
-	return 1 - u*u*u
+func cubicBezier(x0, y0, x1, y1, x2, y2, x3, y3, t float32) (float32, float32) {
+	u := 1 - t
+	u2 := u * u
+	t2 := t * t
+	x := u2*u*x0 + 3*u2*t*x1 + 3*u*t2*x2 + t2*t*x3
+	y := u2*u*y0 + 3*u2*t*y1 + 3*u*t2*y2 + t2*t*y3
+	return x, y
+}
+
+func cubicBezierDeriv(x0, y0, x1, y1, x2, y2, x3, y3, t float32) (float32, float32) {
+	u := 1 - t
+	vx := 3*u*u*(x1-x0) + 6*u*t*(x2-x1) + 3*t*t*(x3-x2)
+	vy := 3*u*u*(y1-y0) + 6*u*t*(y2-y1) + 3*t*t*(y3-y2)
+	return vx, vy
+}
+
+func clampAngle(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func clamp01(v float32) float32 {

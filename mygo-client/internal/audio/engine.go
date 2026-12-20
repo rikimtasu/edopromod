@@ -86,6 +86,7 @@ type Engine struct {
 	bgmFiles     map[BGMCategory][]string
 	sfxCache     map[string][]int16
 	bgmCache     map[string][]int16
+	bgmOrder     []string // LRU order (oldest first, capped at maxBGMCacheTracks)
 	sfxLoading   map[string]bool
 	jukeboxList  []BGMTrack
 
@@ -283,6 +284,45 @@ func (e *Engine) SFXCount() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.sfxFiles)
+}
+
+const maxBGMCacheTracks = 6
+
+func (e *Engine) touchBGMCacheLocked(path string) {
+	for i, p := range e.bgmOrder {
+		if p == path {
+			e.bgmOrder = append(e.bgmOrder[:i], e.bgmOrder[i+1:]...)
+			break
+		}
+	}
+	e.bgmOrder = append(e.bgmOrder, path)
+}
+
+func (e *Engine) putBGMCacheLocked(path string, pcm []int16) {
+	e.bgmCache[path] = pcm
+	e.touchBGMCacheLocked(path)
+	for len(e.bgmCache) > maxBGMCacheTracks && len(e.bgmOrder) > 0 {
+		evictIdx := -1
+		for i, cand := range e.bgmOrder {
+			if cand != e.currentTrack && cand != path {
+				evictIdx = i
+				break
+			}
+		}
+		if evictIdx < 0 {
+			break
+		}
+		evictKey := e.bgmOrder[evictIdx]
+		e.bgmOrder = append(e.bgmOrder[:evictIdx], e.bgmOrder[evictIdx+1:]...)
+		delete(e.bgmCache, evictKey)
+	}
+}
+
+// BGMCacheSize reports how many decoded BGM tracks are currently resident in PCM memory.
+func (e *Engine) BGMCacheSize() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.bgmCache)
 }
 
 // BGMCategoryCount reports how many BGM categories have playable tracks on disk.
@@ -487,6 +527,45 @@ func (e *Engine) TogglePauseBGM() bool {
 	return p
 }
 
+// SeekBGM jumps to a normalized position [0.0, 1.0] within the currently loaded BGM track.
+func (e *Engine) SeekBGM(progress float32) {
+	if e == nil {
+		return
+	}
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 1 {
+		progress = 1
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.bgmSamples) < 2 {
+		return
+	}
+	pos := int(float64(len(e.bgmSamples)) * float64(progress))
+	pos &^= 1 // keep stereo L/R channel alignment
+	if pos >= len(e.bgmSamples) {
+		pos = len(e.bgmSamples) - 2
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	e.bgmPos = pos
+	e.bgmFadeIn = TargetSampleRate / 20 // 50ms micro-fade to avoid clicks
+}
+
+// IsTrackAssignedTo reports whether path is currently set as the custom BGM override for cat.
+func (e *Engine) IsTrackAssignedTo(cat BGMCategory, path string) bool {
+	if e == nil || path == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	assigned := e.custom.BGMOverrides[cat]
+	return assigned != "" && strings.EqualFold(filepath.Clean(assigned), filepath.Clean(path))
+}
+
 // PlayTrack loads and plays a specific audio file in the Jukebox immediately.
 func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	if e == nil || path == "" {
@@ -506,6 +585,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	e.paused = false
 
 	if pcm, ok := e.bgmCache[e.currentTrack]; ok {
+		e.touchBGMCacheLocked(e.currentTrack)
 		e.bgmSamples = pcm
 		e.bgmPos = 0
 		e.bgmLoop = loop
@@ -522,7 +602,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 			return
 		}
 		e.mu.Lock()
-		e.bgmCache[target] = pcm
+		e.putBGMCacheLocked(target, pcm)
 		if e.currentTrack == target && !e.closed {
 			e.bgmSamples = pcm
 			e.bgmPos = 0

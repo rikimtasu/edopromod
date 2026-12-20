@@ -65,12 +65,12 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
 						title := st.Title
 						if title == "" {
-							title = "Online Waiting Room"
+							title = dc.App.T("lobby.title")
 						}
 						ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						status := lb.StatusText
 						if lb.WaitingSide {
-							status = "Waiting for opponent to finish Side Decking..."
+							status = dc.App.T("lobby.waiting_side")
 						}
 						ui.Text(status).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 					})
@@ -78,7 +78,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 						s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
 						s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 					).Children(func() {
-						ui.Text(fmt.Sprintf("Spectators: %d", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+						ui.Text(dc.App.Tf("lobby.spectators", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 					})
 				})
 
@@ -91,7 +91,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 						slotIdx := i
 						name := lb.Players[i]
 						if name == "" {
-							name = "Waiting for player..."
+							name = dc.App.T("lobby.waiting_player")
 						}
 						ready := lb.Ready[i]
 						isSelf := lb.SelfSlot == i
@@ -118,20 +118,20 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								}
 								ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameCol))
 								if isSelf {
-									ui.Text("(You)").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								}
 							})
 							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 								if lb.Players[slotIdx] != "" {
-									badge := "NOT READY"
+									badge := dc.App.T("lobby.not_ready")
 									bCol := theme.InkMuted
 									if ready {
-										badge = "READY"
+										badge = dc.App.T("lobby.ready")
 										bCol = theme.ColorAccent
 									}
 									ui.Text(badge).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(bCol))
 									if lb.IsHost && !isSelf {
-										ui.Button("Kick").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(dc.App.T("lobby.kick")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											sess.LobbyKick(uint8(slotIdx))
 										})
 									}
@@ -143,15 +143,15 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 
 				if !lb.WaitingSide {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						ui.Text("Deck").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+						ui.Text(dc.App.T("deck.tab_deck")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 						ui.Dynamic(func() {
 							names := dc.App.DeckNames.Get()
 							if len(names) == 0 {
-								names = []string{"Default"}
+								names = []string{dc.App.T("common.default")}
 							}
 							ui.Select(dc.App.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(0))
 						})
-						ui.Button("Use").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(dc.App.T("common.use")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 							nm := dc.App.SelectedDeck.Get()
 							if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
 								sess.LobbyUpdateDeck(d)
@@ -169,22 +169,22 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
 						if !lb.WaitingSide {
 							if lb.SelfSlot == 7 {
-								ui.Button("Join as Duelist").OnClick(func() { sess.LobbyToDuelist() })
+								ui.Button(dc.App.T("lobby.join_duelist")).OnClick(func() { sess.LobbyToDuelist() })
 							} else {
 								isReady := lb.SelfSlot >= 0 && lb.SelfSlot < 4 && lb.Ready[lb.SelfSlot]
 								if isReady {
-									ui.Button("Not Ready").OnClick(func() { sess.LobbySetReady(false) })
+									ui.Button(dc.App.T("lobby.btn_not_ready")).OnClick(func() { sess.LobbySetReady(false) })
 								} else {
-									ui.PrimaryButton("Ready").OnClick(func() { sess.LobbySetReady(true) })
+									ui.PrimaryButton(dc.App.T("lobby.btn_ready")).OnClick(func() { sess.LobbySetReady(true) })
 								}
-								ui.Button("Spectate").OnClick(func() { sess.LobbyToObserver() })
+								ui.Button(dc.App.T("lobby.spectate")).OnClick(func() { sess.LobbyToObserver() })
 							}
 							if lb.IsHost {
-								ui.PrimaryButton("Start Duel").OnClick(func() { sess.LobbyStartDuel() })
+								ui.PrimaryButton(dc.App.T("solo.start_duel")).OnClick(func() { sess.LobbyStartDuel() })
 							}
 						}
 					})
-					ui.Button("Leave Room").OnClick(func() { dc.Leave() })
+					ui.Button(dc.App.T("lobby.leave_room")).OnClick(func() { dc.Leave() })
 				})
 			})
 
@@ -206,11 +206,11 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 				s.Padding(theme.Sp3),
 				s.Gap(theme.Sp2),
 			).Children(func() {
-				ui.Text("LOBBY CHAT").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				ui.Text(dc.App.T("lobby.chat_title")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
 						if len(st.Chat) == 0 {
-							ui.Text("No messages yet").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							ui.Text(dc.App.T("lobby.no_messages")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 							return
 						}
 						for _, m := range st.Chat {
@@ -219,8 +219,8 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-					ui.TextInput(dc.ChatInput).Placeholder("Chat...").Style(s.Grow(1), s.MinWidth(0))
-					ui.PrimaryButton("Send").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("lobby.chat_hint")).Style(s.Grow(1), s.MinWidth(0))
+					ui.PrimaryButton(dc.App.T("common.send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 						msg := strings.TrimSpace(dc.ChatInput.Get())
 						if msg != "" && dc.Session != nil {
 							dc.ChatInput.Set("")
@@ -262,12 +262,12 @@ func (dc *DuelController) renderSideDeckOverlay() {
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
-					ui.Text("Side Decking").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text(fmt.Sprintf("Main: %d · Extra: %d · Side: %d", len(deck.Main), len(deck.Extra), len(deck.Side))).Style(
+					ui.Text(dc.App.T("lobby.side_decking")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(fmt.Sprintf("%s: %d · %s: %d · %s: %d", dc.App.T("deck.main"), len(deck.Main), dc.App.T("deck.extra"), len(deck.Extra), dc.App.T("deck.side"), len(deck.Side))).Style(
 						s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
 					)
 				})
-				ui.PrimaryButton("Confirm Side Deck").Style(s.Padding(theme.Sp2, theme.Sp4)).OnClick(func() {
+				ui.PrimaryButton(dc.App.T("lobby.confirm_side")).Style(s.Padding(theme.Sp2, theme.Sp4)).OnClick(func() {
 					sess.LobbyUpdateDeck(deck)
 					dc.bump()
 				})
@@ -275,17 +275,17 @@ func (dc *DuelController) renderSideDeckOverlay() {
 
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(500)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
-					dc.renderSideSection("MAIN DECK", deck.Main, func(idx int, code uint32) {
+					dc.renderSideSection(dc.App.T("deck.main_deck"), deck.Main, func(idx int, code uint32) {
 						deck.RemoveAt("main", idx)
 						deck.Side = append(deck.Side, code)
 						dc.bump()
 					})
-					dc.renderSideSection("EXTRA DECK", deck.Extra, func(idx int, code uint32) {
+					dc.renderSideSection(dc.App.T("deck.extra_deck"), deck.Extra, func(idx int, code uint32) {
 						deck.RemoveAt("extra", idx)
 						deck.Side = append(deck.Side, code)
 						dc.bump()
 					})
-					dc.renderSideSection("SIDE DECK", deck.Side, func(idx int, code uint32) {
+					dc.renderSideSection(dc.App.T("deck.side_deck"), deck.Side, func(idx int, code uint32) {
 						deck.RemoveAt("side", idx)
 						if db != nil {
 							if c := db.Cards[code]; c != nil && c.IsExtra() {

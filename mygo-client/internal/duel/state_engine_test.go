@@ -1,0 +1,463 @@
+package duel
+
+import (
+	"encoding/binary"
+	"testing"
+
+	"edopromod/mygo-client/internal/data"
+)
+
+func makeTestDB() *data.CardDB {
+	db := &data.CardDB{
+		Cards: map[uint32]*data.Card{
+			89631139: {
+				ID:        89631139,
+				Name:      "Blue-Eyes White Dragon",
+				Type:      data.TypeMonster | data.TypeNormal,
+				ATK:       3000,
+				DEF:       2500,
+				LevelRaw:  8,
+				Race:      0x2000, // Dragon
+				Attribute: data.AttrLight,
+				Setcode:   0x00dd,
+				Strings:   [16]string{"Destruction effect", "Special Summon effect"},
+			},
+			14558127: {
+				ID:        14558127,
+				Name:      "Ash Blossom & Joyous Spring",
+				Type:      data.TypeMonster | data.TypeEffect | data.TypeTuner,
+				ATK:       0,
+				DEF:       1800,
+				LevelRaw:  3,
+				Race:      0x10, // Zombie
+				Attribute: data.AttrFire,
+			},
+			73915052: {
+				ID:   73915052,
+				Name: "Sheep Token",
+				Type: data.TypeMonster | data.TypeToken,
+			},
+		},
+		SystemStrs: map[int]string{
+			500: "Select a card to destroy",
+			550: "Select the effect to activate",
+		},
+	}
+	for _, c := range db.Cards {
+		if c.Type&data.TypeToken == 0 {
+			db.Sorted = append(db.Sorted, c)
+		}
+	}
+	return db
+}
+
+func TestMsgUpdateDataAndCard(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+	st.MZone[0][0] = &FieldCard{Code: 89631139, Con: 0, Loc: LocMZone, Seq: 0, Pos: PosFaceUpAttack, ATK: 3000, DEF: 2500, Level: 8}
+
+	// Build native EDOPro TLV payload for MsgUpdateCard: update ATK to 4500 and Level to 10
+	var payload []byte
+	payload = append(payload, 0, byte(LocMZone), 0) // player=0, loc=MZone, seq=0
+	appendTLV := func(tag uint32, val uint32) {
+		var hdr [2]byte
+		binary.LittleEndian.PutUint16(hdr[:], 8)
+		payload = append(payload, hdr[:]...)
+		var kv [8]byte
+		binary.LittleEndian.PutUint32(kv[0:4], tag)
+		binary.LittleEndian.PutUint32(kv[4:8], val)
+		payload = append(payload, kv[:]...)
+	}
+	appendTLV(0x100, 4500) // QUERY_ATTACK
+	appendTLV(0x10, 10)    // QUERY_LEVEL
+	// QUERY_END
+	payload = append(payload, 4, 0, 0x00, 0x00, 0x00, 0x80)
+
+	st.ApplyMessage(MsgUpdateCard, payload, false)
+	if st.MZone[0][0].ATK != 4500 || st.MZone[0][0].Level != 10 {
+		t.Fatalf("expected ATK=4500 Level=10 after native MsgUpdateCard, got ATK=%d Level=%d", st.MZone[0][0].ATK, st.MZone[0][0].Level)
+	}
+
+	// Build SrvPro compat MsgUpdateCard: update ATK to 1500
+	var cbuf []byte
+	cbuf = append(cbuf, 0, byte(LocMZone), 0)
+	var hdr [12]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], 12)    // blockLen
+	binary.LittleEndian.PutUint32(hdr[4:8], 0x100) // QUERY_ATTACK
+	binary.LittleEndian.PutUint32(hdr[8:12], 1500)
+	cbuf = append(cbuf, hdr[:]...)
+
+	st.ApplyMessage(MsgUpdateCard, cbuf, true)
+	if st.MZone[0][0].ATK != 1500 {
+		t.Fatalf("expected ATK=1500 after compat MsgUpdateCard, got %d", st.MZone[0][0].ATK)
+	}
+}
+
+func TestMsgMoveOverlayAttachDetach(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+	st.MZone[0][2] = &FieldCard{Code: 89631139, Con: 0, Loc: LocMZone, Seq: 2, Pos: PosFaceUpAttack}
+	st.Hand[0] = []*FieldCard{{Code: 14558127, Con: 0, Loc: LocHand, Seq: 0, Pos: PosFaceUpAttack}}
+
+	// Attach Ash Blossom from Hand[0][0] as Xyz Overlay onto MZone[0][2] (compat wire)
+	var attach []byte
+	var code [4]byte
+	binary.LittleEndian.PutUint32(code[:], 14558127)
+	attach = append(attach, code[:]...)
+	attach = append(attach, 0, byte(LocHand), 0, byte(PosFaceUpAttack))
+	attach = append(attach, 0, byte(LocMZone|LocOverlay), 2, 0)
+	attach = append(attach, 0, 0, 0, 0) // reason
+
+	st.ApplyMessage(MsgMove, attach, true)
+	if len(st.Hand[0]) != 0 {
+		t.Fatalf("expected hand empty after attaching overlay, got %d", len(st.Hand[0]))
+	}
+	if len(st.MZone[0][2].Overlays) != 1 || st.MZone[0][2].Overlays[0] != 14558127 {
+		t.Fatalf("expected 1 overlay (14558127), got %v", st.MZone[0][2].Overlays)
+	}
+
+	// Detach overlay to GY
+	var detach []byte
+	detach = append(detach, code[:]...)
+	detach = append(detach, 0, byte(LocMZone|LocOverlay), 2, 0)
+	detach = append(detach, 0, byte(LocGrave), 0, byte(PosFaceUpAttack))
+	detach = append(detach, 0, 0, 0, 0)
+
+	st.ApplyMessage(MsgMove, detach, true)
+	if len(st.MZone[0][2].Overlays) != 0 {
+		t.Fatalf("expected 0 overlays after detach, got %v", st.MZone[0][2].Overlays)
+	}
+	if len(st.Grave[0]) != 1 || st.Grave[0][0].Code != 14558127 {
+		t.Fatalf("expected detached card in GY, got %v", st.Grave[0])
+	}
+}
+
+func TestMsgHintAndDescResolutionAndRetry(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+
+	// Send HINT_SELECTMSG = 500 ("Select a card to destroy")
+	var hint [6]byte
+	hint[0] = 3 // HINT_SELECTMSG
+	hint[1] = 0
+	binary.LittleEndian.PutUint32(hint[2:6], 500)
+	st.ApplyMessage(MsgHint, hint[:], true)
+
+	// Send MsgSelectOption with Blue-Eyes str1 (89631139<<4 | 0) and str2 (89631139<<4 | 1)
+	var opt []byte
+	opt = append(opt, 0, 2)
+	var d0, d1 [4]byte
+	binary.LittleEndian.PutUint32(d0[:], (89631139<<4)|0)
+	binary.LittleEndian.PutUint32(d1[:], (89631139<<4)|1)
+	opt = append(opt, d0[:]...)
+	opt = append(opt, d1[:]...)
+
+	needs, _ := st.ApplyMessage(MsgSelectOption, opt, true)
+	if !needs {
+		t.Fatalf("expected MsgSelectOption to request response")
+	}
+	if st.ActivePrompt.Title != "Select a card to destroy" {
+		t.Fatalf("expected HINT_SELECTMSG title, got %q", st.ActivePrompt.Title)
+	}
+	if len(st.ActivePrompt.OptionLabels) != 2 || st.ActivePrompt.OptionLabels[0] != "Destruction effect" || st.ActivePrompt.OptionLabels[1] != "Special Summon effect" {
+		t.Fatalf("unexpected resolved option labels: %v", st.ActivePrompt.OptionLabels)
+	}
+
+	// Simulate SendBytes clearing ActivePrompt and server sending MsgRetry
+	st.LastPrompt = st.ActivePrompt
+	st.ActivePrompt = Prompt{Kind: PromptNone}
+	needs, _ = st.ApplyMessage(MsgRetry, nil, true)
+	if !needs || st.ActivePrompt.Kind != PromptSelectOption {
+		t.Fatalf("expected MsgRetry to restore LastPrompt")
+	}
+}
+
+func TestSelectSumDualValueAndAnnounceFilter(t *testing.T) {
+	db := makeTestDB()
+	// Dual-value material: Value=2, Value2=1; TargetSum=4 (exact)
+	pr := Prompt{
+		Kind:      PromptSelectSum,
+		TargetSum: 4,
+		SumMode:   0,
+		Min:       1,
+		Max:       3,
+		Cards: []CardChoice{
+			{Index: 0, Value: 3, Selected: true},              // must-select Lv3
+			{Index: 1, Value: 2, Value2: 1, Selected: false},  // Link-2 (counts as 2 or 1)
+		},
+	}
+	if !IsValidSumSelection(pr, map[int]bool{0: true, 1: true}) {
+		t.Fatalf("expected 3 + 1 (via Value2) == 4 to be valid")
+	}
+	if IsValidSumSelection(pr, map[int]bool{0: true}) {
+		t.Fatalf("expected 3 alone != 4 to be invalid")
+	}
+
+	// Announce opcode filter: must be LIGHT Dragon (AttrLight & Race Dragon)
+	opcodes := []uint64{
+		uint64(data.AttrLight), opcodeIsAttribute,
+		0x2000, opcodeIsRace,
+		opcodeAnd,
+	}
+	if !MatchesAnnounceFilter(db.Cards[89631139], opcodes) {
+		t.Fatalf("expected Blue-Eyes White Dragon to match LIGHT Dragon filter")
+	}
+	if MatchesAnnounceFilter(db.Cards[14558127], opcodes) {
+		t.Fatalf("expected Ash Blossom NOT to match LIGHT Dragon filter")
+	}
+	if MatchesAnnounceFilter(db.Cards[73915052], nil) {
+		t.Fatalf("expected Token card never to be declarable")
+	}
+}
+
+func TestMsgSelectUnselectNativeAndCompatEncoding(t *testing.T) {
+	nat := encodeUnselectResponse(3, false, false)
+	if len(nat) != 8 || binary.LittleEndian.Uint32(nat[0:4]) != 1 || binary.LittleEndian.Uint32(nat[4:8]) != 3 {
+		t.Fatalf("native unselect response mismatch: got %x", nat)
+	}
+	cmp := encodeUnselectResponse(3, false, true)
+	if len(cmp) != 2 || cmp[0] != 1 || cmp[1] != 3 {
+		t.Fatalf("compat unselect response mismatch: got %x", cmp)
+	}
+	fin := encodeUnselectResponse(0, true, false)
+	if len(fin) != 4 || int32(binary.LittleEndian.Uint32(fin)) != -1 {
+		t.Fatalf("finish unselect response mismatch: got %x", fin)
+	}
+}
+
+func TestMsgSortCardNativeDecodeAndInversePermutation(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+
+	// Build native MSG_SORT_CARD with 3 cards: [code:u32][con:u8][loc:u32][seq:u32]
+	var payload []byte
+	payload = append(payload, 0) // player 0
+	var u32 [4]byte
+	binary.LittleEndian.PutUint32(u32[:], 3)
+	payload = append(payload, u32[:]...)
+	codes := []uint32{89631139, 14558127, 73915052}
+	for i, code := range codes {
+		binary.LittleEndian.PutUint32(u32[:], code)
+		payload = append(payload, u32[:]...)
+		payload = append(payload, 0) // con
+		binary.LittleEndian.PutUint32(u32[:], LocDeck)
+		payload = append(payload, u32[:]...)
+		binary.LittleEndian.PutUint32(u32[:], uint32(i))
+		payload = append(payload, u32[:]...)
+	}
+
+	needs, _ := st.ApplyMessage(MsgSortCard, payload, false)
+	if !needs || st.ActivePrompt.Kind != PromptSortCard {
+		t.Fatalf("expected PromptSortCard, got needs=%v kind=%v", needs, st.ActivePrompt.Kind)
+	}
+	if len(st.ActivePrompt.Cards) != 3 {
+		t.Fatalf("expected 3 cards, got %d", len(st.ActivePrompt.Cards))
+	}
+	for i, want := range codes {
+		if st.ActivePrompt.Cards[i].Code != want || st.ActivePrompt.Cards[i].Loc != LocDeck || st.ActivePrompt.Cards[i].Seq != i {
+			t.Fatalf("card %d decoded wrong: %+v (want code=%d)", i, st.ActivePrompt.Cards[i], want)
+		}
+	}
+
+	// Pick order: #1 = card 2, #2 = card 0, #3 = card 1 -> ocgcore expects resp[cardIdx] = rank => [1, 2, 0]
+	resp := encodeSortResponse([]int{2, 0, 1}, false)
+	if len(resp) != 3 || resp[0] != 1 || resp[1] != 2 || resp[2] != 0 {
+		t.Fatalf("expected inverse permutation [1 2 0], got %v", resp)
+	}
+	autoResp := encodeSortResponse(nil, true)
+	if len(autoResp) != 4 || int32(binary.LittleEndian.Uint32(autoResp)) != -1 {
+		t.Fatalf("expected auto-sort -1, got %x", autoResp)
+	}
+}
+
+func TestMsgSelectSumMustSelectAndRitualMinimality(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+
+	// Build native MSG_SELECT_SUM: player=0, mode=0 (exact), target=11, min=1, max=2, must=1 (Lv3), opt=2 (Lv8, Lv4)
+	var p []byte
+	appendU32 := func(v uint32) {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], v)
+		p = append(p, b[:]...)
+	}
+	appendLoc := func(con, loc uint8, seq, pos uint32) {
+		p = append(p, con, loc)
+		appendU32(seq)
+		appendU32(pos)
+	}
+	p = append(p, 0, 0) // player=0, mode=0
+	appendU32(11)       // target
+	appendU32(1)        // min
+	appendU32(2)        // max
+	appendU32(1)        // mustCnt
+	appendU32(14558127) // Ash (Lv3 must-select)
+	appendLoc(0, uint8(LocMZone), 0, PosFaceUpAttack)
+	appendU32(3)
+	appendU32(2)        // optCnt
+	appendU32(89631139) // Blue-Eyes (Lv8, opt idx 0)
+	appendLoc(0, uint8(LocMZone), 1, PosFaceUpAttack)
+	appendU32(8)
+	appendU32(73915052) // Token (Lv4, opt idx 1)
+	appendLoc(0, uint8(LocMZone), 2, PosFaceUpAttack)
+	appendU32(4)
+
+	needs, _ := st.ApplyMessage(MsgSelectSum, p, false)
+	if !needs || st.ActivePrompt.Kind != PromptSelectSum {
+		t.Fatalf("expected PromptSelectSum")
+	}
+	if st.ActivePrompt.MustCount != 1 || len(st.ActivePrompt.Cards) != 3 {
+		t.Fatalf("unexpected mustCount/cards: must=%d cards=%+v", st.ActivePrompt.MustCount, st.ActivePrompt.Cards)
+	}
+	if !st.ActivePrompt.Cards[0].Selected || st.ActivePrompt.Cards[0].Index >= 0 {
+		t.Fatalf("expected must-select card to have negative index and Selected=true, got %+v", st.ActivePrompt.Cards[0])
+	}
+	if st.ActivePrompt.Cards[1].Index != 0 || st.ActivePrompt.Cards[2].Index != 1 {
+		t.Fatalf("expected optional cards indexed 0..1, got %d and %d", st.ActivePrompt.Cards[1].Index, st.ActivePrompt.Cards[2].Index)
+	}
+
+	// Bot solver must return optional index [0] (Blue-Eyes Lv8 + must Ash Lv3 = 11)
+	botOpt := solveBotSelectSum(st.ActivePrompt)
+	if len(botOpt) != 1 || botOpt[0] != 0 {
+		t.Fatalf("expected bot opt selection [0], got %v", botOpt)
+	}
+	nat := encodeSumResponse(st.ActivePrompt.MustCount, botOpt, false)
+	if len(nat) != 12 || binary.LittleEndian.Uint32(nat[0:4]) != 0 || binary.LittleEndian.Uint32(nat[4:8]) != 1 || binary.LittleEndian.Uint32(nat[8:12]) != 0 {
+		t.Fatalf("unexpected native sum response: %x", nat)
+	}
+	cmp := encodeSumResponse(st.ActivePrompt.MustCount, botOpt, true)
+	if len(cmp) != 3 || cmp[0] != 2 || cmp[1] != 0 || cmp[2] != 0 {
+		t.Fatalf("unexpected compat sum response: %x", cmp)
+	}
+
+	// Ritual Summon (SumMode=1, wire Max=1 because ocgcore sets max=min when max==0):
+	// Lv4 + Lv4 = 8 must be VALID; Lv8 + Lv4 = 12 must be INVALID (over-tribute!).
+	ritual := Prompt{
+		Kind:      PromptSelectSum,
+		SumMode:   1,
+		TargetSum: 8,
+		Min:       1,
+		Max:       1,
+		Cards: []CardChoice{
+			{Index: 0, Value: 4},
+			{Index: 1, Value: 4},
+			{Index: 2, Value: 8},
+		},
+	}
+	if !IsValidSumSelection(ritual, map[int]bool{0: true, 1: true}) {
+		t.Fatalf("expected Lv4 + Lv4 == 8 Ritual tribute to be valid even with wire Max=1")
+	}
+	if IsValidSumSelection(ritual, map[int]bool{0: true, 2: true}) {
+		t.Fatalf("expected Lv8 + Lv4 == 12 over-tribute to be rejected under SumMode=1 minimality")
+	}
+	if !IsValidSumSelection(ritual, map[int]bool{2: true}) {
+		t.Fatalf("expected single Lv8 Ritual tribute to be valid")
+	}
+}
+
+func TestMsgSelectPlaceMultiZoneAndBotResponse(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+	// Allow MZone 0 and MZone 2 on player 0 (bits 0 and 2 -> PlaceMask = 0x5, wire flag = ^0x5)
+	var p [6]byte
+	p[0] = 0 // player 0
+	p[1] = 2 // pick 2 zones
+	binary.LittleEndian.PutUint32(p[2:6], ^uint32(0x5))
+
+	needs, _ := st.ApplyMessage(MsgSelectDisfield, p[:], false)
+	if !needs || st.ActivePrompt.Min != 2 {
+		t.Fatalf("expected PromptSelectPlace with Min=2, got %+v", st.ActivePrompt)
+	}
+	botResp := computeBotResponse(st, 0)
+	if len(botResp) != 6 {
+		t.Fatalf("expected 6-byte multi-zone response, got %d bytes: %x", len(botResp), botResp)
+	}
+	if botResp[1] != uint8(LocMZone) || botResp[2] != 0 || botResp[4] != uint8(LocMZone) || botResp[5] != 2 {
+		t.Fatalf("unexpected bot multi-zone picks: %v", botResp)
+	}
+}
+
+func TestMsgSelectTributeDoubleValueAndMissingMessages(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+	st.MZone[0][0] = &FieldCard{Code: 89631139, Con: 0, Loc: LocMZone, Seq: 0, Pos: PosFaceUpAttack, ATK: 3000, DEF: 2500}
+	st.MZone[1][0] = &FieldCard{Code: 14558127, Con: 1, Loc: LocMZone, Seq: 0, Pos: PosFaceUpAttack, ATK: 0, DEF: 1800}
+
+	// Test MSG_SELECT_TRIBUTE with relParam = 2 (Kaiser Sea Horse style)
+	var trib []byte
+	trib = append(trib, 0, 1) // player=0, cancelable=1
+	var u32 [4]byte
+	binary.LittleEndian.PutUint32(u32[:], 2) // min=2
+	trib = append(trib, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 2) // max=2
+	trib = append(trib, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 1) // count=1
+	trib = append(trib, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 89631139)
+	trib = append(trib, u32[:]...)
+	trib = append(trib, 0, uint8(LocMZone))
+	binary.LittleEndian.PutUint32(u32[:], 0) // seq=0
+	trib = append(trib, u32[:]...)
+	trib = append(trib, 2) // release value = 2
+
+	st.ApplyMessage(MsgSelectTribute, trib, false)
+	if len(st.ActivePrompt.Cards) != 1 || st.ActivePrompt.Cards[0].Value != 2 {
+		t.Fatalf("expected double-tribute Value=2, got %+v", st.ActivePrompt.Cards)
+	}
+
+	// Test MSG_BECOME_TARGET highlights MZone[0][0] and MSG_CHAIN_END clears it
+	var tgt []byte
+	binary.LittleEndian.PutUint32(u32[:], 1)
+	tgt = append(tgt, u32[:]...)
+	tgt = append(tgt, 0, uint8(LocMZone))
+	binary.LittleEndian.PutUint32(u32[:], 0)
+	tgt = append(tgt, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], PosFaceUpAttack)
+	tgt = append(tgt, u32[:]...)
+
+	st.ApplyMessage(MsgBecomeTarget, tgt, false)
+	if !st.IsCardTargeted(0, LocMZone, 0) {
+		t.Fatalf("expected MZone[0][0] to be marked targeted")
+	}
+	st.ApplyMessage(MsgChainEnd, nil, false)
+	if st.IsCardTargeted(0, LocMZone, 0) {
+		t.Fatalf("expected MsgChainEnd to clear targeted highlights")
+	}
+
+	// Test MSG_BATTLE updates live ATK/DEF
+	var bat []byte
+	appendLoc := func(con, loc uint8, seq, pos uint32) {
+		bat = append(bat, con, loc)
+		binary.LittleEndian.PutUint32(u32[:], seq)
+		bat = append(bat, u32[:]...)
+		binary.LittleEndian.PutUint32(u32[:], pos)
+		bat = append(bat, u32[:]...)
+	}
+	appendLoc(0, uint8(LocMZone), 0, PosFaceUpAttack)
+	binary.LittleEndian.PutUint32(u32[:], 4200)
+	bat = append(bat, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 2500)
+	bat = append(bat, u32[:]...)
+	bat = append(bat, 0)
+	appendLoc(1, uint8(LocMZone), 0, PosFaceUpAttack)
+	binary.LittleEndian.PutUint32(u32[:], 500)
+	bat = append(bat, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 1800)
+	bat = append(bat, u32[:]...)
+	bat = append(bat, 0)
+
+	st.ApplyMessage(MsgBattle, bat, false)
+	if st.MZone[0][0].ATK != 4200 || st.MZone[1][0].ATK != 500 {
+		t.Fatalf("expected MsgBattle to update live stats to 4200 and 500, got %d and %d", st.MZone[0][0].ATK, st.MZone[1][0].ATK)
+	}
+
+	// Test GY Seq re-indexing after removing seq 0
+	st.Grave[0] = []*FieldCard{
+		{Code: 89631139, Con: 0, Loc: LocGrave, Seq: 0},
+		{Code: 14558127, Con: 0, Loc: LocGrave, Seq: 1},
+	}
+	st.removeFrom(0, LocGrave, 0)
+	if len(st.Grave[0]) != 1 || st.Grave[0][0].Seq != 0 {
+		t.Fatalf("expected remaining GY card Seq to re-index to 0, got %+v", st.Grave[0])
+	}
+}

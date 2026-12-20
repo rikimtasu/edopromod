@@ -13,6 +13,7 @@ import (
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
 	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -43,6 +44,8 @@ type DuelLaunchConfig struct {
 	BotMode      string // "deck" or "autobuild"
 	BotDeckPath  string
 	BotArchetype string
+	BotEngine    string // "edopbot" or "builtin"
+	BotThinkMs   int    // 100, 400, 1200
 	Format       string
 	StartLP      int
 	StartHand    int
@@ -80,7 +83,9 @@ type App struct {
 	ShowStartedRoom *ui.Signal[bool]
 
 	// Host Room Modal
-	HostOpen      *ui.Signal[bool]
+	HostOpen       *ui.Signal[bool]
+	HostPresets    *ui.Signal[[]data.RoomPreset]
+	HostPresetName *ui.Signal[string]
 	HostMode      *ui.Signal[string]
 	HostRule      *ui.Signal[string]
 	HostLP        *ui.Signal[string]
@@ -93,7 +98,9 @@ type App struct {
 
 	// Direct IP:Port Connect modal (Vanilla LAN / Custom Server)
 	DirectOpen   *ui.Signal[bool]
-	DirectHost   *ui.Signal[string]
+	DirectHost         *ui.Signal[string]
+	DirectStore        *ui.Signal[data.DirectServerStore]
+	DirectBookmarkName *ui.Signal[string]
 	DirectPort   *ui.Signal[string]
 	DirectPass   *ui.Signal[string]
 	DirectCompat *ui.Signal[bool]
@@ -105,7 +112,56 @@ type App struct {
 	DeckVersion     *ui.Signal[int]
 	BanlistNames    *ui.Signal[[]string]
 	SelectedBanlist *ui.Signal[string]
-	InspectedCard   *ui.Signal[*data.Card]
+	InspectedCard    *ui.Signal[*data.Card]
+	InspectorPSCT    *ui.Signal[bool]
+	DeckCanUndo      *ui.Signal[bool]
+	DeckCanRedo      *ui.Signal[bool]
+	deckUndoStack    []deckSnapshot
+	deckRedoStack    []deckSnapshot
+	OddsOpen         *ui.Signal[bool]
+	OddsCustomCopies *ui.Signal[int]
+	OddsCustomMin    *ui.Signal[int]
+	OddsSampleHand   *ui.Signal[[]uint32]
+	oddsSampleDeck   []uint32
+	ShortcutsOpen    *ui.Signal[bool]
+	NotesOpen        *ui.Signal[bool]
+	NotesDeckName    *ui.Signal[string]
+	NotesGeneral     *ui.Signal[string]
+	NotesMatchups    *ui.Signal[[]data.MatchupNote]
+	NoteNewOpp       *ui.Signal[string]
+	NoteNewFirst     *ui.Signal[string]
+	NoteNewSecond    *ui.Signal[string]
+	NoteNewSideIn    *ui.Signal[string]
+	NoteNewSideOut   *ui.Signal[string]
+	DiffOpen            *ui.Signal[bool]
+	DiffTargetDeck      *ui.Signal[string]
+	BanlistDiffOpen     *ui.Signal[bool]
+	BanlistDiffOld      *ui.Signal[string]
+	BanlistDiffNew      *ui.Signal[string]
+	BanlistDiffQuery    *ui.Signal[string]
+	BanlistDiffOnlyDeck *ui.Signal[bool]
+	Keybinds            *ui.Signal[*data.KeybindStore]
+	KeybindEditing      *ui.Signal[string]
+	KeybindEditCtrl     *ui.Signal[bool]
+	KeybindEditShift    *ui.Signal[bool]
+	KeybindEditAlt      *ui.Signal[bool]
+	KeybindEditKey      *ui.Signal[string]
+	SnapshotsOpen     *ui.Signal[bool]
+	DeckSnapshots     *ui.Signal[[]data.DeckSnapshot]
+	SelectedSnapPath  *ui.Signal[string]
+	SnapLabelInput    *ui.Signal[string]
+	DeckOrganizer     *ui.Signal[*data.DeckOrganizer]
+	DeckOrgOpen       *ui.Signal[bool]
+	DeckOrgFolder     *ui.Signal[string]
+	DeckOrgTag        *ui.Signal[string]
+	DeckOrgQuery      *ui.Signal[string]
+	DeckOrgPinnedOnly *ui.Signal[bool]
+	DeckOrgNewFolder  *ui.Signal[string]
+	DeckOrgNewTag     *ui.Signal[string]
+	DeckOrgEditDeck   *ui.Signal[string]
+	FavoriteCards     *ui.Signal[map[uint32]bool]
+	SearchFavOnly      *ui.Signal[bool]
+	ActiveSearchPreset *ui.Signal[string]
 	SearchQuery     *ui.Signal[string]
 	SearchCategory  *ui.Signal[string]
 	SearchSubtype   *ui.Signal[string]
@@ -141,7 +197,8 @@ type App struct {
 	DeleteDeckOpen *ui.Signal[bool]
 
 	// YDKE / Deck Import-Export Dialog
-	YDKEOpen     *ui.Signal[bool]
+	YDKEOpen         *ui.Signal[bool]
+	DeckExportFormat *ui.Signal[string]
 	YDKEInput    *ui.Signal[string]
 	YDKESaveName *ui.Signal[string]
 	YDKEError    *ui.Signal[string]
@@ -158,29 +215,50 @@ type App struct {
 	DeckAIArchetype *ui.Signal[[]string]
 
 	// Solo Bot Duel & Puzzles Config
-	SoloSubMode      *ui.Signal[string] // "Bot Duel" or "Puzzles"
-	SoloPlayerDeck   *ui.Signal[string]
-	SoloBotMode      *ui.Signal[string]
-	SoloBotDeck      *ui.Signal[string]
-	SoloBotArchetype *ui.Signal[string]
-	SoloFormat       *ui.Signal[string]
-	SoloStartLP      *ui.Signal[string]
-	SoloTurnOrder    *ui.Signal[string]
-	SoloStatus       *ui.Signal[string]
-	Puzzles          *ui.Signal[[]data.PuzzleEntry]
-	PuzzleCategories *ui.Signal[[]string]
-	PuzzleCategory   *ui.Signal[string]
-	PuzzleQuery      *ui.Signal[string]
-	SelectedPuzzle   *ui.Signal[*data.PuzzleEntry]
+	SoloSubMode       *ui.Signal[string] // "Bot Duel" or "Puzzles"
+	SoloPlayerDeck    *ui.Signal[string]
+	SoloBotEngine     *ui.Signal[string] // "EDOPBot" or "Built-in AI"
+	SoloBotDifficulty *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
+	SoloBotMode       *ui.Signal[string]
+	SoloBotDeck       *ui.Signal[string]
+	SoloBotArchetype  *ui.Signal[string]
+	SoloFormat        *ui.Signal[string]
+	SoloStartLP       *ui.Signal[string]
+	SoloTurnOrder     *ui.Signal[string]
+	SoloStatus        *ui.Signal[string]
+	Puzzles           *ui.Signal[[]data.PuzzleEntry]
+	PuzzleCategories  *ui.Signal[[]string]
+	PuzzleCategory    *ui.Signal[string]
+	PuzzleQuery       *ui.Signal[string]
+	SelectedPuzzle    *ui.Signal[*data.PuzzleEntry]
+	SolvedPuzzles     *ui.Signal[map[string]bool]
+	HideSolvedPuzzles *ui.Signal[bool]
 
-	// Replays
+	// Replays, Match History & Video Export
 	Replays          *ui.Signal[[]duel.ReplayEntry]
+	ReplaysSubTab    *ui.Signal[string] // "replays" or "history"
 	SelectedReplay   *ui.Signal[string]
 	ReplayRenameOpen *ui.Signal[bool]
 	ReplayRenameName *ui.Signal[string]
+	ReplayMeta       *ui.Signal[*data.ReplayMetaStore]
+	ReplayQuery      *ui.Signal[string]
+	ReplayStarOnly   *ui.Signal[bool]
+	ReplayTagFilter  *ui.Signal[string]
+	ReplayNewTag     *ui.Signal[string]
+	MatchHistory     *ui.Signal[[]data.MatchRecord]
+	VideoExportOpen  *ui.Signal[bool]
+	VideoContainer   *ui.Signal[string] // "mp4" or "mkv"
+	VideoCodec       *ui.Signal[string] // "x264", "hevc", "svt-av1-essential"
+	VideoRes         *ui.Signal[string] // "720p" or "1080p"
+	VideoFPS         *ui.Signal[string] // "30" or "60"
+	VideoQuality     *ui.Signal[string] // "fast", "balanced", "high"
+	VideoExporting   *ui.Signal[bool]
+	VideoProgress    *ui.Signal[string]
+	VideoProgressPct *ui.Signal[float64]
 
 	// Settings & Repositories
 	SetNickname       *ui.Signal[string]
+	SetUILang         *ui.Signal[string]
 	SetLanguage       *ui.Signal[string]
 	Languages         *ui.Signal[[]string]
 	SetPreferOCG      *ui.Signal[bool]
@@ -204,6 +282,7 @@ type App struct {
 	// BGM Jukebox & Audio Customizer state
 	JukeboxOpen   *ui.Signal[bool]
 	JukeboxFilter *ui.Signal[string]
+	JukeboxQuery  *ui.Signal[string]
 	AudioCustTab  *ui.Signal[string]
 	AudioRev      *ui.Signal[int]
 
@@ -290,7 +369,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		CustomRoomPass:  ui.NewSignal("M#"),
 		ShowStartedRoom: ui.NewSignal(true),
 
-		HostOpen:      ui.NewSignal(false),
+		HostOpen:       ui.NewSignal(false),
+		HostPresets:    newSliceSignal(data.AllRoomPresets(root)),
+		HostPresetName: ui.NewSignal(""),
 		HostMode:      ui.NewSignal("Match (Bo3)"),
 		HostRule:      ui.NewSignal("MR5"),
 		HostLP:        ui.NewSignal("8000"),
@@ -302,7 +383,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		HostPass:      ui.NewSignal(""),
 
 		DirectOpen:   ui.NewSignal(false),
-		DirectHost:   ui.NewSignal("127.0.0.1"),
+		DirectHost:         ui.NewSignal("127.0.0.1"),
+		DirectStore:        ui.NewSignalFunc(data.LoadDirectServers(root), func(_, _ data.DirectServerStore) bool { return false }),
+		DirectBookmarkName: ui.NewSignal(""),
 		DirectPort:   ui.NewSignal("7911"),
 		DirectPass:   ui.NewSignal(""),
 		DirectCompat: ui.NewSignal(false),
@@ -313,7 +396,53 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckVersion:     ui.NewSignal(0),
 		BanlistNames:    newSliceSignal([]string{"N/A (Unlimited)"}),
 		SelectedBanlist: ui.NewSignal("N/A (Unlimited)"),
-		InspectedCard:   ui.NewSignal[*data.Card](nil),
+		InspectedCard:    ui.NewSignal[*data.Card](nil),
+		InspectorPSCT:    ui.NewSignal(true),
+		DeckCanUndo:      ui.NewSignal(false),
+		DeckCanRedo:      ui.NewSignal(false),
+		OddsOpen:         ui.NewSignal(false),
+		OddsCustomCopies: ui.NewSignal(12),
+		OddsCustomMin:    ui.NewSignal(1),
+		OddsSampleHand:   newSliceSignal([]uint32(nil)),
+		ShortcutsOpen:    ui.NewSignal(false),
+		NotesOpen:        ui.NewSignal(false),
+		NotesDeckName:    ui.NewSignal(""),
+		NotesGeneral:     ui.NewSignal(""),
+		NotesMatchups:    newSliceSignal([]data.MatchupNote{}),
+		NoteNewOpp:       ui.NewSignal(""),
+		NoteNewFirst:     ui.NewSignal(""),
+		NoteNewSecond:    ui.NewSignal(""),
+		NoteNewSideIn:    ui.NewSignal(""),
+		NoteNewSideOut:   ui.NewSignal(""),
+		DiffOpen:            ui.NewSignal(false),
+		DiffTargetDeck:      ui.NewSignal(""),
+		BanlistDiffOpen:     ui.NewSignal(false),
+		BanlistDiffOld:      ui.NewSignal(""),
+		BanlistDiffNew:      ui.NewSignal(""),
+		BanlistDiffQuery:    ui.NewSignal(""),
+		BanlistDiffOnlyDeck: ui.NewSignal(false),
+		Keybinds:            ui.NewSignalFunc(data.LoadKeybindStore(root), func(_, _ *data.KeybindStore) bool { return false }),
+		KeybindEditing:      ui.NewSignal(""),
+		KeybindEditCtrl:     ui.NewSignal(false),
+		KeybindEditShift:    ui.NewSignal(false),
+		KeybindEditAlt:      ui.NewSignal(false),
+		KeybindEditKey:      ui.NewSignal("A"),
+		SnapshotsOpen:     ui.NewSignal(false),
+		DeckSnapshots:     newSliceSignal([]data.DeckSnapshot{}),
+		SelectedSnapPath:  ui.NewSignal(""),
+		SnapLabelInput:    ui.NewSignal(""),
+		DeckOrganizer:     ui.NewSignalFunc(data.LoadDeckOrganizer(root), func(_, _ *data.DeckOrganizer) bool { return false }),
+		DeckOrgOpen:       ui.NewSignal(false),
+		DeckOrgFolder:     ui.NewSignal(data.FolderAll),
+		DeckOrgTag:        ui.NewSignal(data.FolderAll),
+		DeckOrgQuery:      ui.NewSignal(""),
+		DeckOrgPinnedOnly: ui.NewSignal(false),
+		DeckOrgNewFolder:  ui.NewSignal(""),
+		DeckOrgNewTag:     ui.NewSignal(""),
+		DeckOrgEditDeck:   ui.NewSignal(""),
+		FavoriteCards:     ui.NewSignalFunc(data.LoadFavorites(root), func(_, _ map[uint32]bool) bool { return false }),
+		SearchFavOnly:      ui.NewSignal(false),
+		ActiveSearchPreset: ui.NewSignal(""),
 		SearchQuery:     ui.NewSignal(""),
 		SearchCategory:  ui.NewSignal("All"),
 		SearchSubtype:   ui.NewSignal("All Type"),
@@ -345,7 +474,8 @@ func NewApp(root string, dispatch func(func())) *App {
 		RenameName:     ui.NewSignal(""),
 		DeleteDeckOpen: ui.NewSignal(false),
 
-		YDKEOpen:     ui.NewSignal(false),
+		YDKEOpen:         ui.NewSignal(false),
+		DeckExportFormat: ui.NewSignal(data.DeckExportDiscord),
 		YDKEInput:    ui.NewSignal(""),
 		YDKESaveName: ui.NewSignal(""),
 		YDKEError:    ui.NewSignal(""),
@@ -360,27 +490,48 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIReport:    ui.NewSignal(""),
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
-		SoloSubMode:      ui.NewSignal("Bot Duel"),
-		SoloPlayerDeck:   ui.NewSignal(defaultDeck),
-		SoloBotMode:      ui.NewSignal("Deck File"),
-		SoloBotDeck:      ui.NewSignal(botDeck),
-		SoloBotArchetype: ui.NewSignal("Blue-Eyes"),
-		SoloFormat:       ui.NewSignal("ocg"),
-		SoloStartLP:      ui.NewSignal("8000"),
-		SoloTurnOrder:    ui.NewSignal("Go First"),
-		SoloStatus:       ui.NewSignal(""),
-		Puzzles:          newSliceSignal([]data.PuzzleEntry{}),
-		PuzzleCategories: newSliceSignal([]string{"All"}),
-		PuzzleCategory:   ui.NewSignal("All"),
-		PuzzleQuery:      ui.NewSignal(""),
-		SelectedPuzzle:   ui.NewSignal[*data.PuzzleEntry](nil),
+		SoloSubMode:       ui.NewSignal("Bot Duel"),
+		SoloPlayerDeck:    ui.NewSignal(defaultDeck),
+		SoloBotEngine:     ui.NewSignal(defaultSoloBotEngine(root)),
+		SoloBotDifficulty: ui.NewSignal("Standard (400ms)"),
+		SoloBotMode:       ui.NewSignal("Deck File"),
+		SoloBotDeck:       ui.NewSignal(botDeck),
+		SoloBotArchetype:  ui.NewSignal("Blue-Eyes"),
+		SoloFormat:        ui.NewSignal("ocg"),
+		SoloStartLP:       ui.NewSignal("8000"),
+		SoloTurnOrder:     ui.NewSignal("Go First"),
+		SoloStatus:        ui.NewSignal(""),
+		Puzzles:           newSliceSignal([]data.PuzzleEntry{}),
+		PuzzleCategories:  newSliceSignal([]string{"All"}),
+		PuzzleCategory:    ui.NewSignal("All"),
+		PuzzleQuery:       ui.NewSignal(""),
+		SelectedPuzzle:    ui.NewSignal[*data.PuzzleEntry](nil),
+		SolvedPuzzles:     ui.NewSignalFunc(data.LoadSolvedPuzzles(root), func(_, _ map[string]bool) bool { return false }),
+		HideSolvedPuzzles: ui.NewSignal(false),
 
 		Replays:          newSliceSignal(duel.ListReplays(root)),
+		ReplaysSubTab:    ui.NewSignal("replays"),
 		SelectedReplay:   ui.NewSignal(""),
 		ReplayRenameOpen: ui.NewSignal(false),
 		ReplayRenameName: ui.NewSignal(""),
+		ReplayMeta:       ui.NewSignalFunc(data.LoadReplayMeta(root), func(_, _ *data.ReplayMetaStore) bool { return false }),
+		ReplayQuery:      ui.NewSignal(""),
+		ReplayStarOnly:   ui.NewSignal(false),
+		ReplayTagFilter:  ui.NewSignal(data.FolderAll),
+		ReplayNewTag:     ui.NewSignal(""),
+		MatchHistory:     newSliceSignal(data.LoadMatchHistory(root)),
+		VideoExportOpen:  ui.NewSignal(false),
+		VideoContainer:   ui.NewSignal("mp4"),
+		VideoCodec:       ui.NewSignal("x264"),
+		VideoRes:         ui.NewSignal("720p"),
+		VideoFPS:         ui.NewSignal("30"),
+		VideoQuality:     ui.NewSignal("balanced"),
+		VideoExporting:   ui.NewSignal(false),
+		VideoProgress:    ui.NewSignal(""),
+		VideoProgressPct: ui.NewSignal(0.0),
 
 		SetNickname:       ui.NewSignal(cfg.Nickname),
+		SetUILang:         ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
 		SetLanguage:       ui.NewSignal(cfg.Language),
 		Languages:         newSliceSignal(data.ListLanguages(root)),
 		SetPreferOCG:      ui.NewSignal(cfg.PreferOCGArt),
@@ -404,6 +555,7 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		JukeboxOpen:   ui.NewSignal(false),
 		JukeboxFilter: ui.NewSignal(""),
+		JukeboxQuery:  ui.NewSignal(""),
 		AudioCustTab:  ui.NewSignal("bgm"),
 		AudioRev:      ui.NewSignal(0),
 		fpsLast:       time.Now(),
@@ -433,6 +585,16 @@ func NewApp(root string, dispatch func(func())) *App {
 // isCompact reports whether the active window width is in narrow/mobile layout (<720px).
 func (a *App) isCompact() bool {
 	return ui.Current().Size().Get().Width < 720
+}
+
+// T resolves a UI localization key in the currently selected UI language.
+func (a *App) T(key string) string {
+	return i18n.T(a.SetUILang.Get(), key)
+}
+
+// Tf formats a localized UI string with fmt.Sprintf arguments.
+func (a *App) Tf(key string, args ...any) string {
+	return i18n.Tf(a.SetUILang.Get(), key, args...)
 }
 
 func (a *App) uiDo(fn func()) {
@@ -547,7 +709,7 @@ func (a *App) ReloadDBAsync(lang string) {
 		a.uiDo(func() {
 			a.applyLoadedDB(db)
 			a.applyPuzzles(puzzles)
-			a.ShowToast(fmt.Sprintf("Loaded %d cards (%s)", len(db.Cards), lang))
+			a.ShowToast(a.Tf("settings.loaded_cards", len(db.Cards), lang))
 		})
 	}()
 }
@@ -571,6 +733,23 @@ func (a *App) applyPuzzles(list []data.PuzzleEntry) {
 		first := list[0]
 		a.SelectedPuzzle.Set(&first)
 	}
+}
+
+func (a *App) MarkPuzzleSolved(path, name string) {
+	newlySolved, updated, err := data.MarkPuzzleSolved(a.Root, path)
+	if err != nil {
+		return
+	}
+	a.uiDo(func() {
+		a.SolvedPuzzles.Set(updated)
+		if newlySolved {
+			label := name
+			if label == "" {
+				label = path
+			}
+			a.ShowToast(a.Tf("solo.puzzle_cleared", label))
+		}
+	})
 }
 
 func (a *App) RefreshReplays() {
@@ -614,6 +793,7 @@ func (a *App) loadDeckByName(name string) {
 		return
 	}
 	a.CurrentDeck.Set(d)
+	a.clearDeckHistory()
 	a.DeckDirty.Set(false)
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 	if db := a.GetDB(); db != nil && len(d.Main) > 0 {
@@ -688,6 +868,16 @@ func (a *App) RunSearch() {
 		LinkMarkers: a.SearchLinkMask.Get(),
 		EffectMask:  a.SearchEffectMask.Get(),
 	}, 400)
+	if a.SearchFavOnly.Get() {
+		favs := a.FavoriteCards.Get()
+		favRes := make([]*data.Card, 0, len(favs))
+		for _, c := range res {
+			if favs[c.ID] {
+				favRes = append(favRes, c)
+			}
+		}
+		res = favRes
+	}
 	a.SearchResults.Set(res)
 }
 
@@ -720,7 +910,7 @@ func (a *App) RefreshRooms() {
 // SwitchTab changes screens, enforcing the active-duel navigation lock and updating contextual BGM.
 func (a *App) SwitchTab(tab NavTab) {
 	if a.DuelActive.Get() && tab != TabDuel {
-		a.ShowToast("Duel in progress — surrender to leave")
+		a.ShowToast(a.T("common.duel_lock"))
 		return
 	}
 	a.ActiveTab.Set(tab)
@@ -746,6 +936,20 @@ func (a *App) ToggleMute() {
 	a.AudioMuted.Set(muted)
 	if a.Audio != nil {
 		a.Audio.SetMuted(muted)
+	}
+}
+
+func (a *App) ReloadMatchHistory() {
+	a.MatchHistory.Set(data.LoadMatchHistory(a.Root))
+}
+
+func (a *App) RecordMatch(rec data.MatchRecord) {
+	updated, err := data.AppendMatchRecord(a.Root, rec)
+	if err == nil {
+		a.uiDo(func() {
+			a.MatchHistory.Set(updated)
+			a.Replays.Set(duel.ListReplays(a.Root))
+		})
 	}
 }
 
@@ -780,6 +984,15 @@ func (a *App) View() {
 		}
 	})
 
+	// Persist UI language selection immediately when switched.
+	ui.Effect(func() {
+		code := i18n.NormalizeCode(a.SetUILang.Get())
+		if a.Config != nil && a.Config.UILanguage != code {
+			a.Config.UILanguage = code
+			_ = a.Config.Save()
+		}
+	})
+
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -807,6 +1020,7 @@ func (a *App) View() {
 				s.Overflow(s.Clip),
 			).Children(func() {
 				ui.Dynamic(func() {
+					_ = a.SetUILang.Get()
 					switch a.ActiveTab.Get() {
 					case TabServers:
 						a.renderServers()
@@ -829,16 +1043,30 @@ func (a *App) View() {
 			})
 		})
 
+		ui.Dynamic(func() {
+			a.bindShortcut(data.ActionGlobalShortcuts, func() {
+				a.ShortcutsOpen.Set(!a.ShortcutsOpen.Get())
+			})
+		})
+
 		a.renderDeckAIModal()
 		a.renderYDKEModal()
 		a.renderSaveAsModal()
 		a.renderRenameDeckModal()
 		a.renderDeleteDeckModal()
 		a.renderHandTestSettingsModal()
+		a.renderConsistencyModal()
+		a.renderShortcutsModal()
 		a.renderEffectFilterModal()
 		a.renderHostRoomModal()
 		a.renderDirectConnectModal()
 		a.renderReplayRenameModal()
+		a.renderVideoExportModal()
+		a.renderDeckNotesModal()
+		a.renderDeckDiffModal()
+		a.renderBanlistDiffModal()
+		a.renderDeckOrganizerModal()
+		a.renderDeckSnapshotsModal()
 		a.renderJukeboxModal()
 		a.renderToast()
 		a.renderFPSOverlay()
@@ -897,10 +1125,10 @@ func (a *App) renderTopBar() {
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Gap(0)).Children(func() {
-					a.compactNavTab(TabServers, "Servers")
-					a.compactNavTab(TabSolo, "Solo")
-					a.compactNavTab(TabDeck, "Decks")
-					a.compactNavTab(TabReplays, "Replays")
+					a.compactNavTab(TabServers, a.T("nav.servers"))
+					a.compactNavTab(TabSolo, a.T("nav.solo"))
+					a.compactNavTab(TabDeck, a.T("nav.decks"))
+					a.compactNavTab(TabReplays, a.T("nav.replays"))
 				})
 			})
 			return
@@ -929,18 +1157,19 @@ func (a *App) renderTopBar() {
 						s.TextColor(theme.ColorAccent),
 					)
 				})
-				a.topTab(TabServers, "Servers")
-				a.topTab(TabSolo, "Solo")
-				a.topTab(TabDeck, "Decks")
-				a.topTab(TabReplays, "Replays")
+				a.topTab(TabServers, a.T("nav.servers"))
+				a.topTab(TabSolo, a.T("nav.solo"))
+				a.topTab(TabDeck, a.T("nav.decks"))
+				a.topTab(TabReplays, a.T("nav.replays"))
 				ui.Dynamic(func() {
 					if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
-						a.topTab(TabDuel, "Duel")
+						a.topTab(TabDuel, a.T("nav.duel"))
 					}
 				})
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Height(s.Fill)).Children(func() {
+				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(104))
 				ui.Box().Style(
 					s.Padding(theme.Sp1, theme.Sp2),
 					s.Radius(6),
@@ -948,12 +1177,13 @@ func (a *App) renderTopBar() {
 					s.Justify(s.Center),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(theme.ColorBorder)),
+					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
 				).OnClick(func() {
 					a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
 				}).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 						ui.Icon(theme.IconMusic).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorAccent))
-						ui.Text("Jukebox").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+						ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 					})
 				})
 				ui.Dynamic(func() {
@@ -965,7 +1195,7 @@ func (a *App) renderTopBar() {
 					}
 					a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
 				})
-				a.topTab(TabSettings, "Settings")
+				a.topTab(TabSettings, a.T("nav.settings"))
 			})
 		})
 	})
@@ -1032,6 +1262,7 @@ func (a *App) topTab(tab NavTab, label string) {
 			s.BorderColor(borderB),
 			s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(theme.AccentSubtle)),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
 		).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
@@ -1059,6 +1290,9 @@ func (a *App) renderToast() {
 			s.BorderColor(theme.ColorAccent),
 			s.Radius(6),
 			s.Padding(theme.Sp2, theme.Sp3),
+			s.Enter(s.Opacity(0), s.Y(14), s.Scale(0.96)),
+			s.Exit(s.Opacity(0), s.Y(10), s.Scale(0.96)),
+			ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
 		).Children(func() {
 			ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
 		})

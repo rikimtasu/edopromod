@@ -67,8 +67,12 @@ type Card struct {
 	Attribute  uint32
 	Category   uint32
 	Name       string
+	NameEN     string
 	NameJA     string
 	Desc       string
+	DescEN     string
+	DescJA     string
+	Strings    [16]string
 	SearchFold string
 }
 
@@ -370,11 +374,11 @@ func (c *Card) SplitDescription() (pendulum string, main string) {
 			continue
 		}
 		low := strings.ToLower(t)
-		if strings.HasPrefix(low, "[ pendulum effect") || strings.HasPrefix(low, "pendulum effect") {
+		if strings.HasPrefix(low, "[ pendulum effect") || strings.HasPrefix(low, "pendulum effect") || strings.Contains(t, "ペンデュラム効果") || strings.Contains(t, "灵摆效果") {
 			mode = 1
 			continue
 		}
-		if strings.HasPrefix(low, "[ monster effect") || strings.HasPrefix(low, "[ flavor text") || strings.HasPrefix(low, "monster effect") {
+		if strings.HasPrefix(low, "[ monster effect") || strings.HasPrefix(low, "[ flavor text") || strings.HasPrefix(low, "monster effect") || strings.Contains(t, "モンスター効果") || strings.Contains(t, "怪兽效果") {
 			mode = 2
 			continue
 		}
@@ -441,6 +445,30 @@ type CardDB struct {
 	SystemStrs   map[int]string
 	Banlists     []*Banlist
 	BanlistNames []string
+}
+
+// ResolveDesc resolves an ocgcore / YGOPro effect or prompt description ID
+// from strings.conf (!system) or cards.cdb (texts.str1..str16).
+func (db *CardDB) ResolveDesc(desc uint64) string {
+	if db == nil || desc == 0 {
+		return ""
+	}
+	if desc < 10000 {
+		if s := strings.TrimSpace(db.SystemStrs[int(desc)]); s != "" {
+			return s
+		}
+		return ""
+	}
+	code := uint32(desc >> 4)
+	strIdx := int(desc & 0xf)
+	if c := db.Cards[code]; c != nil {
+		if strIdx >= 0 && strIdx < 16 {
+			if s := strings.TrimSpace(c.Strings[strIdx]); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // SearchFilter controls full vanilla EDOPro deck editor card filtering.
@@ -577,23 +605,34 @@ func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 		_ = db.loadCDB(p, false)
 	}
 
-	// 3. Overlay optional Japanese names from config/languages/ja/cards.cdb for JP search (and display if selected)
+	// Preserve English card names and card text before applying any language overlay,
+	// so searching with English names/effect text still works when displaying Japanese (or other) cards.
+	for _, c := range db.Cards {
+		c.NameEN = c.Name
+		c.DescEN = c.Desc
+	}
+
+	// 3. Overlay optional Japanese names & text from config/languages/ja/ for bidirectional JP/EN search (and display if selected)
+	var jaFiles []string
 	jaCDB := filepath.Join(root, "config", "languages", "ja", "cards.cdb")
 	if fileExists(jaCDB) {
-		_ = db.loadCDB(jaCDB, true)
+		jaFiles = append(jaFiles, jaCDB)
+	}
+	if matches, err := filepath.Glob(filepath.Join(root, "config", "languages", "ja", "locales", "ja-JP", "*.cdb")); err == nil {
+		sort.Strings(matches)
+		jaFiles = append(jaFiles, matches...)
+	}
+	for _, jf := range jaFiles {
+		_ = db.loadCDB(jf, true)
 	}
 	langLow := strings.ToLower(strings.TrimSpace(lang))
 	if strings.HasPrefix(langLow, "ja") || strings.Contains(langLow, "(ja)") {
-		if fileExists(jaCDB) {
-			_ = db.loadCDB(jaCDB, false)
-		} else if matches, err := filepath.Glob(filepath.Join(root, "config", "languages", "ja", "locales", "ja-JP", "*.cdb")); err == nil {
-			for _, m := range matches {
-				_ = db.loadCDB(m, false)
-			}
+		for _, jf := range jaFiles {
+			_ = db.loadCDB(jf, false)
 		}
 	}
 
-	// 4. Build sorted slice & search fold strings
+	// 4. Build sorted slice & cross-language search fold strings (active display + English + Japanese name & text)
 	db.Sorted = make([]*Card, 0, len(db.Cards))
 	for _, c := range db.Cards {
 		if c.Type&TypeToken != 0 {
@@ -602,7 +641,24 @@ func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 		if c.Name == "" {
 			continue
 		}
-		c.SearchFold = strings.ToLower(c.Name + " " + c.NameJA + " " + c.Desc + " " + strconv.FormatUint(uint64(c.ID), 10) + " " + strings.Join(db.ArchetypesOf(c), " "))
+		var parts []string
+		parts = append(parts, c.Name)
+		if c.NameEN != "" && c.NameEN != c.Name {
+			parts = append(parts, c.NameEN)
+		}
+		if c.NameJA != "" && c.NameJA != c.Name {
+			parts = append(parts, c.NameJA)
+		}
+		parts = append(parts, c.Desc)
+		if c.DescEN != "" && c.DescEN != c.Desc {
+			parts = append(parts, c.DescEN)
+		}
+		if c.DescJA != "" && c.DescJA != c.Desc {
+			parts = append(parts, c.DescJA)
+		}
+		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
+		parts = append(parts, db.ArchetypesOf(c)...)
+		c.SearchFold = strings.ToLower(strings.Join(parts, " "))
 		db.Sorted = append(db.Sorted, c)
 	}
 	sort.Slice(db.Sorted, func(i, j int) bool {
@@ -642,41 +698,74 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 	defer conn.Close()
 
 	if jaOnly {
-		rows, err := conn.Query(`SELECT id, name FROM texts`)
+		rows, err := conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var id uint32
-			var name string
-			if err := rows.Scan(&id, &name); err == nil {
+			var name, desc string
+			if err := rows.Scan(&id, &name, &desc); err == nil {
 				if c, ok := db.Cards[id]; ok {
-					c.NameJA = name
+					if name != "" {
+						c.NameJA = name
+					}
+					if desc != "" {
+						c.DescJA = desc
+					}
 				}
 			}
 		}
 		return nil
 	}
 
+	hasStrCols := true
 	rows, err := conn.Query(`
 		SELECT d.id, d.ot, d.alias, d.setcode, d.type, d.atk, d.def, d.level, d.race, d.attribute, d.category,
-		       COALESCE(t.name, ''), COALESCE(t.desc, '')
+		       COALESCE(t.name, ''), COALESCE(t.desc, ''),
+		       COALESCE(t.str1, ''), COALESCE(t.str2, ''), COALESCE(t.str3, ''), COALESCE(t.str4, ''),
+		       COALESCE(t.str5, ''), COALESCE(t.str6, ''), COALESCE(t.str7, ''), COALESCE(t.str8, ''),
+		       COALESCE(t.str9, ''), COALESCE(t.str10, ''), COALESCE(t.str11, ''), COALESCE(t.str12, ''),
+		       COALESCE(t.str13, ''), COALESCE(t.str14, ''), COALESCE(t.str15, ''), COALESCE(t.str16, '')
 		FROM datas d
 		LEFT JOIN texts t ON t.id = d.id
 	`)
 	if err != nil {
-		return err
+		// Fallback for minimal/custom CDB schemas whose texts table omits str1..str16.
+		hasStrCols = false
+		rows, err = conn.Query(`
+			SELECT d.id, d.ot, d.alias, d.setcode, d.type, d.atk, d.def, d.level, d.race, d.attribute, d.category,
+			       COALESCE(t.name, ''), COALESCE(t.desc, '')
+			FROM datas d
+			LEFT JOIN texts t ON t.id = d.id
+		`)
+		if err != nil {
+			return err
+		}
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var c Card
 		var setcode int64
-		if err := rows.Scan(
-			&c.ID, &c.OT, &c.Alias, &setcode, &c.Type, &c.ATK, &c.DEF,
-			&c.LevelRaw, &c.Race, &c.Attribute, &c.Category, &c.Name, &c.Desc,
-		); err != nil {
+		var scanErr error
+		if hasStrCols {
+			scanErr = rows.Scan(
+				&c.ID, &c.OT, &c.Alias, &setcode, &c.Type, &c.ATK, &c.DEF,
+				&c.LevelRaw, &c.Race, &c.Attribute, &c.Category, &c.Name, &c.Desc,
+				&c.Strings[0], &c.Strings[1], &c.Strings[2], &c.Strings[3],
+				&c.Strings[4], &c.Strings[5], &c.Strings[6], &c.Strings[7],
+				&c.Strings[8], &c.Strings[9], &c.Strings[10], &c.Strings[11],
+				&c.Strings[12], &c.Strings[13], &c.Strings[14], &c.Strings[15],
+			)
+		} else {
+			scanErr = rows.Scan(
+				&c.ID, &c.OT, &c.Alias, &setcode, &c.Type, &c.ATK, &c.DEF,
+				&c.LevelRaw, &c.Race, &c.Attribute, &c.Category, &c.Name, &c.Desc,
+			)
+		}
+		if scanErr != nil {
 			continue
 		}
 		c.Setcode = uint64(setcode)
@@ -686,6 +775,11 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 			}
 			if c.Desc != "" {
 				existing.Desc = c.Desc
+			}
+			for i := 0; i < 16; i++ {
+				if c.Strings[i] != "" {
+					existing.Strings[i] = c.Strings[i]
+				}
 			}
 			existing.OT = c.OT
 			existing.Alias = c.Alias
@@ -990,26 +1084,32 @@ func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 		out = append(out, c)
 	}
 
-	// Sort results: prioritize exact/prefix name matches when searching!
+	// Sort results: prioritize exact/prefix/substring name matches across active, English, and Japanese names.
+	matchRank := func(c *Card) int {
+		names := [3]string{c.Name, c.NameEN, c.NameJA}
+		best := 3
+		for _, raw := range names {
+			if raw == "" {
+				continue
+			}
+			n := strings.ToLower(raw)
+			if n == q {
+				return 0
+			}
+			if best > 1 && strings.HasPrefix(n, q) {
+				best = 1
+			} else if best > 2 && strings.Contains(n, q) {
+				best = 2
+			}
+		}
+		return best
+	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if q != "" {
-			an := strings.ToLower(a.Name)
-			bn := strings.ToLower(b.Name)
-			aExact := an == q
-			bExact := bn == q
-			if aExact != bExact {
-				return aExact
-			}
-			aPref := strings.HasPrefix(an, q)
-			bPref := strings.HasPrefix(bn, q)
-			if aPref != bPref {
-				return aPref
-			}
-			aNameHit := strings.Contains(an, q)
-			bNameHit := strings.Contains(bn, q)
-			if aNameHit != bNameHit {
-				return aNameHit
+			ra, rb := matchRank(a), matchRank(b)
+			if ra != rb {
+				return ra < rb
 			}
 		}
 		switch f.SortBy {

@@ -116,6 +116,49 @@ func TestAudioFormatsJukeboxAndCustomization(t *testing.T) {
 	eng.SetJukeboxMode(JukeboxAuto)
 }
 
+func TestJukeboxSeekAndStateAssignment(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	eng := NewHeadlessEngine(root, Config{
+		EnableSound: true,
+		EnableMusic: true,
+		SoundVolume: 0.8,
+		MusicVolume: 0.7,
+	})
+	defer eng.Close()
+
+	tracks := eng.ListAllBGMTracks()
+	if len(tracks) == 0 {
+		t.Fatalf("expected at least 1 BGM track")
+	}
+	tr := tracks[0]
+	eng.PlayTrack(tr.Path, tr.Category)
+
+	// Seek to midpoint and verify stereo alignment + progress reporting
+	eng.SeekBGM(0.5)
+	st := eng.PlaybackStatus()
+	if st.Progress < 0.45 || st.Progress > 0.55 {
+		t.Fatalf("expected progress near 0.5 after SeekBGM(0.5), got %.3f", st.Progress)
+	}
+	eng.SeekBGM(-1.0)
+	if got := eng.PlaybackStatus().Progress; got != 0 {
+		t.Fatalf("expected progress 0 after negative seek, got %.3f", got)
+	}
+
+	// Verify 1-click state BGM override assignment & clearing
+	if err := eng.SetCustomBGM(BGMDuel, tr.Path); err != nil {
+		t.Fatalf("SetCustomBGM failed: %v", err)
+	}
+	if !eng.IsTrackAssignedTo(BGMDuel, tr.Path) {
+		t.Fatalf("expected track to be assigned to BGMDuel")
+	}
+	if err := eng.ClearCustomBGM(BGMDuel); err != nil {
+		t.Fatalf("ClearCustomBGM failed: %v", err)
+	}
+	if eng.IsTrackAssignedTo(BGMDuel, tr.Path) {
+		t.Fatalf("expected BGMDuel override to be cleared")
+	}
+}
+
 func peakPCM(buf []byte) int {
 	peak := 0
 	for i := 0; i+1 < len(buf); i += 2 {

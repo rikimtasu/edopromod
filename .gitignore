@@ -50,3 +50,4 @@ NotoSansJP-Regular.otf
 .wraplock
 runtime/
 bootstrap.ps1
+mygo-client/tools/*.exe

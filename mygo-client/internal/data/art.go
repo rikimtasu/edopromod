@@ -2,6 +2,7 @@ package data
 
 import (
 	"bytes"
+	"container/list"
 	"fmt"
 	"image"
 	"image/color"
@@ -17,23 +18,34 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	defaultArtCacheCap = 512
+	artFailedRetryTTL  = 60 * time.Second
+	artBumpDebounce    = 32 * time.Millisecond
+)
+
 // ArtCache asynchronously loads & caches card artwork bitmaps from ./pics/ocg/ and ./pics/,
-// with optional background HTTP download for missing art.
+// with LRU eviction, debounced UI redraw batching, failed-lookup TTL, and optional HTTP download.
 type ArtCache struct {
 	root         string
 	preferOCG    bool
 	allowNetwork bool
 	client       *http.Client
 
-	mu       sync.RWMutex
-	bitmaps  map[uint32]*ui.Bitmap
-	textures map[string]*ui.Bitmap
-	inflight map[uint32]bool
-	failed   map[uint32]bool
-	cardBack *ui.Bitmap
-	customBG *ui.Bitmap
+	mu          sync.Mutex
+	maxEntries  int
+	bitmaps     map[uint32]*ui.Bitmap
+	lruOrder    *list.List
+	lruNodes    map[uint32]*list.Element
+	textures    map[string]*ui.Bitmap
+	inflight    map[uint32]bool
+	failed      map[uint32]time.Time
+	cardBack    *ui.Bitmap
+	customBG    *ui.Bitmap
+	bumpPending bool
+	bumpTimer   *time.Timer
 
-	// Version bumps whenever a new bitmap finishes decoding so reactive views refresh smoothly.
+	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
 	Version  *ui.Signal[int]
 	dispatch func(func())
 	sem      chan struct{}
@@ -46,10 +58,13 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 		preferOCG:    preferOCG,
 		allowNetwork: true,
 		client:       &http.Client{Timeout: 8 * time.Second},
-		bitmaps:      make(map[uint32]*ui.Bitmap, 512),
+		maxEntries:   defaultArtCacheCap,
+		bitmaps:      make(map[uint32]*ui.Bitmap, defaultArtCacheCap),
+		lruOrder:     list.New(),
+		lruNodes:     make(map[uint32]*list.Element, defaultArtCacheCap),
 		textures:     make(map[string]*ui.Bitmap, 16),
 		inflight:     make(map[uint32]bool),
-		failed:       make(map[uint32]bool),
+		failed:       make(map[uint32]time.Time),
 		cardBack:     makeCardBackBitmap(),
 		Version:      ui.NewSignal(0),
 		dispatch:     dispatch,
@@ -70,13 +85,83 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 	return ac
 }
 
+// SetMaxEntries adjusts the LRU capacity of cached card artwork bitmaps (minimum 16).
+func (ac *ArtCache) SetMaxEntries(n int) {
+	if n < 16 {
+		n = 16
+	}
+	ac.mu.Lock()
+	ac.maxEntries = n
+	ac.evictOverflowLocked()
+	ac.mu.Unlock()
+}
+
+// Len returns the current number of cached card bitmaps.
+func (ac *ArtCache) Len() int {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return len(ac.bitmaps)
+}
+
+func (ac *ArtCache) putBitmapLocked(id uint32, bm *ui.Bitmap) {
+	ac.bitmaps[id] = bm
+	delete(ac.failed, id)
+	if el, ok := ac.lruNodes[id]; ok {
+		ac.lruOrder.MoveToFront(el)
+	} else {
+		ac.lruNodes[id] = ac.lruOrder.PushFront(id)
+	}
+	ac.evictOverflowLocked()
+}
+
+func (ac *ArtCache) getBitmapLocked(id uint32) (*ui.Bitmap, bool) {
+	bm, ok := ac.bitmaps[id]
+	if ok {
+		if el, exists := ac.lruNodes[id]; exists {
+			ac.lruOrder.MoveToFront(el)
+		}
+	}
+	return bm, ok
+}
+
+func (ac *ArtCache) evictOverflowLocked() {
+	capN := ac.maxEntries
+	if capN <= 0 {
+		capN = defaultArtCacheCap
+	}
+	for len(ac.bitmaps) > capN {
+		back := ac.lruOrder.Back()
+		if back == nil {
+			break
+		}
+		evictID := back.Value.(uint32)
+		ac.lruOrder.Remove(back)
+		delete(ac.lruNodes, evictID)
+		delete(ac.bitmaps, evictID)
+	}
+}
+
+func (ac *ArtCache) isFailedRecentlyLocked(id uint32, now time.Time) bool {
+	ts, ok := ac.failed[id]
+	if !ok {
+		return false
+	}
+	if now.Sub(ts) >= artFailedRetryTTL {
+		delete(ac.failed, id)
+		return false
+	}
+	return true
+}
+
 func (ac *ArtCache) SetPreferOCG(prefer bool) {
 	ac.mu.Lock()
 	changed := ac.preferOCG != prefer
 	ac.preferOCG = prefer
 	if changed {
-		ac.bitmaps = make(map[uint32]*ui.Bitmap, 512)
-		ac.failed = make(map[uint32]bool)
+		ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
+		ac.lruOrder.Init()
+		ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
+		ac.failed = make(map[uint32]time.Time)
 	}
 	ac.mu.Unlock()
 	if changed {
@@ -91,8 +176,8 @@ func (ac *ArtCache) SetAllowNetwork(allow bool) {
 }
 
 func (ac *ArtCache) CardBack() *ui.Bitmap {
-	ac.mu.RLock()
-	defer ac.mu.RUnlock()
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
 	return ac.cardBack
 }
 
@@ -158,17 +243,17 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 
 // Texture lazily loads and caches a named texture from ./textures/ (e.g. "bg_menu.png", "bg.png").
 func (ac *ArtCache) Texture(name string) *ui.Bitmap {
-	ac.mu.RLock()
+	ac.mu.Lock()
 	if (name == "bg.png" || name == "bg_menu.png") && ac.customBG != nil {
 		bm := ac.customBG
-		ac.mu.RUnlock()
+		ac.mu.Unlock()
 		return bm
 	}
 	if bm, ok := ac.textures[name]; ok {
-		ac.mu.RUnlock()
+		ac.mu.Unlock()
 		return bm
 	}
-	ac.mu.RUnlock()
+	ac.mu.Unlock()
 
 	raw, err := os.ReadFile(filepath.Join(ac.root, "textures", name))
 	var decoded *ui.Bitmap
@@ -184,56 +269,48 @@ func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 // GetSync loads a card bitmap synchronously from local disk (useful for tests & preloading).
 func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
 	if id == 0 {
-		return ac.cardBack
+		return ac.CardBack()
 	}
-	ac.mu.RLock()
-	if bm, ok := ac.bitmaps[id]; ok {
-		ac.mu.RUnlock()
-		return bm
-	}
-	preferOCG := ac.preferOCG
-	ac.mu.RUnlock()
-
-	if bm := ac.loadLocal(id, preferOCG); bm != nil {
-		ac.mu.Lock()
-		ac.bitmaps[id] = bm
+	ac.mu.Lock()
+	if bm, ok := ac.getBitmapLocked(id); ok {
 		ac.mu.Unlock()
 		return bm
 	}
-	return ac.cardBack
+	preferOCG := ac.preferOCG
+	cb := ac.cardBack
+	ac.mu.Unlock()
+
+	if bm := ac.loadLocal(id, preferOCG); bm != nil {
+		ac.mu.Lock()
+		ac.putBitmapLocked(id, bm)
+		ac.mu.Unlock()
+		return bm
+	}
+	return cb
 }
 
 // Get returns the cached bitmap for card id, or returns the card back immediately while kicking
 // off an async load (and optional HTTP download) in the background.
 func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
 	if id == 0 {
-		return ac.cardBack
+		return ac.CardBack()
 	}
 	if ac.dispatch == nil {
 		return ac.GetSync(id)
 	}
-	ac.mu.RLock()
-	if bm, ok := ac.bitmaps[id]; ok {
-		ac.mu.RUnlock()
+	now := time.Now()
+	ac.mu.Lock()
+	if bm, ok := ac.getBitmapLocked(id); ok {
+		ac.mu.Unlock()
 		return bm
 	}
-	if ac.inflight[id] || ac.failed[id] {
-		ac.mu.RUnlock()
-		return ac.cardBack
+	cb := ac.cardBack
+	if ac.inflight[id] || ac.isFailedRecentlyLocked(id, now) {
+		ac.mu.Unlock()
+		return cb
 	}
 	preferOCG := ac.preferOCG
 	allowNet := ac.allowNetwork
-	ac.mu.RUnlock()
-
-	ac.mu.Lock()
-	if bm, ok := ac.bitmaps[id]; ok {
-		ac.mu.Unlock()
-		return bm
-	}
-	if ac.inflight[id] || ac.failed[id] {
-		ac.mu.Unlock()
-		return ac.cardBack
-	}
 	ac.inflight[id] = true
 	ac.mu.Unlock()
 
@@ -249,18 +326,36 @@ func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
 		ac.mu.Lock()
 		delete(ac.inflight, id)
 		if bm != nil {
-			ac.bitmaps[id] = bm
+			ac.putBitmapLocked(id, bm)
 		} else {
-			ac.failed[id] = true
+			ac.failed[id] = time.Now()
 		}
 		ac.mu.Unlock()
 
 		if bm != nil {
-			ac.bumpVersion()
+			ac.scheduleBumpVersion()
 		}
 	}()
 
-	return ac.cardBack
+	return cb
+}
+
+// scheduleBumpVersion coalesces bursts of async art loads into a single redraw every 32ms.
+func (ac *ArtCache) scheduleBumpVersion() {
+	ac.mu.Lock()
+	if ac.bumpPending {
+		ac.mu.Unlock()
+		return
+	}
+	ac.bumpPending = true
+	ac.bumpTimer = time.AfterFunc(artBumpDebounce, func() {
+		ac.mu.Lock()
+		ac.bumpPending = false
+		ac.bumpTimer = nil
+		ac.mu.Unlock()
+		ac.bumpVersion()
+	})
+	ac.mu.Unlock()
 }
 
 func (ac *ArtCache) bumpVersion() {

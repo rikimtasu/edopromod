@@ -119,14 +119,59 @@ var (
 	cbCardReaderDone uintptr
 	cbScriptReader   uintptr
 	cbLogHandler     uintptr
+
+	kernel32DLL    = syscall.NewLazyDLL("kernel32.dll")
+	pGetProcessHeap = kernel32DLL.NewProc("GetProcessHeap")
+	pHeapAlloc      = kernel32DLL.NewProc("HeapAlloc")
+	pHeapFree       = kernel32DLL.NewProc("HeapFree")
+	processHeapOnce sync.Once
+	processHeap     uintptr
 )
+
+func getProcessHeap() uintptr {
+	processHeapOnce.Do(func() {
+		processHeap, _, _ = pGetProcessHeap.Call()
+	})
+	return processHeap
+}
+
+// cNativePtr converts a C/Win32 heap or ocgcore.dll address (outside Go's GC heap) into an unsafe.Pointer.
+func cNativePtr(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
+}
+
+func cAllocSetcodes(scs []uint16) *uint16 {
+	if len(scs) == 0 {
+		return nil
+	}
+	n := len(scs)
+	if n > 16 {
+		n = 16
+	}
+	// Allocate null-terminated uint16 array on Windows process heap so C owns a stable non-Go pointer.
+	const heapZeroMemory = 0x00000008
+	ptr, _, _ := pHeapAlloc.Call(getProcessHeap(), heapZeroMemory, uintptr((n+1)*2))
+	if ptr == 0 {
+		return nil
+	}
+	p := (*uint16)(cNativePtr(ptr))
+	slice := unsafe.Slice(p, n+1)
+	copy(slice[:n], scs[:n])
+	slice[n] = 0
+	return p
+}
+
+func cFreeSetcodes(ptr *uint16) {
+	if ptr == nil {
+		return
+	}
+	pHeapFree.Call(getProcessHeap(), 0, uintptr(unsafe.Pointer(ptr)))
+}
 
 type coreContext struct {
 	core       *OCGCore
 	db         *data.CardDB
 	scriptDirs []string
-	setcodeBuf [][5]uint16
-	mu         sync.Mutex
 	onLog      func(string)
 }
 
@@ -193,7 +238,7 @@ func initCallbacks() {
 			if ctx == nil || ctx.db == nil || outPtr == 0 {
 				return 0
 			}
-			out := (*ocgCardData)(unsafe.Pointer(outPtr))
+			out := (*ocgCardData)(cNativePtr(outPtr))
 			*out = ocgCardData{}
 			c := ctx.db.Cards[code]
 			if c == nil {
@@ -213,22 +258,20 @@ func initCallbacks() {
 				out.LinkMarker = uint32(c.DEF)
 				out.Defense = 0
 			}
-			scs := c.SetcodeList()
-			if len(scs) > 0 {
-				var buf [5]uint16
-				for i := 0; i < len(scs) && i < 4; i++ {
-					buf[i] = scs[i]
-				}
-				ctx.mu.Lock()
-				ctx.setcodeBuf = append(ctx.setcodeBuf, buf)
-				ptr := &ctx.setcodeBuf[len(ctx.setcodeBuf)-1][0]
-				ctx.mu.Unlock()
-				out.Setcodes = ptr
+			if scs := c.SetcodeList(); len(scs) > 0 {
+				out.Setcodes = cAllocSetcodes(scs)
 			}
 			return 0
 		})
 
 		cbCardReaderDone = syscall.NewCallback(func(payload uintptr, dataPtr uintptr) uintptr {
+			if dataPtr != 0 {
+				out := (*ocgCardData)(cNativePtr(dataPtr))
+				if out.Setcodes != nil {
+					cFreeSetcodes(out.Setcodes)
+					out.Setcodes = nil
+				}
+			}
 			return 0
 		})
 
@@ -270,15 +313,13 @@ func cStringToGo(ptr uintptr) string {
 	if ptr == 0 {
 		return ""
 	}
-	var b []byte
-	for i := uintptr(0); i < 512; i++ {
-		ch := *(*byte)(unsafe.Pointer(ptr + i))
+	raw := unsafe.Slice((*byte)(cNativePtr(ptr)), 512)
+	for i, ch := range raw {
 		if ch == 0 {
-			break
+			return string(raw[:i])
 		}
-		b = append(b, ch)
 	}
-	return string(b)
+	return string(raw)
 }
 
 func (c *coreContext) readScript(name string) []byte {
@@ -492,7 +533,7 @@ func (nd *NativeDuel) PopMessages() []RawPacket {
 	if ptr == 0 || length == 0 {
 		return nil
 	}
-	buf := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), length)
+	buf := unsafe.Slice((*byte)(cNativePtr(ptr)), length)
 	var out []RawPacket
 	off := 0
 	for off+4 <= len(buf) {
@@ -564,7 +605,7 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 		if ptr == 0 || length < 6 {
 			return nil
 		}
-		buf := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), length)
+		buf := unsafe.Slice((*byte)(cNativePtr(ptr)), length)
 		// OCG_DuelQueryLocation prepends a 4-byte uint32 total buffer size before the TLV entries
 		pos := 4
 		mapped := st.mapPlayer(rawTeam)
@@ -690,6 +731,34 @@ func compactCards(in []*FieldCard) []*FieldCard {
 			out = append(out, c)
 		}
 	}
+	return out
+}
+
+// DefaultBotQueryFlags matches EDOPro's standard MSG_UPDATE_DATA query bitmask.
+const DefaultBotQueryFlags uint32 = 0xF81FFF
+
+// QueryLocationRaw returns a Go-owned copy of OCG_DuelQueryLocation's wire-ready
+// [uint32 written_size][chunk_len:u16][TLV...] payload for MSG_UPDATE_DATA.
+func (nd *NativeDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) []byte {
+	if nd == nil || nd.handle == 0 || nd.core == nil || nd.core.pQueryLocation == nil {
+		return nil
+	}
+	if flags == 0 {
+		flags = DefaultBotQueryFlags
+	}
+	qi := ocgQueryInfo{Flags: flags, Con: rawTeam, Loc: loc}
+	var length uint32
+	ptr, _, _ := nd.core.pQueryLocation.Call(
+		nd.handle,
+		uintptr(unsafe.Pointer(&length)),
+		uintptr(unsafe.Pointer(&qi)),
+	)
+	if ptr == 0 || length < 4 {
+		return nil
+	}
+	src := unsafe.Slice((*byte)(cNativePtr(ptr)), length)
+	out := make([]byte, len(src))
+	copy(out, src)
 	return out
 }
 

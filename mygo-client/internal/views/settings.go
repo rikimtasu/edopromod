@@ -3,10 +3,14 @@ package views
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -44,12 +48,20 @@ func (a *App) renderSettings() {
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Text("Profile & Display").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+							ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Button("⌨ " + a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.ShortcutsOpen.Set(true)
+							})
+						})
 
-						formRow("Nickname", func() {
+						formRow(a.T("settings.ui_language"), func() {
+							ui.Select(a.SetUILang, i18n.Options()).Style(ctrlW)
+						})
+						formRow(a.T("settings.nickname"), func() {
 							ui.TextInput(a.SetNickname).Style(ctrlW)
 						})
-						formRow("Card Language", func() {
+						formRow(a.T("settings.card_language"), func() {
 							ui.Dynamic(func() {
 								langs := a.Languages.Get()
 								if len(langs) == 0 {
@@ -58,25 +70,25 @@ func (a *App) renderSettings() {
 								ui.Select(a.SetLanguage, langs).Style(ctrlW)
 							})
 						})
-						formRow("Prefer OCG Card Art", func() {
+						formRow(a.T("settings.prefer_ocg_art"), func() {
 							ui.Switch(a.SetPreferOCG, "")
 						})
-						formRow("Show FPS Overlay", func() {
+						formRow(a.T("settings.show_fps"), func() {
 							ui.Switch(a.SetShowFPS, "")
 						})
-						formRow("VSync", func() {
+						formRow(a.T("settings.vsync"), func() {
 							ui.Switch(a.SetVSync, "")
 						})
-						formRow("Custom Background", func() {
+						formRow(a.T("settings.custom_bg"), func() {
 							ui.Dynamic(func() {
 								bgPath := a.SetCustomBG.Get()
-								lbl := "Default"
+								lbl := a.T("common.default")
 								if bgPath != "" {
 									lbl = filepath.Base(bgPath)
 								}
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-									ui.Button("Browse").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										go func() {
 											if p, ok := data.PickImageFile("Select Custom Background", filepath.Join(a.Root, "textures")); ok && p != "" {
 												if a.Art.SetCustomBackground(p) {
@@ -89,7 +101,7 @@ func (a *App) renderSettings() {
 										}()
 									})
 									if bgPath != "" {
-										ui.Button("Reset").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.Art.SetCustomBackground("")
 											a.SetCustomBG.Set("")
 											a.saveSettings()
@@ -98,16 +110,16 @@ func (a *App) renderSettings() {
 								})
 							})
 						})
-						formRow("Custom Card Sleeve", func() {
+						formRow(a.T("settings.custom_sleeve"), func() {
 							ui.Dynamic(func() {
 								covPath := a.SetCustomCover.Get()
-								lbl := "Default"
+								lbl := a.T("common.default")
 								if covPath != "" {
 									lbl = filepath.Base(covPath)
 								}
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-									ui.Button("Browse").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										go func() {
 											if p, ok := data.PickImageFile("Select Custom Card Back", filepath.Join(a.Root, "textures")); ok && p != "" {
 												if a.Art.SetCustomCardBack(p) {
@@ -120,7 +132,7 @@ func (a *App) renderSettings() {
 										}()
 									})
 									if covPath != "" {
-										ui.Button("Reset").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.Art.SetCustomCardBack("")
 											a.SetCustomCover.Set("")
 											a.saveSettings()
@@ -129,6 +141,75 @@ func (a *App) renderSettings() {
 								})
 							})
 						})
+						// 1-Click Quick Presets discovered from textures/
+						if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
+							formRow(a.T("settings.quick_presets")+" (BG)", func() {
+								ui.Dynamic(func() {
+									cur := a.SetCustomBG.Get()
+									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+										for _, p := range bgPresets {
+											path := p
+											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+											active := strings.EqualFold(cur, path)
+											bgCol := theme.ColorCanvas
+											bCol := theme.ColorBorder
+											fgCol := theme.InkMuted
+											if active {
+												bgCol = theme.AccentSubtle
+												bCol = theme.ColorAccent
+												fgCol = theme.ColorAccent
+											}
+											ui.Box().Style(
+												s.Padding(2, 7), s.Radius(4),
+												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												if a.Art.SetCustomBackground(path) {
+													a.SetCustomBG.Set(path)
+													a.saveSettings()
+												}
+											}).Children(func() {
+												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+											})
+										}
+									})
+								})
+							})
+						}
+						if covPresets := discoverTexturePresets(a.Root, "cover"); len(covPresets) > 0 {
+							formRow(a.T("settings.quick_presets")+" (Sleeve)", func() {
+								ui.Dynamic(func() {
+									cur := a.SetCustomCover.Get()
+									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+										for _, p := range covPresets {
+											path := p
+											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+											active := strings.EqualFold(cur, path)
+											bgCol := theme.ColorCanvas
+											bCol := theme.ColorBorder
+											fgCol := theme.InkMuted
+											if active {
+												bgCol = theme.AccentSubtle
+												bCol = theme.ColorAccent
+												fgCol = theme.ColorAccent
+											}
+											ui.Box().Style(
+												s.Padding(2, 7), s.Radius(4),
+												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												if a.Art.SetCustomCardBack(path) {
+													a.SetCustomCover.Set(path)
+													a.saveSettings()
+												}
+											}).Children(func() {
+												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+											})
+										}
+									})
+								})
+							})
+						}
 					})
 
 					// Section 2: Audio Levels & Duel Rules
@@ -141,9 +222,9 @@ func (a *App) renderSettings() {
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Text("Audio & Duel Rules").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 
-						formRow("Sound Effects", func() {
+						formRow(a.T("settings.sound_effects"), func() {
 							ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 								ui.Slider(a.SetSoundVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
 								ui.Dynamic(func() {
@@ -152,7 +233,7 @@ func (a *App) renderSettings() {
 								ui.Switch(a.SetEnableSound, "")
 							})
 						})
-						formRow("Music", func() {
+						formRow(a.T("settings.music"), func() {
 							ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 								ui.Slider(a.SetMusicVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
 								ui.Dynamic(func() {
@@ -161,28 +242,28 @@ func (a *App) renderSettings() {
 								ui.Switch(a.SetEnableMusic, "")
 							})
 						})
-						formRow("Auto-Chain Prompts", func() {
+						formRow(a.T("settings.auto_chain"), func() {
 							ui.Switch(a.SetAutoChain, "")
 						})
-						formRow("Ignore Deck Check", func() {
+						formRow(a.T("settings.ignore_deck"), func() {
 							ui.Switch(a.SetNoCheckDeck, "")
 						})
-						formRow("No Shuffle (Test / Solo)", func() {
+						formRow(a.T("settings.no_shuffle"), func() {
 							ui.Switch(a.SetNoShuffle, "")
 						})
-						formRow("Hide Passcodes & Scopes", func() {
+						formRow(a.T("settings.hide_passcodes"), func() {
 							ui.Switch(a.SetHidePasscodes, "")
 						})
-						formRow("Save Card Names in .ydk", func() {
+						formRow(a.T("settings.save_card_names"), func() {
 							ui.Switch(a.SetAddCardNames, "")
 						})
-						formRow("Auto-Save Replays", func() {
+						formRow(a.T("settings.auto_save_replay"), func() {
 							ui.Switch(a.SetAutoSaveReplay, "")
 						})
 
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
 							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
-							ui.PrimaryButton("Save").Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
+							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
 						})
 					})
 
@@ -200,12 +281,12 @@ func (a *App) renderSettings() {
 						s.Gap(theme.Sp3),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("Repositories").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 							ui.Dynamic(func() {
 								syncing := a.ReposSyncing.Get()
-								lbl := "Sync All"
+								lbl := a.T("settings.sync_all")
 								if syncing {
-									lbl = "Syncing..."
+									lbl = a.T("settings.syncing")
 								}
 								ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 									if !syncing {
@@ -218,7 +299,7 @@ func (a *App) renderSettings() {
 						ui.Dynamic(func() {
 							repos := a.Repos.Get()
 							if len(repos) == 0 {
-								ui.Text("No repositories configured").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+								ui.Text(a.T("settings.no_repos")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 								return
 							}
 							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
@@ -259,9 +340,61 @@ func (a *App) renderSettings() {
 	})
 }
 
+// discoverTexturePresets scans textures/ (and textures/bg or textures/sleeves) for quick-pick playmats or card sleeves.
+func discoverTexturePresets(root, kind string) []string {
+	if root == "" {
+		return nil
+	}
+	texDir := filepath.Join(root, "textures")
+	dirs := []string{texDir}
+	if kind == "bg" {
+		dirs = append(dirs, filepath.Join(texDir, "bg"))
+	} else {
+		dirs = append(dirs, filepath.Join(texDir, "sleeves"), filepath.Join(texDir, "covers"))
+	}
+	var out []string
+	seen := map[string]bool{}
+	for idx, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
+				continue
+			}
+			low := strings.ToLower(e.Name())
+			// In root textures/, match standard naming prefixes; in dedicated subfolders, include all images.
+			if idx == 0 {
+				if kind == "bg" && !strings.HasPrefix(low, "bg") {
+					continue
+				}
+				if kind == "cover" && !strings.HasPrefix(low, "cover") && !strings.HasPrefix(low, "sleeve") {
+					continue
+				}
+			}
+			full := filepath.Join(dir, e.Name())
+			if !seen[full] {
+				seen[full] = true
+				out = append(out, full)
+			}
+		}
+	}
+	sort.Strings(out)
+	if len(out) > 10 {
+		out = out[:10]
+	}
+	return out
+}
+
 func (a *App) saveSettings() {
 	prevLang := a.Config.Language
 	a.Config.Nickname = a.SetNickname.Get()
+	a.Config.UILanguage = i18n.NormalizeCode(a.SetUILang.Get())
 	a.Config.Language = a.SetLanguage.Get()
 	a.Config.PreferOCGArt = a.SetPreferOCG.Get()
 	a.Config.EnableSound = a.SetEnableSound.Get()
@@ -288,10 +421,10 @@ func (a *App) saveSettings() {
 	}
 	if prevLang != a.Config.Language {
 		a.ReloadDBAsync(a.Config.Language)
-		a.ShowToast("Saved · reloading " + a.Config.Language + " cards...")
+		a.ShowToast(a.Tf("settings.reloading_cards", a.Config.Language))
 		return
 	}
-	a.ShowToast("Saved")
+	a.ShowToast(a.T("common.saved"))
 }
 
 func (a *App) syncAllRepos() {

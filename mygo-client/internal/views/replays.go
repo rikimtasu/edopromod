@@ -1,7 +1,9 @@
 package views
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,13 +18,14 @@ import (
 func (a *App) renderReplays() {
 	ui.Dynamic(func() {
 		compact := a.isCompact()
+		subTab := a.ReplaysSubTab.Get()
 		padH := theme.Sp4
 		if compact {
 			padH = theme.Sp3
 		}
 
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-			// Single-purpose toolbar (no duplicate Watch CTA — Watch lives cleanly on each row)
+			// Top toolbar with Replays | Match History switcher + contextual actions
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Shrink(0),
@@ -35,76 +38,218 @@ func (a *App) renderReplays() {
 				s.Justify(s.SpaceBetween),
 				s.Gap(theme.Sp2),
 			).Children(func() {
-				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					ui.Button("Rename").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-						sel := a.SelectedReplay.Get()
-						if sel == "" {
-							a.ShowToast("Select a replay first")
-							return
+				// Left: Replays | Match History sub-tabs
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					for _, tab := range []struct {
+						id, label string
+					}{
+						{"replays", a.T("replays.tab_replays")},
+						{"history", a.T("replays.tab_history")},
+					} {
+						tb := tab
+						active := subTab == tb.id
+						bg := theme.ColorCanvas
+						border := theme.ColorBorder
+						fg := theme.InkMuted
+						if active {
+							bg = theme.AccentSubtle
+							border = theme.ColorAccent
+							fg = theme.ColorAccent
 						}
-						base := strings.TrimSuffix(filepath.Base(sel), filepath.Ext(sel))
-						a.ReplayRenameName.Set(base)
-						a.ReplayRenameOpen.Set(true)
+						ui.Box().Style(
+							s.Padding(theme.Sp1, theme.Sp3),
+							s.Background(bg),
+							s.BorderWidth(1),
+							s.BorderColor(border),
+							s.Radius(6),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.ReplaysSubTab.Set(tb.id)
+							if tb.id == "history" {
+								a.ReloadMatchHistory()
+							}
+						}).Children(func() {
+							ui.Text(tb.label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					}
+				})
+
+				// Right: Contextual actions
+				if subTab == "history" {
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Button(a.T("history.clear")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							_ = data.ClearMatchHistory(a.Root)
+							a.ReloadMatchHistory()
+							a.ShowToast(a.T("history.cleared"))
+						})
+						ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							a.ReloadMatchHistory()
+						})
 					})
-					ui.Button("Export Decks").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-						sel := a.SelectedReplay.Get()
-						if sel == "" {
-							a.ShowToast("Select a replay first")
-							return
-						}
-						rf, err := duel.LoadReplay(sel)
-						if err != nil {
-							a.ShowToast("Load failed: " + err.Error())
-							return
-						}
-						if len(rf.Decks) == 0 {
-							a.ShowToast("This replay does not contain embedded deck lists")
-							return
-						}
-						exported := 0
-						var firstName string
-						for i, rd := range rf.Decks {
-							if len(rd.Main) == 0 && len(rd.Extra) == 0 {
-								continue
+				} else {
+					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.PrimaryButton(a.T("replays.export_video")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							sel := a.SelectedReplay.Get()
+							if sel == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
 							}
-							pName := fmt.Sprintf("P%d", i+1)
-							if i < len(rf.Players) && rf.Players[i] != "" {
-								pName = rf.Players[i]
+							a.VideoProgress.Set("")
+							a.VideoProgressPct.Set(0)
+							a.VideoExportOpen.Set(true)
+						})
+						ui.Button(a.T("common.rename")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							sel := a.SelectedReplay.Get()
+							if sel == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
 							}
-							dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s", rf.Name, pName))
-							dk := &data.Deck{
-								Name:  dName,
-								Path:  filepath.Join(data.DeckDir(a.Root), dName+".ydk"),
-								Main:  rd.Main,
-								Extra: rd.Extra,
+							base := strings.TrimSuffix(filepath.Base(sel), filepath.Ext(sel))
+							a.ReplayRenameName.Set(base)
+							a.ReplayRenameOpen.Set(true)
+						})
+						ui.Button(a.T("replays.export_decks")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							sel := a.SelectedReplay.Get()
+							if sel == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
 							}
-							if err := data.SaveDeckWithOptions(dk, a.GetDB(), a.SetAddCardNames.Get()); err == nil {
-								exported++
-								if firstName == "" {
-									firstName = dName
+							rf, err := duel.LoadReplay(sel)
+							if err != nil {
+								a.ShowToast("Load failed: " + err.Error())
+								return
+							}
+							if len(rf.Decks) == 0 {
+								a.ShowToast("This replay does not contain embedded deck lists")
+								return
+							}
+							exported := 0
+							var firstName string
+							for i, rd := range rf.Decks {
+								if len(rd.Main) == 0 && len(rd.Extra) == 0 {
+									continue
+								}
+								pName := fmt.Sprintf("P%d", i+1)
+								if i < len(rf.Players) && rf.Players[i] != "" {
+									pName = rf.Players[i]
+								}
+								dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s", rf.Name, pName))
+								dk := &data.Deck{
+									Name:  dName,
+									Path:  filepath.Join(data.DeckDir(a.Root), dName+".ydk"),
+									Main:  rd.Main,
+									Extra: rd.Extra,
+								}
+								if err := data.SaveDeckWithOptions(dk, a.GetDB(), a.SetAddCardNames.Get()); err == nil {
+									exported++
+									if firstName == "" {
+										firstName = dName
+									}
 								}
 							}
-						}
-						if exported > 0 {
-							a.RefreshDeckList(firstName)
-							a.ShowToast(fmt.Sprintf("Exported %d deck(s) into deck/", exported))
-						}
+							if exported > 0 {
+								a.RefreshDeckList(firstName)
+								a.ShowToast(fmt.Sprintf("Exported %d deck(s) into deck/", exported))
+							}
+						})
+						ui.Button(a.T("common.delete")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							sel := a.SelectedReplay.Get()
+							if sel == "" {
+								return
+							}
+							if err := duel.DeleteReplay(sel); err != nil {
+								a.ShowToast("Delete failed: " + err.Error())
+								return
+							}
+							if rm := a.ReplayMeta.Get(); rm != nil {
+								rm.Delete(sel)
+								_ = data.SaveReplayMeta(a.Root, rm)
+								a.ReplayMeta.Set(rm)
+							}
+							a.SelectedReplay.Set("")
+							a.RefreshReplays()
+							a.ShowToast(a.T("replays.deleted"))
+						})
+						ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.RefreshReplays() })
 					})
-					ui.Button("Delete").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-						sel := a.SelectedReplay.Get()
-						if sel == "" {
-							return
-						}
-						if err := duel.DeleteReplay(sel); err != nil {
-							a.ShowToast("Delete failed: " + err.Error())
-							return
-						}
-						a.SelectedReplay.Set("")
-						a.RefreshReplays()
-						a.ShowToast("Deleted replay")
+				}
+			})
+
+			if subTab == "history" {
+				a.renderMatchHistoryBody(compact, padH)
+				return
+			}
+
+			// Replay Bookmark & Tag Filter Bar
+			ui.Dynamic(func() {
+				rm := a.ReplayMeta.Get()
+				starOnly := a.ReplayStarOnly.Get()
+				activeTag := a.ReplayTagFilter.Get()
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Shrink(0),
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(theme.Sp2, padH),
+					s.Wrap(true),
+					s.Align(s.Center),
+					s.Gap(theme.Sp2),
+				).Children(func() {
+					ui.TextInput(a.ReplayQuery).Placeholder(a.T("replays.search_hint")).Style(s.Width(220))
+					starBG := theme.ColorSurface
+					starFG := theme.InkSecondary
+					starBC := theme.ColorBorder
+					if starOnly {
+						starBG = theme.AccentSubtle
+						starFG = theme.ColorAccent
+						starBC = theme.ColorAccent
+					}
+					ui.Box().Style(
+						s.Padding(theme.Sp1, theme.Sp2),
+						s.Radius(6),
+						s.Background(starBG),
+						s.BorderWidth(1),
+						s.BorderColor(starBC),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						a.ReplayStarOnly.Set(!starOnly)
+					}).Children(func() {
+						ui.Text("★ " + a.T("replays.starred")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(starFG))
 					})
+					if rm != nil {
+						tags := rm.AllTags()
+						if len(tags) > 0 {
+							renderTagFilter := func(id, label string) {
+								sel := activeTag == id
+								bg := theme.ColorSurface
+								fg := theme.InkSecondary
+								bc := theme.ColorBorder
+								if sel {
+									bg = s.Hex("#1E3A30")
+									fg = s.Hex("#3FA982")
+									bc = s.Hex("#3FA982")
+								}
+								ui.Box().Style(
+									s.Padding(3, 8),
+									s.Radius(5),
+									s.Background(bg),
+									s.BorderWidth(1),
+									s.BorderColor(bc),
+									s.Cursor(s.CursorPointer),
+								).OnClick(func() {
+									a.ReplayTagFilter.Set(id)
+								}).Children(func() {
+									ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+								})
+							}
+							renderTagFilter(data.FolderAll, a.T("common.all"))
+							for _, t := range tags {
+								renderTagFilter(t, "#"+t)
+							}
+						}
+					}
 				})
-				ui.Button("Refresh").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.RefreshReplays() })
 			})
 
 			// Replay list
@@ -112,16 +257,36 @@ func (a *App) renderReplays() {
 				ui.Dynamic(func() {
 					list := a.Replays.Get()
 					sel := a.SelectedReplay.Get()
+					rm := a.ReplayMeta.Get()
+					q := a.ReplayQuery.Get()
+					starOnly := a.ReplayStarOnly.Get()
+					tagFilter := a.ReplayTagFilter.Get()
 					if len(list) == 0 {
 						ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
-							ui.Text("No replays in replay/").Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+							ui.Text(a.T("replays.empty")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						})
+						return
+					}
+					filtered := make([]duel.ReplayEntry, 0, len(list))
+					for _, item := range list {
+						if rm == nil || rm.Matches(item.Path, item.Name, tagFilter, q, starOnly) {
+							filtered = append(filtered, item)
+						}
+					}
+					if len(filtered) == 0 {
+						ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+							ui.Text(a.T("replays.no_match")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 						})
 						return
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
-						for _, item := range list {
+						for _, item := range filtered {
 							rp := item
 							active := rp.Path == sel
+							var rMeta data.ReplayMeta
+							if rm != nil {
+								rMeta = rm.Get(rp.Path)
+							}
 							bg := theme.ColorCanvas
 							borderL := theme.ColorCanvas
 							nameC := theme.ColorInk
@@ -142,14 +307,29 @@ func (a *App) renderReplays() {
 								a.SelectedReplay.Set(rp.Path)
 							}).Children(func() {
 								ui.Box().Style(s.Width(3), s.Height(56), s.Background(borderL), s.Shrink(0))
+								starChar := "☆"
+								starCol := theme.InkMuted
+								if rMeta.Starred {
+									starChar = "★"
+									starCol = theme.ColorAccent
+								}
+								ui.Box().Style(s.Padding(theme.Sp2, theme.Sp2), s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
+									if rm != nil {
+										rm.ToggleStar(rp.Path)
+										_ = data.SaveReplayMeta(a.Root, rm)
+										a.ReplayMeta.Set(rm)
+									}
+								}).Children(func() {
+									ui.Text(starChar).Style(s.FontSize(theme.TypeMD), s.TextColor(starCol))
+								})
 								if compact {
-									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp2, theme.Sp3), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp2, theme.Sp2), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
 											ui.Text(rp.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameC), s.SingleLine(true))
 											meta := fmt.Sprintf(".%s · %.1f KB · %s", rp.Format, float64(rp.Size)/1024.0, rp.ModTime.Format("2006-01-02"))
 											ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 										})
-										ui.PrimaryButton("Watch").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
+										ui.PrimaryButton(a.T("replays.watch")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
 											a.SelectedReplay.Set(rp.Path)
 											a.LaunchDuel(DuelLaunchConfig{
 												Mode:       "replay",
@@ -159,16 +339,35 @@ func (a *App) renderReplays() {
 										})
 									})
 								} else {
-									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp3, theme.Sp4), s.Align(s.Center), s.Gap(theme.Sp4)).Children(func() {
-										ui.Text(rp.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameC), s.SingleLine(true))
+									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp3, theme.Sp3), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+										ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
+											ui.Text(rp.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameC))
+											for _, t := range rMeta.Tags {
+												ui.Box().Style(
+													s.Padding(1, 6),
+													s.Radius(4),
+													s.Background(theme.ColorSurface),
+													s.BorderWidth(1),
+													s.BorderColor(s.Hex("#3FA982")),
+												).Children(func() {
+													ui.Text("#" + t).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+												})
+											}
+										})
 										fmtColor := theme.ColorAccent
 										if rp.Format != "yrpX" {
 											fmtColor = theme.InkMuted
 										}
-										ui.Text("."+rp.Format).Style(s.Width(56), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(fmtColor), s.Shrink(0))
-										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(132), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.PrimaryButton("Watch").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
+										ui.Text("."+rp.Format).Style(s.Width(52), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(fmtColor), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(68), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(126), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.Button("MP4/MKV").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(func() {
+											a.SelectedReplay.Set(rp.Path)
+											a.VideoProgress.Set("")
+											a.VideoProgressPct.Set(0)
+											a.VideoExportOpen.Set(true)
+										})
+										ui.PrimaryButton(a.T("replays.watch")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
 											a.SelectedReplay.Set(rp.Path)
 											a.LaunchDuel(DuelLaunchConfig{
 												Mode:       "replay",
@@ -183,7 +382,239 @@ func (a *App) renderReplays() {
 					})
 				})
 			})
+
+			// Selected Replay Quick-Tagging Footer Bar
+			ui.Dynamic(func() {
+				sel := a.SelectedReplay.Get()
+				rm := a.ReplayMeta.Get()
+				if sel == "" || rm == nil {
+					return
+				}
+				curMeta := rm.Get(sel)
+				hasTag := func(tag string) bool {
+					for _, t := range curMeta.Tags {
+						if strings.EqualFold(t, tag) {
+							return true
+						}
+					}
+					return false
+				}
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Shrink(0),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(theme.Sp2, padH),
+					s.Wrap(true),
+					s.Align(s.Center),
+					s.Gap(6),
+				).Children(func() {
+					ui.Text(a.T("replays.tag_label") + ":").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+					for _, pt := range data.DefaultReplayTags {
+						tag := pt
+						active := hasTag(tag)
+						bg := theme.ColorCanvas
+						fg := theme.InkSecondary
+						bc := theme.ColorBorder
+						if active {
+							bg = s.Hex("#1E3A30")
+							fg = s.Hex("#3FA982")
+							bc = s.Hex("#3FA982")
+						}
+						ui.Box().Style(
+							s.Padding(2, 7),
+							s.Radius(4),
+							s.Background(bg),
+							s.BorderWidth(1),
+							s.BorderColor(bc),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							rm.ToggleTag(sel, tag)
+							_ = data.SaveReplayMeta(a.Root, rm)
+							a.ReplayMeta.Set(rm)
+						}).Children(func() {
+							ui.Text("#" + tag).Style(s.FontSize(theme.TypeXS), s.TextColor(fg))
+						})
+					}
+					ui.TextInput(a.ReplayNewTag).Placeholder(a.T("replays.new_tag_hint")).Style(s.Width(140))
+					ui.Button("+ " + a.T("replays.add_tag")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						nt := strings.TrimSpace(a.ReplayNewTag.Get())
+						if nt == "" {
+							return
+						}
+						rm.ToggleTag(sel, nt)
+						_ = data.SaveReplayMeta(a.Root, rm)
+						a.ReplayNewTag.Set("")
+						a.ReplayMeta.Set(rm)
+					})
+				})
+			})
 		})
+	})
+}
+
+func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
+	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Dynamic(func() {
+			records := a.MatchHistory.Get()
+			if len(records) == 0 {
+				ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+					ui.Text(a.T("history.empty")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+				})
+				return
+			}
+
+			overall, deckStats := data.ComputeMatchStats(records)
+			colWin := s.Hex("#3FA982")
+			colLoss := s.Hex("#E06666")
+
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp4, padH), s.Gap(theme.Sp4)).Children(func() {
+				// 1. Overall KPI summary cards
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
+					renderStatTile(a.T("history.overall"), fmt.Sprintf("%dW - %dL", overall.Wins, overall.Losses), fmt.Sprintf("%.1f%% %s", overall.WinRate, a.T("history.win_rate")), theme.ColorAccent)
+					renderStatTile(a.T("history.going_first"), fmt.Sprintf("%.1f%%", overall.FirstWinRate), fmt.Sprintf("%dW / %d", overall.FirstWins, overall.FirstTotal), colWin)
+					renderStatTile(a.T("history.going_second"), fmt.Sprintf("%.1f%%", overall.SecondWinRate), fmt.Sprintf("%dW / %d", overall.SecondWins, overall.SecondTotal), theme.DuelViolet)
+					streakVal := fmt.Sprintf("W%d", overall.Streak)
+					streakCol := colWin
+					if overall.Streak < 0 {
+						streakVal = fmt.Sprintf("L%d", -overall.Streak)
+						streakCol = colLoss
+					}
+					renderStatTile(a.T("history.streak"), streakVal, fmt.Sprintf("%d total", overall.Total), streakCol)
+				})
+
+				// 2. Per-Deck Win Rates
+				ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Gap(0),
+				).Children(func() {
+					for i, ds := range deckStats {
+						bBot := 1.0
+						if i == len(deckStats)-1 {
+							bBot = 0
+						}
+						wrCol := theme.ColorInk
+						if ds.WinRate >= 55 {
+							wrCol = colWin
+						} else if ds.WinRate < 45 {
+							wrCol = colLoss
+						}
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Padding(theme.Sp2, theme.Sp3),
+							s.BorderWidth(0, 0, float32(bBot), 0),
+							s.BorderColor(theme.ColorBorder),
+							s.Align(s.Center),
+							s.Wrap(compact),
+							s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Text(ds.DeckName).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+							ui.Text(fmt.Sprintf("%dW-%dL", ds.Wins, ds.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%.1f%%", ds.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), ds.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), ds.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%.1f%s", ds.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+						})
+					}
+				})
+
+				// 3. Recent Matches
+				ui.Text(a.T("history.recent")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Gap(0),
+				).Children(func() {
+					limit := len(records)
+					if limit > 50 {
+						limit = 50
+					}
+					for i := 0; i < limit; i++ {
+						rec := records[i]
+						bBot := 1.0
+						if i == limit-1 {
+							bBot = 0
+						}
+						resLabel := a.T("history.loss")
+						resCol := colLoss
+						if rec.Won {
+							resLabel = a.T("history.win")
+							resCol = colWin
+						}
+						orderLabel := a.T("history.second")
+						if rec.WentFirst {
+							orderLabel = a.T("history.first")
+						}
+						hasReplay := false
+						if rec.ReplayPath != "" {
+							if _, err := os.Stat(rec.ReplayPath); err == nil {
+								hasReplay = true
+							}
+						}
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Padding(theme.Sp2, theme.Sp3),
+							s.BorderWidth(0, 0, float32(bBot), 0),
+							s.BorderColor(theme.ColorBorder),
+							s.Align(s.Center),
+							s.Wrap(compact),
+							s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Box().Style(
+								s.Width(52), s.Padding(2, 6), s.Radius(4),
+								s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(resCol),
+								s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+							).Children(func() {
+								ui.Text(resLabel).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(resCol))
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(2)).Children(func() {
+								ui.Text(fmt.Sprintf("%s  vs  %s", rec.DeckName, rec.Opponent)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+								meta := fmt.Sprintf("%s · %s · %d%s · LP %d / %d · %s",
+									strings.ToUpper(rec.Mode), orderLabel, rec.Turns, a.T("history.turns"),
+									rec.FinalLP0, rec.FinalLP1, rec.Timestamp.Format("2006-01-02 15:04"))
+								ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+							})
+							if hasReplay {
+								rpPath := rec.ReplayPath
+								ui.Button(a.T("replays.watch")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(func() {
+									a.LaunchDuel(DuelLaunchConfig{
+										Mode:       "replay",
+										Title:      "Replay · " + rec.DeckName,
+										ReplayPath: rpPath,
+									})
+								})
+							}
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+func renderStatTile(label, value, sub string, accent s.Color) {
+	ui.Column().Style(
+		s.Grow(1),
+		s.MinWidth(150),
+		s.Background(theme.ColorSurface),
+		s.BorderWidth(1),
+		s.BorderColor(theme.ColorBorder),
+		s.Radius(8),
+		s.Padding(theme.Sp3),
+		s.Gap(4),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+		ui.Text(value).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(accent))
+		ui.Text(sub).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 	})
 }
 
@@ -210,24 +641,229 @@ func (a *App) renderReplayRenameModal() {
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
 			).Children(func() {
-				ui.Text("Rename Replay").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-				ui.TextInput(a.ReplayRenameName).Placeholder("New replay name...").Style(s.Width(s.Fill))
+				ui.Text(a.T("replays.rename_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.TextInput(a.ReplayRenameName).Placeholder(a.T("replays.rename_hint")).Style(s.Width(s.Fill))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
-					ui.Button("Cancel").OnClick(func() { a.ReplayRenameOpen.Set(false) })
-					ui.PrimaryButton("Rename").OnClick(func() {
+					ui.Button(a.T("common.cancel")).OnClick(func() { a.ReplayRenameOpen.Set(false) })
+					ui.PrimaryButton(a.T("common.rename")).OnClick(func() {
 						oldPath := a.SelectedReplay.Get()
 						newPath, err := duel.RenameReplay(oldPath, a.ReplayRenameName.Get())
 						if err != nil {
 							a.ShowToast("Rename failed: " + err.Error())
 							return
 						}
+						if rm := a.ReplayMeta.Get(); rm != nil {
+							rm.Rename(oldPath, newPath)
+							_ = data.SaveReplayMeta(a.Root, rm)
+							a.ReplayMeta.Set(rm)
+						}
 						a.SelectedReplay.Set(newPath)
 						a.ReplayRenameOpen.Set(false)
 						a.RefreshReplays()
-						a.ShowToast("Renamed replay")
+						a.ShowToast(a.T("replays.renamed"))
 					})
 				})
 			})
+		})
+	})
+}
+
+func (a *App) renderVideoExportModal() {
+	ui.Dynamic(func() {
+		if !a.VideoExportOpen.Get() {
+			return
+		}
+		sel := a.SelectedReplay.Get()
+		enc := duel.DetectVideoEncoders(a.Root)
+		exporting := a.VideoExporting.Get()
+		progTxt := a.VideoProgress.Get()
+		progPct := a.VideoProgressPct.Get()
+		codec := a.VideoCodec.Get()
+
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(theme.ScrimOverlay),
+			s.Padding(theme.Sp3),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.MaxWidth(480),
+				s.Background(theme.ColorSurface),
+				s.BorderWidth(1),
+				s.BorderColor(theme.ColorAccent),
+				s.Radius(10),
+				s.Padding(theme.Sp5),
+				s.Gap(theme.Sp3),
+			).Children(func() {
+				ui.Text(a.T("video.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				ui.Text(filepath.Base(sel)).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
+
+				// Container: MP4 / MKV
+				renderOptionRow(a.T("video.container"), a.VideoContainer, []optChip{
+					{"mp4", "MP4"},
+					{"mkv", "MKV"},
+				})
+
+				// Codec: x264 / HEVC / SVT-AV1-Essential
+				renderOptionRow(a.T("video.codec"), a.VideoCodec, []optChip{
+					{"x264", "x264"},
+					{"hevc", "HEVC (x265)"},
+					{"svt-av1-essential", "SVT-AV1-Essential"},
+				})
+
+				// Resolution: 720p / 1080p
+				renderOptionRow(a.T("video.resolution"), a.VideoRes, []optChip{
+					{"720p", "1280×720"},
+					{"1080p", "1920×1080"},
+				})
+
+				// FPS: 30 / 60
+				renderOptionRow(a.T("video.fps"), a.VideoFPS, []optChip{
+					{"30", "30 FPS"},
+					{"60", "60 FPS"},
+				})
+
+				// Quality: Fast / Balanced / High
+				renderOptionRow(a.T("video.quality"), a.VideoQuality, []optChip{
+					{"fast", a.T("video.fast")},
+					{"balanced", a.T("video.balanced")},
+					{"high", a.T("video.high")},
+				})
+
+				// Encoder detection banner
+				if !enc.HasFFmpeg {
+					ui.Text(a.T("video.missing_ffmpeg")).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#E06666")))
+				} else if codec == "svt-av1-essential" {
+					if enc.HasSVTAV1Essential {
+						ui.Text(a.T("video.svt_native")).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+					} else {
+						ui.Text(a.T("video.svt_fallback")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+					}
+				}
+
+				// Progress bar
+				if exporting || progTxt != "" {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.Text(progTxt).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk))
+						pct := progPct
+						if pct < 0 {
+							pct = 0
+						}
+						if pct > 100 {
+							pct = 100
+						}
+						ui.Row().Style(s.Width(s.Fill), s.Height(6), s.Background(theme.ColorCanvas), s.Radius(3), s.Overflow(s.Clip)).Children(func() {
+							if pct > 0 {
+								ui.Box().Style(s.Grow(float32(pct)), s.Height(6), s.Background(theme.ColorAccent))
+							}
+							if pct < 100 {
+								ui.Box().Style(s.Grow(float32(100-pct)), s.Height(6))
+							}
+						})
+					})
+				}
+
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+					ui.Button(a.T("common.close")).OnClick(func() {
+						if !a.VideoExporting.Get() {
+							a.VideoExportOpen.Set(false)
+						}
+					})
+					if !exporting {
+						ui.PrimaryButton(a.T("video.start")).OnClick(func() {
+							if !enc.HasFFmpeg {
+								a.ShowToast(a.T("video.missing_ffmpeg"))
+								return
+							}
+							w, h := 1280, 720
+							if a.VideoRes.Get() == "1080p" {
+								w, h = 1920, 1080
+							}
+							fps := 30
+							if a.VideoFPS.Get() == "60" {
+								fps = 60
+							}
+							opts := duel.VideoExportOptions{
+								ReplayPath: sel,
+								Container:  duel.VideoContainer(a.VideoContainer.Get()),
+								Codec:      duel.VideoCodec(a.VideoCodec.Get()),
+								Width:      w,
+								Height:     h,
+								FPS:        fps,
+								Quality:    duel.VideoQuality(a.VideoQuality.Get()),
+								OnProgress: func(done, total int, stage string) {
+									pct := 0.0
+									if total > 0 {
+										pct = float64(done) * 100.0 / float64(total)
+									}
+									a.uiDo(func() {
+										a.VideoProgress.Set(fmt.Sprintf("%s · %d/%d frames (%.0f%%)", stage, done, total, pct))
+										a.VideoProgressPct.Set(pct)
+									})
+								},
+							}
+							a.VideoExporting.Set(true)
+							a.VideoProgress.Set(a.T("video.exporting"))
+							a.VideoProgressPct.Set(2)
+							go func() {
+								outPath, err := duel.ExportReplayToVideo(context.Background(), a.Root, a.GetDB(), opts)
+								a.uiDo(func() {
+									a.VideoExporting.Set(false)
+									if err != nil {
+										a.VideoProgress.Set("Error: " + err.Error())
+										a.ShowToast("Export failed: " + err.Error())
+										return
+									}
+									a.VideoProgressPct.Set(100)
+									a.VideoProgress.Set(a.T("video.done") + ": " + outPath)
+									a.ShowToast(a.T("video.done") + " → " + filepath.Base(outPath))
+								})
+							}()
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+type optChip struct {
+	id    string
+	label string
+}
+
+func renderOptionRow(label string, sig *ui.Signal[string], opts []optChip) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+		ui.Text(label).Style(s.Width(96), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted), s.Shrink(0))
+		ui.Row().Style(s.Grow(1), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
+			cur := sig.Get()
+			for _, o := range opts {
+				item := o
+				active := cur == item.id
+				bg := theme.ColorCanvas
+				border := theme.ColorBorder
+				fg := theme.ColorInk
+				if active {
+					bg = theme.AccentSubtle
+					border = theme.ColorAccent
+					fg = theme.ColorAccent
+				}
+				ui.Box().Style(
+					s.Padding(theme.Sp1, theme.Sp2),
+					s.Background(bg),
+					s.BorderWidth(1),
+					s.BorderColor(border),
+					s.Radius(5),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					sig.Set(item.id)
+				}).Children(func() {
+					ui.Text(item.label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+				})
+			}
 		})
 	})
 }
