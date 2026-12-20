@@ -50,12 +50,14 @@ func (a *App) renderSolo() {
 					})
 				}
 			})
-			formRow("Rules", func() {
-				ui.Box().Style(s.Width(320), s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(8)).Children(func() {
-					ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(s.Fill))
-					ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Width(s.Fill))
-					ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Width(s.Fill))
+			formRow("Format & Order", func() {
+				ui.Row().Style(s.Width(320), s.Gap(8)).Children(func() {
+					ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(100))
+					ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Width(212))
 				})
+			})
+			formRow("Starting LP", func() {
+				ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Width(320))
 			})
 
 			ui.Box().Style(s.Height(4))
