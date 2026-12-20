@@ -22,6 +22,7 @@ ygopro_sources = [
 	'MD5/md5.c',
 	'ResizeablePanel/ResizeablePanel.cpp',
 	'address.cpp',
+	'asset_bootstrap.cpp',
 	'card_search_index.cpp',
 	'client_card.cpp',
 	'client_field.cpp',

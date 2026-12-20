@@ -1,4 +1,5 @@
 #include "data_handler.h"
+#include "asset_bootstrap.h"
 #include <irrlicht.h>
 #include "config.h"
 #include "cli_args.h"
@@ -65,13 +66,13 @@ void DataHandler::LoadPicUrls() {
 #ifdef DEFAULT_PIC_URL
 							imageDownloader->AddDownloadResource({ DEFAULT_PIC_URL, imgType::ART });
 #else
-							continue;
+							imageDownloader->AddDownloadResource({ "https://images.ygoprodeck.com/images/cards/{}.jpg", imgType::ART });
 #endif
 						} else if(type == "field") {
 #ifdef DEFAULT_FIELD_URL
 							imageDownloader->AddDownloadResource({ DEFAULT_FIELD_URL, imgType::FIELD });
 #else
-							continue;
+							imageDownloader->AddDownloadResource({ "https://images.ygoprodeck.com/images/cards_cropped/{}.jpg", imgType::FIELD });
 #endif
 						} else if(type == "cover") {
 #ifdef DEFAULT_COVER_URL
@@ -103,6 +104,12 @@ void DataHandler::LoadZipArchives() {
 	}
 }
 DataHandler::DataHandler() {
+	{
+		std::string bootstrap_err;
+		if(!BootstrapRuntimeAssetsIfNeeded(bootstrap_err)) {
+			ErrorLog("Asset bootstrap warning: {}", bootstrap_err);
+		}
+	}
 	configs = std::make_unique<GameConfig>();
 	gGameConfig = configs.get();
 #if !EDOPRO_ANDROID
