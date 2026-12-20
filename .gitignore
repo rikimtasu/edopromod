@@ -49,3 +49,4 @@ bundled_font.cpp
 NotoSansJP-Regular.otf
 .wraplock
 runtime/
+bootstrap.ps1

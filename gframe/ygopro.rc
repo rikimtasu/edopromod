@@ -16,14 +16,14 @@ BEGIN
 	BEGIN
 		BLOCK "000904b0"
 		BEGIN
-			VALUE "OriginalFilename", "EDOPro.exe"
-			VALUE "InternalName", "ygoprodll"
+			VALUE "OriginalFilename", "EDOProMod.exe"
+			VALUE "InternalName", "edopromod"
 			VALUE "FileVersion", "41.0.2.0"
-			VALUE "ProductName", "Project Ignis: EDOPro"
+			VALUE "ProductName", "EDOProMod"
 			VALUE "ProductVersion", "41.0.2.0"
-			VALUE "LegalCopyright", "Copyright (C) 2020-2026 edo9300 and others"
-			VALUE "CompanyName", "Project Ignis"
-			VALUE "FileDescription", "Project Ignis: EDOPro, the bleeding-edge automatic duel simulator"
+			VALUE "LegalCopyright", "Copyright (C) 2020-2026 edo9300 and EDOProMod contributors"
+			VALUE "CompanyName", "EDOProMod"
+			VALUE "FileDescription", "EDOProMod, Nordic-themed enhanced automatic duel simulator"
 		END
 	END
 	BLOCK "VarFileInfo"
