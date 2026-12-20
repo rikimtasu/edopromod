@@ -780,6 +780,34 @@ bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out
 		args.push_back(L"-side-size");
 		args.push_back(std::to_wstring(std::clamp(req.side_size, 0, 15)));
 
+		auto sanitize_deck_name = [](const std::wstring& raw) -> std::wstring {
+			std::wstring out;
+			out.reserve(raw.size());
+			bool last_space = true;
+			for(wchar_t ch : raw) {
+				if(ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' ||
+				   ch == L'?' || ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|') {
+					if(!last_space) {
+						out.push_back(L' ');
+						last_space = true;
+					}
+					continue;
+				}
+				if(ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n') {
+					if(!last_space) {
+						out.push_back(L' ');
+						last_space = true;
+					}
+					continue;
+				}
+				out.push_back(ch);
+				last_space = false;
+			}
+			while(!out.empty() && (out.back() == L' ' || out.back() == L'.'))
+				out.pop_back();
+			return out;
+		};
+
 		const std::string brew_dir = "./config/deckopt_brew";
 		switch(req.action) {
 		case DeckOptAction::ANALYZE:
@@ -808,6 +836,9 @@ bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out
 			args.push_back(Utils::ToUnicodeIfNeeded(req.output_ydk));
 			res.load_output_deck = true;
 			res.output_ydk = req.output_ydk;
+			res.suggested_deck_name = sanitize_deck_name(req.query);
+			if(res.suggested_deck_name.empty())
+				res.suggested_deck_name = L"AI Auto-Build";
 			break;
 		case DeckOptAction::AUTOBUILD_FROM_DECK:
 			set_status("Auto-completing current deck around seed cards...");
@@ -837,6 +868,9 @@ bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out
 			if(req.optimize)
 				args.push_back(L"-optimize");
 			res.load_output_deck = true;
+			res.suggested_deck_name = sanitize_deck_name(req.query.empty() ? L"AI Brew" : (req.query + L" Brew"));
+			if(res.suggested_deck_name.empty())
+				res.suggested_deck_name = L"AI Brew";
 			break;
 		}
 
@@ -847,6 +881,9 @@ bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out
 			for(auto& entry : fs::directory_iterator(brew_dir, ec)) {
 				if(entry.is_regular_file(ec) && entry.path().extension() == ".ydk") {
 					res.output_ydk = Utils::ToPathString(entry.path().string());
+					auto stem = sanitize_deck_name(entry.path().stem().wstring());
+					if(!stem.empty())
+						res.suggested_deck_name = std::move(stem);
 					break;
 				}
 			}

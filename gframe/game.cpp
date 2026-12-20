@@ -2274,19 +2274,47 @@ bool Game::MainLoop() {
 				}
 			}
 			// Poll background edopbot deckopt job results on main thread
-			if(wDeckAssistant && wDeckAssistant->isVisible() && stDeckOptReport) {
+			if(is_building) {
 				DeckOptResult dres;
 				if(gEdopbotManager.PollDeckOptResult(dres)) {
 					std::wstring wrep = BufferIO::DecodeUTF8(dres.report_text);
-					if(dres.success && dres.load_output_deck && !dres.output_ydk.empty() && is_building) {
+					if(dres.success && dres.load_output_deck && !dres.output_ydk.empty()) {
 						if(deckBuilder.SetCurrentDeckFromFile(dres.output_ydk, true)) {
-							wrep = L"[Loaded deck into editor! Click Save / Save As to keep it.]\n\n" + wrep;
+							if(!dres.suggested_deck_name.empty()) {
+								auto deck_exists = [this](const std::wstring& candidate) -> bool {
+									const auto upper = Utils::ToUpperNoAccents(candidate);
+									for(irr::u32 i = 0; i < cbDBDecks->getItemCount(); ++i) {
+										if(Utils::EqualIgnoreCaseFirst<epro::wstringview>(upper, cbDBDecks->getItem(i)))
+											return true;
+									}
+									return false;
+								};
+								std::wstring final_name = dres.suggested_deck_name;
+								int suffix = 2;
+								while(deck_exists(final_name)) {
+									final_name = dres.suggested_deck_name + L" (" + std::to_wstring(suffix++) + L")";
+								}
+								if(DeckManager::SaveDeck(Utils::ToPathString(final_name), deckBuilder.GetCurrentDeck())) {
+									gGameConfig->lastdeck = final_name;
+									RefreshDeck(cbDBDecks);
+									if(ebDeckname)
+										ebDeckname->setText(final_name.c_str());
+									wrep = L"[Saved & selected as \"" + final_name + L"\" in Deck list!]\n\n" + wrep;
+								} else {
+									if(ebDeckname)
+										ebDeckname->setText(final_name.c_str());
+									wrep = L"[Loaded deck into editor! Click Save as to save as \"" + final_name + L"\".]\n\n" + wrep;
+								}
+							} else {
+								wrep = L"[Updated current deck in editor! Click Save to keep changes, or enter a name + Save as.]\n\n" + wrep;
+							}
 						}
 					}
 					if(wrep.empty())
 						wrep = dres.success ? L"Completed." : L"deckopt failed with no output.";
-					stDeckOptReport->setText(wrep.c_str());
-				} else if(gEdopbotManager.IsDeckOptRunning()) {
+					if(stDeckOptReport)
+						stDeckOptReport->setText(wrep.c_str());
+				} else if(wDeckAssistant && wDeckAssistant->isVisible() && stDeckOptReport && gEdopbotManager.IsDeckOptRunning()) {
 					auto st = gEdopbotManager.GetDeckOptStatus();
 					if(!st.empty()) {
 						static std::string last_shown_status;

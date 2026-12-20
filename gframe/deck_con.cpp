@@ -406,11 +406,10 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 					mainGame->stACMessage->setText(gDataManager->GetSysString(1339).data());
 					mainGame->PopupElement(mainGame->wACMessage, 40);
 					break;
-				} else {
-					mainGame->cbDBDecks->addItem(dname.data());
-					mainGame->cbDBDecks->setSelected(mainGame->cbDBDecks->getItemCount() - 1);
 				}
 				if(DeckManager::SaveDeck(Utils::ToPathString(dname), current_deck)) {
+					gGameConfig->lastdeck = std::wstring(dname);
+					mainGame->RefreshDeck(mainGame->cbDBDecks);
 					mainGame->stACMessage->setText(gDataManager->GetSysString(1335).data());
 					mainGame->PopupElement(mainGame->wACMessage, 20);
 				}

@@ -56,6 +56,7 @@ struct DeckOptResult {
 	bool success = false;
 	bool load_output_deck = false;
 	epro::path_string output_ydk;
+	std::wstring suggested_deck_name;
 	std::string report_text;
 };
 
