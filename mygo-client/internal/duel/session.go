@@ -37,6 +37,10 @@ type Session struct {
 	ReplayPaused bool
 	ReplaySpeed  int // 1, 2, 4
 	replayStop   chan struct{}
+
+	// Online Waiting Room & Side Decking state
+	Lobby       LobbyState
+	ActiveDeck  *data.Deck
 }
 
 // StartLocalSolo boots a full MR5 local duel directly on ocgcore.dll with a tactical AI opponent!
@@ -118,11 +122,14 @@ func StartLocalSolo(
 }
 
 // StartHandTest launches a vanilla EDOPro Test Hand solitaire session directly on ocgcore64.dll.
-func StartHandTest(
+// StartHandTestWithOptions runs a configurable solitaire opening-hand test on ocgcore64.dll.
+func StartHandTestWithOptions(
 	root string,
 	db *data.CardDB,
 	playerName string,
 	deck *data.Deck,
+	startLP, startHand int,
+	rule string,
 	noShuffle bool,
 	onChange func(),
 ) (*Session, error) {
@@ -134,11 +141,23 @@ func StartHandTest(
 		return nil, err
 	}
 	flags := DUEL_MODE_MR5
+	switch rule {
+	case "MR4":
+		flags = DUEL_MODE_MR4
+	case "MR3":
+		flags = DUEL_MODE_MR3
+	}
 	if noShuffle {
 		flags |= DUEL_PSEUDO_SHUFFLE
 	}
-	st := NewDuelState(db, "Test Hand · "+deck.Name, playerName, "Training Dummy", 8000)
-	nd, err := core.NewDuelWithOptions(root, db, flags, 8000, 5, 1, func(msg string) {
+	if startLP <= 0 {
+		startLP = 8000
+	}
+	if startHand <= 0 || startHand > 15 {
+		startHand = 5
+	}
+	st := NewDuelState(db, "Test Hand · "+deck.Name, playerName, "Training Dummy", startLP)
+	nd, err := core.NewDuelWithOptions(root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
 	if err != nil {
@@ -161,9 +180,20 @@ func StartHandTest(
 		onChange:  onChange,
 		ChainMode: "auto",
 	}
-	st.AddLog(fmt.Sprintf("Test Hand started · %s (%d/%d)", deck.Name, len(deck.Main), len(deck.Extra)))
+	st.AddLog(fmt.Sprintf("Test Hand started · %s (%d/%d, %d cards)", deck.Name, len(deck.Main), len(deck.Extra), startHand))
 	sess.pumpLocal()
 	return sess, nil
+}
+
+func StartHandTest(
+	root string,
+	db *data.CardDB,
+	playerName string,
+	deck *data.Deck,
+	noShuffle bool,
+	onChange func(),
+) (*Session, error) {
+	return StartHandTestWithOptions(root, db, playerName, deck, 8000, 5, "MR5", noShuffle, onChange)
 }
 
 // StartPuzzle launches a vanilla EDOPro .lua Duel Puzzle natively on ocgcore64.dll!
@@ -204,16 +234,25 @@ func StartPuzzle(
 	return sess, nil
 }
 
-// StartReplay opens and plays back a vanilla EDOPro .yrpX replay file!
+// StartReplay opens and plays back a vanilla EDOPro .yrpX or legacy .yrp (YRP1) replay file!
 func StartReplay(
 	root string,
 	db *data.CardDB,
 	replayPath string,
 	onChange func(),
 ) (*Session, error) {
-	rf, err := LoadYRPX(replayPath)
+	rf, err := LoadReplay(replayPath)
 	if err != nil {
 		return nil, err
+	}
+	// Synthesize YRP1 packet stream natively on ocgcore64.dll so legacy .yrp replays play with full VFX!
+	if rf.IsYRP1 && len(rf.Packets) == 0 && len(rf.Decks) >= 2 {
+		if pkts, turns, err := simulateYRP1(root, db, rf); err == nil && len(pkts) > 0 {
+			rf.Packets = pkts
+			rf.TurnCount = turns
+		} else if err != nil {
+			return nil, fmt.Errorf("YRP1 simulation failed: %w", err)
+		}
 	}
 	p0, p1 := "Player 1", "Player 2"
 	if len(rf.Players) >= 1 && rf.Players[0] != "" {
@@ -222,7 +261,11 @@ func StartReplay(
 	if len(rf.Players) >= 2 && rf.Players[1] != "" {
 		p1 = rf.Players[1]
 	}
-	st := NewDuelState(db, "Replay · "+rf.Name, p0, p1, 8000)
+	startLP := int(rf.StartLP)
+	if startLP <= 0 {
+		startLP = 8000
+	}
+	st := NewDuelState(db, "Replay · "+rf.Name, p0, p1, startLP)
 	sess := &Session{
 		Root:         root,
 		Mode:         "replay",
@@ -239,6 +282,54 @@ func StartReplay(
 	sess.stepReplaySetupLocked()
 	go sess.replayLoop()
 	return sess, nil
+}
+
+// simulateYRP1 replays a legacy .yrp seed+decks+responses file natively on ocgcore64.dll.
+func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, int, error) {
+	core, err := LoadOCGCore(root)
+	if err != nil {
+		return nil, 0, err
+	}
+	flags := rf.DuelFlags
+	if flags == 0 {
+		flags = DUEL_MODE_MR5
+	}
+	nd, err := core.NewDuelWithSeed(root, db, rf.Seed, flags, rf.StartLP, rf.StartHand, rf.DrawCount, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer nd.Close()
+
+	d0 := &data.Deck{Main: rf.Decks[0].Main, Extra: rf.Decks[0].Extra}
+	d1 := &data.Deck{Main: rf.Decks[1].Main, Extra: rf.Decks[1].Extra}
+	nd.AddDeck(0, d0)
+	nd.AddDeck(1, d1)
+	nd.Start()
+
+	var packets []RawPacket
+	respIdx := 0
+	turns := 0
+	for iter := 0; iter < 500; iter++ {
+		status := nd.Process()
+		msgs := nd.PopMessages()
+		for _, m := range msgs {
+			if m.Type == MsgNewTurn {
+				turns++
+			}
+			packets = append(packets, RawPacket{Type: m.Type, Data: append([]byte(nil), m.Data...)})
+		}
+		if status == OCG_DUEL_STATUS_END {
+			break
+		}
+		if status == OCG_DUEL_STATUS_AWAITING {
+			if respIdx >= len(rf.Responses) {
+				break
+			}
+			nd.SetResponse(rf.Responses[respIdx])
+			respIdx++
+		}
+	}
+	return packets, turns, nil
 }
 
 func (s *Session) stepReplaySetupLocked() {
@@ -392,10 +483,15 @@ func StartOnline(
 	st.LastBanner = fmt.Sprintf("Connecting to %s:%d (%s)...", host, port, pass)
 
 	sess := &Session{
-		Mode:      "online",
-		State:     st,
-		onChange:  onChange,
-		ChainMode: "auto",
+		Mode:       "online",
+		State:      st,
+		onChange:   onChange,
+		ChainMode:  "auto",
+		ActiveDeck: playerDeck.Clone(),
+		Lobby: LobbyState{
+			InLobby:    true,
+			StatusText: fmt.Sprintf("Connecting to %s:%d...", host, port),
+		},
 	}
 
 	cli := &NetClient{
@@ -404,11 +500,41 @@ func StartOnline(
 		Pass:     pass,
 		IsSrvPro: isSrvPro,
 		Name:     playerName,
-		Deck:     playerDeck,
+		Deck:     sess.ActiveDeck,
 		OnStatus: func(status string) {
 			sess.mu.Lock()
 			st.LastBanner = status
+			sess.Lobby.StatusText = status
 			st.AddLog(status)
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnLobby: func(fn func(*LobbyState)) {
+			sess.mu.Lock()
+			fn(&sess.Lobby)
+			// Mirror lobby player names into DuelState names
+			if sess.Lobby.Players[0] != "" {
+				st.PlayerNames[0] = sess.Lobby.Players[0]
+			}
+			if sess.Lobby.Players[1] != "" {
+				st.PlayerNames[1] = sess.Lobby.Players[1]
+			}
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnPlayerJoin: func() {
+			sess.mu.Lock()
+			st.emitAudio("playerenter", "")
+			sess.mu.Unlock()
+		},
+		OnTimeLimit: func(player uint8, leftSec int) {
+			sess.mu.Lock()
+			p := st.mapPlayer(player)
+			st.TurnTimer[p] = leftSec
 			sess.mu.Unlock()
 			if onChange != nil {
 				onChange()
@@ -576,6 +702,20 @@ func (s *Session) SendCounterSelection(counts []uint16) {
 	s.SendBytes(buf)
 }
 
+// SendSortSelection sends a card/chain order for MSG_SORT_CARD / MSG_SORT_CHAIN.
+// Passing autoOrder=true sends the vanilla 0xff auto-sort sentinel.
+func (s *Session) SendSortSelection(order []int, autoOrder bool) {
+	if autoOrder || len(order) == 0 {
+		s.SendBytes([]byte{0xff})
+		return
+	}
+	buf := make([]byte, len(order))
+	for i, idx := range order {
+		buf[i] = uint8(idx)
+	}
+	s.SendBytes(buf)
+}
+
 // SendRPS sends Rock (2) / Scissors (1) / Paper (3) for both online STOC_SELECT_HAND and native MSG_ROCK_PAPER_SCISSORS.
 func (s *Session) SendRPS(choice uint8) {
 	s.mu.Lock()
@@ -606,6 +746,82 @@ func (s *Session) SendTP(goFirst bool) {
 	}
 	if s.onChange != nil {
 		s.onChange()
+	}
+}
+
+// Lobby helpers for Online Waiting Room & Side Decking.
+func (s *Session) LobbySetReady(ready bool) {
+	s.mu.Lock()
+	cli := s.netCli
+	deck := s.ActiveDeck
+	s.mu.Unlock()
+	if cli == nil {
+		return
+	}
+	if ready {
+		if deck != nil {
+			_ = cli.SendDeck(deck)
+		}
+		_ = cli.SendReady()
+	} else {
+		_ = cli.SendNotReady()
+	}
+}
+
+func (s *Session) LobbyUpdateDeck(d *data.Deck) {
+	if d == nil {
+		return
+	}
+	s.mu.Lock()
+	s.ActiveDeck = d.Clone()
+	cli := s.netCli
+	wasSide := s.Lobby.SideDecking
+	if wasSide {
+		s.Lobby.SideDecking = false
+		s.Lobby.WaitingSide = true
+	}
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendDeck(s.ActiveDeck)
+	}
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
+func (s *Session) LobbyStartDuel() {
+	s.mu.Lock()
+	cli := s.netCli
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendStart()
+	}
+}
+
+func (s *Session) LobbyToDuelist() {
+	s.mu.Lock()
+	cli := s.netCli
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendToDuelist()
+	}
+}
+
+func (s *Session) LobbyToObserver() {
+	s.mu.Lock()
+	cli := s.netCli
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendToObserver()
+	}
+}
+
+func (s *Session) LobbyKick(slot uint8) {
+	s.mu.Lock()
+	cli := s.netCli
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendKick(slot)
 	}
 }
 
@@ -901,6 +1117,9 @@ func computeBotResponse(st *DuelState) []byte {
 
 	case PromptSelectOption:
 		return intResp(0)
+
+	case PromptSortCard, PromptSortChain:
+		return []byte{0xff}
 	}
 	return intResp(0)
 }

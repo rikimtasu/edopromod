@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
@@ -112,6 +113,9 @@ func (a *App) renderServers() {
 				})
 				ui.Button("Host").OnClick(func() {
 					a.HostOpen.Set(true)
+				})
+				ui.Button("Direct IP").OnClick(func() {
+					a.DirectOpen.Set(true)
 				})
 				ui.Spacer()
 				ui.TextInput(a.RoomFilter).Placeholder("Filter...").Style(s.Width(180))
@@ -329,4 +333,67 @@ func (a *App) buildHostRoomCode() string {
 		parts = append(parts, "NS")
 	}
 	return strings.Join(parts, ",") + "#" + strings.TrimSpace(a.HostPass.Get())
+}
+
+func (a *App) renderDirectConnectModal() {
+	ui.Dynamic(func() {
+		if !a.DirectOpen.Get() {
+			return
+		}
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(5, 7, 12, 0.72)),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(420),
+				s.Background(theme.BgGlassDeep),
+				s.BorderWidth(1.5),
+				s.BorderColor(theme.BorderGold),
+				s.Radius(10),
+				s.Padding(20),
+				s.Gap(12),
+			).Children(func() {
+				ui.Text("Direct IP / LAN Connect").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				formRow("Host / IP", func() {
+					ui.TextInput(a.DirectHost).Placeholder("127.0.0.1").Style(s.Width(220))
+				})
+				formRow("Port", func() {
+					ui.TextInput(a.DirectPort).Placeholder("7911").Style(s.Width(220))
+				})
+				formRow("Room Password", func() {
+					ui.TextInput(a.DirectPass).Placeholder("Optional").Style(s.Width(220))
+				})
+				formRow("SrvPro / Legacy Compat", func() {
+					ui.Switch(a.DirectCompat, "")
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
+					ui.Button("Cancel").OnClick(func() { a.DirectOpen.Set(false) })
+					ui.PrimaryButton("Connect").OnClick(func() {
+						host := strings.TrimSpace(a.DirectHost.Get())
+						if host == "" {
+							host = "127.0.0.1"
+						}
+						port, err := strconv.Atoi(strings.TrimSpace(a.DirectPort.Get()))
+						if err != nil || port <= 0 {
+							port = 7911
+						}
+						pass := strings.TrimSpace(a.DirectPass.Get())
+						a.DirectOpen.Set(false)
+						a.LaunchDuel(DuelLaunchConfig{
+							Mode:       "online",
+							Title:      fmt.Sprintf("Direct · %s:%d", host, port),
+							Host:       host,
+							Port:       port,
+							Pass:       pass,
+							IsSrvPro:   a.DirectCompat.Get(),
+							PlayerDeck: a.CurrentDeck.Get(),
+						})
+					})
+				})
+			})
+		})
+	})
 }

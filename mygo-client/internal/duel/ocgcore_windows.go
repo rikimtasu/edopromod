@@ -318,6 +318,19 @@ func (o *OCGCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog fu
 }
 
 func (o *OCGCore) NewDuelWithOptions(root string, db *data.CardDB, flags uint64, startLP, startHand, drawCount uint32, onLog func(string)) (*NativeDuel, error) {
+	var seed [4]uint64
+	var rb [32]byte
+	_, _ = rand.Read(rb[:])
+	for i := 0; i < 4; i++ {
+		seed[i] = binary.LittleEndian.Uint64(rb[i*8:])
+		if seed[i] == 0 {
+			seed[i] = uint64(i + 1337)
+		}
+	}
+	return o.NewDuelWithSeed(root, db, seed, flags, startLP, startHand, drawCount, onLog)
+}
+
+func (o *OCGCore) NewDuelWithSeed(root string, db *data.CardDB, seed [4]uint64, flags uint64, startLP, startHand, drawCount uint32, onLog func(string)) (*NativeDuel, error) {
 	initCallbacks()
 
 	var dirs []string
@@ -342,14 +355,8 @@ func (o *OCGCore) NewDuelWithOptions(root string, db *data.CardDB, flags uint64,
 	activeCores[id] = ctx
 	activeCoresMu.Unlock()
 
-	var seed [4]uint64
-	var rb [32]byte
-	_, _ = rand.Read(rb[:])
-	for i := 0; i < 4; i++ {
-		seed[i] = binary.LittleEndian.Uint64(rb[i*8:])
-		if seed[i] == 0 {
-			seed[i] = uint64(i + 1337)
-		}
+	if seed[0] == 0 && seed[1] == 0 && seed[2] == 0 && seed[3] == 0 {
+		seed = [4]uint64{1337, 2674, 4011, 5348}
 	}
 	if startLP == 0 {
 		startLP = 8000

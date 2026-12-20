@@ -14,9 +14,22 @@ func TestReplayLoadVanillaAndRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadYRPX(vanilla _LastReplay.yrpX) failed: %v", err)
 		}
-		t.Logf("Loaded vanilla .yrpX: players=%v turns=%d packets=%d", rf.Players, rf.TurnCount, len(rf.Packets))
+		t.Logf("Loaded vanilla .yrpX: players=%v turns=%d packets=%d embeddedDecks=%d", rf.Players, rf.TurnCount, len(rf.Packets), len(rf.Decks))
 		if len(rf.Packets) == 0 {
 			t.Fatalf("expected non-empty packet stream from vanilla replay")
+		}
+	}
+
+	// 1b. Test reading legacy .yrp (YRP1) if present
+	yrp1Path := filepath.Join("..", "..", "..", "build", "gframe", "replay", "_LastReplay.yrp")
+	if _, err := os.Stat(yrp1Path); err == nil {
+		rf1, err := LoadReplay(yrp1Path)
+		if err != nil {
+			t.Fatalf("LoadReplay(vanilla _LastReplay.yrp) failed: %v", err)
+		}
+		t.Logf("Loaded legacy .yrp (YRP1): players=%v decks=%d responses=%d", rf1.Players, len(rf1.Decks), len(rf1.Responses))
+		if !rf1.IsYRP1 || len(rf1.Players) < 2 {
+			t.Fatalf("unexpected YRP1 metadata: %+v", rf1)
 		}
 	}
 

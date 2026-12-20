@@ -31,6 +31,8 @@ func (a *App) renderDeckEditor() {
 		_ = a.SearchATKMax.Get()
 		_ = a.SearchDEFMin.Get()
 		_ = a.SearchDEFMax.Get()
+		_ = a.SearchLinkMask.Get()
+		_ = a.SearchEffectMask.Get()
 		_ = a.SearchSort.Get()
 		_ = a.SelectedBanlist.Get()
 		a.RunSearch()
@@ -257,18 +259,10 @@ func (a *App) renderDeckCanvas() {
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					ui.Button("Test Hand").OnClick(func() {
-						d := a.CurrentDeck.Get()
-						if d == nil || len(d.Main) == 0 {
-							a.ShowToast("Add cards to your deck first")
-							return
-						}
-						a.LaunchDuel(DuelLaunchConfig{
-							Mode:       "handtest",
-							Title:      "Test Hand · " + d.Name,
-							PlayerName: a.SetNickname.Get(),
-							PlayerDeck: d.Clone(),
-							NoShuffle:  a.SetNoShuffle.Get(),
-						})
+						a.launchConfiguredHandTest()
+					})
+					ui.Button("Hand Config").Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+						a.HandTestOpen.Set(true)
 					})
 					ui.PrimaryButton("Deck AI").OnClick(func() { a.DeckAIOpen.Set(true) })
 				})
@@ -513,6 +507,79 @@ func (a *App) renderCardPool() {
 							a.SearchATKMax.Set("")
 							a.SearchDEFMin.Set("")
 							a.SearchDEFMax.Set("")
+							a.SearchLinkMask.Set(0)
+							a.SearchEffectMask.Set(0)
+						})
+					})
+
+					// Vanilla EDOPro Link Marker 3x3 Grid & Effect Category Selector
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
+						ui.Dynamic(func() {
+							lm := a.SearchLinkMask.Get()
+							type lmBtn struct {
+								lbl  string
+								mask uint32
+							}
+							rows := [][]lmBtn{
+								{{"↖", 0x040}, {"↑", 0x080}, {"↗", 0x100}},
+								{{"←", 0x008}, {"·", 0}, {"→", 0x020}},
+								{{"↙", 0x001}, {"↓", 0x002}, {"↘", 0x004}},
+							}
+							ui.Column().Style(s.Gap(2)).Children(func() {
+								for _, row := range rows {
+									r := row
+									ui.Row().Style(s.Gap(2)).Children(func() {
+										for _, btn := range r {
+											b := btn
+											active := b.mask != 0 && (lm&b.mask) != 0
+											bg := theme.BgSurface
+											fg := theme.TextDim
+											if active {
+												bg = s.RGBA(88, 199, 234, 0.25)
+												fg = theme.DuelCyan
+											}
+											ui.Box().Style(
+												s.Width(22), s.Height(18), s.Radius(3),
+												s.Background(bg), s.Align(s.Center), s.Justify(s.Center),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												if b.mask == 0 {
+													a.SearchLinkMask.Set(0)
+												} else {
+													a.SearchLinkMask.Set(lm ^ b.mask)
+												}
+											}).Children(func() {
+												ui.Text(b.lbl).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(fg))
+											})
+										}
+									})
+								}
+							})
+						})
+
+						ui.Column().Style(s.Grow(1), s.Gap(5), s.Align(s.End)).Children(func() {
+							ui.Dynamic(func() {
+								em := a.SearchEffectMask.Get()
+								lbl := "Effect Filters..."
+								if em != 0 {
+									lbl = "Effects (Active)"
+								}
+								ui.Button(lbl).Style(s.Width(s.Fill), s.Padding(5, 8), s.FontSize(11)).OnClick(func() {
+									a.EffectFilterOpen.Set(true)
+								})
+							})
+							ui.Button("Download Deck Art").Style(s.Width(s.Fill), s.Padding(5, 8), s.FontSize(11)).OnClick(func() {
+								if d := a.CurrentDeck.Get(); d != nil {
+									ids := make([]uint32, 0, len(d.Main)+len(d.Extra)+len(d.Side))
+									ids = append(ids, d.Main...)
+									ids = append(ids, d.Extra...)
+									ids = append(ids, d.Side...)
+									for _, id := range ids {
+										_ = a.Art.Get(id)
+									}
+									a.ShowToast(fmt.Sprintf("Queued art sync for %d deck cards", len(ids)))
+								}
+							})
 						})
 					})
 				})
@@ -559,6 +626,17 @@ func (a *App) renderCardPool() {
 						)
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+						ui.Dynamic(func() {
+							_ = a.DeckVersion.Get()
+							if d := a.CurrentDeck.Get(); d != nil {
+								if cnt := d.CountCopies(a.GetDB(), card.ID); cnt > 0 {
+									ui.Text(fmt.Sprintf("×%d", cnt)).Style(
+										s.FontSize(10.5), s.FontWeight(s.Bold),
+										s.TextColor(theme.MillenniumGoldBright), s.Padding(0, 3),
+									)
+								}
+							}
+						})
 						ui.Text("+").Style(
 							s.FontSize(15),
 							s.FontWeight(s.Bold),
@@ -1026,6 +1104,139 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 			a.DeckAIReport.Set(report)
 		})
 	}()
+}
+
+func (a *App) launchConfiguredHandTest() {
+	d := a.CurrentDeck.Get()
+	if d == nil || len(d.Main) == 0 {
+		a.ShowToast("Add cards to your deck first")
+		return
+	}
+	lp, err := strconv.Atoi(strings.TrimSpace(a.HandTestLP.Get()))
+	if err != nil || lp <= 0 {
+		lp = 8000
+	}
+	hand, err := strconv.Atoi(strings.TrimSpace(a.HandTestHand.Get()))
+	if err != nil || hand <= 0 {
+		hand = 5
+	}
+	a.LaunchDuel(DuelLaunchConfig{
+		Mode:       "handtest",
+		Title:      "Test Hand · " + d.Name,
+		PlayerName: a.SetNickname.Get(),
+		PlayerDeck: d.Clone(),
+		StartLP:    lp,
+		StartHand:  hand,
+		MasterRule: a.HandTestRule.Get(),
+		NoShuffle:  a.HandTestNoShuffle.Get(),
+	})
+}
+
+func (a *App) renderHandTestSettingsModal() {
+	ui.Dynamic(func() {
+		if !a.HandTestOpen.Get() {
+			return
+		}
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(5, 7, 12, 0.72)),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(400),
+				s.Background(theme.BgGlassDeep),
+				s.BorderWidth(1.5),
+				s.BorderColor(theme.BorderGold),
+				s.Radius(10),
+				s.Padding(20),
+				s.Gap(12),
+			).Children(func() {
+				ui.Text("Hand Test Settings").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				formRow("Starting Hand", func() {
+					ui.TextInput(a.HandTestHand).Placeholder("5").Style(s.Width(180))
+				})
+				formRow("Starting LP", func() {
+					ui.TextInput(a.HandTestLP).Placeholder("8000").Style(s.Width(180))
+				})
+				formRow("Master Rule", func() {
+					ui.Select(a.HandTestRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(180))
+				})
+				formRow("No Shuffle Deck", func() {
+					ui.Switch(a.HandTestNoShuffle, "")
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
+					ui.Button("Close").OnClick(func() { a.HandTestOpen.Set(false) })
+					ui.PrimaryButton("Start Test Hand").OnClick(func() {
+						a.HandTestOpen.Set(false)
+						a.launchConfiguredHandTest()
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) renderEffectFilterModal() {
+	ui.Dynamic(func() {
+		if !a.EffectFilterOpen.Get() {
+			return
+		}
+		mask := a.SearchEffectMask.Get()
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(5, 7, 12, 0.72)),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(544),
+				s.Background(theme.BgGlassDeep),
+				s.BorderWidth(1.5),
+				s.BorderColor(theme.BorderGold),
+				s.Radius(10),
+				s.Padding(20),
+				s.Gap(12),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text("Effect Category Filter").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					ui.Button("Clear All").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+						a.SearchEffectMask.Set(0)
+					})
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+					for _, cat := range data.AllEffectCategories() {
+						item := cat
+						active := (mask & item.Mask) != 0
+						bg := theme.BgSurface
+						fg := theme.TextSecondary
+						bc := theme.BorderSubtle
+						if active {
+							bg = s.RGBA(229, 188, 97, 0.18)
+							fg = theme.MillenniumGoldBright
+							bc = theme.MillenniumGold
+						}
+						ui.Box().Style(
+							s.Width(121), s.Padding(6, 8), s.Radius(6),
+							s.Background(bg), s.BorderWidth(1), s.BorderColor(bc),
+							s.Align(s.Center), s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.SearchEffectMask.Set(mask ^ item.Mask)
+						}).Children(func() {
+							ui.Text(item.Label).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(fg), s.SingleLine(true))
+						})
+					}
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(6, 0, 0, 0)).Children(func() {
+					ui.PrimaryButton("Done").Style(s.Padding(6, 20)).OnClick(func() {
+						a.EffectFilterOpen.Set(false)
+					})
+				})
+			})
+		})
+	})
 }
 
 func renderBanBadge(limit int, size float32) {

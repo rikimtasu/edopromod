@@ -28,6 +28,8 @@ type SystemConfig struct {
 	HidePasscodes  bool
 	AddCardNames   bool
 	AutoSaveReplay bool
+	CustomBG       string
+	CustomCover    string
 	rawLines       []string
 	keyToLineIdx   map[string]int
 }
@@ -123,6 +125,10 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AddCardNames = v != "0"
 		case "auto_save_replay":
 			cfg.AutoSaveReplay = v != "0"
+		case "custom_bg":
+			cfg.CustomBG = v
+		case "custom_cover":
+			cfg.CustomCover = v
 		}
 	}
 	return cfg
@@ -165,6 +171,8 @@ func (c *SystemConfig) Save() error {
 	set("hide_passcodes", b2s(c.HidePasscodes))
 	set("add_card_names", b2s(c.AddCardNames))
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
+	set("custom_bg", c.CustomBG)
+	set("custom_cover", c.CustomCover)
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err

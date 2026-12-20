@@ -60,6 +60,62 @@ func TestAudioEngineDiscoveryAndMixing(t *testing.T) {
 	}
 }
 
+func TestAudioFormatsJukeboxAndCustomization(t *testing.T) {
+	// Verify multi-format extensions (.wav, .mp3, .ogg, .flac, .aiff)
+	for _, ext := range []string{".wav", ".mp3", ".ogg", ".flac", ".aiff", ".aif"} {
+		if !IsSupportedAudioExt(ext) {
+			t.Fatalf("expected %s to be supported", ext)
+		}
+	}
+
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	eng := NewHeadlessEngine(root, Config{
+		EnableSound: true,
+		EnableMusic: true,
+		SoundVolume: 0.8,
+		MusicVolume: 0.7,
+	})
+	defer eng.Close()
+
+	tracks := eng.ListAllBGMTracks()
+	if len(tracks) < 2 {
+		t.Fatalf("expected >=2 tracks in Jukebox library, got %d", len(tracks))
+	}
+
+	// Test Jukebox playback controls: PlayTrack, Next, Prev, Pause, Lock mode
+	eng.PlayTrack(tracks[0].Path, tracks[0].Category)
+	st0 := eng.PlaybackStatus()
+	if st0.Title == "" || st0.Format == "" {
+		t.Fatalf("expected populated Jukebox status, got %+v", st0)
+	}
+
+	eng.PlayNextTrack()
+	st1 := eng.PlaybackStatus()
+	if st1.Path == st0.Path {
+		t.Fatalf("expected PlayNextTrack to advance track from %s", st0.Path)
+	}
+
+	eng.PlayPrevTrack()
+	stBack := eng.PlaybackStatus()
+	if stBack.Path != st0.Path {
+		t.Fatalf("expected PlayPrevTrack to return to %s, got %s", st0.Path, stBack.Path)
+	}
+
+	if !eng.TogglePauseBGM() || !eng.PlaybackStatus().Paused {
+		t.Fatalf("expected TogglePauseBGM to pause playback")
+	}
+	eng.TogglePauseBGM()
+
+	// Lock mode should ignore contextual PlayBGM transitions
+	eng.SetJukeboxMode(JukeboxLock)
+	lockedPath := eng.PlaybackStatus().Path
+	eng.PlayBGM(BGMWin)
+	if eng.PlaybackStatus().Path != lockedPath {
+		t.Fatalf("expected JukeboxLock to preserve track %s, switched to %s", lockedPath, eng.PlaybackStatus().Path)
+	}
+	eng.SetJukeboxMode(JukeboxAuto)
+}
+
 func peakPCM(buf []byte) int {
 	peak := 0
 	for i := 0; i+1 < len(buf); i += 2 {

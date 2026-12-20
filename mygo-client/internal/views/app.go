@@ -45,6 +45,8 @@ type DuelLaunchConfig struct {
 	BotArchetype string
 	Format       string
 	StartLP      int
+	StartHand    int
+	MasterRule   string
 	GoFirstMode  string // "rps", "first", "second"
 	NoShuffle    bool
 	Puzzle       data.PuzzleEntry
@@ -89,6 +91,13 @@ type App struct {
 	HostNoShuffle *ui.Signal[bool]
 	HostPass      *ui.Signal[string]
 
+	// Direct IP:Port Connect modal (Vanilla LAN / Custom Server)
+	DirectOpen   *ui.Signal[bool]
+	DirectHost   *ui.Signal[string]
+	DirectPort   *ui.Signal[string]
+	DirectPass   *ui.Signal[string]
+	DirectCompat *ui.Signal[bool]
+
 	// Deck Studio
 	DeckNames       *ui.Signal[[]string]
 	SelectedDeck    *ui.Signal[string]
@@ -107,12 +116,22 @@ type App struct {
 	SearchScale     *ui.Signal[string]
 	SearchATKMin    *ui.Signal[string]
 	SearchATKMax    *ui.Signal[string]
-	SearchDEFMin    *ui.Signal[string]
-	SearchDEFMax    *ui.Signal[string]
-	FiltersOpen     *ui.Signal[bool]
-	SearchSort      *ui.Signal[string]
-	SearchResults   *ui.Signal[[]*data.Card]
-	DeckDirty       *ui.Signal[bool]
+	SearchDEFMin     *ui.Signal[string]
+	SearchDEFMax     *ui.Signal[string]
+	SearchLinkMask   *ui.Signal[uint32]
+	SearchEffectMask *ui.Signal[uint32]
+	EffectFilterOpen *ui.Signal[bool]
+	FiltersOpen      *ui.Signal[bool]
+	SearchSort       *ui.Signal[string]
+	SearchResults    *ui.Signal[[]*data.Card]
+	DeckDirty        *ui.Signal[bool]
+
+	// Hand Test Settings Dialog (Vanilla EDOPro parity)
+	HandTestOpen      *ui.Signal[bool]
+	HandTestHand      *ui.Signal[string]
+	HandTestLP        *ui.Signal[string]
+	HandTestRule      *ui.Signal[string]
+	HandTestNoShuffle *ui.Signal[bool]
 
 	// Deck File Dialogs
 	SaveAsOpen     *ui.Signal[bool]
@@ -177,8 +196,21 @@ type App struct {
 	SetHidePasscodes  *ui.Signal[bool]
 	SetAddCardNames   *ui.Signal[bool]
 	SetAutoSaveReplay *ui.Signal[bool]
+	SetCustomBG       *ui.Signal[string]
+	SetCustomCover    *ui.Signal[string]
 	Repos             *ui.Signal[[]data.RepoInfo]
 	ReposSyncing      *ui.Signal[bool]
+
+	// BGM Jukebox & Audio Customizer state
+	JukeboxOpen   *ui.Signal[bool]
+	JukeboxFilter *ui.Signal[string]
+	AudioCustTab  *ui.Signal[string]
+	AudioRev      *ui.Signal[int]
+
+	// Live FPS tracker (for ShowFPS overlay)
+	fpsFrames int
+	fpsLast   time.Time
+	fpsValue  int
 	ReposStatus       *ui.Signal[string]
 
 	// Phase 2 Duel Board hook
@@ -265,6 +297,12 @@ func NewApp(root string, dispatch func(func())) *App {
 		HostNoShuffle: ui.NewSignal(false),
 		HostPass:      ui.NewSignal(""),
 
+		DirectOpen:   ui.NewSignal(false),
+		DirectHost:   ui.NewSignal("127.0.0.1"),
+		DirectPort:   ui.NewSignal("7911"),
+		DirectPass:   ui.NewSignal(""),
+		DirectCompat: ui.NewSignal(false),
+
 		DeckNames:       newSliceSignal(deckNames),
 		SelectedDeck:    ui.NewSignal(defaultDeck),
 		CurrentDeck:     ui.NewSignal(&data.Deck{Name: defaultDeck}),
@@ -282,12 +320,20 @@ func NewApp(root string, dispatch func(func())) *App {
 		SearchScale:     ui.NewSignal(""),
 		SearchATKMin:    ui.NewSignal(""),
 		SearchATKMax:    ui.NewSignal(""),
-		SearchDEFMin:    ui.NewSignal(""),
-		SearchDEFMax:    ui.NewSignal(""),
-		FiltersOpen:     ui.NewSignal(false),
-		SearchSort:      ui.NewSignal("Name"),
-		SearchResults:   newSliceSignal([]*data.Card{}),
-		DeckDirty:       ui.NewSignal(false),
+		SearchDEFMin:      ui.NewSignal(""),
+		SearchDEFMax:      ui.NewSignal(""),
+		SearchLinkMask:    ui.NewSignal[uint32](0),
+		SearchEffectMask:  ui.NewSignal[uint32](0),
+		EffectFilterOpen:  ui.NewSignal(false),
+		FiltersOpen:       ui.NewSignal(false),
+		SearchSort:        ui.NewSignal("Name"),
+		SearchResults:     newSliceSignal([]*data.Card{}),
+		DeckDirty:         ui.NewSignal(false),
+		HandTestOpen:      ui.NewSignal(false),
+		HandTestHand:      ui.NewSignal("5"),
+		HandTestLP:        ui.NewSignal("8000"),
+		HandTestRule:      ui.NewSignal("MR5"),
+		HandTestNoShuffle: ui.NewSignal(cfg.NoShuffleDeck),
 
 		SaveAsOpen:     ui.NewSignal(false),
 		SaveAsName:     ui.NewSignal(""),
@@ -346,12 +392,26 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetHidePasscodes:  ui.NewSignal(cfg.HidePasscodes),
 		SetAddCardNames:   ui.NewSignal(cfg.AddCardNames),
 		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
+		SetCustomBG:       ui.NewSignal(cfg.CustomBG),
+		SetCustomCover:    ui.NewSignal(cfg.CustomCover),
 		Repos:             newSliceSignal(data.LoadRepos(root)),
 		ReposSyncing:      ui.NewSignal(false),
 		ReposStatus:       ui.NewSignal(""),
 
+		JukeboxOpen:   ui.NewSignal(false),
+		JukeboxFilter: ui.NewSignal(""),
+		AudioCustTab:  ui.NewSignal("bgm"),
+		AudioRev:      ui.NewSignal(0),
+		fpsLast:       time.Now(),
+
 		DuelActive:  ui.NewSignal(false),
 		DuelSummary: ui.NewSignal(""),
+	}
+	if cfg.CustomBG != "" {
+		a.Art.SetCustomBackground(cfg.CustomBG)
+	}
+	if cfg.CustomCover != "" {
+		a.Art.SetCustomCardBack(cfg.CustomCover)
 	}
 
 	if defaultDeck != "" {
@@ -610,9 +670,11 @@ func (a *App) RunSearch() {
 		ATKMax:    parseOptInt(a.SearchATKMax.Get()),
 		DEFMin:    parseOptInt(a.SearchDEFMin.Get()),
 		DEFMax:    parseOptInt(a.SearchDEFMax.Get()),
-		SortBy:    a.SearchSort.Get(),
-		Banlist:   db.BanlistByName(a.SelectedBanlist.Get()),
-		LimitOnly: limOnly,
+		SortBy:      a.SearchSort.Get(),
+		Banlist:     db.BanlistByName(a.SelectedBanlist.Get()),
+		LimitOnly:   limOnly,
+		LinkMarkers: a.SearchLinkMask.Get(),
+		EffectMask:  a.SearchEffectMask.Get(),
 	}, 400)
 	a.SearchResults.Set(res)
 }
@@ -787,9 +849,14 @@ func (a *App) View() {
 		a.renderSaveAsModal()
 		a.renderRenameDeckModal()
 		a.renderDeleteDeckModal()
+		a.renderHandTestSettingsModal()
+		a.renderEffectFilterModal()
 		a.renderHostRoomModal()
+		a.renderDirectConnectModal()
 		a.renderReplayRenameModal()
+		a.renderJukeboxModal()
 		a.renderToast()
+		a.renderFPSOverlay()
 	})
 }
 
@@ -829,6 +896,22 @@ func (a *App) renderTopBar() {
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
+			// BGM Jukebox quick trigger
+			ui.Box().Style(
+				s.Padding(6, 9),
+				s.Radius(6),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(theme.BgSurface)),
+			).OnClick(func() {
+				a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
+			}).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+					ui.Icon(theme.IconMusic).Style(s.Width(15), s.Height(15), s.TextColor(theme.MillenniumGoldBright))
+					ui.Text("Jukebox").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
+				})
+			})
 			// Compact Audio Mute toggle
 			ui.Dynamic(func() {
 				muted := a.AudioMuted.Get()
@@ -905,6 +988,42 @@ func (a *App) renderToast() {
 			s.Padding(8, 14),
 		).Children(func() {
 			ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(theme.MillenniumGoldBright))
+		})
+	})
+}
+
+func (a *App) renderFPSOverlay() {
+	ui.Dynamic(func() {
+		if !a.SetShowFPS.Get() {
+			return
+		}
+		ui.Box().IgnoreInput(true).Style(
+			s.Position(s.Absolute),
+			s.Right(8),
+			s.Bottom(6),
+			s.Width(64),
+			s.Height(20),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			now := p.Now()
+			if now.IsZero() {
+				now = time.Now()
+			}
+			a.fpsFrames++
+			elapsed := now.Sub(a.fpsLast)
+			if elapsed >= 500*time.Millisecond {
+				if elapsed > 0 {
+					a.fpsValue = int(float64(a.fpsFrames)/elapsed.Seconds() + 0.5)
+				}
+				a.fpsFrames = 0
+				a.fpsLast = now
+			}
+			lbl := "FPS: 60"
+			if a.fpsValue > 0 {
+				lbl = fmt.Sprintf("FPS: %d", a.fpsValue)
+			}
+			p.Fill(r, s.RGBA(9, 12, 20, 0.72), 4)
+			l := p.ShapeText(lbl, s.Of(s.FontSize(10.5), s.FontWeight(s.Semibold)), 0)
+			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.MillenniumGold)
 		})
 	})
 }

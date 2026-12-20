@@ -52,21 +52,26 @@ const (
 	MsgSelectPlace       uint8 = 18
 	MsgSelectPosition    uint8 = 19
 	MsgSelectTribute     uint8 = 20
+	MsgSortChain         uint8 = 21
 	MsgSelectCounter     uint8 = 22
 	MsgSelectSum         uint8 = 23
 	MsgSelectDisfield    uint8 = 24
+	MsgSortCard          uint8 = 25
 	MsgSelectUnselect    uint8 = 26
 	MsgConfirmDeckTop    uint8 = 30
 	MsgConfirmCards      uint8 = 31
 	MsgShuffleDeck       uint8 = 32
 	MsgShuffleHand       uint8 = 33
+	MsgSwapGraveDeck     uint8 = 35
 	MsgShuffleExtra      uint8 = 39
 	MsgNewTurn           uint8 = 40
 	MsgNewPhase          uint8 = 41
+	MsgConfirmExtraTop   uint8 = 42
 	MsgMove              uint8 = 50
 	MsgPosChange         uint8 = 53
 	MsgSet               uint8 = 54
 	MsgSwap              uint8 = 55
+	MsgFieldDisabled     uint8 = 56
 	MsgSummoning         uint8 = 60
 	MsgSummoned          uint8 = 61
 	MsgSpSummoning       uint8 = 62
@@ -153,10 +158,51 @@ const (
 	PromptAnnounceAttrib
 	PromptAnnounceNumber
 	PromptAnnounceCard
+	PromptSortCard
+	PromptSortChain
 	PromptRPS
 	PromptSelectTP
 	PromptGameOver
 )
+
+// VisualEventKind identifies a GPU duel animation event (Shadowverse: Worlds Beyond style).
+type VisualEventKind int
+
+const (
+	VisualSummon VisualEventKind = iota + 1
+	VisualSpSummon
+	VisualFlipSummon
+	VisualAttack
+	VisualChain
+	VisualDraw
+	VisualMove
+	VisualDestroy
+	VisualDamage
+	VisualRecover
+	VisualTurn
+	VisualPhase
+	VisualWin
+)
+
+// VisualEvent carries structured animation metadata from DuelState to the GPU VFX layer.
+type VisualEvent struct {
+	Kind     VisualEventKind
+	Code     uint32
+	CardName string
+	CardType uint32
+	ATK      int32
+	FromCon  int
+	FromLoc  uint32
+	FromSeq  int
+	ToCon    int
+	ToLoc    uint32
+	ToSeq    int
+	Amount   int
+	LinkNo   int
+	Turn     int
+	Title    string
+	SubTitle string
+}
 
 type ActionOption struct {
 	Category int // 0=Summon, 1=SpSummon, 2=Repos, 3=MSet, 4=SSet, 5=Activate, 6=ToBP, 7=ToEP, 8=Attack
@@ -228,23 +274,54 @@ type DuelState struct {
 	DeckCount  [2]int
 	ExtraCount [2]int
 
-	ActivePrompt Prompt
-	SelectedIdxs map[int]bool
-	ChainStack   []ChainLink
-	HintBanner   string
-	NeedsSync    bool
-	Log          []string
-	Chat         []ChatMessage
-	LastBanner   string
+	ActivePrompt  Prompt
+	SelectedIdxs  map[int]bool
+	ChainStack    []ChainLink
+	HintBanner    string
+	NeedsSync     bool
+	Log           []string
+	Chat          []ChatMessage
+	LastBanner    string
+	DisabledZones uint32   // bitmask matching MsgFieldDisabled (local player mapped)
+	RevealedTitle string   // non-blocking card confirm/reveal banner
+	RevealedCards []uint32 // card codes shown by MSG_CONFIRM_*
+	TurnTimer     [2]int   // seconds remaining per player from STOC_TIME_LIMIT
 
 	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
 	OnAudio func(sfx, bgmHint string)
+	// OnVisual is an optional callback triggered for GPU duel animations.
+	OnVisual func(ev VisualEvent)
 }
 
 func (s *DuelState) emitAudio(sfx, bgmHint string) {
 	if s.OnAudio != nil {
 		s.OnAudio(sfx, bgmHint)
 	}
+}
+
+func (s *DuelState) emitVisual(ev VisualEvent) {
+	if s.OnVisual != nil {
+		s.OnVisual(ev)
+	}
+}
+
+// IsZoneDisabled reports whether (con, loc, seq) is blocked by MSG_FIELD_DISABLED.
+func (s *DuelState) IsZoneDisabled(con int, loc uint32, seq int) bool {
+	if s.DisabledZones == 0 || con < 0 || con > 1 {
+		return false
+	}
+	base := con * 16
+	switch loc {
+	case LocMZone:
+		if seq >= 0 && seq <= 6 {
+			return (s.DisabledZones & (1 << uint(base+seq))) != 0
+		}
+	case LocSZone:
+		if seq >= 0 && seq <= 7 {
+			return (s.DisabledZones & (1 << uint(base+8+seq))) != 0
+		}
+	}
+	return false
 }
 
 func (s *DuelState) lpMoodHint() string {
@@ -537,8 +614,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLog(s.LastBanner)
 		if s.Winner == 0 {
 			s.emitAudio("", "win")
+			s.emitVisual(VisualEvent{Kind: VisualWin, ToCon: 0, Title: "VICTORY", SubTitle: s.PlayerNames[0]})
+		} else if s.Winner == 2 {
+			s.emitAudio("", "lose")
+			s.emitVisual(VisualEvent{Kind: VisualWin, ToCon: 2, Title: "DRAW", SubTitle: "Duel Ended in a Draw"})
 		} else {
 			s.emitAudio("", "lose")
+			s.emitVisual(VisualEvent{Kind: VisualWin, ToCon: 1, Title: "DEFEAT", SubTitle: s.PlayerNames[1] + " Wins"})
 		}
 
 	case MsgNewTurn:
@@ -550,6 +632,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, who)
 		s.AddLog(fmt.Sprintf("── Turn %d (%s) ──", s.Turn, who))
 		s.emitAudio("nextturn", "")
+		title := fmt.Sprintf("TURN %d · YOUR TURN", s.Turn)
+		if s.TurnPlayer == 1 {
+			title = fmt.Sprintf("TURN %d · OPPONENT TURN", s.Turn)
+		}
+		s.emitVisual(VisualEvent{Kind: VisualTurn, ToCon: s.TurnPlayer, Turn: s.Turn, Title: title, SubTitle: who})
 
 	case MsgNewPhase:
 		ph := r.u16()
@@ -557,11 +644,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, s.PhaseFullName())
 		s.AddLog("Phase → " + s.PhaseFullName())
 		s.emitAudio("phase", "")
+		if ph == PhaseMain1 || ph == PhaseBattleSt || ph == PhaseMain2 || ph == PhaseEnd {
+			s.emitVisual(VisualEvent{Kind: VisualPhase, ToCon: s.TurnPlayer, Title: s.PhaseFullName(), SubTitle: fmt.Sprintf("Turn %d", s.Turn)})
+		}
 
 	case MsgDraw:
 		rawP := r.u8()
 		p := s.mapPlayer(rawP)
 		cnt := r.count(compat)
+		var lastCode uint32
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			if !compat {
@@ -569,6 +660,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			} else {
 				code &= 0x7fffffff
 			}
+			lastCode = code
 			fc := &FieldCard{
 				Code: code,
 				Con:  p,
@@ -588,6 +680,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLog(fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt))
 		if cnt > 0 {
 			s.emitAudio("draw", "")
+			s.emitVisual(VisualEvent{
+				Kind:    VisualDraw,
+				Code:    lastCode,
+				FromCon: p, FromLoc: LocDeck,
+				ToCon: p, ToLoc: LocHand,
+				Amount: cnt,
+			})
 		}
 
 	case MsgMove:
@@ -618,9 +717,31 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			// ReasonDestroy = 0x1
 			if reason&0x1 != 0 && (uint32(prev.loc) == LocMZone || uint32(prev.loc) == LocSZone) {
 				s.emitAudio("destroyed", "")
+				s.emitVisual(VisualEvent{
+					Kind: VisualDestroy, Code: card.Code, CardName: s.cardName(card.Code),
+					FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
+					ToCon: pCurr, ToLoc: LocGrave,
+				})
+			} else if uint32(prev.loc) == LocMZone || uint32(prev.loc) == LocSZone || uint32(prev.loc) == LocHand {
+				s.emitVisual(VisualEvent{
+					Kind: VisualMove, Code: card.Code,
+					FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
+					ToCon: pCurr, ToLoc: LocGrave,
+				})
 			}
 		} else if uint32(curr.loc) == LocRemoved {
 			s.AddLog(fmt.Sprintf("%s banished", s.cardName(card.Code)))
+			s.emitVisual(VisualEvent{
+				Kind: VisualMove, Code: card.Code,
+				FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
+				ToCon: pCurr, ToLoc: LocRemoved,
+			})
+		} else if uint32(prev.loc) != 0 && uint32(curr.loc) != 0 && (uint32(prev.loc) != uint32(curr.loc) || pPrev != pCurr) {
+			s.emitVisual(VisualEvent{
+				Kind: VisualMove, Code: card.Code,
+				FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
+				ToCon: pCurr, ToLoc: uint32(curr.loc), ToSeq: int(curr.seq),
+			})
 		}
 
 	case MsgPosChange:
@@ -658,29 +779,50 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		con := s.mapPlayer(wl.con)
 		kind := "Normal Summoned"
 		sfx := "summon"
+		vKind := VisualSummon
 		if msgType == MsgSpSummoning {
 			kind = "Special Summoned"
 			sfx = "specialsummon"
+			vKind = VisualSpSummon
 		} else if msgType == MsgFlipSummoning {
 			kind = "Flip Summoned"
 			sfx = "flip"
+			vKind = VisualFlipSummon
 		}
-		s.AddLog(fmt.Sprintf("%s %s %s", s.PlayerNames[con], kind, s.cardName(code)))
+		name := s.cardName(code)
+		var cardType uint32
+		var atk int32
+		if s.DB != nil {
+			if c := s.DB.Cards[code]; c != nil {
+				cardType = c.Type
+				atk = c.ATK
+			}
+		}
+		s.AddLog(fmt.Sprintf("%s %s %s", s.PlayerNames[con], kind, name))
 		s.emitAudio(sfx, "")
+		s.emitVisual(VisualEvent{
+			Kind: vKind, Code: code, CardName: name, CardType: cardType, ATK: atk,
+			ToCon: con, ToLoc: uint32(wl.loc), ToSeq: int(wl.seq),
+		})
 
 	case MsgChaining:
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
 		name := s.cardName(code)
+		linkNo := len(s.ChainStack) + 1
 		s.ChainStack = append(s.ChainStack, ChainLink{
-			LinkNo: len(s.ChainStack) + 1,
+			LinkNo: linkNo,
 			Code:   code,
 			Con:    con,
 			Name:   name,
 		})
-		s.AddLog(fmt.Sprintf("CL%d: %s activated %s!", len(s.ChainStack), s.PlayerNames[con], name))
+		s.AddLog(fmt.Sprintf("CL%d: %s activated %s!", linkNo, s.PlayerNames[con], name))
 		s.emitAudio("activate", "")
+		s.emitVisual(VisualEvent{
+			Kind: VisualChain, Code: code, CardName: name, LinkNo: linkNo,
+			ToCon: con, ToLoc: uint32(wl.loc), ToSeq: int(wl.seq),
+		})
 
 	case MsgChainSolving:
 		cl := int(r.u8())
@@ -824,13 +966,21 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		pAtt := s.mapPlayer(att.con)
 		attCard := s.getCard(pAtt, uint32(att.loc), int(att.seq))
 		attName := "Monster"
+		var attCode uint32
 		if attCard != nil {
+			attCode = attCard.Code
 			attName = s.cardName(attCard.Code)
 		}
+		toCon := 1 - pAtt
+		toLoc := uint32(0)
+		toSeq := 2
 		if def.loc == 0 {
 			s.AddLog(fmt.Sprintf("%s declares direct attack!", attName))
 		} else {
 			pDef := s.mapPlayer(def.con)
+			toCon = pDef
+			toLoc = uint32(def.loc)
+			toSeq = int(def.seq)
 			defCard := s.getCard(pDef, uint32(def.loc), int(def.seq))
 			defName := "Monster"
 			if defCard != nil {
@@ -839,6 +989,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.AddLog(fmt.Sprintf("%s attacks %s!", attName, defName))
 		}
 		s.emitAudio("attack", "")
+		s.emitVisual(VisualEvent{
+			Kind: VisualAttack, Code: attCode, CardName: attName,
+			FromCon: pAtt, FromLoc: uint32(att.loc), FromSeq: int(att.seq),
+			ToCon: toCon, ToLoc: toLoc, ToSeq: toSeq,
+		})
 
 	case MsgDamage:
 		p := s.mapPlayer(r.u8())
@@ -849,6 +1004,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		s.AddLog(fmt.Sprintf("%s took %d damage (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
 		s.emitAudio("damage", s.lpMoodHint())
+		s.emitVisual(VisualEvent{Kind: VisualDamage, ToCon: p, Amount: val})
 
 	case MsgRecover:
 		p := s.mapPlayer(r.u8())
@@ -856,6 +1012,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.LP[p] += val
 		s.AddLog(fmt.Sprintf("%s gained %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
 		s.emitAudio("gainlp", s.lpMoodHint())
+		s.emitVisual(VisualEvent{Kind: VisualRecover, ToCon: p, Amount: val})
 
 	case MsgPayLPCost:
 		p := s.mapPlayer(r.u8())
@@ -866,6 +1023,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		s.AddLog(fmt.Sprintf("%s paid %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
 		s.emitAudio("damage", s.lpMoodHint())
+		s.emitVisual(VisualEvent{Kind: VisualDamage, ToCon: p, Amount: val})
 
 	case MsgLPUpdate:
 		p := s.mapPlayer(r.u8())
@@ -1332,6 +1490,100 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Title:  "Declare a Card Name",
 		}
 		return true, rp
+
+	case MsgSortCard, MsgSortChain:
+		rp := int(r.u8())
+		cnt := r.count(compat)
+		var cards []CardChoice
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := r.seq(compat)
+			cards = append(cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq})
+		}
+		kind := PromptSortCard
+		title := "Order Cards (Top to Bottom)"
+		if msgType == MsgSortChain {
+			kind = PromptSortChain
+			title = "Order Simultaneous Chain Links"
+		}
+		s.ActivePrompt = Prompt{
+			Kind:   kind,
+			Player: rp,
+			Title:  title,
+			Min:    cnt,
+			Max:    cnt,
+			Cards:  cards,
+		}
+		return true, rp
+
+	case MsgConfirmCards, MsgConfirmDeckTop, MsgConfirmExtraTop:
+		p := s.mapPlayer(r.u8())
+		if msgType == MsgConfirmCards && !compat {
+			_ = r.u8() // skip_panel
+		}
+		cnt := r.count(compat)
+		var revealed []uint32
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			_ = r.u8() // con
+			_ = r.u8() // loc
+			_ = r.seq(compat)
+			if code != 0 {
+				revealed = append(revealed, code)
+			}
+		}
+		if len(revealed) > 0 {
+			label := "Revealed Cards"
+			if msgType == MsgConfirmDeckTop {
+				label = fmt.Sprintf("%s Excavated Top of Deck", s.PlayerNames[p])
+			} else if msgType == MsgConfirmExtraTop {
+				label = fmt.Sprintf("%s Revealed Top of Extra Deck", s.PlayerNames[p])
+			}
+			s.RevealedTitle = label
+			s.RevealedCards = revealed
+			s.AddLog(fmt.Sprintf("%s: %s (%d)", label, s.cardName(revealed[0]), len(revealed)))
+		}
+
+	case MsgSwap:
+		c1 := r.u32()
+		l1 := r.readLoc(compat)
+		c2 := r.u32()
+		l2 := r.readLoc(compat)
+		p1 := s.mapPlayer(l1.con)
+		p2 := s.mapPlayer(l2.con)
+		fc1 := s.getCard(p1, uint32(l1.loc), int(l1.seq))
+		fc2 := s.getCard(p2, uint32(l2.loc), int(l2.seq))
+		if fc1 != nil {
+			fc1.Con, fc1.Loc, fc1.Seq, fc1.Pos = p2, uint32(l2.loc), int(l2.seq), l2.pos
+			if c1 != 0 {
+				fc1.Code = c1
+			}
+		}
+		if fc2 != nil {
+			fc2.Con, fc2.Loc, fc2.Seq, fc2.Pos = p1, uint32(l1.loc), int(l1.seq), l1.pos
+			if c2 != 0 {
+				fc2.Code = c2
+			}
+		}
+		s.placeAt(p2, uint32(l2.loc), int(l2.seq), fc1)
+		s.placeAt(p1, uint32(l1.loc), int(l1.seq), fc2)
+		s.AddLog("Swapped card positions on the field")
+
+	case MsgSwapGraveDeck:
+		p := s.mapPlayer(r.u8())
+		s.Grave[p] = nil
+		s.NeedsSync = true
+		s.AddLog(fmt.Sprintf("%s swapped Graveyard and Deck", s.PlayerNames[p]))
+
+	case MsgFieldDisabled:
+		rawMask := r.u32()
+		if s.LocalPlayer == 1 {
+			s.DisabledZones = ((rawMask & 0xffff) << 16) | ((rawMask >> 16) & 0xffff)
+		} else {
+			s.DisabledZones = rawMask
+		}
 	}
 
 	return false, 0

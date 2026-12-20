@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
@@ -46,6 +47,50 @@ func (a *App) renderReplays() {
 					base := strings.TrimSuffix(filepath.Base(sel), filepath.Ext(sel))
 					a.ReplayRenameName.Set(base)
 					a.ReplayRenameOpen.Set(true)
+				})
+				ui.Button("Export Decks").OnClick(func() {
+					sel := a.SelectedReplay.Get()
+					if sel == "" {
+						a.ShowToast("Select a replay first")
+						return
+					}
+					rf, err := duel.LoadReplay(sel)
+					if err != nil {
+						a.ShowToast("Load failed: " + err.Error())
+						return
+					}
+					if len(rf.Decks) == 0 {
+						a.ShowToast("This replay does not contain embedded deck lists")
+						return
+					}
+					exported := 0
+					var firstName string
+					for i, rd := range rf.Decks {
+						if len(rd.Main) == 0 && len(rd.Extra) == 0 {
+							continue
+						}
+						pName := fmt.Sprintf("P%d", i+1)
+						if i < len(rf.Players) && rf.Players[i] != "" {
+							pName = rf.Players[i]
+						}
+						dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s", rf.Name, pName))
+						dk := &data.Deck{
+							Name:  dName,
+							Path:  filepath.Join(data.DeckDir(a.Root), dName+".ydk"),
+							Main:  rd.Main,
+							Extra: rd.Extra,
+						}
+						if err := data.SaveDeckWithOptions(dk, a.GetDB(), a.SetAddCardNames.Get()); err == nil {
+							exported++
+							if firstName == "" {
+								firstName = dName
+							}
+						}
+					}
+					if exported > 0 {
+						a.RefreshDeckList(firstName)
+						a.ShowToast(fmt.Sprintf("Exported %d deck(s) into deck/", exported))
+					}
 				})
 				ui.Button("Delete").OnClick(func() {
 					sel := a.SelectedReplay.Get()

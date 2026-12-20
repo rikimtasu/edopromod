@@ -455,9 +455,47 @@ type SearchFilter struct {
 	ATKMax    int    // -1=Any
 	DEFMin    int    // -1=Any
 	DEFMax    int    // -1=Any
-	SortBy    string // "Name", "ATK", "DEF", "Level", "ID"
-	Banlist   *Banlist
-	LimitOnly int // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
+	SortBy      string // "Name", "ATK", "DEF", "Level", "ID"
+	Banlist     *Banlist
+	LimitOnly   int    // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
+	LinkMarkers uint32 // bitmask of required Link arrows (0=Any)
+	EffectMask  uint32 // bitmask of required Effect Category bits (0=Any)
+}
+
+// EffectCategoryItem describes one YGOPro/EDOPro card effect category bit.
+type EffectCategoryItem struct {
+	Label string
+	Mask  uint32
+}
+
+// AllEffectCategories returns the vanilla EDOPro Effect filter categories matching ocgcore CATEGORY_*.
+func AllEffectCategories() []EffectCategoryItem {
+	return []EffectCategoryItem{
+		{"Destroy S/T", 0x1},
+		{"Destroy Mon", 0x2},
+		{"Banish", 0x4},
+		{"Graveyard", 0x8},
+		{"Return Hand", 0x10},
+		{"Return Deck", 0x20},
+		{"Destroy Hand", 0x40},
+		{"Destroy Deck", 0x80},
+		{"Draw", 0x100},
+		{"Search", 0x200},
+		{"Recovery", 0x400},
+		{"Position", 0x800},
+		{"Control", 0x1000},
+		{"ATK/DEF", 0x2000},
+		{"Piercing", 0x4000},
+		{"Multi-Attack", 0x8000},
+		{"Direct Attack", 0x20000},
+		{"Special Summon", 0x40000},
+		{"Token", 0x80000},
+		{"Burn Damage", 0x400000},
+		{"Heal LP", 0x800000},
+		{"Negate", 0x80000000 | 0x20000000},
+		{"Counter", 0x4000000},
+		{"Fusion", 0x10000000},
+	}
 }
 
 // AllAttributes returns the vanilla EDOPro attribute filter list.
@@ -920,6 +958,18 @@ func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 
 		if f.LimitOnly >= 0 && f.Banlist != nil {
 			if f.Banlist.LimitOf(c) != f.LimitOnly {
+				continue
+			}
+		}
+
+		if f.LinkMarkers != 0 {
+			if !c.IsLink() || (uint32(c.DEF)&f.LinkMarkers) != f.LinkMarkers {
+				continue
+			}
+		}
+
+		if f.EffectMask != 0 {
+			if (c.Category & f.EffectMask) == 0 {
 				continue
 			}
 		}

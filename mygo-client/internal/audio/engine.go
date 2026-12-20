@@ -48,6 +48,7 @@ const (
 	BGMDisadvantage BGMCategory = "disadvantage"
 	BGMWin          BGMCategory = "win"
 	BGMLose         BGMCategory = "lose"
+	BGMCustom       BGMCategory = "custom"
 )
 
 // Config controls initial sound and music volume/enable flags.
@@ -63,26 +64,30 @@ type sfxVoice struct {
 	pos     int
 }
 
-// Engine is a pure-Go, zero-CGO software-mixed audio engine playing looping BGM and
-// polyphonic SFX through a single oto/v3 hardware stream.
+// Engine is a pure-Go, zero-CGO software-mixed audio engine playing looping BGM,
+// custom SE/BGM overrides, BGM Jukebox playlists, and polyphonic SFX through a single oto/v3 hardware stream.
 type Engine struct {
 	root     string
 	headless bool
 
-	mu           sync.Mutex
-	enableSound  bool
-	enableMusic  bool
-	soundVol     float64
-	musicVol     float64
-	muted        bool
-	closed       bool
-	started      bool
+	mu          sync.Mutex
+	enableSound bool
+	enableMusic bool
+	soundVol    float64
+	musicVol    float64
+	muted       bool
+	paused      bool
+	closed      bool
+	started     bool
 
-	bgmFiles   map[BGMCategory][]string
-	sfxFiles   map[string]string
-	sfxCache   map[string][]int16
-	bgmCache   map[string][]int16
-	sfxLoading map[string]bool
+	custom       CustomAudioConfig
+	defaultSFX   map[string]string
+	sfxFiles     map[string]string
+	bgmFiles     map[BGMCategory][]string
+	sfxCache     map[string][]int16
+	bgmCache     map[string][]int16
+	sfxLoading   map[string]bool
+	jukeboxList  []BGMTrack
 
 	currentCat   BGMCategory
 	currentTrack string
@@ -117,13 +122,16 @@ func newBaseEngine(root string, cfg Config, headless bool) *Engine {
 		enableMusic: cfg.EnableMusic,
 		soundVol:    clampUnit(cfg.SoundVolume),
 		musicVol:    clampUnit(cfg.MusicVolume),
-		bgmFiles:    make(map[BGMCategory][]string),
+		custom:      loadCustomConfig(root),
+		defaultSFX:  make(map[string]string),
 		sfxFiles:    make(map[string]string),
+		bgmFiles:    make(map[BGMCategory][]string),
 		sfxCache:    make(map[string][]int16),
 		bgmCache:    make(map[string][]int16),
 		sfxLoading:  make(map[string]bool),
 	}
-	e.scanAssets()
+	e.scanAssetsLocked()
+	e.applyCustomOverridesLocked()
 	return e
 }
 
@@ -154,7 +162,7 @@ func (e *Engine) startHardware() {
 	e.mu.Unlock()
 }
 
-func (e *Engine) scanAssets() {
+func (e *Engine) scanAssetsLocked() {
 	soundDir := filepath.Join(e.root, "sound")
 	if entries, err := os.ReadDir(soundDir); err == nil {
 		for _, ent := range entries {
@@ -162,11 +170,11 @@ func (e *Engine) scanAssets() {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(ent.Name()))
-			if ext != ".wav" && ext != ".mp3" {
+			if !IsSupportedAudioExt(ext) {
 				continue
 			}
 			base := strings.ToLower(strings.TrimSuffix(ent.Name(), ext))
-			e.sfxFiles[base] = filepath.Join(soundDir, ent.Name())
+			e.defaultSFX[base] = filepath.Join(soundDir, ent.Name())
 		}
 	}
 
@@ -183,7 +191,7 @@ func (e *Engine) scanAssets() {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(ent.Name()))
-			if ext == ".mp3" || ext == ".wav" {
+			if IsSupportedAudioExt(ext) {
 				list = append(list, filepath.Join(dir, ent.Name()))
 			}
 		}
@@ -192,6 +200,82 @@ func (e *Engine) scanAssets() {
 			e.bgmFiles[cat] = list
 		}
 	}
+
+	// Also discover any top-level custom tracks dropped directly into sound/BGM/
+	bgmRoot := filepath.Join(soundDir, "BGM")
+	if entries, err := os.ReadDir(bgmRoot); err == nil {
+		var customList []string
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(ent.Name()))
+			if IsSupportedAudioExt(ext) {
+				customList = append(customList, filepath.Join(bgmRoot, ent.Name()))
+			}
+		}
+		sort.Strings(customList)
+		if len(customList) > 0 {
+			e.bgmFiles[BGMCustom] = customList
+		}
+	}
+}
+
+func (e *Engine) applyCustomOverridesLocked() {
+	e.sfxFiles = make(map[string]string, len(e.defaultSFX))
+	for k, v := range e.defaultSFX {
+		e.sfxFiles[k] = v
+	}
+	for k, p := range e.custom.SFXOverrides {
+		if p != "" {
+			if _, err := os.Stat(p); err == nil {
+				e.sfxFiles[strings.ToLower(k)] = p
+			}
+		}
+	}
+	e.rebuildJukeboxListLocked()
+}
+
+func (e *Engine) rebuildJukeboxListLocked() {
+	seen := map[string]bool{}
+	var tracks []BGMTrack
+	addTrack := func(path string, cat BGMCategory, custom bool) {
+		if path == "" {
+			return
+		}
+		clean := filepath.Clean(path)
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		if _, err := os.Stat(clean); err != nil {
+			return
+		}
+		seen[key] = true
+		tracks = append(tracks, BGMTrack{
+			Title:    trackDisplayTitle(clean),
+			Path:     clean,
+			Category: cat,
+			Format:   FormatTag(clean),
+			Custom:   custom,
+		})
+	}
+
+	for _, p := range e.custom.JukeboxTracks {
+		addTrack(p, BGMCustom, true)
+	}
+	for _, item := range AllBGMCatalog {
+		if ov := e.custom.BGMOverrides[item.Cat]; ov != "" {
+			addTrack(ov, item.Cat, true)
+		}
+		for _, p := range e.bgmFiles[item.Cat] {
+			addTrack(p, item.Cat, false)
+		}
+	}
+	for _, p := range e.bgmFiles[BGMCustom] {
+		addTrack(p, BGMCustom, true)
+	}
+	e.jukeboxList = tracks
 }
 
 // SFXCount reports how many sound effects were discovered on disk.
@@ -213,6 +297,293 @@ func (e *Engine) CurrentBGM() BGMCategory {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.currentCat
+}
+
+// AllSFXEvents returns the full list of configurable SFX events and their active/custom paths.
+func (e *Engine) AllSFXEvents() []SFXInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]SFXInfo, 0, len(AllSFXCatalog))
+	for _, item := range AllSFXCatalog {
+		out = append(out, SFXInfo{
+			Key:        item.Key,
+			Label:      item.Label,
+			ActivePath: e.sfxFiles[item.Key],
+			CustomPath: e.custom.SFXOverrides[item.Key],
+		})
+	}
+	return out
+}
+
+// AllBGMCategories returns all BGM context categories with track counts and custom overrides.
+func (e *Engine) AllBGMCategories() []BGMInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]BGMInfo, 0, len(AllBGMCatalog))
+	for _, item := range AllBGMCatalog {
+		out = append(out, BGMInfo{
+			Category:   item.Cat,
+			Label:      item.Label,
+			TrackCount: len(e.bgmFiles[item.Cat]),
+			CustomPath: e.custom.BGMOverrides[item.Cat],
+		})
+	}
+	return out
+}
+
+// ListAllBGMTracks returns every playable track in the Jukebox library.
+func (e *Engine) ListAllBGMTracks() []BGMTrack {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]BGMTrack, len(e.jukeboxList))
+	copy(out, e.jukeboxList)
+	return out
+}
+
+// PlaybackStatus returns a snapshot of the currently playing BGM track and Jukebox controls.
+func (e *Engine) PlaybackStatus() JukeboxStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := JukeboxStatus{
+		Path:     e.currentTrack,
+		Category: e.currentCat,
+		Mode:     e.custom.JukeboxMode,
+		Paused:   e.paused,
+	}
+	if e.currentTrack != "" {
+		st.Title = trackDisplayTitle(e.currentTrack)
+		st.Format = FormatTag(e.currentTrack)
+	}
+	if len(e.bgmSamples) >= 2 {
+		totalFrames := float64(len(e.bgmSamples) / 2)
+		curFrames := float64(e.bgmPos / 2)
+		st.DurationSec = totalFrames / float64(TargetSampleRate)
+		st.ElapsedSec = curFrames / float64(TargetSampleRate)
+		if totalFrames > 0 {
+			st.Progress = float32(curFrames / totalFrames)
+			if st.Progress > 1 {
+				st.Progress = 1
+			}
+		}
+	}
+	return st
+}
+
+// SetCustomSFX assigns a custom audio file for a specific duel sound effect event and persists it.
+func (e *Engine) SetCustomSFX(event, path string) error {
+	key := strings.ToLower(event)
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.custom.SFXOverrides[key] = path
+	delete(e.sfxCache, key)
+	e.applyCustomOverridesLocked()
+	cfg := e.custom
+	e.mu.Unlock()
+	return saveCustomConfig(e.root, cfg)
+}
+
+// ClearCustomSFX resets a sound effect event back to the default asset.
+func (e *Engine) ClearCustomSFX(event string) error {
+	key := strings.ToLower(event)
+	e.mu.Lock()
+	delete(e.custom.SFXOverrides, key)
+	delete(e.sfxCache, key)
+	e.applyCustomOverridesLocked()
+	cfg := e.custom
+	e.mu.Unlock()
+	return saveCustomConfig(e.root, cfg)
+}
+
+// SetCustomBGM assigns a custom audio track for a specific BGM context category and persists it.
+func (e *Engine) SetCustomBGM(cat BGMCategory, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.custom.BGMOverrides[cat] = path
+	e.rebuildJukeboxListLocked()
+	cfg := e.custom
+	shouldReload := e.currentCat == cat
+	e.mu.Unlock()
+	err := saveCustomConfig(e.root, cfg)
+	if shouldReload {
+		e.PlayTrack(path, cat)
+	}
+	return err
+}
+
+// ClearCustomBGM clears a custom override for a BGM context category.
+func (e *Engine) ClearCustomBGM(cat BGMCategory) error {
+	e.mu.Lock()
+	delete(e.custom.BGMOverrides, cat)
+	e.rebuildJukeboxListLocked()
+	cfg := e.custom
+	e.mu.Unlock()
+	return saveCustomConfig(e.root, cfg)
+}
+
+// AddJukeboxTrack adds a custom audio file into the Jukebox playlist and persists it.
+func (e *Engine) AddJukeboxTrack(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	clean := filepath.Clean(path)
+	e.mu.Lock()
+	exists := false
+	for _, p := range e.custom.JukeboxTracks {
+		if strings.EqualFold(filepath.Clean(p), clean) {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		e.custom.JukeboxTracks = append(e.custom.JukeboxTracks, clean)
+	}
+	e.rebuildJukeboxListLocked()
+	cfg := e.custom
+	e.mu.Unlock()
+	return saveCustomConfig(e.root, cfg)
+}
+
+// RemoveJukeboxTrack removes a user-added track from the Jukebox playlist.
+func (e *Engine) RemoveJukeboxTrack(path string) error {
+	clean := filepath.Clean(path)
+	e.mu.Lock()
+	next := e.custom.JukeboxTracks[:0]
+	for _, p := range e.custom.JukeboxTracks {
+		if !strings.EqualFold(filepath.Clean(p), clean) {
+			next = append(next, p)
+		}
+	}
+	e.custom.JukeboxTracks = next
+	e.rebuildJukeboxListLocked()
+	cfg := e.custom
+	e.mu.Unlock()
+	return saveCustomConfig(e.root, cfg)
+}
+
+// SetJukeboxMode changes playback behavior ("auto", "lock", "loop_one", "shuffle") and persists it.
+func (e *Engine) SetJukeboxMode(mode JukeboxMode) {
+	e.mu.Lock()
+	e.custom.JukeboxMode = mode
+	if mode == JukeboxLoopOne || mode == JukeboxLock {
+		e.bgmLoop = true
+	} else if mode == JukeboxShuffle {
+		e.bgmLoop = false
+	}
+	cfg := e.custom
+	e.mu.Unlock()
+	_ = saveCustomConfig(e.root, cfg)
+}
+
+// TogglePauseBGM pauses or resumes background music playback without losing position.
+func (e *Engine) TogglePauseBGM() bool {
+	e.mu.Lock()
+	e.paused = !e.paused
+	p := e.paused
+	e.mu.Unlock()
+	return p
+}
+
+// PlayTrack loads and plays a specific audio file in the Jukebox immediately.
+func (e *Engine) PlayTrack(path string, cat BGMCategory) {
+	if e == nil || path == "" {
+		return
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	loop := e.custom.JukeboxMode != JukeboxShuffle
+	if cat == BGMLose && e.custom.JukeboxMode == JukeboxAuto {
+		loop = false
+	}
+	e.currentCat = cat
+	e.currentTrack = filepath.Clean(path)
+	e.paused = false
+
+	if pcm, ok := e.bgmCache[e.currentTrack]; ok {
+		e.bgmSamples = pcm
+		e.bgmPos = 0
+		e.bgmLoop = loop
+		e.bgmFadeIn = TargetSampleRate / 4
+		e.mu.Unlock()
+		return
+	}
+	target := e.currentTrack
+	e.mu.Unlock()
+
+	loadBGM := func() {
+		pcm, err := DecodeFile(target)
+		if err != nil || len(pcm) == 0 {
+			return
+		}
+		e.mu.Lock()
+		e.bgmCache[target] = pcm
+		if e.currentTrack == target && !e.closed {
+			e.bgmSamples = pcm
+			e.bgmPos = 0
+			e.bgmLoop = loop
+			e.bgmFadeIn = TargetSampleRate / 4
+		}
+		e.mu.Unlock()
+	}
+
+	if e.headless {
+		loadBGM()
+	} else {
+		go loadBGM()
+	}
+}
+
+// PlayNextTrack advances to the next track in the Jukebox library (or random in Shuffle mode).
+func (e *Engine) PlayNextTrack() {
+	e.mu.Lock()
+	list := e.jukeboxList
+	cur := e.currentTrack
+	mode := e.custom.JukeboxMode
+	e.mu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+	if mode == JukeboxShuffle && len(list) > 1 {
+		pick := list[rand.Intn(len(list))]
+		if strings.EqualFold(pick.Path, cur) {
+			pick = list[(rand.Intn(len(list)-1)+1)%len(list)]
+		}
+		e.PlayTrack(pick.Path, pick.Category)
+		return
+	}
+	idx := 0
+	for i, tr := range list {
+		if strings.EqualFold(tr.Path, cur) {
+			idx = (i + 1) % len(list)
+			break
+		}
+	}
+	e.PlayTrack(list[idx].Path, list[idx].Category)
+}
+
+// PlayPrevTrack rewinds to the previous track in the Jukebox library.
+func (e *Engine) PlayPrevTrack() {
+	e.mu.Lock()
+	list := e.jukeboxList
+	cur := e.currentTrack
+	e.mu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+	idx := len(list) - 1
+	for i, tr := range list {
+		if strings.EqualFold(tr.Path, cur) {
+			idx = (i - 1 + len(list)) % len(list)
+			break
+		}
+	}
+	e.PlayTrack(list[idx].Path, list[idx].Category)
 }
 
 // ApplySettings updates enable flags and volume levels in real time.
@@ -291,13 +662,22 @@ func (e *Engine) enqueueVoiceLocked(pcm []int16) {
 }
 
 // PlayBGM transitions the background music to the requested category.
-// If the category is already playing, this is a no-op.
+// In Jukebox Lock / Loop 1 / Shuffle mode with an active track, contextual switches are ignored so the user's track stays playing!
 func (e *Engine) PlayBGM(cat BGMCategory) {
 	if e == nil {
 		return
 	}
 	e.mu.Lock()
-	if e.closed || cat == e.currentCat {
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	// Respect Jukebox Lock / Loop One / Shuffle once a track is already playing
+	if e.custom.JukeboxMode != JukeboxAuto && e.currentTrack != "" && cat != BGMNone {
+		e.mu.Unlock()
+		return
+	}
+	if cat == e.currentCat && e.currentTrack != "" {
 		e.mu.Unlock()
 		return
 	}
@@ -309,58 +689,30 @@ func (e *Engine) PlayBGM(cat BGMCategory) {
 		e.mu.Unlock()
 		return
 	}
-	files := e.bgmFiles[cat]
-	if len(files) == 0 {
-		// Fall back to duel/menu track if a specific mood folder is empty
-		if cat == BGMAdvantage || cat == BGMDisadvantage {
+
+	var chosen string
+	if ov := e.custom.BGMOverrides[cat]; ov != "" {
+		if _, err := os.Stat(ov); err == nil {
+			chosen = ov
+		}
+	}
+	if chosen == "" {
+		files := e.bgmFiles[cat]
+		if len(files) == 0 && (cat == BGMAdvantage || cat == BGMDisadvantage) {
 			files = e.bgmFiles[BGMDuel]
 		}
-	}
-	if len(files) == 0 {
-		e.currentCat = cat
-		e.mu.Unlock()
-		return
-	}
-
-	chosen := files[0]
-	if len(files) > 1 {
-		chosen = files[rand.Intn(len(files))]
-	}
-	loop := cat != BGMLose
-	e.currentCat = cat
-	e.currentTrack = chosen
-
-	if pcm, ok := e.bgmCache[chosen]; ok {
-		e.bgmSamples = pcm
-		e.bgmPos = 0
-		e.bgmLoop = loop
-		e.bgmFadeIn = TargetSampleRate / 4 // 250ms smooth fade-in
-		e.mu.Unlock()
-		return
-	}
-	e.mu.Unlock()
-
-	loadBGM := func() {
-		pcm, err := DecodeFile(chosen)
-		if err != nil || len(pcm) == 0 {
+		if len(files) == 0 {
+			e.currentCat = cat
+			e.mu.Unlock()
 			return
 		}
-		e.mu.Lock()
-		e.bgmCache[chosen] = pcm
-		if e.currentTrack == chosen && !e.closed {
-			e.bgmSamples = pcm
-			e.bgmPos = 0
-			e.bgmLoop = loop
-			e.bgmFadeIn = TargetSampleRate / 4
+		chosen = files[0]
+		if len(files) > 1 {
+			chosen = files[rand.Intn(len(files))]
 		}
-		e.mu.Unlock()
 	}
-
-	if e.headless {
-		loadBGM()
-	} else {
-		go loadBGM()
-	}
+	e.mu.Unlock()
+	e.PlayTrack(chosen, cat)
 }
 
 // Close shuts down the audio stream cleanly.
@@ -385,18 +737,19 @@ func (e *Engine) MixPCM(dst []byte) int {
 		return 0
 	}
 
+	var triggerNext bool
 	e.mu.Lock()
-	defer e.mu.Unlock()
 
 	if e.closed || e.muted {
 		for i := range dst {
 			dst[i] = 0
 		}
+		e.mu.Unlock()
 		return frames * 4
 	}
 
 	bgmGain := 0.0
-	if e.enableMusic && len(e.bgmSamples) >= 2 {
+	if e.enableMusic && !e.paused && len(e.bgmSamples) >= 2 {
 		bgmGain = e.musicVol * 0.55 // keep headroom for SFX punch
 	}
 	sfxGain := 0.0
@@ -415,6 +768,9 @@ func (e *Engine) MixPCM(dst []byte) int {
 					e.bgmPos = 0
 				} else {
 					e.bgmSamples = nil
+					if e.custom.JukeboxMode == JukeboxShuffle {
+						triggerNext = true
+					}
 				}
 			}
 			if len(e.bgmSamples) >= 2 {
@@ -451,6 +807,11 @@ func (e *Engine) MixPCM(dst []byte) int {
 		binary.LittleEndian.PutUint16(dst[i*4:], uint16(clamp16(mixL)))
 		binary.LittleEndian.PutUint16(dst[i*4+2:], uint16(clamp16(mixR)))
 	}
+	e.mu.Unlock()
+
+	if triggerNext && !e.headless {
+		go e.PlayNextTrack()
+	}
 
 	return frames * 4
 }
@@ -460,7 +821,6 @@ type mixerReader struct {
 }
 
 func (m *mixerReader) Read(p []byte) (int, error) {
-	// Ensure 4-byte frame alignment
 	n := (len(p) / 4) * 4
 	if n == 0 {
 		return 0, nil

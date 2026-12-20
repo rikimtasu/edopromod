@@ -31,6 +31,7 @@ type ArtCache struct {
 	inflight map[uint32]bool
 	failed   map[uint32]bool
 	cardBack *ui.Bitmap
+	customBG *ui.Bitmap
 
 	// Version bumps whenever a new bitmap finishes decoding so reactive views refresh smoothly.
 	Version  *ui.Signal[int]
@@ -90,12 +91,79 @@ func (ac *ArtCache) SetAllowNetwork(allow bool) {
 }
 
 func (ac *ArtCache) CardBack() *ui.Bitmap {
+	ac.mu.RLock()
+	defer ac.mu.RUnlock()
 	return ac.cardBack
+}
+
+// SetCustomBackground overrides the menu and arena background with a user-selected image (or clears it when path == "").
+func (ac *ArtCache) SetCustomBackground(path string) bool {
+	if path == "" {
+		ac.mu.Lock()
+		ac.customBG = nil
+		ac.mu.Unlock()
+		ac.bumpVersion()
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	bm, err := decodeBitmapBytes(raw)
+	if err != nil {
+		return false
+	}
+	ac.mu.Lock()
+	ac.customBG = bm
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
+}
+
+// SetCustomCardBack overrides the card sleeve back image (or restores default when path == "").
+func (ac *ArtCache) SetCustomCardBack(path string) bool {
+	if path == "" {
+		bm := makeCardBackBitmap()
+		for _, cand := range []string{
+			filepath.Join(ac.root, "textures", "cover.jpg"),
+			filepath.Join(ac.root, "textures", "cover.png"),
+		} {
+			if raw, err := os.ReadFile(cand); err == nil {
+				if dec, err := decodeBitmapBytes(raw); err == nil {
+					bm = dec
+					break
+				}
+			}
+		}
+		ac.mu.Lock()
+		ac.cardBack = bm
+		ac.mu.Unlock()
+		ac.bumpVersion()
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	bm, err := decodeBitmapBytes(raw)
+	if err != nil {
+		return false
+	}
+	ac.mu.Lock()
+	ac.cardBack = bm
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
 }
 
 // Texture lazily loads and caches a named texture from ./textures/ (e.g. "bg_menu.png", "bg.png").
 func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 	ac.mu.RLock()
+	if (name == "bg.png" || name == "bg_menu.png") && ac.customBG != nil {
+		bm := ac.customBG
+		ac.mu.RUnlock()
+		return bm
+	}
 	if bm, ok := ac.textures[name]; ok {
 		ac.mu.RUnlock()
 		return bm

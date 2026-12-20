@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
@@ -68,8 +69,17 @@ func TestVisualPhase1Views(t *testing.T) {
 	saveShot(t, tr, outDir, "02_deck_studio.png")
 
 	app.FiltersOpen.Set(true)
+	app.SearchLinkMask.Set(0x001 | 0x004) // ↙ ↘ Link arrows active
 	saveShot(t, tr, outDir, "02b_deck_filters.png")
+	app.EffectFilterOpen.Set(true)
+	saveShot(t, tr, outDir, "13_deck_effect_filter.png")
+	app.EffectFilterOpen.Set(false)
+	app.SearchLinkMask.Set(0)
 	app.FiltersOpen.Set(false)
+
+	app.JukeboxOpen.Set(true)
+	saveShot(t, tr, outDir, "11_jukebox_modal.png")
+	app.JukeboxOpen.Set(false)
 
 	app.DeckAIOpen.Set(true)
 	saveShot(t, tr, outDir, "03_deck_ai.png")
@@ -284,6 +294,54 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 		st.Turn, st.PhaseFullName(), st.LP[0], st.LP[1], countOccupied(st.MZone[1]), len(st.Log))
 	dc.MenuCardKey.Set("")
 	saveShot(t, tr, outDir, "08_duel_after_bot_turn.png")
+
+	// Render Shadowverse: Worlds Beyond GPU Animation Showcase Frame on the live Duel Arena!
+	baseTime := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	app.Art.GetSync(70095154)
+	dc.FX.Clear()
+	dc.FX.SetFixedNow(baseTime.Add(340 * time.Millisecond))
+	dc.FX.PushAt(duel.VisualEvent{
+		Kind: duel.VisualSpSummon, Code: 70095154, CardName: "Cyber Twin Dragon", CardType: data.TypeFusion, ATK: 4000,
+		ToCon: 0, ToLoc: duel.LocMZone, ToSeq: 2,
+	}, baseTime)
+	dc.FX.PushAt(duel.VisualEvent{
+		Kind: duel.VisualAttack, Code: 70095154, CardName: "Cyber Twin Dragon",
+		FromCon: 0, FromLoc: duel.LocMZone, FromSeq: 2,
+		ToCon: 1, ToLoc: duel.LocMZone, ToSeq: 2,
+	}, baseTime.Add(-40*time.Millisecond))
+	dc.FX.PushAt(duel.VisualEvent{
+		Kind: duel.VisualChain, Code: 70095154, CardName: "Power Bond", LinkNo: 2,
+		ToCon: 0, ToLoc: duel.LocSZone, ToSeq: 1,
+	}, baseTime.Add(20*time.Millisecond))
+	dc.FX.PushAt(duel.VisualEvent{
+		Kind: duel.VisualDamage, ToCon: 1, Amount: 2100,
+	}, baseTime.Add(40*time.Millisecond))
+	dc.FX.PushAt(duel.VisualEvent{
+		Kind: duel.VisualTurn, ToCon: 0, Turn: 3, Title: "TURN 3 · YOUR TURN", SubTitle: "Player",
+	}, baseTime.Add(80*time.Millisecond))
+	if dc.FX.ActiveCount(baseTime.Add(340*time.Millisecond)) != 5 {
+		t.Fatalf("expected 5 active Shadowverse GPU FX events")
+	}
+	saveShot(t, tr, outDir, "12_duel_fx_shadowverse.png")
+	dc.FX.SetFixedNow(time.Time{})
+	dc.FX.Clear()
+
+	// Render Online Waiting Room Lobby showcase!
+	dc.Session.Mode = "online"
+	dc.Session.Lobby = duel.LobbyState{
+		InLobby:    true,
+		IsHost:     true,
+		SelfSlot:   0,
+		Players:    [4]string{"Player", "Kaiba", "", ""},
+		Ready:      [4]bool{true, false, false, false},
+		Observers:  3,
+		StatusText: "In Waiting Room — Ready up when prepared",
+	}
+	dc.Session.State.Chat = append(dc.Session.State.Chat, duel.ChatMessage{Sender: "Kaiba", Text: "Good luck, have fun!"})
+	dc.Version.Set(dc.Version.Get() + 1)
+	saveShot(t, tr, outDir, "14_online_lobby.png")
+	dc.Session.Mode = "solo"
+	dc.Session.Lobby.InLobby = false
 
 	// Verify leaving duel unlocks navigation cleanly
 	dc.Leave()

@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
@@ -84,6 +85,71 @@ func (a *App) renderSettings() {
 					formRow("VSync", func() {
 						ui.Switch(a.SetVSync, "")
 					})
+					formRow("Show FPS Overlay", func() {
+						ui.Switch(a.SetShowFPS, "")
+					})
+					formRow("Custom Background", func() {
+						ui.Dynamic(func() {
+							bgPath := a.SetCustomBG.Get()
+							lbl := "Default"
+							if bgPath != "" {
+								lbl = filepath.Base(bgPath)
+							}
+							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(11.5), s.TextColor(theme.TextMuted), s.MaxWidth(150), s.SingleLine(true))
+								ui.Button("Browse").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+									go func() {
+										if p, ok := data.PickImageFile("Select Custom Background", filepath.Join(a.Root, "textures")); ok && p != "" {
+											if a.Art.SetCustomBackground(p) {
+												a.uiDo(func() {
+													a.SetCustomBG.Set(p)
+													a.saveSettings()
+												})
+											}
+										}
+									}()
+								})
+								if bgPath != "" {
+									ui.Button("Reset").Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {
+										a.Art.SetCustomBackground("")
+										a.SetCustomBG.Set("")
+										a.saveSettings()
+									})
+								}
+							})
+						})
+					})
+					formRow("Custom Card Sleeve", func() {
+						ui.Dynamic(func() {
+							covPath := a.SetCustomCover.Get()
+							lbl := "Default"
+							if covPath != "" {
+								lbl = filepath.Base(covPath)
+							}
+							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(11.5), s.TextColor(theme.TextMuted), s.MaxWidth(150), s.SingleLine(true))
+								ui.Button("Browse").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+									go func() {
+										if p, ok := data.PickImageFile("Select Custom Card Back", filepath.Join(a.Root, "textures")); ok && p != "" {
+											if a.Art.SetCustomCardBack(p) {
+												a.uiDo(func() {
+													a.SetCustomCover.Set(p)
+													a.saveSettings()
+												})
+											}
+										}
+									}()
+								})
+								if covPath != "" {
+									ui.Button("Reset").Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {
+										a.Art.SetCustomCardBack("")
+										a.SetCustomCover.Set("")
+										a.saveSettings()
+									})
+								}
+							})
+						})
+					})
 
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(6, 0, 0, 0)).Children(func() {
 						ui.Text(a.Root).Style(s.FontSize(11.5), s.TextColor(theme.TextDim), s.SingleLine(true))
@@ -91,7 +157,10 @@ func (a *App) renderSettings() {
 					})
 				})
 
-				// Panel 2: Vanilla EDOPro Repositories Manager (DeltaBagooska, LFLists, Puzzles, Languages)
+				// Panel 2: BGM Jukebox & SE/BGM Customization
+				a.renderAudioCustomizerPanel()
+
+				// Panel 3: Vanilla EDOPro Repositories Manager (DeltaBagooska, LFLists, Puzzles, Languages)
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.Background(theme.BgGlassDeep),
@@ -177,6 +246,9 @@ func (a *App) saveSettings() {
 	a.Config.HidePasscodes = a.SetHidePasscodes.Get()
 	a.Config.AddCardNames = a.SetAddCardNames.Get()
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
+	a.Config.ShowFPS = a.SetShowFPS.Get()
+	a.Config.CustomBG = a.SetCustomBG.Get()
+	a.Config.CustomCover = a.SetCustomCover.Get()
 	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
 
 	if err := a.Config.Save(); err != nil {

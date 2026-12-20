@@ -1,0 +1,151 @@
+package audio
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// JukeboxMode controls how BGM transitions across screens and track completion.
+type JukeboxMode string
+
+const (
+	JukeboxAuto    JukeboxMode = "auto"     // Follow screen & duel LP mood automatically
+	JukeboxLock    JukeboxMode = "lock"     // Lock current track across all screens & duels
+	JukeboxLoopOne JukeboxMode = "loop_one" // Loop the currently chosen track forever
+	JukeboxShuffle JukeboxMode = "shuffle"  // Shuffle through the full Jukebox library
+)
+
+// CustomAudioConfig stores user SE overrides, BGM category overrides, custom Jukebox tracks, and mode.
+type CustomAudioConfig struct {
+	SFXOverrides  map[string]string      `json:"sfx_overrides"`
+	BGMOverrides  map[BGMCategory]string `json:"bgm_overrides"`
+	JukeboxTracks []string               `json:"jukebox_tracks"`
+	JukeboxMode   JukeboxMode            `json:"jukebox_mode"`
+}
+
+// SFXInfo describes one configurable sound effect event for the Settings UI.
+type SFXInfo struct {
+	Key        string
+	Label      string
+	ActivePath string
+	CustomPath string
+}
+
+// BGMInfo describes one configurable BGM context category for the Settings UI.
+type BGMInfo struct {
+	Category   BGMCategory
+	Label      string
+	TrackCount int
+	CustomPath string
+}
+
+// BGMTrack describes a single playable track in the BGM Jukebox.
+type BGMTrack struct {
+	Title    string
+	Path     string
+	Category BGMCategory
+	Format   string
+	Custom   bool
+}
+
+// JukeboxStatus snapshots live BGM playback state for the Jukebox UI.
+type JukeboxStatus struct {
+	Title       string
+	Path        string
+	Format      string
+	Category    BGMCategory
+	Mode        JukeboxMode
+	Paused      bool
+	ElapsedSec  float64
+	DurationSec float64
+	Progress    float32
+}
+
+var AllSFXCatalog = []struct {
+	Key   string
+	Label string
+}{
+	{SFXSummon, "Normal Summon"},
+	{SFXSpecialSummon, "Special Summon"},
+	{SFXActivate, "Activate Effect"},
+	{SFXAttack, "Attack Declaration"},
+	{SFXDamage, "LP Damage"},
+	{SFXGainLP, "LP Recovery"},
+	{SFXDestroyed, "Card Destroyed"},
+	{SFXDraw, "Card Draw"},
+	{SFXSet, "Card Set"},
+	{SFXFlip, "Flip / Position Change"},
+	{SFXPhase, "Phase Change"},
+	{SFXNextTurn, "New Turn"},
+	{SFXShuffle, "Shuffle Deck / Hand"},
+	{SFXEquip, "Equip Card"},
+	{SFXCoinFlip, "Coin Toss"},
+	{SFXDiceRoll, "Dice Roll"},
+	{SFXAddCounter, "Add Counter"},
+	{SFXRemoveCounter, "Remove Counter"},
+	{SFXPlayerEnter, "Player Joined Room"},
+	{SFXChat, "Chat Message"},
+}
+
+var AllBGMCatalog = []struct {
+	Cat   BGMCategory
+	Label string
+}{
+	{BGMMenu, "Main Menu & Lobby"},
+	{BGMDeck, "Deck Studio"},
+	{BGMDuel, "Duel (Standard)"},
+	{BGMAdvantage, "Duel (Advantage)"},
+	{BGMDisadvantage, "Duel (Disadvantage)"},
+	{BGMWin, "Victory"},
+	{BGMLose, "Defeat"},
+}
+
+func customConfigPath(root string) string {
+	return filepath.Join(root, "config", "audio_custom.json")
+}
+
+func loadCustomConfig(root string) CustomAudioConfig {
+	cfg := CustomAudioConfig{
+		SFXOverrides: map[string]string{},
+		BGMOverrides: map[BGMCategory]string{},
+		JukeboxMode:  JukeboxAuto,
+	}
+	raw, err := os.ReadFile(customConfigPath(root))
+	if err != nil {
+		return cfg
+	}
+	_ = json.Unmarshal(raw, &cfg)
+	if cfg.SFXOverrides == nil {
+		cfg.SFXOverrides = map[string]string{}
+	}
+	if cfg.BGMOverrides == nil {
+		cfg.BGMOverrides = map[BGMCategory]string{}
+	}
+	if cfg.JukeboxMode == "" {
+		cfg.JukeboxMode = JukeboxAuto
+	}
+	return cfg
+}
+
+func saveCustomConfig(root string, cfg CustomAudioConfig) error {
+	p := customConfigPath(root)
+	_ = os.MkdirAll(filepath.Dir(p), 0755)
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0644)
+}
+
+func trackDisplayTitle(path string) string {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	title := strings.TrimSuffix(base, ext)
+	title = strings.ReplaceAll(title, "_", " ")
+	if title == "" {
+		return base
+	}
+	return title
+}
