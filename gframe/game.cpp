@@ -556,29 +556,29 @@ void Game::Initialize() {
 	stHintMsg->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 	stHintMsg->setVisible(false);
 	//cmd menu
-	wCmdMenu = env->addWindow(Scale(10, 10, 110, 179), false, L"");
+	wCmdMenu = env->addWindow(Scale(10, 10, 150, 250), false, L"");
 	wCmdMenu->setDrawTitlebar(false);
 	wCmdMenu->setVisible(false);
 	wCmdMenu->getCloseButton()->setVisible(false);
-	btnActivate = env->addButton(Scale(1, 1, 99, 21), wCmdMenu, BUTTON_CMD_ACTIVATE, gDataManager->GetSysString(1150).data());
+	btnActivate = env->addButton(Scale(2, 2, 138, 25), wCmdMenu, BUTTON_CMD_ACTIVATE, gDataManager->GetSysString(1150).data());
 	defaultStrings.emplace_back(btnActivate, 1150);
-	btnSummon = env->addButton(Scale(1, 22, 99, 42), wCmdMenu, BUTTON_CMD_SUMMON, gDataManager->GetSysString(1151).data());
+	btnSummon = env->addButton(Scale(2, 26, 138, 49), wCmdMenu, BUTTON_CMD_SUMMON, gDataManager->GetSysString(1151).data());
 	defaultStrings.emplace_back(btnSummon, 1151);
-	btnSPSummon = env->addButton(Scale(1, 43, 99, 63), wCmdMenu, BUTTON_CMD_SPSUMMON, gDataManager->GetSysString(1152).data());
+	btnSPSummon = env->addButton(Scale(2, 50, 138, 73), wCmdMenu, BUTTON_CMD_SPSUMMON, gDataManager->GetSysString(1152).data());
 	defaultStrings.emplace_back(btnSPSummon, 1152);
-	btnMSet = env->addButton(Scale(1, 64, 99, 84), wCmdMenu, BUTTON_CMD_MSET, gDataManager->GetSysString(1153).data());
+	btnMSet = env->addButton(Scale(2, 74, 138, 97), wCmdMenu, BUTTON_CMD_MSET, gDataManager->GetSysString(1153).data());
 	defaultStrings.emplace_back(btnMSet, 1153);
-	btnSSet = env->addButton(Scale(1, 85, 99, 105), wCmdMenu, BUTTON_CMD_SSET, gDataManager->GetSysString(1153).data());
+	btnSSet = env->addButton(Scale(2, 98, 138, 121), wCmdMenu, BUTTON_CMD_SSET, gDataManager->GetSysString(1153).data());
 	defaultStrings.emplace_back(btnSSet, 1153);
-	btnRepos = env->addButton(Scale(1, 106, 99, 126), wCmdMenu, BUTTON_CMD_REPOS, gDataManager->GetSysString(1154).data());
+	btnRepos = env->addButton(Scale(2, 122, 138, 145), wCmdMenu, BUTTON_CMD_REPOS, gDataManager->GetSysString(1154).data());
 	defaultStrings.emplace_back(btnRepos, 1154);
-	btnAttack = env->addButton(Scale(1, 127, 99, 147), wCmdMenu, BUTTON_CMD_ATTACK, gDataManager->GetSysString(1157).data());
+	btnAttack = env->addButton(Scale(2, 146, 138, 169), wCmdMenu, BUTTON_CMD_ATTACK, gDataManager->GetSysString(1157).data());
 	defaultStrings.emplace_back(btnAttack, 1157);
-	btnShowList = env->addButton(Scale(1, 148, 99, 168), wCmdMenu, BUTTON_CMD_SHOWLIST, gDataManager->GetSysString(1158).data());
+	btnShowList = env->addButton(Scale(2, 170, 138, 193), wCmdMenu, BUTTON_CMD_SHOWLIST, gDataManager->GetSysString(1158).data());
 	defaultStrings.emplace_back(btnShowList, 1158);
-	btnOperation = env->addButton(Scale(1, 169, 99, 189), wCmdMenu, BUTTON_CMD_ACTIVATE, gDataManager->GetSysString(1161).data());
+	btnOperation = env->addButton(Scale(2, 194, 138, 217), wCmdMenu, BUTTON_CMD_ACTIVATE, gDataManager->GetSysString(1161).data());
 	defaultStrings.emplace_back(btnOperation, 1161);
-	btnReset = env->addButton(Scale(1, 190, 99, 210), wCmdMenu, BUTTON_CMD_RESET, gDataManager->GetSysString(1162).data());
+	btnReset = env->addButton(Scale(2, 218, 138, 241), wCmdMenu, BUTTON_CMD_RESET, gDataManager->GetSysString(1162).data());
 	defaultStrings.emplace_back(btnReset, 1162);
 	//deck edit
 	wDeckEdit = AlignElementWithParent(env->addStaticText(L"", Scale(309, 8, 605, 130), true, false, 0, -1, true));
@@ -686,7 +686,7 @@ void Game::Initialize() {
 	defaultStrings.emplace_back(tmpptr, 1210);
 
 	// Deck Assistant (edopbot deckopt: Analyze / Optimize / Auto-Build / Brew / Web Lab)
-	btnDeckAssistant = AlignElementWithParent(env->addButton(Scale(205, 192, 295, 228), 0, BUTTON_DECK_ASSISTANT, L"Deck AI / Opt"));
+	btnDeckAssistant = AlignElementWithParent(env->addButton(Scale(205, 192, 295, 228), 0, BUTTON_DECK_ASSISTANT, L"Deck AI"));
 	btnDeckAssistant->setVisible(false);
 
 	wDeckAssistant = env->addWindow(Scale(192, 75, 832, 565), false, L"Deck Assistant (edopbot)");
@@ -755,55 +755,55 @@ void Game::Initialize() {
 	//filters
 	wFilter = AlignElementWithParent(env->addStaticText(L"", Scale(610, 8, 1020, 130), true, false, 0, -1, true));
 	wFilter->setVisible(false);
-	stCategory = env->addStaticText(gDataManager->GetSysString(1311).data(), Scale(6, 5, 70, 25), false, false, wFilter);
+	stCategory = env->addStaticText(gDataManager->GetSysString(1311).data(), Scale(4, 5, 78, 25), false, false, wFilter);
 	defaultStrings.emplace_back(stCategory, 1311);
-	cbCardType = AlignElementWithParent(AddComboBox(env, Scale(70, 3, 130, 23), wFilter, COMBOBOX_MAINTYPE));
+	cbCardType = AlignElementWithParent(AddComboBox(env, Scale(78, 3, 138, 23), wFilter, COMBOBOX_MAINTYPE));
 	ReloadCBCardType();
-	cbCardType2 = AlignElementWithParent(AddComboBox(env, Scale(134, 3, 195, 23), wFilter, COMBOBOX_SECONDTYPE));
+	cbCardType2 = AlignElementWithParent(AddComboBox(env, Scale(141, 3, 200, 23), wFilter, COMBOBOX_SECONDTYPE));
 	cbCardType2->setMaxSelectionRows(20);
 	cbCardType2->addItem(gDataManager->GetSysString(1310).data(), 0);
-	chkAnime = AlignElementWithParent(env->addCheckBox(gGameConfig->chkAnime, Scale(10, 96, 150, 118), wFilter, CHECKBOX_SHOW_ANIME, gDataManager->GetSysString(1999).data()));
+	chkAnime = AlignElementWithParent(env->addCheckBox(gGameConfig->chkAnime, Scale(8, 96, 158, 118), wFilter, CHECKBOX_SHOW_ANIME, gDataManager->GetSysString(1999).data()));
 	defaultStrings.emplace_back(chkAnime, 1999);
-	stLimit = env->addStaticText(gDataManager->GetSysString(1315).data(), Scale(205, 5, 280, 25), false, false, wFilter);
+	stLimit = env->addStaticText(gDataManager->GetSysString(1315).data(), Scale(206, 5, 262, 25), false, false, wFilter);
 	defaultStrings.emplace_back(stLimit, 1315);
-	cbLimit = AlignElementWithParent(AddComboBox(env, Scale(260, 3, 390, 23), wFilter, COMBOBOX_OTHER_FILT));
+	cbLimit = AlignElementWithParent(AddComboBox(env, Scale(264, 3, 398, 23), wFilter, COMBOBOX_OTHER_FILT));
 	cbLimit->setMaxSelectionRows(10);
 	ReloadCBLimit();
-	stAttribute = env->addStaticText(gDataManager->GetSysString(1319).data(), Scale(6, 28, 70, 48), false, false, wFilter);
+	stAttribute = env->addStaticText(gDataManager->GetSysString(1319).data(), Scale(4, 28, 78, 48), false, false, wFilter);
 	defaultStrings.emplace_back(stAttribute, 1319);
-	cbAttribute = AlignElementWithParent(AddComboBox(env, Scale(70, 26, 195, 46), wFilter, COMBOBOX_OTHER_FILT));
+	cbAttribute = AlignElementWithParent(AddComboBox(env, Scale(78, 26, 200, 46), wFilter, COMBOBOX_OTHER_FILT));
 	cbAttribute->setMaxSelectionRows(10);
 	ReloadCBAttribute();
-	stRace = env->addStaticText(gDataManager->GetSysString(1321).data(), Scale(6, 51, 70, 71), false, false, wFilter);
+	stRace = env->addStaticText(gDataManager->GetSysString(1321).data(), Scale(4, 51, 78, 71), false, false, wFilter);
 	defaultStrings.emplace_back(stRace, 1321);
-	cbRace = AlignElementWithParent(AddComboBox(env, Scale(70, 49, 195, 69), wFilter, COMBOBOX_OTHER_FILT));
+	cbRace = AlignElementWithParent(AddComboBox(env, Scale(78, 49, 200, 69), wFilter, COMBOBOX_OTHER_FILT));
 	cbRace->setMaxSelectionRows(10);
 	ReloadCBRace();
-	stAttack = env->addStaticText(gDataManager->GetSysString(1322).data(), Scale(205, 28, 280, 48), false, false, wFilter);
+	stAttack = env->addStaticText(gDataManager->GetSysString(1322).data(), Scale(206, 28, 262, 48), false, false, wFilter);
 	defaultStrings.emplace_back(stAttack, 1322);
-	ebAttack = AlignElementWithParent(env->addEditBox(L"", Scale(260, 26, 340, 46), true, wFilter, EDITBOX_ATTACK));
+	ebAttack = AlignElementWithParent(env->addEditBox(L"", Scale(264, 26, 342, 46), true, wFilter, EDITBOX_ATTACK));
 	ebAttack->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	stDefense = env->addStaticText(gDataManager->GetSysString(1323).data(), Scale(205, 51, 280, 71), false, false, wFilter);
+	stDefense = env->addStaticText(gDataManager->GetSysString(1323).data(), Scale(206, 51, 262, 71), false, false, wFilter);
 	defaultStrings.emplace_back(stDefense, 1323);
-	ebDefense = AlignElementWithParent(env->addEditBox(L"", Scale(260, 49, 340, 69), true, wFilter, EDITBOX_DEFENSE));
+	ebDefense = AlignElementWithParent(env->addEditBox(L"", Scale(264, 49, 342, 69), true, wFilter, EDITBOX_DEFENSE));
 	ebDefense->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	stStar = env->addStaticText(gDataManager->GetSysString(1324).data(), Scale(6, 74, 70, 94), false, false, wFilter);
+	stStar = env->addStaticText(gDataManager->GetSysString(1324).data(), Scale(4, 74, 78, 94), false, false, wFilter);
 	defaultStrings.emplace_back(stStar, 1324);
-	ebStar = AlignElementWithParent(env->addEditBox(L"", Scale(70, 72, 108, 92), true, wFilter, EDITBOX_STAR));
+	ebStar = AlignElementWithParent(env->addEditBox(L"", Scale(78, 72, 114, 92), true, wFilter, EDITBOX_STAR));
 	ebStar->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	stScale = env->addStaticText(gDataManager->GetSysString(1336).data(), Scale(112, 74, 152, 94), false, false, wFilter);
+	stScale = env->addStaticText(gDataManager->GetSysString(1336).data(), Scale(118, 74, 158, 94), false, false, wFilter);
 	defaultStrings.emplace_back(stScale, 1336);
-	ebScale = AlignElementWithParent(env->addEditBox(L"", Scale(154, 72, 195, 92), true, wFilter, EDITBOX_SCALE));
+	ebScale = AlignElementWithParent(env->addEditBox(L"", Scale(160, 72, 200, 92), true, wFilter, EDITBOX_SCALE));
 	ebScale->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	stSearch = env->addStaticText(gDataManager->GetSysString(1325).data(), Scale(205, 74, 280, 94), false, false, wFilter);
+	stSearch = env->addStaticText(gDataManager->GetSysString(1325).data(), Scale(206, 74, 262, 94), false, false, wFilter);
 	defaultStrings.emplace_back(stSearch, 1325);
-	ebCardName = AlignElementWithParent(env->addEditBox(L"", Scale(260, 72, 390, 92), true, wFilter, EDITBOX_KEYWORD));
+	ebCardName = AlignElementWithParent(env->addEditBox(L"", Scale(264, 72, 398, 92), true, wFilter, EDITBOX_KEYWORD));
 	ebCardName->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	btnEffectFilter = AlignElementWithParent(env->addButton(Scale(345, 28, 390, 69), wFilter, BUTTON_EFFECT_FILTER, gDataManager->GetSysString(1326).data()));
+	btnEffectFilter = AlignElementWithParent(env->addButton(Scale(346, 28, 398, 69), wFilter, BUTTON_EFFECT_FILTER, gDataManager->GetSysString(1326).data()));
 	defaultStrings.emplace_back(btnEffectFilter, 1326);
-	btnStartFilter = AlignElementWithParent(env->addButton(Scale(327, 96, 390, 118), wFilter, BUTTON_START_FILTER, gDataManager->GetSysString(1327).data()));
+	btnStartFilter = AlignElementWithParent(env->addButton(Scale(330, 96, 398, 118), wFilter, BUTTON_START_FILTER, gDataManager->GetSysString(1327).data()));
 	defaultStrings.emplace_back(btnStartFilter, 1327);
-	btnClearFilter = AlignElementWithParent(env->addButton(Scale(260, 96, 322, 118), wFilter, BUTTON_CLEAR_FILTER, gDataManager->GetSysString(1304).data()));
+	btnClearFilter = AlignElementWithParent(env->addButton(Scale(258, 96, 324, 118), wFilter, BUTTON_CLEAR_FILTER, gDataManager->GetSysString(1304).data()));
 	defaultStrings.emplace_back(btnClearFilter, 1304);
 	wCategories = env->addWindow(Scale(450, 60, 1000, 270), false, L"");
 	wCategories->getCloseButton()->setVisible(false);
@@ -816,7 +816,7 @@ void Game::Initialize() {
 		chkCategory[i] = env->addCheckBox(false, Scale(10 + (i % 4) * 130, 10 + (i / 4) * 20, 140 + (i % 4) * 130, 30 + (i / 4) * 20), wCategories, -1, gDataManager->GetSysString(1100 + i).data());
 		defaultStrings.emplace_back(chkCategory[i], 1100 + i);
 	}
-	btnMarksFilter = AlignElementWithParent(env->addButton(Scale(155, 96, 240, 118), wFilter, BUTTON_MARKS_FILTER, gDataManager->GetSysString(1374).data()));
+	btnMarksFilter = AlignElementWithParent(env->addButton(Scale(162, 96, 250, 118), wFilter, BUTTON_MARKS_FILTER, gDataManager->GetSysString(1374).data()));
 	defaultStrings.emplace_back(btnMarksFilter, 1374);
 	wLinkMarks = env->addWindow(Scale(700, 30, 820, 150), false, L"");
 	wLinkMarks->getCloseButton()->setVisible(false);
@@ -961,7 +961,7 @@ void Game::Initialize() {
 	btnChainAlways->setVisible(false);
 	btnChainWhenAvail->setVisible(false);
 	//shuffle
-	btnShuffle = AlignElementWithParent(env->addButton(Scale(0, 0, 50, 20), wPhase, BUTTON_CMD_SHUFFLE, gDataManager->GetSysString(1307).data()));
+	btnShuffle = AlignElementWithParent(env->addButton(Scale(0, 0, 58, 20), wPhase, BUTTON_CMD_SHUFFLE, gDataManager->GetSysString(1307).data()));
 	defaultStrings.emplace_back(btnShuffle, 1307);
 	btnShuffle->setVisible(false);
 	//cancel or finish
@@ -1025,9 +1025,9 @@ void Game::Initialize() {
 	btnCreateHost2->setAlignment(irr::gui::EGUIA_LOWERRIGHT, irr::gui::EGUIA_LOWERRIGHT, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
 
 	//filter dropdowns
-	cbFilterRule = AddComboBox(env, Scale(392, 25, 532, 50), wRoomListPlaceholder, CB_FILTER_ALLOWED_CARDS);
+	cbFilterRule = AddComboBox(env, Scale(392, 25, 560, 50), wRoomListPlaceholder, CB_FILTER_ALLOWED_CARDS);
 	//cbFilterMatchMode = AddComboBox(env, Scale(392, 55, 532, 80), wRoomListPlaceholder, CB_FILTER_MATCH_MODE);
-	cbFilterBanlist = AddComboBox(env, Scale(392, 85, 532, 110), wRoomListPlaceholder, CB_FILTER_BANLIST);
+	cbFilterBanlist = AddComboBox(env, Scale(392, 85, 560, 110), wRoomListPlaceholder, CB_FILTER_BANLIST);
 	cbFilterRule->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
 	//cbFilterMatchMode->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
 	cbFilterBanlist->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
@@ -1051,15 +1051,15 @@ void Game::Initialize() {
 	ebOnlineTeam2 = env->addEditBox(L"0", Scale(200 + (392 - 140), 55, 230 + (392 - 140), 80), true, wRoomListPlaceholder, EDITBOX_TEAM_COUNT);
 	ebOnlineTeam2->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 	ebOnlineTeam2->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
-	stBestof = env->addStaticText(gDataManager->GetSysString(1381).data(), Scale(234 + (392 - 140), 55, 290 + (392 - 140), 80), true, false, wRoomListPlaceholder);
+	stBestof = env->addStaticText(gDataManager->GetSysString(1381).data(), Scale(234 + (392 - 140), 55, 292 + (392 - 140), 80), true, false, wRoomListPlaceholder);
 	defaultStrings.emplace_back(stBestof, 1381);
 	stBestof->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
 	stBestof->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
 	stBestof->setOverrideColor(roomlistcolor);
-	ebOnlineBestOf = env->addEditBox(L"0", Scale(292 + (392 - 140), 55, 320 + (392 - 140), 80), true, wRoomListPlaceholder, EDITBOX_NUMERIC);
+	ebOnlineBestOf = env->addEditBox(L"0", Scale(294 + (392 - 140), 55, 322 + (392 - 140), 80), true, wRoomListPlaceholder, EDITBOX_NUMERIC);
 	ebOnlineBestOf->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 	ebOnlineBestOf->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
-	btnFilterRelayMode = env->addButton(Scale(326 + (392 - 140), 55, 376 + (392 - 140), 80), wRoomListPlaceholder, BUTTON_FILTER_RELAY, gDataManager->GetSysString(1247).data());
+	btnFilterRelayMode = env->addButton(Scale(328 + (392 - 140), 55, 384 + (392 - 140), 80), wRoomListPlaceholder, BUTTON_FILTER_RELAY, gDataManager->GetSysString(1247).data());
 	defaultStrings.emplace_back(btnFilterRelayMode, 1247);
 	btnFilterRelayMode->setIsPushButton(true);
 	btnFilterRelayMode->setAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER, irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_UPPERLEFT);
@@ -1236,7 +1236,7 @@ static constexpr std::pair<epro::wstringview, irr::video::E_DRIVER_TYPE> support
 
 void Game::PopulateGameHostWindows() {
 	//create host
-	wtcCreateHost = irr::gui::CGUIWindowedTabControl::addCGUIWindowedTabControl(env, Scale(320, 100, 700, 530), gDataManager->GetSysString(1224).data(), TAB_CONTROL_CREATE_HOST);
+	wtcCreateHost = irr::gui::CGUIWindowedTabControl::addCGUIWindowedTabControl(env, Scale(300, 100, 720, 530), gDataManager->GetSysString(1224).data(), TAB_CONTROL_CREATE_HOST);
 
 	wCreateHost = wtcCreateHost->getWindow();
 	defaultStrings.emplace_back(wCreateHost, 1224);
@@ -1248,9 +1248,9 @@ void Game::PopulateGameHostWindows() {
 		defaultStrings.emplace_back(tDuelSettings, 2089);
 
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1226).data(), Scale(20, 10, 220, 30), false, false, tDuelSettings), 1226);
-		cbHostLFList = AddComboBox(env, Scale(140, 5, 300, 30), tDuelSettings, COMBOBOX_HOST_LFLIST);
+		cbHostLFList = AddComboBox(env, Scale(140, 5, 365, 30), tDuelSettings, COMBOBOX_HOST_LFLIST);
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1225).data(), Scale(20, 40, 220, 60), false, false, tDuelSettings), 1225);
-		cbRule = AddComboBox(env, Scale(140, 35, 300, 60), tDuelSettings);
+		cbRule = AddComboBox(env, Scale(140, 35, 365, 60), tDuelSettings);
 		ReloadCBRule();
 		cbRule->setSelected(gGameConfig->lastallowedcards);
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1227).data(), Scale(20, 70, 220, 90), false, false, tDuelSettings), 1227);
@@ -1262,12 +1262,12 @@ void Game::PopulateGameHostWindows() {
 		vsstring->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 		ebTeam2 = env->addEditBox(WStr(gGameConfig->team2count), Scale(200, 65, 230, 90), true, tDuelSettings, EDITBOX_TEAM_COUNT);
 		ebTeam2->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-		vsstring = env->addStaticText(gDataManager->GetSysString(1381).data(), Scale(235, 65, 280, 90), false, false, tDuelSettings);
+		vsstring = env->addStaticText(gDataManager->GetSysString(1381).data(), Scale(235, 65, 295, 90), false, false, tDuelSettings);
 		defaultStrings.emplace_back(vsstring, 1381);
 		vsstring->setTextAlignment(irr::gui::EGUIA_UPPERLEFT, irr::gui::EGUIA_CENTER);
-		ebBestOf = env->addEditBox(WStr(gGameConfig->bestOf), Scale(285, 65, 315, 90), true, tDuelSettings, EDITBOX_NUMERIC);
+		ebBestOf = env->addEditBox(WStr(gGameConfig->bestOf), Scale(298, 65, 328, 90), true, tDuelSettings, EDITBOX_NUMERIC);
 		ebBestOf->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-		btnRelayMode = env->addButton(Scale(325, 65, 370, 90), tDuelSettings, -1, gDataManager->GetSysString(1247).data());
+		btnRelayMode = env->addButton(Scale(334, 65, 396, 90), tDuelSettings, -1, gDataManager->GetSysString(1247).data());
 		defaultStrings.emplace_back(btnRelayMode, 1247);
 		btnRelayMode->setIsPushButton(true);
 		btnRelayMode->setPressed(gGameConfig->relayDuel);
@@ -1275,20 +1275,20 @@ void Game::PopulateGameHostWindows() {
 		ebTimeLimit = env->addEditBox(WStr(gGameConfig->timeLimit), Scale(140, 95, 220, 120), true, tDuelSettings, EDITBOX_NUMERIC);
 		ebTimeLimit->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1236).data(), Scale(20, 130, 220, 150), false, false, tDuelSettings), 1236);
-		cbDuelRule = AddComboBox(env, Scale(140, 125, 300, 150), tDuelSettings, COMBOBOX_DUEL_RULE);
+		cbDuelRule = AddComboBox(env, Scale(140, 125, 365, 150), tDuelSettings, COMBOBOX_DUEL_RULE);
 
-		chkNoShuffleDeck = env->addCheckBox(gGameConfig->noShuffleDeck, Scale(20, 160, 170, 180), tDuelSettings, DONT_SHUFFLE_DECK, gDataManager->GetSysString(1230).data());
+		chkNoShuffleDeck = env->addCheckBox(gGameConfig->noShuffleDeck, Scale(20, 160, 198, 180), tDuelSettings, DONT_SHUFFLE_DECK, gDataManager->GetSysString(1230).data());
 		defaultStrings.emplace_back(chkNoShuffleDeck, 1230);
 		menuHandler.MakeElementSynchronized(chkNoShuffleDeck);
 
-		chkTcgRulings = env->addCheckBox(duel_param & DUEL_TCG_SEGOC_NONPUBLIC, Scale(180, 160, 360, 180), tDuelSettings, TCG_SEGOC_NONPUBLIC, gDataManager->GetSysString(1239).data());
+		chkTcgRulings = env->addCheckBox(duel_param & DUEL_TCG_SEGOC_NONPUBLIC, Scale(205, 160, 405, 180), tDuelSettings, TCG_SEGOC_NONPUBLIC, gDataManager->GetSysString(1239).data());
 		defaultStrings.emplace_back(chkTcgRulings, 1239);
 
-		chkNoCheckDeckContent = env->addCheckBox(gGameConfig->noCheckDeckContent, Scale(20, 190, 360, 210), tDuelSettings, DONT_CHECK_DECK_CONTENT, gDataManager->GetSysString(1229).data());
+		chkNoCheckDeckContent = env->addCheckBox(gGameConfig->noCheckDeckContent, Scale(20, 190, 396, 210), tDuelSettings, DONT_CHECK_DECK_CONTENT, gDataManager->GetSysString(1229).data());
 		defaultStrings.emplace_back(chkNoCheckDeckContent, 1229);
 		menuHandler.MakeElementSynchronized(chkNoCheckDeckContent);
 
-		chkNoCheckDeckSize = env->addCheckBox(gGameConfig->noCheckDeckSize, Scale(20, 220, 360, 240), tDuelSettings, DONT_CHECK_DECK_SIZE, gDataManager->GetSysString(12113).data());
+		chkNoCheckDeckSize = env->addCheckBox(gGameConfig->noCheckDeckSize, Scale(20, 220, 396, 240), tDuelSettings, DONT_CHECK_DECK_SIZE, gDataManager->GetSysString(12113).data());
 		defaultStrings.emplace_back(chkNoCheckDeckSize, 12113);
 		menuHandler.MakeElementSynchronized(chkNoCheckDeckSize);
 
@@ -1302,25 +1302,25 @@ void Game::PopulateGameHostWindows() {
 		ebDrawCount = env->addEditBox(WStr(gGameConfig->drawCount), Scale(140, 305, 220, 330), true, tDuelSettings, EDITBOX_NUMERIC);
 		ebDrawCount->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1234).data(), Scale(10, 340, 220, 360), false, false, tDuelSettings), 1234);
-		ebServerName = env->addEditBox(gGameConfig->gamename.data(), Scale(110, 335, 250, 360), true, tDuelSettings);
+		ebServerName = env->addEditBox(gGameConfig->gamename.data(), Scale(110, 335, 256, 360), true, tDuelSettings);
 		ebServerName->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-		btnRuleCards = env->addButton(Scale(260, 335, 370, 360), tDuelSettings, BUTTON_RULE_CARDS, gDataManager->GetSysString(1625).data());
+		btnRuleCards = env->addButton(Scale(268, 335, 396, 360), tDuelSettings, BUTTON_RULE_CARDS, gDataManager->GetSysString(1625).data());
 		defaultStrings.emplace_back(btnRuleCards, 1625);
 		defaultStrings.emplace_back(env->addStaticText(gDataManager->GetSysString(1235).data(), Scale(10, 370, 220, 390), false, false, tDuelSettings), 1235);
-		ebServerPass = env->addEditBox(L"", Scale(110, 365, 250, 390), true, tDuelSettings);
+		ebServerPass = env->addEditBox(L"", Scale(110, 365, 256, 390), true, tDuelSettings);
 		ebServerPass->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-		btnHostConfirm = env->addButton(Scale(260, 365, 370, 390), tDuelSettings, BUTTON_HOST_CONFIRM, gDataManager->GetSysString(1211).data());
+		btnHostConfirm = env->addButton(Scale(268, 365, 396, 390), tDuelSettings, BUTTON_HOST_CONFIRM, gDataManager->GetSysString(1211).data());
 		defaultStrings.emplace_back(btnHostConfirm, 1211);
-		btnHostCancel = env->addButton(Scale(260, 395, 370, 420), tDuelSettings, BUTTON_HOST_CANCEL, gDataManager->GetSysString(1212).data());
+		btnHostCancel = env->addButton(Scale(268, 395, 396, 420), tDuelSettings, BUTTON_HOST_CANCEL, gDataManager->GetSysString(1212).data());
 		defaultStrings.emplace_back(btnHostCancel, 1212);
 		stHostPort = env->addStaticText(gDataManager->GetSysString(1238).data(), Scale(10, 400, 220, 420), false, false, tDuelSettings);
 		defaultStrings.emplace_back(stHostPort, 1238);
-		ebHostPort = env->addEditBox(gGameConfig->serverport.data(), Scale(110, 395, 250, 420), true, tDuelSettings, EDITBOX_PORT_BOX);
+		ebHostPort = env->addEditBox(gGameConfig->serverport.data(), Scale(110, 395, 256, 420), true, tDuelSettings, EDITBOX_PORT_BOX);
 		ebHostPort->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 		stHostNotes = env->addStaticText(gDataManager->GetSysString(2024).data(), Scale(10, 400, 220, 420), false, false, tDuelSettings);
 		defaultStrings.emplace_back(stHostNotes, 2024);
 		stHostNotes->setVisible(false);
-		ebHostNotes = env->addEditBox(L"", Scale(110, 395, 250, 420), true, tDuelSettings);
+		ebHostNotes = env->addEditBox(L"", Scale(110, 395, 256, 420), true, tDuelSettings);
 		ebHostNotes->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
 		ebHostNotes->setVisible(false);
 
@@ -1436,15 +1436,15 @@ void Game::PopulateGameHostWindows() {
 	}
 
 	//host(single)
-	wHostPrepare = env->addWindow(Scale(270, 120, 750, 440), false, gDataManager->GetSysString(1250).data());
+	wHostPrepare = env->addWindow(Scale(250, 120, 770, 440), false, gDataManager->GetSysString(1250).data());
 	defaultStrings.emplace_back(wHostPrepare, 1250);
 	wHostPrepare->getCloseButton()->setVisible(false);
 	wHostPrepare->setVisible(false);
-	wHostPrepareR = env->addWindow(Scale(750, 120, 950, 440), false, gDataManager->GetSysString(1625).data());
+	wHostPrepareR = env->addWindow(Scale(770, 120, 970, 440), false, gDataManager->GetSysString(1625).data());
 	defaultStrings.emplace_back(wHostPrepareR, 1625);
 	wHostPrepareR->getCloseButton()->setVisible(false);
 	wHostPrepareR->setVisible(false);
-	wHostPrepareL = env->addWindow(Scale(70, 120, 270, 440), false, gDataManager->GetSysString(1628).data());
+	wHostPrepareL = env->addWindow(Scale(50, 120, 250, 440), false, gDataManager->GetSysString(1628).data());
 	defaultStrings.emplace_back(wHostPrepareL, 1628);
 	wHostPrepareL->getCloseButton()->setVisible(false);
 	wHostPrepareL->setVisible(false);
@@ -1457,9 +1457,9 @@ void Game::PopulateGameHostWindows() {
 	stHostPrepRuleL = irr::gui::CGUICustomText::addCustomText(L"", false, env, wHostPrepareL, -1, wHostPrepareRrect);
 	((irr::gui::CGUICustomText*)stHostPrepRuleL)->enableScrollBar();
 	stHostPrepRuleL->setWordWrap(true);
-	btnHostPrepDuelist = env->addButton(Scale(10, 30, 110, 55), wHostPrepare, BUTTON_HP_DUELIST, gDataManager->GetSysString(1251).data());
+	btnHostPrepDuelist = env->addButton(Scale(10, 34, 110, 59), wHostPrepare, BUTTON_HP_DUELIST, gDataManager->GetSysString(1251).data());
 	defaultStrings.emplace_back(btnHostPrepDuelist, 1251);
-	btnHostPrepWindBot = env->addButton(Scale(170, 30, 270, 55), wHostPrepare, BUTTON_HP_AI_TOGGLE, gDataManager->GetSysString(2050).data());
+	btnHostPrepWindBot = env->addButton(Scale(170, 34, 270, 59), wHostPrepare, BUTTON_HP_AI_TOGGLE, gDataManager->GetSysString(2050).data());
 	defaultStrings.emplace_back(btnHostPrepWindBot, 2050);
 	for(int i = 0; i < 6; ++i) {
 		btnHostPrepKick[i] = env->addButton(Scale(10, 65 + i * 25, 30, 85 + i * 25), wHostPrepare, BUTTON_HP_KICK, L"X");
@@ -1471,20 +1471,20 @@ void Game::PopulateGameHostWindows() {
 	defaultStrings.emplace_back(btnHostPrepOB, 1252);
 	stHostPrepOB = env->addStaticText(epro::format(L"{} 0", gDataManager->GetSysString(1253)).data(), Scale(10, 210, 270, 230), false, false, wHostPrepare);
 	defaultStrings.emplace_back(stHostPrepOB, 1253);
-	stHostPrepRule = irr::gui::CGUICustomText::addCustomText(L"", false, env, wHostPrepare, -1, Scale(280, 30, 460, 270));
+	stHostPrepRule = irr::gui::CGUICustomText::addCustomText(L"", false, env, wHostPrepare, -1, Scale(305, 36, 508, 270));
 	stHostPrepRule->setWordWrap(true);
-	stDeckSelect = env->addStaticText(gDataManager->GetSysString(1254).data(), Scale(10, 235, 110, 255), false, false, wHostPrepare);
+	stDeckSelect = env->addStaticText(gDataManager->GetSysString(1254).data(), Scale(10, 235, 98, 255), false, false, wHostPrepare);
 	defaultStrings.emplace_back(stDeckSelect, 1254);
-	cbDeckSelect = AddComboBox(env, Scale(120, 230, 270, 255), wHostPrepare);
+	cbDeckSelect = AddComboBox(env, Scale(100, 230, 295, 255), wHostPrepare);
 	cbDeckSelect->setMaxSelectionRows(10);
 	btnHostPrepReady = env->addButton(Scale(170, 180, 270, 205), wHostPrepare, BUTTON_HP_READY, gDataManager->GetSysString(1218).data());
 	defaultStrings.emplace_back(btnHostPrepReady, 1218);
 	btnHostPrepNotReady = env->addButton(Scale(170, 180, 270, 205), wHostPrepare, BUTTON_HP_NOTREADY, gDataManager->GetSysString(1219).data());
 	defaultStrings.emplace_back(btnHostPrepNotReady, 1219);
 	btnHostPrepNotReady->setVisible(false);
-	btnHostPrepStart = env->addButton(Scale(230, 280, 340, 305), wHostPrepare, BUTTON_HP_START, gDataManager->GetSysString(1215).data());
+	btnHostPrepStart = env->addButton(Scale(270, 280, 380, 305), wHostPrepare, BUTTON_HP_START, gDataManager->GetSysString(1215).data());
 	defaultStrings.emplace_back(btnHostPrepStart, 1215);
-	btnHostPrepCancel = env->addButton(Scale(350, 280, 460, 305), wHostPrepare, BUTTON_HP_CANCEL, gDataManager->GetSysString(1210).data());
+	btnHostPrepCancel = env->addButton(Scale(390, 280, 500, 305), wHostPrepare, BUTTON_HP_CANCEL, gDataManager->GetSysString(1210).data());
 	defaultStrings.emplace_back(btnHostPrepCancel, 1210);
 }
 
@@ -1580,7 +1580,7 @@ void Game::PopulateTabSettingsWindow() {
 		auto GetNextRect = [&cur_y, y_incr, this] {
 			auto cur = cur_y;
 			cur_y += y_incr;
-			return Scale<irr::s32>(20, cur, 280, cur + 25);
+			return Scale<irr::s32>(10, cur, 290, cur + 25);
 		};
 		auto GetCurrentRectWithXOffset = [&cur_y, this](irr::s32 x1, irr::s32 x2, bool is_scrollbar = false) {
 			return Scale<irr::s32>(x1, cur_y + (is_scrollbar * 5), x2, cur_y + 25 - (is_scrollbar * 5));
@@ -1624,9 +1624,9 @@ void Game::PopulateTabSettingsWindow() {
 			defaultStrings.emplace_back(tabSettings.chkEnableSound, 2047);
 		}
 		{
-			tabSettings.stSoundVolume = env->addStaticText(gDataManager->GetSysString(2049).data(), GetCurrentRectWithXOffset(20, 80), false, true, tabPanel);
+			tabSettings.stSoundVolume = env->addStaticText(gDataManager->GetSysString(2049).data(), GetCurrentRectWithXOffset(10, 95), false, true, tabPanel);
 			defaultStrings.emplace_back(tabSettings.stSoundVolume, 2049);
-			tabSettings.scrSoundVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(85, 280, true), tabPanel, SCROLL_SOUND_VOLUME);
+			tabSettings.scrSoundVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(100, 285, true), tabPanel, SCROLL_SOUND_VOLUME);
 			menuHandler.MakeElementSynchronized(tabSettings.scrSoundVolume);
 			tabSettings.scrSoundVolume->setMax(100);
 			tabSettings.scrSoundVolume->setMin(0);
@@ -1639,9 +1639,9 @@ void Game::PopulateTabSettingsWindow() {
 		menuHandler.MakeElementSynchronized(tabSettings.chkEnableMusic);
 		defaultStrings.emplace_back(tabSettings.chkEnableMusic, 2046);
 		{
-			tabSettings.stMusicVolume = env->addStaticText(gDataManager->GetSysString(2048).data(), GetCurrentRectWithXOffset(20, 80), false, true, tabPanel);
+			tabSettings.stMusicVolume = env->addStaticText(gDataManager->GetSysString(2048).data(), GetCurrentRectWithXOffset(10, 95), false, true, tabPanel);
 			defaultStrings.emplace_back(tabSettings.stMusicVolume, 2048);
-			tabSettings.scrMusicVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(85, 280, true), tabPanel, SCROLL_MUSIC_VOLUME);
+			tabSettings.scrMusicVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(100, 285, true), tabPanel, SCROLL_MUSIC_VOLUME);
 			menuHandler.MakeElementSynchronized(tabSettings.scrMusicVolume);
 			tabSettings.scrMusicVolume->setMax(100);
 			tabSettings.scrMusicVolume->setMin(0);
@@ -1849,9 +1849,9 @@ void Game::PopulateSettingsWindow() {
 		auto* sPanel = gSettings.sound.panel->getSubpanel();
 
 		if constexpr(SoundManager::HasMultipleBackends()) {
-			gSettings.stAudioBackend = env->addStaticText(gDataManager->GetSysString(12125).data(), GetCurrentRectWithXOffset(15, 115), false, true, sPanel);
+			gSettings.stAudioBackend = env->addStaticText(gDataManager->GetSysString(12125).data(), GetCurrentRectWithXOffset(15, 130), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stAudioBackend, 12125);
-			gSettings.cbAudioBackend = AddComboBox(env, GetCurrentRectWithXOffset(120, 320), sPanel, -1);
+			gSettings.cbAudioBackend = AddComboBox(env, GetCurrentRectWithXOffset(135, 320), sPanel, -1);
 			int selected_backend = 0;
 			for(const auto& backend : SoundManager::GetSupportedBackends()) {
 				if(auto idx = gSettings.cbAudioBackend->addItem(epro::to_wstring(backend).data(), backend); backend == gGameConfig->sound_backend) {
@@ -1866,9 +1866,9 @@ void Game::PopulateSettingsWindow() {
 		menuHandler.MakeElementSynchronized(gSettings.chkEnableSound);
 		defaultStrings.emplace_back(gSettings.chkEnableSound, 2047);
 		{
-			gSettings.stSoundVolume = env->addStaticText(gDataManager->GetSysString(2049).data(), GetCurrentRectWithXOffset(15, 75), false, true, sPanel);
+			gSettings.stSoundVolume = env->addStaticText(gDataManager->GetSysString(2049).data(), GetCurrentRectWithXOffset(15, 95), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stSoundVolume, 2049);
-			gSettings.scrSoundVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(80, 320, true), sPanel, SCROLL_SOUND_VOLUME);
+			gSettings.scrSoundVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(100, 320, true), sPanel, SCROLL_SOUND_VOLUME);
 			menuHandler.MakeElementSynchronized(gSettings.scrSoundVolume);
 			gSettings.scrSoundVolume->setMax(100);
 			gSettings.scrSoundVolume->setMin(0);
@@ -1881,9 +1881,9 @@ void Game::PopulateSettingsWindow() {
 		menuHandler.MakeElementSynchronized(gSettings.chkEnableMusic);
 		defaultStrings.emplace_back(gSettings.chkEnableMusic, 2046);
 		{
-			gSettings.stMusicVolume = env->addStaticText(gDataManager->GetSysString(2048).data(), GetCurrentRectWithXOffset(15, 75), false, true, sPanel);
+			gSettings.stMusicVolume = env->addStaticText(gDataManager->GetSysString(2048).data(), GetCurrentRectWithXOffset(15, 95), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stMusicVolume, 2048);
-			gSettings.scrMusicVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(80, 320, true), sPanel, SCROLL_MUSIC_VOLUME);
+			gSettings.scrMusicVolume = env->addScrollBar(true, GetCurrentRectWithXOffset(100, 320, true), sPanel, SCROLL_MUSIC_VOLUME);
 			menuHandler.MakeElementSynchronized(gSettings.scrMusicVolume);
 			gSettings.scrMusicVolume->setMax(100);
 			gSettings.scrMusicVolume->setMin(0);
@@ -1919,9 +1919,9 @@ void Game::PopulateSettingsWindow() {
 			IncrementXorY();
 		}
 		{
-			gSettings.stVSync = env->addStaticText(gDataManager->GetSysString(2073).data(), GetCurrentRectWithXOffset(15, 105), false, true, sPanel);
+			gSettings.stVSync = env->addStaticText(gDataManager->GetSysString(2073).data(), GetCurrentRectWithXOffset(15, 125), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stVSync, 2073);
-			gSettings.cbVSync = AddComboBox(env, GetCurrentRectWithXOffset(110, 320), sPanel, COMBOBOX_VSYNC);
+			gSettings.cbVSync = AddComboBox(env, GetCurrentRectWithXOffset(130, 320), sPanel, COMBOBOX_VSYNC);
 			ReloadCBVsync();
 			gSettings.cbVSync->setSelected(gGameConfig->vsync);
 			IncrementXorY();
@@ -1935,9 +1935,9 @@ void Game::PopulateSettingsWindow() {
 			IncrementXorY();
 		}
 		{
-			gSettings.stVideoDriver = env->addStaticText(gDataManager->GetSysString(2096).data(), GetCurrentRectWithXOffset(15, 105), false, true, sPanel);
+			gSettings.stVideoDriver = env->addStaticText(gDataManager->GetSysString(2096).data(), GetCurrentRectWithXOffset(15, 125), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stVideoDriver, 2096);
-			gSettings.cbVideoDriver = AddComboBox(env, GetCurrentRectWithXOffset(110, 320), sPanel, -1);
+			gSettings.cbVideoDriver = AddComboBox(env, GetCurrentRectWithXOffset(130, 320), sPanel, -1);
 			int selected_driver = 0;
 			for(const auto& cur_driver : supported_graphic_drivers) {
 				const auto idx = gSettings.cbVideoDriver->addItem(cur_driver.first.data(), cur_driver.second);
@@ -1970,28 +1970,28 @@ void Game::PopulateSettingsWindow() {
 		gSettings.chkShowConsole->setEnabled(false);
 #endif
 		{
-			gSettings.stCoreLogOutput = env->addStaticText(gDataManager->GetSysString(1998).data(), GetCurrentRectWithXOffset(15, 105), false, true, sPanel);
+			gSettings.stCoreLogOutput = env->addStaticText(gDataManager->GetSysString(1998).data(), GetCurrentRectWithXOffset(15, 130), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stCoreLogOutput, 1998);
-			gSettings.cbCoreLogOutput = AddComboBox(env, GetCurrentRectWithXOffset(110, 320), sPanel, COMBOBOX_CORE_LOG_OUTPUT);
+			gSettings.cbCoreLogOutput = AddComboBox(env, GetCurrentRectWithXOffset(135, 320), sPanel, COMBOBOX_CORE_LOG_OUTPUT);
 			ReloadCBCoreLogOutput();
 			IncrementXorY();
 		}
 		{
-			gSettings.stMaxImagesPerFrame = env->addStaticText(gDataManager->GetSysString(2097).data(), GetCurrentRectWithXOffset(15, 270), false, true, sPanel);
+			gSettings.stMaxImagesPerFrame = env->addStaticText(gDataManager->GetSysString(2097).data(), GetCurrentRectWithXOffset(15, 305), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stMaxImagesPerFrame, 2097);
-			gSettings.ebMaxImagesPerFrame = env->addEditBox(WStr(gGameConfig->maxImagesPerFrame), GetCurrentRectWithXOffset(275, 320), true, sPanel, EDITBOX_NUMERIC);
+			gSettings.ebMaxImagesPerFrame = env->addEditBox(WStr(gGameConfig->maxImagesPerFrame), GetCurrentRectWithXOffset(310, 320), true, sPanel, EDITBOX_NUMERIC);
 			IncrementXorY();
 		}
 		{
-			gSettings.stImageLoadThreads = env->addStaticText(gDataManager->GetSysString(2098).data(), GetCurrentRectWithXOffset(15, 270), false, true, sPanel);
+			gSettings.stImageLoadThreads = env->addStaticText(gDataManager->GetSysString(2098).data(), GetCurrentRectWithXOffset(15, 305), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stImageLoadThreads, 2098);
-			gSettings.ebImageLoadThreads = env->addEditBox(WStr(gGameConfig->imageLoadThreads), GetCurrentRectWithXOffset(275, 320), true, sPanel, EDITBOX_NUMERIC);
+			gSettings.ebImageLoadThreads = env->addEditBox(WStr(gGameConfig->imageLoadThreads), GetCurrentRectWithXOffset(310, 320), true, sPanel, EDITBOX_NUMERIC);
 			IncrementXorY();
 		}
 		{
-			gSettings.stImageDownloadThreads = env->addStaticText(gDataManager->GetSysString(2099).data(), GetCurrentRectWithXOffset(15, 270), false, true, sPanel);
+			gSettings.stImageDownloadThreads = env->addStaticText(gDataManager->GetSysString(2099).data(), GetCurrentRectWithXOffset(15, 305), false, true, sPanel);
 			defaultStrings.emplace_back(gSettings.stImageDownloadThreads, 2099);
-			gSettings.ebImageDownloadThreads = env->addEditBox(WStr(gGameConfig->imageDownloadThreads), GetCurrentRectWithXOffset(275, 320), true, sPanel, EDITBOX_NUMERIC);
+			gSettings.ebImageDownloadThreads = env->addEditBox(WStr(gGameConfig->imageDownloadThreads), GetCurrentRectWithXOffset(310, 320), true, sPanel, EDITBOX_NUMERIC);
 			IncrementXorY();
 		}
 #ifdef DISCORD_APP_ID
@@ -3502,7 +3502,7 @@ void Game::SetPhaseButtons(bool visibility) {
 		}
 		btnDP->setRelativePosition({ 0, 0, 50, 20 });
 		btnEP->setRelativePosition({ 320, 0, 370, 20 });
-		btnShuffle->setRelativePosition({ 0, 0, 50, 20 });
+		btnShuffle->setRelativePosition({ 0, 0, 58, 20 });
 		if(dInfo.HasFieldFlag(DUEL_EMZONE)) {
 			btnSP->setRelativePosition({ 0, 0, 50, 20 });
 			btnM1->setRelativePosition({ 160, 0, 210, 20 });
@@ -3975,26 +3975,26 @@ void Game::OnResize() {
 	wLinkMarks->setRelativePosition(ResizeWin(700, 30, 820, 150));
 	stBanlist->setRelativePosition(ResizeWin(10, 9, 100, 29));
 	stDeck->setRelativePosition(ResizeWin(10, 39, 100, 59));
-	stCategory->setRelativePosition(ResizeWin(6, 5, 70, 25));
-	stLimit->setRelativePosition(ResizeWin(205, 5, 280, 25));
-	stAttribute->setRelativePosition(ResizeWin(6, 28, 70, 48));
-	stRace->setRelativePosition(ResizeWin(6, 51, 70, 71));
-	stAttack->setRelativePosition(ResizeWin(205, 28, 280, 48));
-	stDefense->setRelativePosition(ResizeWin(205, 51, 280, 71));
-	stStar->setRelativePosition(ResizeWin(6, 74, 70, 94));
-	stSearch->setRelativePosition(ResizeWin(205, 74, 280, 94));
-	stScale->setRelativePosition(ResizeWin(112, 74, 152, 94));
+	stCategory->setRelativePosition(ResizeWin(4, 5, 78, 25));
+	stLimit->setRelativePosition(ResizeWin(206, 5, 262, 25));
+	stAttribute->setRelativePosition(ResizeWin(4, 28, 78, 48));
+	stRace->setRelativePosition(ResizeWin(4, 51, 78, 71));
+	stAttack->setRelativePosition(ResizeWin(206, 28, 262, 48));
+	stDefense->setRelativePosition(ResizeWin(206, 51, 262, 71));
+	stStar->setRelativePosition(ResizeWin(4, 74, 78, 94));
+	stSearch->setRelativePosition(ResizeWin(206, 74, 262, 94));
+	stScale->setRelativePosition(ResizeWin(118, 74, 158, 94));
 
 	wLanWindow->setRelativePosition(ResizeWin(220, 100, 800, 520));
 	SetCentered(wCreateHost, false);
 	if(dInfo.opponames.size() + dInfo.selfnames.size() >= 5) {
-		wHostPrepare->setRelativePosition(ResizeWin(270, 120, 750, 500));
-		wHostPrepareR->setRelativePosition(ResizeWin(750, 120, 950, 500));
-		wHostPrepareL->setRelativePosition(ResizeWin(70, 120, 270, 500));
+		wHostPrepare->setRelativePosition(ResizeWin(250, 120, 770, 500));
+		wHostPrepareR->setRelativePosition(ResizeWin(770, 120, 970, 500));
+		wHostPrepareL->setRelativePosition(ResizeWin(50, 120, 250, 500));
 	} else {
-		wHostPrepare->setRelativePosition(ResizeWin(270, 120, 750, 440));
-		wHostPrepareR->setRelativePosition(ResizeWin(750, 120, 950, 440));
-		wHostPrepareL->setRelativePosition(ResizeWin(70, 120, 270, 440));
+		wHostPrepare->setRelativePosition(ResizeWin(250, 120, 770, 440));
+		wHostPrepareR->setRelativePosition(ResizeWin(770, 120, 970, 440));
+		wHostPrepareL->setRelativePosition(ResizeWin(50, 120, 250, 440));
 	}
 	wRules->setRelativePosition(ResizeWin(630, 100, 1000, 310));
 	wReplay->setRelativePosition(ResizeWin(220, 100, 800, 520));

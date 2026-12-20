@@ -2654,27 +2654,23 @@ void ClientField::ShowMenu(int flag, int x, int y) {
 		mainGame->wCmdMenu->setVisible(false);
 		return;
 	}
-	int height = mainGame->Scale(1);
-	auto increase = mainGame->Scale(21);
+	std::vector<irr::gui::IGUIButton*> visibleButtons;
+	visibleButtons.reserve(10);
 	if(flag & COMMAND_ACTIVATE) {
 		mainGame->btnActivate->setVisible(true);
-		mainGame->btnActivate->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnActivate);
 	} else mainGame->btnActivate->setVisible(false);
 	if(flag & COMMAND_SUMMON) {
 		mainGame->btnSummon->setVisible(true);
-		mainGame->btnSummon->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnSummon);
 	} else mainGame->btnSummon->setVisible(false);
 	if(flag & COMMAND_SPSUMMON) {
 		mainGame->btnSPSummon->setVisible(true);
-		mainGame->btnSPSummon->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnSPSummon);
 	} else mainGame->btnSPSummon->setVisible(false);
 	if(flag & COMMAND_MSET) {
 		mainGame->btnMSet->setVisible(true);
-		mainGame->btnMSet->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnMSet);
 	} else mainGame->btnMSet->setVisible(false);
 	if(flag & COMMAND_SSET) {
 		if(!(clicked_card->type & TYPE_MONSTER))
@@ -2682,8 +2678,7 @@ void ClientField::ShowMenu(int flag, int x, int y) {
 		else
 			mainGame->btnSSet->setText(gDataManager->GetSysString(1159).data());
 		mainGame->btnSSet->setVisible(true);
-		mainGame->btnSSet->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnSSet);
 	} else mainGame->btnSSet->setVisible(false);
 	if(flag & COMMAND_REPOS) {
 		if(clicked_card->position & POS_FACEDOWN)
@@ -2693,35 +2688,56 @@ void ClientField::ShowMenu(int flag, int x, int y) {
 		else
 			mainGame->btnRepos->setText(gDataManager->GetSysString(1156).data());
 		mainGame->btnRepos->setVisible(true);
-		mainGame->btnRepos->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnRepos);
 	} else mainGame->btnRepos->setVisible(false);
 	if(flag & COMMAND_ATTACK) {
 		mainGame->btnAttack->setVisible(true);
-		mainGame->btnAttack->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnAttack);
 	} else mainGame->btnAttack->setVisible(false);
 	if(flag & COMMAND_LIST) {
 		mainGame->btnShowList->setVisible(true);
-		mainGame->btnShowList->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnShowList);
 	} else mainGame->btnShowList->setVisible(false);
 	if(flag & COMMAND_OPERATION) {
 		mainGame->btnOperation->setVisible(true);
-		mainGame->btnOperation->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnOperation);
 	} else mainGame->btnOperation->setVisible(false);
 	if(flag & COMMAND_RESET) {
 		mainGame->btnReset->setVisible(true);
-		mainGame->btnReset->setRelativePosition(irr::core::vector2di(1, height));
-		height += increase;
+		visibleButtons.push_back(mainGame->btnReset);
 	} else mainGame->btnReset->setVisible(false);
+
+	// Dynamically size width to the widest visible action label so labels like "Normal Summon" / "Special Summon" never clip
+	irr::s32 menu_width = mainGame->Scale(136);
+	if(mainGame->guiFont) {
+		for(auto* btn : visibleButtons) {
+			const auto dim = mainGame->guiFont->getDimension(btn->getText());
+			const auto needed = static_cast<irr::s32>(dim.Width) + mainGame->Scale(28);
+			if(needed > menu_width)
+				menu_width = needed;
+		}
+	}
+	const irr::s32 btn_height = mainGame->Scale(23);
+	const irr::s32 increase = mainGame->Scale(24);
+	irr::s32 height = mainGame->Scale(2);
+	for(auto* btn : visibleButtons) {
+		btn->setRelativePosition(irr::core::recti(mainGame->Scale(2), height, menu_width - mainGame->Scale(2), height + btn_height));
+		height += increase;
+	}
+	height += mainGame->Scale(2);
+
 	panel = mainGame->wCmdMenu;
 	mainGame->wCmdMenu->setVisible(true);
 	irr::core::vector2di mouse = mainGame->Resize(x, y);
 	x = mouse.X;
 	y = mouse.Y;
-	mainGame->wCmdMenu->setRelativePosition(irr::core::recti(x - mainGame->Scale(20), y - mainGame->Scale(20) - height, x + mainGame->Scale(80), y - mainGame->Scale(20)));
+	irr::s32 left = x - menu_width / 2;
+	irr::s32 top = y - mainGame->Scale(20) - height;
+	const irr::s32 max_left = std::max<irr::s32>(4, static_cast<irr::s32>(mainGame->window_size.Width) - menu_width - 4);
+	const irr::s32 max_top = std::max<irr::s32>(4, static_cast<irr::s32>(mainGame->window_size.Height) - height - 4);
+	left = std::clamp<irr::s32>(left, 4, max_left);
+	top = std::clamp<irr::s32>(top, 4, max_top);
+	mainGame->wCmdMenu->setRelativePosition(irr::core::recti(left, top, left + menu_width, top + height));
 }
 void ClientField::UpdateChainButtons(irr::gui::IGUIElement* caller) {
 	if(!caller) {

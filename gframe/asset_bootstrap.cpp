@@ -705,7 +705,8 @@ bool BootstrapRuntimeAssetsIfNeeded(std::string& out_error) {
 		"skin.xml", "button.png", "ButtonFocused.png", "ButtonPressed.png", "ButtonDisabled.png",
 		"sunkenpane.png", "SunkenPaneFocused.png", "TabControl.png", "TabButton.png", "TabButtonPressed.png",
 		"MenuBar.png", "MenuPane.png", "MenuPressed.png", "CheckBox.png", "CheckBoxDisabled.png",
-		"gauge1.png", "gauge2.png", "windowbg.png", "textures/lim.png"
+		"gauge1.png", "gauge2.png", "windowbg.png", "textures/lim.png",
+		"textures/lpf.png", "textures/bg.png", "textures/bg_menu.png", "textures/bg_deck.png"
 	};
 	for(const char* f : kNordicFiles) {
 		std::string rel = std::string("skin/Nordic/") + f;
