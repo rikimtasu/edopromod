@@ -331,6 +331,7 @@ struct deck_edit_page_elements {
 	irr::gui::IGUIButton* btnDeckAssistant = nullptr;
 	irr::gui::IGUIWindow* wDeckAssistant = nullptr;
 	irr::gui::IGUIEditBox* ebDeckOptQuery = nullptr;
+	irr::gui::IGUIComboBox* cbDeckOptPreset = nullptr;
 	irr::gui::IGUIComboBox* cbDeckOptFormat = nullptr;
 	irr::gui::IGUIEditBox* ebDeckOptTargetSize = nullptr;
 	irr::gui::IGUIComboBox* cbDeckOptSimHands = nullptr;

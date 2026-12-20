@@ -245,6 +245,14 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 				break;
 			}
 			case BUTTON_DECK_ASSISTANT: {
+				if(mainGame->cbDeckOptPreset && mainGame->cbDeckOptPreset->getItemCount() <= 1) {
+					std::string fmt = "ocg";
+					if(mainGame->cbDeckOptFormat && mainGame->cbDeckOptFormat->getSelected() >= 0)
+						fmt = BufferIO::EncodeUTF8(mainGame->cbDeckOptFormat->getItem(mainGame->cbDeckOptFormat->getSelected()));
+					auto presets = gEdopbotManager.GetDeckTypePresets(fmt);
+					for(const auto& p : presets)
+						mainGame->cbDeckOptPreset->addItem(p.c_str());
+				}
 				if(mainGame->wDeckAssistant)
 					mainGame->PopupElement(mainGame->wDeckAssistant);
 				break;
@@ -291,6 +299,11 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 					req.query.erase(req.query.begin());
 				while(!req.query.empty() && (req.query.back() == L' ' || req.query.back() == L'\t'))
 					req.query.pop_back();
+				if(!req.query.empty()) {
+					std::wstring resolved = gDataManager->ResolveArchetypeQuery(req.query);
+					if(!resolved.empty())
+						req.query = std::move(resolved);
+				}
 
 				if(mainGame->cbDeckOptFormat && mainGame->cbDeckOptFormat->getSelected() >= 0)
 					req.format = BufferIO::EncodeUTF8(mainGame->cbDeckOptFormat->getItem(mainGame->cbDeckOptFormat->getSelected()));
@@ -628,6 +641,14 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 				if(sel >= 0)
 					mainGame->deckBuilder.SetCurrentDeckFromFile(Utils::ToPathString(mainGame->cbDBDecks->getItem(sel)), true);
 				prev_deck = sel;
+				break;
+			}
+			case COMBOBOX_DECKOPT_PRESET: {
+				if(mainGame->cbDeckOptPreset && mainGame->ebDeckOptQuery) {
+					int sel = mainGame->cbDeckOptPreset->getSelected();
+					if(sel > 0)
+						mainGame->ebDeckOptQuery->setText(mainGame->cbDeckOptPreset->getItem(sel));
+				}
 				break;
 			}
 			case COMBOBOX_MAINTYPE: {

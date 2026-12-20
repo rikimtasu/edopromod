@@ -409,7 +409,12 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 				const std::string room_pass = EdopbotManager::GenerateRandomPassword(12);
 				gGameConfig->roompass = BufferIO::DecodeUTF8(room_pass);
 				mainGame->ebJoinPass->setText(gGameConfig->roompass.c_str());
-				mainGame->ebServerName->setText(gGameConfig->roompass.c_str());
+				mainGame->ebServerPass->setText(gGameConfig->roompass.c_str());
+				mainGame->ebServerName->setText(L"Solo / Bot Duel");
+				mainGame->ebTeam1->setText(L"1");
+				mainGame->ebTeam2->setText(L"1");
+				mainGame->ebBestOf->setText(L"1");
+				mainGame->chkNoCheckDeckContent->setChecked(true);
 				NetServer::SetSoloAutoStart(true);
 
 				EdopbotLaunchOptions opts;
@@ -417,27 +422,30 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 				opts.password = room_pass;
 				if(mainGame->cbSoloBotDeck->getSelected() >= 0)
 					opts.deck_name = mainGame->cbSoloBotDeck->getItem(mainGame->cbSoloBotDeck->getSelected());
-				opts.autobuild_query = mainGame->ebSoloBotAutobuild->getText();
+				opts.autobuild_query = gDataManager->ResolveArchetypeQuery(mainGame->ebSoloBotAutobuild->getText());
 				if(mainGame->cbSoloBotFormat->getSelected() >= 0)
 					opts.format = BufferIO::EncodeUTF8(mainGame->cbSoloBotFormat->getItem(mainGame->cbSoloBotFormat->getSelected()));
 				opts.go_first = mainGame->chkSoloBotGoFirst->isChecked();
 				if(mainGame->cbSoloBotDifficulty->getSelected() >= 0)
 					opts.think_ms = static_cast<int>(mainGame->cbSoloBotDifficulty->getItemData(mainGame->cbSoloBotDifficulty->getSelected()));
 
-				std::string err;
-				if(!gEdopbotManager.LaunchBot(opts, err)) {
-					NetServer::StopServer();
-					mainGame->stSoloBotStatus->setText(BufferIO::DecodeUTF8("Bot launch error: " + err).c_str());
-					break;
-				}
+				// Connect local human host FIRST so NetServer creates duel_mode (CTOS_CREATE_GAME)
+				// before edopbot sends CTOS_JOIN_GAME.
 				const auto ip = 0x100007F; // 127.0.0.1 in network byte order
-				if(!DuelClient::StartClient({ &ip, epro::Address::INET }, loopback_port)) {
-					gEdopbotManager.StopBot();
+				if(!DuelClient::StartClient({ &ip, epro::Address::INET }, loopback_port, 0, true)) {
 					NetServer::StopServer();
 					mainGame->stSoloBotStatus->setText(L"Error: Failed to connect local client to loopback host.");
 					break;
 				}
 				DuelClient::is_local_host = true;
+
+				std::string err;
+				if(!gEdopbotManager.LaunchBot(opts, err)) {
+					DuelClient::StopClient();
+					NetServer::StopServer();
+					mainGame->stSoloBotStatus->setText(BufferIO::DecodeUTF8("Bot launch error: " + err).c_str());
+					break;
+				}
 				mainGame->HideElement(mainGame->wSoloBot);
 				break;
 			}

@@ -703,32 +703,37 @@ void Game::Initialize() {
 	cbDeckOptFormat->addItem(L"none");
 	cbDeckOptFormat->setSelected(0);
 
-	env->addStaticText(L"Main Size:", Scale(15, 68, 90, 88), false, false, wDeckAssistant);
-	ebDeckOptTargetSize = env->addEditBox(L"40", Scale(95, 64, 145, 90), true, wDeckAssistant, EDITBOX_NUMERIC);
+	env->addStaticText(L"Meta Preset:", Scale(15, 68, 148, 88), false, false, wDeckAssistant);
+	cbDeckOptPreset = AddComboBox(env, Scale(152, 64, 458, 90), wDeckAssistant, COMBOBOX_DECKOPT_PRESET);
+	cbDeckOptPreset->setMaxSelectionRows(14);
+	cbDeckOptPreset->addItem(L"(Custom query or pick a preset)");
+	btnDeckOptWebUI = env->addButton(Scale(525, 64, 625, 90), wDeckAssistant, BUTTON_DECKOPT_WEBUI, L"Web Lab");
+
+	env->addStaticText(L"Main Size:", Scale(15, 102, 90, 122), false, false, wDeckAssistant);
+	ebDeckOptTargetSize = env->addEditBox(L"40", Scale(95, 98, 145, 124), true, wDeckAssistant, EDITBOX_NUMERIC);
 	ebDeckOptTargetSize->setTextAlignment(irr::gui::EGUIA_CENTER, irr::gui::EGUIA_CENTER);
-	env->addStaticText(L"Sim Hands:", Scale(160, 68, 235, 88), false, false, wDeckAssistant);
-	cbDeckOptSimHands = AddComboBox(env, Scale(240, 64, 325, 90), wDeckAssistant, -1);
+	env->addStaticText(L"Sim Hands:", Scale(160, 102, 235, 122), false, false, wDeckAssistant);
+	cbDeckOptSimHands = AddComboBox(env, Scale(240, 98, 325, 124), wDeckAssistant, -1);
 	cbDeckOptSimHands->addItem(L"0 (Fast)", 0);
 	cbDeckOptSimHands->addItem(L"32", 32);
 	cbDeckOptSimHands->addItem(L"64", 64);
 	cbDeckOptSimHands->addItem(L"128", 128);
 	cbDeckOptSimHands->setSelected(1);
-	chkDeckOptGA = env->addCheckBox(true, Scale(340, 65, 515, 89), wDeckAssistant, -1, L"GA Ratio Polish");
-	btnDeckOptWebUI = env->addButton(Scale(525, 64, 625, 90), wDeckAssistant, BUTTON_DECKOPT_WEBUI, L"Web Lab");
+	chkDeckOptGA = env->addCheckBox(true, Scale(340, 99, 515, 123), wDeckAssistant, -1, L"GA Ratio Polish");
 
-	btnDeckOptAnalyze = env->addButton(Scale(15, 98, 160, 128), wDeckAssistant, BUTTON_DECKOPT_ANALYZE, L"Analyze Deck");
-	btnDeckOptOptimize = env->addButton(Scale(170, 98, 315, 128), wDeckAssistant, BUTTON_DECKOPT_OPTIMIZE, L"Optimize Ratios");
-	btnDeckOptAutobuild = env->addButton(Scale(325, 98, 470, 128), wDeckAssistant, BUTTON_DECKOPT_AUTOBUILD, L"Auto-Build");
-	btnDeckOptBrew = env->addButton(Scale(480, 98, 625, 128), wDeckAssistant, BUTTON_DECKOPT_BREW, L"Brew Hybrid");
+	btnDeckOptAnalyze = env->addButton(Scale(15, 132, 160, 162), wDeckAssistant, BUTTON_DECKOPT_ANALYZE, L"Analyze Deck");
+	btnDeckOptOptimize = env->addButton(Scale(170, 132, 315, 162), wDeckAssistant, BUTTON_DECKOPT_OPTIMIZE, L"Optimize Ratios");
+	btnDeckOptAutobuild = env->addButton(Scale(325, 132, 470, 162), wDeckAssistant, BUTTON_DECKOPT_AUTOBUILD, L"Auto-Build");
+	btnDeckOptBrew = env->addButton(Scale(480, 132, 625, 162), wDeckAssistant, BUTTON_DECKOPT_BREW, L"Brew Hybrid");
 
 	stDeckOptReport = irr::gui::CGUICustomText::addCustomText(
 		L"Ready. Choose an action above:\n"
 		L" - Analyze Deck: Going 1st/2nd odds, Garnets, Extra Audit, Turn-1 Sim.\n"
 		L" - Optimize Ratios: GA + hill-climbing optimizer, auto-loads into editor.\n"
-		L" - Auto-Build: Enter archetype ('Blue-Eyes' or 'A + B') or leave empty to complete current deck seeds.\n"
+		L" - Auto-Build: Pick a Meta Preset, type English/Japanese archetype (or 'A + B'), or leave empty to complete current deck seeds.\n"
 		L" - Brew Hybrid: Discovers off-meta combos (optional seed card in Query).\n"
 		L" - Web Lab: Launches edopbot's full local browser Deck Lab.",
-		true, env, wDeckAssistant, -1, Scale(15, 138, 625, 440));
+		true, env, wDeckAssistant, -1, Scale(15, 172, 625, 442));
 	((irr::gui::CGUICustomText*)stDeckOptReport)->setWordWrap(true);
 	((irr::gui::CGUICustomText*)stDeckOptReport)->enableScrollBar();
 	if(adFont)

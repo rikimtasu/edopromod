@@ -183,6 +183,9 @@ public:
 		return (2500 - 30) + race_idx;
 	}
 	std::vector<uint16_t> GetSetCode(const std::vector<epro::wstringview>& setname) const;
+	// Resolves English, Japanese, romaji, or punctuation-variant archetype queries (including "A + B")
+	// to canonical English archetype/setcode names understood by edopbot deckopt.
+	std::wstring ResolveArchetypeQuery(std::wstring_view query) const;
 	std::wstring GetNumString(size_t num, bool bracket = false) const;
 	epro::wstringview FormatLocation(uint32_t location, int sequence) const;
 	std::wstring FormatAttribute(uint32_t attribute) const;

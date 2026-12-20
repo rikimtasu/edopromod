@@ -1,4 +1,7 @@
 #include "data_manager.h"
+#include <fstream>
+#include <mutex>
+#include <sstream>
 #include <IReadFile.h>
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
@@ -6,6 +9,7 @@
 #include "ireadfile_sqlite.h"
 #include "bufferio.h"
 #include "logging.h"
+#include "romaji_kana.h"
 #include "utils.h"
 #include "common.h"
 #include "file_stream.h"
@@ -419,6 +423,203 @@ std::vector<uint16_t> DataManager::GetSetCode(const std::vector<epro::wstringvie
 		}
 	}
 	return res;
+}
+
+static std::wstring NormalizeArchetypeKey(std::wstring_view s) {
+	std::wstring k = romaji::NormalizeKana(s);
+	std::wstring out;
+	out.reserve(k.size());
+	for(wchar_t ch : k) {
+		if(ch == L' ' || ch == L'-' || ch == L'_' || ch == L'/' || ch == L'.' ||
+		   ch == L'\'' || ch == L'"' || ch == L'!' || ch == L':' ||
+		   ch == L'\u2605' || ch == L'\u2606' || ch == L'\u3000' || ch == L'\u30FB')
+			continue;
+		if(ch >= L'A' && ch <= L'Z')
+			ch = static_cast<wchar_t>(ch - L'A' + L'a');
+		out.push_back(ch);
+	}
+	return out;
+}
+
+static std::wstring PrimarySetnameToken(const std::wstring& s) {
+	auto bar = s.find(L'|');
+	return (bar == std::wstring::npos) ? s : s.substr(0, bar);
+}
+
+std::wstring DataManager::ResolveArchetypeQuery(std::wstring_view query) const {
+	auto trim = [](std::wstring_view sv) -> std::wstring_view {
+		while(!sv.empty() && (sv.front() == L' ' || sv.front() == L'\t')) sv.remove_prefix(1);
+		while(!sv.empty() && (sv.back() == L' ' || sv.back() == L'\t')) sv.remove_suffix(1);
+		return sv;
+	};
+	query = trim(query);
+	if(query.empty())
+		return {};
+
+	// Support "A + B" hybrid queries by resolving each part independently.
+	if(query.find(L'+') != std::wstring_view::npos) {
+		std::wstring combined;
+		size_t start = 0;
+		while(start <= query.size()) {
+			size_t pos = query.find(L'+', start);
+			auto part = trim(pos == std::wstring_view::npos ? query.substr(start) : query.substr(start, pos - start));
+			if(!part.empty()) {
+				std::wstring resolved = ResolveArchetypeQuery(part);
+				if(!combined.empty()) combined.append(L" + ");
+				combined.append(resolved.empty() ? std::wstring(part) : resolved);
+			}
+			if(pos == std::wstring_view::npos)
+				break;
+			start = pos + 1;
+		}
+		return combined;
+	}
+
+	const std::wstring qnorm = NormalizeArchetypeKey(query);
+	const std::wstring qhira = NormalizeArchetypeKey(romaji::ToHiragana(query));
+	if(qnorm.empty())
+		return std::wstring(query);
+
+	static std::once_flag ja_setnames_once;
+	static std::vector<std::pair<uint32_t, std::wstring>> ja_setnames;
+	std::call_once(ja_setnames_once, []() {
+		std::ifstream jf("./config/languages/ja/strings.conf", std::ios::binary);
+		if(!jf)
+			return;
+		std::string line;
+		while(std::getline(jf, line)) {
+			if(line.rfind("!setname ", 0) != 0)
+				continue;
+			std::istringstream iss(line.substr(9));
+			std::string hex_code;
+			if(!(iss >> hex_code))
+				continue;
+			std::string rest;
+			std::getline(iss, rest);
+			while(!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.erase(rest.begin());
+			while(!rest.empty() && (rest.back() == '\r' || rest.back() == '\n' || rest.back() == ' ')) rest.pop_back();
+			auto tab = rest.find('\t');
+			if(tab != std::string::npos)
+				rest.resize(tab);
+			if(rest.empty())
+				continue;
+			try {
+				uint32_t code = static_cast<uint32_t>(std::stoul(hex_code, nullptr, 0));
+				ja_setnames.emplace_back(code, BufferIO::DecodeUTF8(rest));
+			} catch(...) {}
+		}
+	});
+
+	// 1. Exact normalized match against English and active-locale setnames.
+	for(const auto& [code, pair] : _setnameStrings.map) {
+		if(pair.first.empty())
+			continue;
+		const std::wstring en = PrimarySetnameToken(pair.first);
+		const std::wstring loc = PrimarySetnameToken(pair.second);
+		const std::wstring en_norm = NormalizeArchetypeKey(en);
+		const std::wstring loc_norm = NormalizeArchetypeKey(loc);
+		if(en_norm == qnorm || (!loc_norm.empty() && (loc_norm == qnorm || (!qhira.empty() && loc_norm == qhira))))
+			return en;
+	}
+
+	bool has_non_ascii = false;
+	for(wchar_t ch : query) {
+		if(ch > 0x7f) {
+			has_non_ascii = true;
+			break;
+		}
+	}
+
+	// 2. Match against offline Japanese strings.conf setnames -> map back to English setname by code.
+	std::wstring best_partial_en;
+	size_t best_partial_len = 10000;
+	for(const auto& [code, ja_name] : ja_setnames) {
+		const std::wstring ja_norm = NormalizeArchetypeKey(PrimarySetnameToken(ja_name));
+		if(ja_norm.empty())
+			continue;
+		auto it = _setnameStrings.map.find(code);
+		if(it == _setnameStrings.map.end() || it->second.first.empty())
+			continue;
+		const std::wstring en = PrimarySetnameToken(it->second.first);
+		if(ja_norm == qnorm || (!qhira.empty() && ja_norm == qhira))
+			return en;
+		if(has_non_ascii && qnorm.size() >= 2 && ja_norm.find(qnorm) != std::wstring::npos) {
+			if(en.size() < best_partial_len) {
+				best_partial_len = en.size();
+				best_partial_en = en;
+			}
+		}
+	}
+	if(!best_partial_en.empty())
+		return best_partial_en;
+
+	// 3. For Japanese/non-ASCII queries, query offline Japanese cards.cdb directly so card-name
+	// substrings like "白銀の城" resolve to their dominant English archetype ("Labrynth").
+	if(has_non_ascii) {
+		sqlite3* jdb = nullptr;
+		if(sqlite3_open_v2("./config/languages/ja/cards.cdb", &jdb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && jdb) {
+			sqlite3_stmt* st = nullptr;
+			if(sqlite3_prepare_v2(jdb, "SELECT id FROM texts WHERE name LIKE ? LIMIT 64;", -1, &st, nullptr) == SQLITE_OK) {
+				std::string pattern = "%" + BufferIO::EncodeUTF8(query) + "%";
+				sqlite3_bind_text(st, 1, pattern.c_str(), static_cast<int>(pattern.size()), SQLITE_TRANSIENT);
+				std::map<uint16_t, int> sc_counts;
+				while(sqlite3_step(st) == SQLITE_ROW) {
+					const uint32_t cid = static_cast<uint32_t>(sqlite3_column_int64(st, 0));
+					auto cit = cards.find(cid);
+					if(cit == cards.end())
+						continue;
+					for(uint16_t sc : cit->second._data.setcodes) {
+						if(sc) sc_counts[sc & 0x0fff]++;
+					}
+				}
+				sqlite3_finalize(st);
+				uint16_t best_sc = 0;
+				int best_cnt = 0;
+				for(const auto& [sc, cnt] : sc_counts) {
+					if(cnt > best_cnt) {
+						auto sit = _setnameStrings.map.find(sc);
+						if(sit != _setnameStrings.map.end() && !sit->second.first.empty()) {
+							best_cnt = cnt;
+							best_sc = sc;
+						}
+					}
+				}
+				if(best_sc && best_cnt >= 1) {
+					sqlite3_close(jdb);
+					return PrimarySetnameToken(_setnameStrings.map.at(best_sc).first);
+				}
+			}
+			sqlite3_close(jdb);
+		}
+	}
+
+	// 4. Fallback: infer dominant English setname from loaded cards when non-ASCII or active locale matched.
+	if(has_non_ascii) {
+		std::map<uint16_t, int> sc_counts;
+		for(const auto& [cid, card] : cards) {
+			const auto& loc_str = card.GetStrings().name;
+			if(NormalizeArchetypeKey(loc_str).find(qnorm) != std::wstring::npos) {
+				for(uint16_t sc : card._data.setcodes) {
+					if(sc) sc_counts[sc & 0x0fff]++;
+				}
+			}
+		}
+		uint16_t best_sc = 0;
+		int best_cnt = 0;
+		for(const auto& [sc, cnt] : sc_counts) {
+			if(cnt > best_cnt) {
+				auto it = _setnameStrings.map.find(sc);
+				if(it != _setnameStrings.map.end() && !it->second.first.empty()) {
+					best_cnt = cnt;
+					best_sc = sc;
+				}
+			}
+		}
+		if(best_sc && best_cnt >= 1)
+			return PrimarySetnameToken(_setnameStrings.map.at(best_sc).first);
+	}
+
+	return std::wstring(query);
 }
 std::wstring DataManager::GetNumString(size_t num, bool bracket) const {
 	if(!bracket)

@@ -248,7 +248,41 @@ bool EdopbotManager::LaunchBot(const EdopbotLaunchOptions& opts, std::string& ou
 		auto deck_path = DeckManager::GetDeckPath(Utils::ToPathString(opts.deck_name));
 		args.push_back(L"-deck");
 		args.push_back(Utils::ToUnicodeIfNeeded(deck_path));
+		if(!opts.format.empty()) {
+			args.push_back(L"-format");
+			args.push_back(BufferIO::DecodeUTF8(opts.format));
+		}
+	} else {
+		// Fallback when ./deck/ has no selectable .ydk file
+		args.push_back(L"-autobuild");
+		args.push_back(L"Blue-Eyes");
+		args.push_back(L"-format");
+		args.push_back(BufferIO::DecodeUTF8(opts.format.empty() ? "ocg" : opts.format));
 	}
+
+	// Ensure card_index.db exists before launching edopbot (needed for search + autobuild)
+	{
+		std::error_code ec;
+		if((!fs::exists(Utils::ToUTF8IfNeeded(paths.index_db), ec) || fs::file_size(Utils::ToUTF8IfNeeded(paths.index_db), ec) < 4096) &&
+		   !paths.indexer_exe.empty() && !paths.cdb_path.empty() && !paths.scripts_dir.empty()) {
+#if defined(_WIN32)
+			std::wstring idx_cmd = QuoteWinArg(Utils::ToUnicodeIfNeeded(paths.indexer_exe)) +
+				L" -cdb " + QuoteWinArg(Utils::ToUnicodeIfNeeded(paths.cdb_path)) +
+				L" -scripts " + QuoteWinArg(Utils::ToUnicodeIfNeeded(paths.scripts_dir)) +
+				L" -out " + QuoteWinArg(Utils::ToUnicodeIfNeeded(paths.index_db));
+			STARTUPINFOW idx_si{};
+			idx_si.cb = sizeof(idx_si);
+			PROCESS_INFORMATION idx_pi{};
+			if(CreateProcessW(nullptr, idx_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &idx_si, &idx_pi)) {
+				WaitForSingleObject(idx_pi.hProcess, 60000);
+				CloseHandle(idx_pi.hThread);
+				CloseHandle(idx_pi.hProcess);
+			}
+#endif
+		}
+	}
+	// Give the human loopback client a moment to send CTOS_CREATE_GAME before edopbot dials.
+	std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
 	if(!paths.cdb_path.empty()) {
 		args.push_back(L"-cdb");
@@ -614,6 +648,45 @@ bool EdopbotManager::PollDeckOptResult(DeckOptResult& out_res) {
 	return true;
 }
 
+std::vector<std::wstring> EdopbotManager::GetDeckTypePresets(const std::string& format) {
+	std::vector<std::wstring> out;
+	const auto paths = ResolveLiveAssetPaths();
+	if(paths.deckopt_exe.empty())
+		return out;
+	std::vector<std::wstring> args = {
+		Utils::ToUnicodeIfNeeded(paths.deckopt_exe),
+		L"-list-deck-types",
+		L"-format", BufferIO::DecodeUTF8(format.empty() ? "ocg" : format)
+	};
+	if(!paths.lflists_dir.empty()) {
+		args.push_back(L"-lflists");
+		args.push_back(Utils::ToUnicodeIfNeeded(paths.lflists_dir));
+	}
+	std::string text;
+	int code = 0;
+	if(!RunProcessAndCapture(args, text, code) || text.empty())
+		return out;
+
+	std::istringstream iss(text);
+	std::string line;
+	while(std::getline(iss, line)) {
+		// Lines look like: "   1. Blue-Eyes                     TCG=  5  OCG= 12 ..."
+		auto dot = line.find(". ");
+		if(dot == std::string::npos || dot > 8)
+			continue;
+		std::string rest = line.substr(dot + 2);
+		// Name ends before double space or TCG=/MDPwr=
+		auto end = rest.find("  ");
+		if(end != std::string::npos)
+			rest.resize(end);
+		while(!rest.empty() && (rest.back() == ' ' || rest.back() == '\t' || rest.back() == '\r'))
+			rest.pop_back();
+		if(!rest.empty())
+			out.push_back(BufferIO::DecodeUTF8(rest));
+	}
+	return out;
+}
+
 bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out_error) {
 	if(deckopt_running_.load()) {
 		out_error = "A deckopt job is already running.";
@@ -681,6 +754,14 @@ bool EdopbotManager::StartDeckOptJob(const DeckOptRequest& req, std::string& out
 		if(!paths.ja_cdb_path.empty()) {
 			args.push_back(L"-cdb-ja");
 			args.push_back(Utils::ToUnicodeIfNeeded(paths.ja_cdb_path));
+		}
+		if(Utils::FileExists(EPRO_TEXT("./config/strings.conf"))) {
+			args.push_back(L"-strings-en");
+			args.push_back(L"./config/strings.conf");
+		}
+		if(Utils::FileExists(EPRO_TEXT("./config/languages/ja/strings.conf"))) {
+			args.push_back(L"-strings-ja");
+			args.push_back(L"./config/languages/ja/strings.conf");
 		}
 		if(!paths.scripts_dir.empty()) {
 			args.push_back(L"-scripts");
@@ -805,6 +886,14 @@ bool EdopbotManager::LaunchDeckOptWebUI(std::string& out_url, std::string& out_e
 		if(!paths.ja_cdb_path.empty()) {
 			args.push_back(L"-cdb-ja");
 			args.push_back(Utils::ToUnicodeIfNeeded(paths.ja_cdb_path));
+		}
+		if(Utils::FileExists(EPRO_TEXT("./config/strings.conf"))) {
+			args.push_back(L"-strings-en");
+			args.push_back(L"./config/strings.conf");
+		}
+		if(Utils::FileExists(EPRO_TEXT("./config/languages/ja/strings.conf"))) {
+			args.push_back(L"-strings-ja");
+			args.push_back(L"./config/languages/ja/strings.conf");
 		}
 		if(!paths.scripts_dir.empty()) {
 			args.push_back(L"-scripts");

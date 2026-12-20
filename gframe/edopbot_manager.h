@@ -81,6 +81,7 @@ public:
 	std::vector<std::string> GetRecentLogs() const;
 
 	// Deck Editor integration (edopbot deckopt sidecar)
+	std::vector<std::wstring> GetDeckTypePresets(const std::string& format = "ocg");
 	bool StartDeckOptJob(const DeckOptRequest& req, std::string& out_error);
 	bool IsDeckOptRunning() const;
 	bool PollDeckOptResult(DeckOptResult& out_res);
