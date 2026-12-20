@@ -13,14 +13,14 @@ import (
 
 func (a *App) renderServers() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Left flat server list (270px)
+		// Left server list (270px translucent obsidian over Yu-Gi-Oh! hex backdrop)
 		ui.Column().Style(
 			s.Width(270),
 			s.Shrink(0),
 			s.Height(s.Fill),
-			s.Background(theme.BgSidebar),
+			s.Background(theme.BgGlass),
 			s.BorderWidth(0, 1, 0, 0),
-			s.BorderColor(theme.BorderSubtle),
+			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
 			s.Gap(0),
 		).Children(func() {
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -32,59 +32,60 @@ func (a *App) renderServers() {
 							idx := i
 							srv := sv
 							active := idx == sel
-							bg := theme.BgSidebar
-							borderL := theme.BgSidebar
+							bg := s.RGBA(0, 0, 0, 0)
+							borderL := s.RGBA(0, 0, 0, 0)
 							if active {
-								bg = theme.BgSurface
-								borderL = theme.AccentFrost
+								bg = s.RGBA(229, 188, 97, 0.14)
+								borderL = theme.MillenniumGold
 							}
 							ui.Row().Style(
 								s.Width(s.Fill),
 								s.Background(bg),
-								s.BorderWidth(0, 0, 1, 2),
-								s.BorderColor(theme.BorderSubtle),
-								s.Padding(10, 12),
+								s.BorderWidth(0, 0, 1, 0),
+								s.BorderColor(s.RGBA(37, 47, 69, 0.65)),
+								s.Padding(0),
 								s.Align(s.Center),
-								s.Justify(s.SpaceBetween),
-								s.Gap(8),
+								s.Gap(0),
 								s.Cursor(s.CursorPointer),
-								s.Hover(s.Background(theme.BgSurfaceAlt)),
+								s.Hover(s.Background(s.RGBA(229, 188, 97, 0.08))),
 							).OnClick(func() {
 								a.SelectedServer.Set(idx)
 								a.RefreshRooms()
 							}).Children(func() {
-								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-									titleC := theme.TextSecondary
-									if active {
-										titleC = theme.TextPrimary
+								ui.Box().Style(s.Width(3), s.Height(46), s.Background(borderL), s.Shrink(0))
+								ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+										titleC := theme.TextSecondary
+										if active {
+											titleC = theme.MillenniumGoldBright
+										}
+										ui.Text(srv.Name).Style(
+											s.FontSize(12.5),
+											s.FontWeight(s.Medium),
+											s.TextColor(titleC),
+											s.SingleLine(true),
+										)
+										ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
+											s.FontSize(11),
+											s.TextColor(theme.TextDim),
+											s.SingleLine(true),
+										)
+									})
+									if srv.Online {
+										pColor := theme.Green
+										if srv.PingMs > 160 {
+											pColor = theme.Yellow
+										}
+										ui.Text(fmt.Sprintf("%dms", srv.PingMs)).Style(
+											s.FontSize(11),
+											s.FontWeight(s.Semibold),
+											s.TextColor(pColor),
+											s.Shrink(0),
+										)
+									} else if srv.PingMs < 0 {
+										ui.Text("Off").Style(s.FontSize(11), s.TextColor(theme.Red), s.Shrink(0))
 									}
-									_ = borderL
-									ui.Text(srv.Name).Style(
-										s.FontSize(12.5),
-										s.FontWeight(s.Medium),
-										s.TextColor(titleC),
-										s.SingleLine(true),
-									)
-									ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
-										s.FontSize(11),
-										s.TextColor(theme.TextDim),
-										s.SingleLine(true),
-									)
 								})
-								if srv.Online {
-									pColor := theme.Green
-									if srv.PingMs > 160 {
-										pColor = theme.Yellow
-									}
-									ui.Text(fmt.Sprintf("%dms", srv.PingMs)).Style(
-										s.FontSize(11),
-										s.FontWeight(s.Semibold),
-										s.TextColor(pColor),
-										s.Shrink(0),
-									)
-								} else if srv.PingMs < 0 {
-									ui.Text("Off").Style(s.FontSize(11), s.TextColor(theme.Red), s.Shrink(0))
-								}
 							})
 						}
 					})
@@ -92,14 +93,14 @@ func (a *App) renderServers() {
 			})
 		})
 
-		// Right flat room list
+		// Right room list
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
 			// Single compact toolbar
 			ui.Row().Style(
 				s.Width(s.Fill),
-				s.Background(theme.BgSurface),
+				s.Background(theme.BgGlass),
 				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(theme.BorderSubtle),
+				s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
 				s.Padding(8, 16),
 				s.Align(s.Center),
 				s.Gap(8),
@@ -164,24 +165,25 @@ func (a *App) renderServers() {
 func (a *App) renderRoomRow(room data.RoomInfo) {
 	ui.Row().Style(
 		s.Width(s.Fill),
+		s.Background(s.RGBA(12, 16, 28, 0.72)),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.BorderSubtle),
+		s.BorderColor(s.RGBA(37, 47, 69, 0.65)),
 		s.Padding(10, 16),
 		s.Align(s.Center),
 		s.Gap(16),
-		s.Hover(s.Background(theme.BgSurface)),
+		s.Hover(s.Background(s.RGBA(229, 188, 97, 0.10))),
 	).Children(func() {
 		ui.Text(room.Mode).Style(
 			s.Width(140),
 			s.FontSize(13),
-			s.FontWeight(s.Medium),
+			s.FontWeight(s.Semibold),
 			s.TextColor(theme.TextPrimary),
 			s.SingleLine(true),
 		)
 		ui.Text(room.Banlist).Style(
 			s.Width(150),
 			s.FontSize(12.5),
-			s.TextColor(theme.AccentFrost),
+			s.TextColor(theme.MillenniumGold),
 			s.SingleLine(true),
 		)
 		ui.Text(room.Rule+" · "+room.AllowedCards).Style(

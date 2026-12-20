@@ -16,7 +16,15 @@ func (a *App) renderSettings() {
 			s.Align(s.Center),
 			s.Padding(28, 24),
 		).Children(func() {
-			ui.Column().Style(s.Width(560), s.Gap(12)).Children(func() {
+			ui.Column().Style(
+				s.Width(580),
+				s.Background(theme.BgGlassDeep),
+				s.BorderWidth(1),
+				s.BorderColor(theme.BorderGold),
+				s.Radius(10),
+				s.Padding(24),
+				s.Gap(12),
+			).Children(func() {
 				formRow("Nickname", func() {
 					ui.TextInput(a.SetNickname).Style(s.Width(220))
 				})

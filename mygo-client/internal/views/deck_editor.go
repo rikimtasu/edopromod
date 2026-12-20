@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
 	"edopromod/mygo-client/internal/theme"
@@ -45,11 +46,11 @@ func (a *App) renderCardInspector() {
 		s.Width(310),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgSidebar),
+		s.Background(theme.BgGlass),
 		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(theme.BorderSubtle),
-		s.Padding(14),
-		s.Gap(10),
+		s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
+		s.Padding(0),
+		s.Gap(0),
 	).Children(func() {
 		ui.Dynamic(func() {
 			_ = a.Art.Version.Get()
@@ -68,76 +69,97 @@ func (a *App) renderCardInspector() {
 				}
 			}
 
-			// Card Art (clean, no extra wrapper frame)
-			ui.Box().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Direction(s.Stacked),
-				s.Shrink(0),
-			).Children(func() {
-				ui.Image(bm).Fit(ui.Contain).Style(s.Width(196), s.Height(284), s.Radius(4))
-				if lim < 3 {
-					ui.Box().Style(s.Position(s.Absolute), s.Left(48), s.Top(6)).Children(func() {
-						renderBanBadge(lim, 22)
+			// Authentic Yu-Gi-Oh! card-frame accent ribbon at top of inspector
+			ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillGradient(r, ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{At: 0, Color: frameColor},
+						{At: 0.65, Color: theme.MillenniumGold},
+						{At: 1, Color: s.RGBA(229, 188, 97, 0.15)},
+					},
+				}, 0)
+			})
+
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(14), s.Gap(10), s.MinHeight(0)).Children(func() {
+				// Card Art with subtle card-frame metallic border
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Direction(s.Stacked),
+					s.Shrink(0),
+				).Children(func() {
+					ui.Box().Style(
+						s.BorderWidth(1.5),
+						s.BorderColor(s.RGBA(229, 188, 97, 0.45)),
+						s.Radius(5),
+						s.Padding(2),
+						s.Background(s.RGBA(8, 11, 19, 0.85)),
+					).Children(func() {
+						ui.Image(bm).Fit(ui.Contain).Style(s.Width(196), s.Height(284), s.Radius(3))
 					})
-				}
-			})
-
-			// Title + clean typographic meta lines
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Shrink(0)).Children(func() {
-				ui.Text(card.Name).Style(
-					s.FontSize(15.5),
-					s.FontWeight(s.Bold),
-					s.TextColor(theme.TextPrimary),
-					s.MaxLines(2),
-					s.LineHeight(1.2),
-				)
-
-				if card.IsMonster() {
-					meta := strings.Join(append([]string{card.AttributeName(), card.RaceName()}, card.TypeBadges()...), " · ")
-					ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(frameColor), s.MaxLines(1))
-					ui.Text(card.StatSummary()).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextPrimary))
-				} else {
-					ui.Text(card.PrimaryKind()).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(frameColor))
-				}
-
-				// Clickable archetype links (plain text links, not heavy pill boxes)
-				if db != nil {
-					if arches := db.ArchetypesOf(card); len(arches) > 0 {
-						ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-							for _, arch := range arches {
-								archName := arch
-								ui.Text(archName).Style(
-									s.FontSize(11.5),
-									s.FontWeight(s.Medium),
-									s.TextColor(theme.AccentFrost),
-									s.Cursor(s.CursorPointer),
-								).OnClick(func() {
-									a.SearchQuery.Set(archName)
-								})
-							}
+					if lim < 3 {
+						ui.Box().Style(s.Position(s.Absolute), s.Left(48), s.Top(8)).Children(func() {
+							renderBanBadge(lim, 22)
 						})
 					}
-				}
-			})
+				})
 
-			ui.Divider()
+				// Title + authentic card stat typography
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Shrink(0)).Children(func() {
+					ui.Text(card.Name).Style(
+						s.FontSize(15.5),
+						s.FontWeight(s.Bold),
+						s.TextColor(theme.TextPrimary),
+						s.MaxLines(2),
+						s.LineHeight(1.2),
+					)
 
-			// Clean scrollable card text directly on panel
-			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				pend, mainEff := card.SplitDescription()
-				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-					if pend != "" {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-							ui.Text("PENDULUM").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.CardPendulum))
-							ui.Text(pend).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
-						})
-						ui.Divider()
+					if card.IsMonster() {
+						meta := strings.Join(append([]string{card.AttributeName(), card.RaceName()}, card.TypeBadges()...), " · ")
+						ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(frameColor), s.MaxLines(1))
+						ui.Text(card.StatSummary()).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					} else {
+						ui.Text(card.PrimaryKind()).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(frameColor))
 					}
-					if mainEff != "" {
-						ui.Text(mainEff).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
+
+					if db != nil {
+						if arches := db.ArchetypesOf(card); len(arches) > 0 {
+							ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+								for _, arch := range arches {
+									archName := arch
+									ui.Text(archName).Style(
+										s.FontSize(11.5),
+										s.FontWeight(s.Medium),
+										s.TextColor(theme.DuelCyan),
+										s.Cursor(s.CursorPointer),
+									).OnClick(func() {
+										a.SearchQuery.Set(archName)
+									})
+								}
+							})
+						}
 					}
+				})
+
+				ui.Divider()
+
+				// Clean scrollable card effect text
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+					pend, mainEff := card.SplitDescription()
+					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+						if pend != "" {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+								ui.Text("PENDULUM EFFECT").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.CardPendulum))
+								ui.Text(pend).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
+							})
+							ui.Divider()
+						}
+						if mainEff != "" {
+							ui.Text(mainEff).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.TextPrimary))
+						}
+					})
 				})
 			})
 		})
@@ -146,12 +168,12 @@ func (a *App) renderCardInspector() {
 
 func (a *App) renderDeckCanvas() {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Single flat toolbar row (full width, zero bloat!)
+		// Single toolbar row with YDKE import/export & Deck AI
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Background(theme.BgSurface),
+			s.Background(theme.BgGlass),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.BorderSubtle),
+			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
 			s.Padding(8, 12),
 			s.Align(s.Center),
 			s.Gap(6),
@@ -162,10 +184,10 @@ func (a *App) renderDeckCanvas() {
 				if len(names) == 0 {
 					names = []string{"Untitled"}
 				}
-				ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(140))
+				ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(130))
 			})
 			ui.Dynamic(func() {
-				ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(155))
+				ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(145))
 			})
 			ui.Button("Save").OnClick(func() { a.saveCurrentDeck() })
 			ui.Button("Save As").OnClick(func() {
@@ -174,17 +196,25 @@ func (a *App) renderDeckCanvas() {
 				}
 				a.SaveAsOpen.Set(true)
 			})
+			ui.Button("YDKE").OnClick(func() {
+				a.YDKEError.Set("")
+				a.YDKEInput.Set("")
+				a.YDKESaveName.Set("")
+				a.YDKEOpen.Set(true)
+			})
 			ui.Button("Sort").OnClick(func() {
 				if d := a.CurrentDeck.Get(); d != nil {
 					d.SortDeck(a.GetDB())
 					a.DeckDirty.Set(true)
 					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+					a.Audio.PlaySFX(audio.SFXShuffle)
 				}
 			})
 			ui.Button("Shuffle").OnClick(func() {
 				if d := a.CurrentDeck.Get(); d != nil {
 					d.Shuffle()
 					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+					a.Audio.PlaySFX(audio.SFXShuffle)
 				}
 			})
 			ui.Button("Clear").OnClick(func() {
@@ -237,24 +267,47 @@ func (a *App) renderDeckSection(
 	db *data.CardDB,
 	bl *data.Banlist,
 ) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+	accent := theme.MillenniumGold
+	if section == "extra" {
+		accent = theme.DuelViolet
+	} else if section == "side" {
+		accent = theme.DuelCyan
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Background(s.RGBA(11, 15, 26, 0.72)),
+		s.BorderWidth(1),
+		s.BorderColor(s.RGBA(229, 188, 97, 0.16)),
+		s.Radius(6),
+		s.Padding(8, 10),
+		s.Gap(7),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text(fmt.Sprintf("%s  %d", title, count)).Style(
-				s.FontSize(11.5),
-				s.FontWeight(s.Bold),
-				s.TextColor(theme.TextSecondary),
-			)
+			ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+				ui.Box().Style(s.Width(3), s.Height(13), s.Radius(1.5), s.Background(accent))
+				ui.Text(title).Style(
+					s.FontSize(11.5),
+					s.FontWeight(s.Bold),
+					s.TextColor(accent),
+				)
+				ui.Text(fmt.Sprintf("%d", count)).Style(
+					s.FontSize(12),
+					s.FontWeight(s.Bold),
+					s.TextColor(theme.TextPrimary),
+				)
+			})
 			if breakdown != "" {
-				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextDim))
+				ui.Text(breakdown).Style(s.FontSize(11), s.TextColor(theme.TextMuted))
 			}
 		})
 
 		if len(cards) == 0 {
 			ui.Box().Style(
 				s.Width(s.Fill),
-				s.Height(64),
+				s.Height(60),
 				s.BorderWidth(1),
-				s.BorderColor(theme.BorderSubtle),
+				s.BorderColor(s.RGBA(229, 188, 97, 0.12)),
 				s.Radius(4),
 			)
 			return
@@ -294,6 +347,7 @@ func (a *App) renderDeckSection(
 						if d.RemoveAt(section, idx) {
 							a.DeckDirty.Set(true)
 							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+							a.Audio.PlaySFX(audio.SFXSet)
 						}
 					}
 				}).Children(func() {
@@ -314,9 +368,9 @@ func (a *App) renderCardPool() {
 		s.Width(320),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgSidebar),
+		s.Background(theme.BgGlass),
 		s.BorderWidth(0, 0, 0, 1),
-		s.BorderColor(theme.BorderSubtle),
+		s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
 		s.Gap(0),
 	).Children(func() {
 		// Compact search + filter header
@@ -340,7 +394,7 @@ func (a *App) renderCardPool() {
 						active := a.SearchCategory.Get() == c
 						fg := theme.TextMuted
 						if active {
-							fg = theme.AccentFrost
+							fg = theme.MillenniumGoldBright
 						}
 						ui.Text(c).Style(
 							s.FontSize(11.5),
@@ -424,6 +478,7 @@ func (a *App) addCardToDeck(id uint32, toSide bool) {
 	}
 	a.DeckDirty.Set(true)
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	a.Audio.PlaySFX(audio.SFXSet)
 }
 
 func (a *App) saveCurrentDeck() {
@@ -447,7 +502,169 @@ func (a *App) saveCurrentDeck() {
 	a.Config.LastDeck = d.Name
 	_ = a.Config.Save()
 	a.RefreshDeckList(d.Name)
+	a.Audio.PlaySFX(audio.SFXActivate)
 	a.ShowToast("Saved " + d.Name)
+}
+
+func (a *App) renderYDKEModal() {
+	ui.Dialog(a.YDKEOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(580),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(8),
+			s.Padding(18),
+			s.Gap(12),
+		)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text("YDKE / Deck Import & Export").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+			ui.Button("Close").OnClick(func() { a.YDKEOpen.Set(false) })
+		})
+
+		// Export current deck row
+		ui.Dynamic(func() {
+			_ = a.DeckVersion.Get()
+			cur := a.CurrentDeck.Get()
+			ydkeStr := data.ExportYDKE(cur)
+			preview := ydkeStr
+			if len(preview) > 74 {
+				preview = preview[:71] + "..."
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Background(theme.BgInput),
+					s.BorderWidth(1),
+					s.BorderColor(theme.BorderSubtle),
+					s.Radius(6),
+					s.Padding(8, 10),
+				).Children(func() {
+					ui.Text(preview).Style(s.FontSize(11.5), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.PrimaryButton("Copy YDKE").OnClick(func() {
+						if err := data.WriteClipboard(ydkeStr); err != nil {
+							a.ShowToast("Clipboard error: " + err.Error())
+							return
+						}
+						a.Audio.PlaySFX(audio.SFXActivate)
+						a.ShowToast("Copied YDKE link")
+					})
+					ui.Button("Copy .ydk").OnClick(func() {
+						if err := data.WriteClipboard(data.ExportYDKText(cur)); err != nil {
+							a.ShowToast("Clipboard error: " + err.Error())
+							return
+						}
+						a.Audio.PlaySFX(audio.SFXActivate)
+						a.ShowToast("Copied .ydk text")
+					})
+					ui.Button("Copy Card List").OnClick(func() {
+						if err := data.WriteClipboard(data.ExportCardNames(cur, a.GetDB())); err != nil {
+							a.ShowToast("Clipboard error: " + err.Error())
+							return
+						}
+						a.Audio.PlaySFX(audio.SFXActivate)
+						a.ShowToast("Copied card list")
+					})
+				})
+			})
+		})
+
+		ui.Divider()
+
+		// Import section: ydke://, Omega Base64, .ydk text/path, or card names
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.TextInput(a.YDKEInput).Placeholder("ydke://... · Omega code · .ydk path/text · card list").Style(s.Grow(1))
+				ui.Button("Paste").OnClick(func() {
+					txt, err := data.ReadClipboard()
+					if err != nil {
+						a.YDKEError.Set("Clipboard read failed: " + err.Error())
+						return
+					}
+					a.YDKEInput.Set(strings.TrimSpace(txt))
+					a.YDKEError.Set("")
+				})
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.TextInput(a.YDKESaveName).Placeholder("Optional deck name for Import & Save").Style(s.Grow(1))
+				ui.Button("Import").OnClick(func() {
+					a.applyYDKEImport(false)
+				})
+				ui.PrimaryButton("Import & Save").OnClick(func() {
+					a.applyYDKEImport(true)
+				})
+			})
+
+			ui.Dynamic(func() {
+				errMsg := a.YDKEError.Get()
+				if errMsg == "" {
+					return
+				}
+				ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(theme.DuelCrimson))
+			})
+		})
+	})
+}
+
+func (a *App) applyYDKEImport(saveToDisk bool) {
+	raw := strings.TrimSpace(a.YDKEInput.Get())
+	if raw == "" {
+		// Convenience: if input is empty, try reading directly from clipboard!
+		if clip, err := data.ReadClipboard(); err == nil && strings.TrimSpace(clip) != "" {
+			raw = strings.TrimSpace(clip)
+			a.YDKEInput.Set(raw)
+		}
+	}
+	deck, kind, err := data.ImportDeckText(raw, a.GetDB())
+	if err != nil {
+		a.YDKEError.Set(err.Error())
+		return
+	}
+	deck.SortDeck(a.GetDB())
+
+	customName := data.SanitizeDeckName(a.YDKESaveName.Get())
+	if customName != "" {
+		deck.Name = customName
+	} else if deck.Name == "" || deck.Name == "Imported Deck" {
+		if cur := a.CurrentDeck.Get(); cur != nil && !saveToDisk {
+			deck.Name = cur.Name
+			deck.Path = cur.Path
+		} else {
+			deck.Name = "Imported Deck"
+		}
+	}
+
+	if saveToDisk {
+		deck.Path = filepath.Join(data.DeckDir(a.Root), deck.Name+".ydk")
+		if err := data.SaveDeck(deck); err != nil {
+			a.YDKEError.Set("Save failed: " + err.Error())
+			return
+		}
+		a.CurrentDeck.Set(deck)
+		a.DeckDirty.Set(false)
+		a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+		a.RefreshDeckList(deck.Name)
+		a.YDKEOpen.Set(false)
+		a.Audio.PlaySFX(audio.SFXActivate)
+		a.ShowToast(fmt.Sprintf("Imported %s (%d/%d/%d) & saved", kind, len(deck.Main), len(deck.Extra), len(deck.Side)))
+		return
+	}
+
+	a.CurrentDeck.Set(deck)
+	a.DeckDirty.Set(true)
+	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	if db := a.GetDB(); db != nil && len(deck.Main) > 0 {
+		if c := db.Cards[deck.Main[0]]; c != nil {
+			a.InspectedCard.Set(c)
+		}
+	}
+	a.YDKEOpen.Set(false)
+	a.Audio.PlaySFX(audio.SFXActivate)
+	a.ShowToast(fmt.Sprintf("Imported %s (%d Main · %d Extra · %d Side)", kind, len(deck.Main), len(deck.Extra), len(deck.Side)))
 }
 
 func (a *App) renderSaveAsModal() {

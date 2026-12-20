@@ -20,7 +20,12 @@ func (a *App) renderSolo() {
 		s.Padding(24),
 	).Children(func() {
 		ui.Column().Style(
-			s.Width(520),
+			s.Width(540),
+			s.Background(theme.BgGlassDeep),
+			s.BorderWidth(1),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(10),
+			s.Padding(24),
 			s.Gap(14),
 		).Children(func() {
 			formRow("Your Deck", func() {
@@ -52,8 +57,8 @@ func (a *App) renderSolo() {
 			})
 			formRow("Format & Order", func() {
 				ui.Row().Style(s.Width(320), s.Gap(8)).Children(func() {
-					ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(100))
-					ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Width(212))
+					ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Grow(1), s.MinWidth(0))
+					ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
 				})
 			})
 			formRow("Starting LP", func() {

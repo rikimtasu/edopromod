@@ -27,6 +27,7 @@ type ArtCache struct {
 
 	mu       sync.RWMutex
 	bitmaps  map[uint32]*ui.Bitmap
+	textures map[string]*ui.Bitmap
 	inflight map[uint32]bool
 	failed   map[uint32]bool
 	cardBack *ui.Bitmap
@@ -45,6 +46,7 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 		allowNetwork: true,
 		client:       &http.Client{Timeout: 8 * time.Second},
 		bitmaps:      make(map[uint32]*ui.Bitmap, 512),
+		textures:     make(map[string]*ui.Bitmap, 16),
 		inflight:     make(map[uint32]bool),
 		failed:       make(map[uint32]bool),
 		cardBack:     makeCardBackBitmap(),
@@ -89,6 +91,26 @@ func (ac *ArtCache) SetAllowNetwork(allow bool) {
 
 func (ac *ArtCache) CardBack() *ui.Bitmap {
 	return ac.cardBack
+}
+
+// Texture lazily loads and caches a named texture from ./textures/ (e.g. "bg_menu.png", "bg.png").
+func (ac *ArtCache) Texture(name string) *ui.Bitmap {
+	ac.mu.RLock()
+	if bm, ok := ac.textures[name]; ok {
+		ac.mu.RUnlock()
+		return bm
+	}
+	ac.mu.RUnlock()
+
+	raw, err := os.ReadFile(filepath.Join(ac.root, "textures", name))
+	var decoded *ui.Bitmap
+	if err == nil && len(raw) > 64 {
+		decoded, _ = decodeBitmapBytes(raw)
+	}
+	ac.mu.Lock()
+	ac.textures[name] = decoded
+	ac.mu.Unlock()
+	return decoded
 }
 
 // GetSync loads a card bitmap synchronously from local disk (useful for tests & preloading).

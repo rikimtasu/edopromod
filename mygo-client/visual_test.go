@@ -67,6 +67,10 @@ func TestVisualPhase1Views(t *testing.T) {
 	saveShot(t, tr, outDir, "03_deck_ai.png")
 	app.DeckAIOpen.Set(false)
 
+	app.YDKEOpen.Set(true)
+	saveShot(t, tr, outDir, "03b_ydke_modal.png")
+	app.YDKEOpen.Set(false)
+
 	app.ActiveTab.Set(views.TabSolo)
 	saveShot(t, tr, outDir, "04_solo.png")
 
@@ -131,6 +135,19 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	_ = os.MkdirAll(outDir, 0o755)
 	app.ActiveTab.Set(views.TabDuel)
 
+	// Verify active-duel navigation lock prevents returning to other screens mid-duel!
+	if !app.DuelActive.Get() {
+		t.Fatalf("expected DuelActive=true during active duel")
+	}
+	app.SwitchTab(views.TabDeck)
+	if app.ActiveTab.Get() != views.TabDuel {
+		t.Fatalf("navigation lock failed: switched to %q while duel active", app.ActiveTab.Get())
+	}
+	app.SwitchTab(views.TabServers)
+	if app.ActiveTab.Get() != views.TabDuel {
+		t.Fatalf("navigation lock failed: switched to %q while duel active", app.ActiveTab.Get())
+	}
+
 	tr := ui.NewTester(app.View, 1440, 900)
 	defer tr.Close()
 	saveShot(t, tr, outDir, "07_duel_turn1.png")
@@ -169,6 +186,16 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 		st.Turn, st.PhaseFullName(), st.LP[0], st.LP[1], countOccupied(st.MZone[1]), len(st.Log))
 	dc.MenuCardKey.Set("")
 	saveShot(t, tr, outDir, "08_duel_after_bot_turn.png")
+
+	// Verify leaving duel unlocks navigation cleanly
+	dc.Leave()
+	if app.DuelActive.Get() {
+		t.Fatalf("expected DuelActive=false after Leave()")
+	}
+	app.SwitchTab(views.TabDeck)
+	if app.ActiveTab.Get() != views.TabDeck {
+		t.Fatalf("expected navigation unlocked after Leave(), still on %q", app.ActiveTab.Get())
+	}
 }
 
 func formatKey(con int, loc uint32, seq int) string {

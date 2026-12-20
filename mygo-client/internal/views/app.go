@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
 	"edopromod/mygo-client/internal/theme"
@@ -48,12 +49,14 @@ type App struct {
 	Root     string
 	Config   *data.SystemConfig
 	Art      *data.ArtCache
+	Audio    *audio.Engine
 	DeckOpt  *deckopt.Runner
 	Dispatch func(func())
 
-	ActiveTab *ui.Signal[NavTab]
-	ToastMsg  *ui.Signal[string]
-	DBReady   *ui.Signal[bool]
+	ActiveTab  *ui.Signal[NavTab]
+	ToastMsg   *ui.Signal[string]
+	DBReady    *ui.Signal[bool]
+	AudioMuted *ui.Signal[bool]
 
 	mu sync.RWMutex
 	DB *data.CardDB
@@ -84,6 +87,12 @@ type App struct {
 	// Save As Dialog
 	SaveAsOpen *ui.Signal[bool]
 	SaveAsName *ui.Signal[string]
+
+	// YDKE / Deck Import-Export Dialog
+	YDKEOpen     *ui.Signal[bool]
+	YDKEInput    *ui.Signal[string]
+	YDKESaveName *ui.Signal[string]
+	YDKEError    *ui.Signal[string]
 
 	// Deck AI Dialog
 	DeckAIOpen      *ui.Signal[bool]
@@ -157,16 +166,31 @@ func NewApp(root string, dispatch func(func())) *App {
 		}
 	}
 
+	audioCfg := audio.Config{
+		EnableSound: cfg.EnableSound,
+		EnableMusic: cfg.EnableMusic,
+		SoundVolume: cfg.SoundVolume,
+		MusicVolume: cfg.MusicVolume,
+	}
+	var eng *audio.Engine
+	if dispatch == nil {
+		eng = audio.NewHeadlessEngine(root, audioCfg)
+	} else {
+		eng = audio.NewEngine(root, audioCfg)
+	}
+
 	a := &App{
 		Root:     root,
 		Config:   cfg,
 		Art:      data.NewArtCache(root, cfg.PreferOCGArt, dispatch),
+		Audio:    eng,
 		DeckOpt:  deckopt.NewRunner(root),
 		Dispatch: dispatch,
 
-		ActiveTab: ui.NewSignal(TabDeck),
-		ToastMsg:  ui.NewSignal(""),
-		DBReady:   ui.NewSignal(false),
+		ActiveTab:  ui.NewSignal(TabDeck),
+		ToastMsg:   ui.NewSignal(""),
+		DBReady:    ui.NewSignal(false),
+		AudioMuted: ui.NewSignal(false),
 
 		Servers:         newSliceSignal(servers),
 		SelectedServer:  ui.NewSignal(0),
@@ -191,6 +215,11 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		SaveAsOpen: ui.NewSignal(false),
 		SaveAsName: ui.NewSignal(""),
+
+		YDKEOpen:     ui.NewSignal(false),
+		YDKEInput:    ui.NewSignal(""),
+		YDKESaveName: ui.NewSignal(""),
+		YDKEError:    ui.NewSignal(""),
 
 		DeckAIOpen:      ui.NewSignal(false),
 		DeckAIQuery:     ui.NewSignal("Blue-Eyes"),
@@ -228,6 +257,9 @@ func NewApp(root string, dispatch func(func())) *App {
 
 	if defaultDeck != "" {
 		a.loadDeckByName(defaultDeck)
+	}
+	if dispatch != nil && a.Audio != nil {
+		a.Audio.PlayBGM(audio.BGMDeck)
 	}
 	return a
 }
@@ -413,16 +445,66 @@ func (a *App) RefreshRooms() {
 	}()
 }
 
+// SwitchTab changes screens, enforcing the active-duel navigation lock and updating contextual BGM.
+func (a *App) SwitchTab(tab NavTab) {
+	if a.DuelActive.Get() && tab != TabDuel {
+		a.ShowToast("Duel in progress — surrender to leave")
+		return
+	}
+	a.ActiveTab.Set(tab)
+	a.syncTabBGM(tab)
+}
+
+func (a *App) syncTabBGM(tab NavTab) {
+	if a.Audio == nil {
+		return
+	}
+	switch tab {
+	case TabDeck:
+		a.Audio.PlayBGM(audio.BGMDeck)
+	case TabDuel:
+		a.Audio.PlayBGM(audio.BGMDuel)
+	default:
+		a.Audio.PlayBGM(audio.BGMMenu)
+	}
+}
+
+func (a *App) ToggleMute() {
+	muted := !a.AudioMuted.Get()
+	a.AudioMuted.Set(muted)
+	if a.Audio != nil {
+		a.Audio.SetMuted(muted)
+	}
+}
+
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
+	a.DuelActive.Set(true)
+	a.ActiveTab.Set(TabDuel)
+	if a.Audio != nil {
+		a.Audio.PlayBGM(audio.BGMDuel)
+	}
 	if a.OnLaunchDuel != nil {
 		a.OnLaunchDuel(cfg)
 	}
-	a.ActiveTab.Set(TabDuel)
 }
 
-// View renders a full-width native shell: single 42px top tab bar + unobstructed viewport.
+// View renders the Yu-Gi-Oh! native GPU shell. During an active duel, navigation is locked
+// and the top bar hides so the Duel Arena commands 100% of the window.
 func (a *App) View() {
 	ui.Current().SetTheme(theme.NordicTheme())
+
+	// Live audio settings effect: volume sliders and mute switches take effect instantly.
+	ui.Effect(func() {
+		enS := a.SetEnableSound.Get()
+		enM := a.SetEnableMusic.Get()
+		volS := a.SetSoundVol.Get()
+		volM := a.SetMusicVol.Get()
+		muted := a.AudioMuted.Get()
+		if a.Audio != nil {
+			a.Audio.ApplySettings(enS, enM, volS, volM)
+			a.Audio.SetMuted(muted)
+		}
+	})
 
 	ui.Box().Style(
 		s.Width(s.Fill),
@@ -430,13 +512,45 @@ func (a *App) View() {
 		s.Direction(s.Stacked),
 		s.Background(theme.BgCanvas),
 	).Children(func() {
+		// Atmospheric Yu-Gi-Oh! hex & Millennium Eye backdrop behind non-duel screens
+		ui.Dynamic(func() {
+			tab := a.ActiveTab.Get()
+			if tab == TabDuel {
+				return
+			}
+			texName := "bg_menu.png"
+			alpha := float32(0.36)
+			if tab == TabDeck {
+				texName = "bg_deck.png"
+				alpha = 0.22
+			}
+			if bg := a.Art.Texture(texName); bg != nil {
+				ui.Image(bg).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(alpha))
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillRadialGradient(r, ui.RadialGradient{
+					Center: ui.Point{X: 0.5, Y: 0.35},
+					Radius: 0.85,
+					Stops: []ui.GradientStop{
+						{At: 0, Color: s.RGBA(9, 12, 20, 0.38)},
+						{At: 1, Color: s.RGBA(9, 12, 20, 0.88)},
+					},
+				}, 0)
+			})
+		})
+
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Gap(0),
 		).Children(func() {
-			// Single slim 42px top navigation bar (no left sidebar stealing width!)
-			a.renderTopBar()
+			// Lock navigation during an active duel by hiding the top tab bar completely.
+			ui.Dynamic(func() {
+				if a.DuelActive.Get() && a.ActiveTab.Get() == TabDuel {
+					return
+				}
+				a.renderTopBar()
+			})
 
 			// Full-width content viewport
 			ui.Box().Style(
@@ -467,6 +581,7 @@ func (a *App) View() {
 		})
 
 		a.renderDeckAIModal()
+		a.renderYDKEModal()
 		a.renderSaveAsModal()
 		a.renderToast()
 	})
@@ -475,22 +590,27 @@ func (a *App) View() {
 func (a *App) renderTopBar() {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(42),
+		s.Height(44),
 		s.Shrink(0),
-		s.Background(theme.BgSidebar),
+		s.Background(s.RGBA(11, 15, 26, 0.94)),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.BorderSubtle),
-		s.Padding(0, 14),
+		s.BorderColor(s.RGBA(229, 188, 97, 0.24)),
+		s.Padding(0, 16),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Height(s.Fill)).Children(func() {
-			ui.Text("EDOPROMOD").Style(
-				s.FontSize(12.5),
-				s.FontWeight(s.Bold),
-				s.TextColor(theme.TextMuted),
-				s.Padding(0, 14, 0, 2),
-			)
+			// Iconic golden Millennium Pyramid mark + brand
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 14, 0, 0)).Children(func() {
+				ui.Box().Style(s.Width(22), s.Height(22)).Draw(func(p *ui.Painter, r ui.Rect) {
+					theme.PaintMillenniumEmblem(p, r)
+				})
+				ui.Text("EDOPROMOD").Style(
+					s.FontSize(13),
+					s.FontWeight(s.Bold),
+					s.TextColor(theme.MillenniumGoldBright),
+				)
+			})
 			a.topTab(TabServers, "Servers")
 			a.topTab(TabSolo, "Solo")
 			a.topTab(TabDeck, "Decks")
@@ -501,7 +621,31 @@ func (a *App) renderTopBar() {
 			})
 		})
 
-		a.topTab(TabSettings, "Settings")
+		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
+			// Compact Audio Mute toggle
+			ui.Dynamic(func() {
+				muted := a.AudioMuted.Get()
+				icon := theme.IconVolume
+				icColor := theme.MillenniumGold
+				if muted {
+					icon = theme.IconMuted
+					icColor = theme.TextDim
+				}
+				ui.Box().Style(
+					s.Padding(6, 8),
+					s.Radius(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(theme.BgSurface)),
+				).OnClick(func() {
+					a.ToggleMute()
+				}).Children(func() {
+					ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(icColor))
+				})
+			})
+			a.topTab(TabSettings, "Settings")
+		})
 	})
 }
 
@@ -509,26 +653,28 @@ func (a *App) topTab(tab NavTab, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
 		fg := theme.TextMuted
-		borderB := theme.BgSidebar
+		borderB := s.RGBA(0, 0, 0, 0)
+		weight := s.Medium
 		if active {
-			fg = theme.TextPrimary
-			borderB = theme.AccentFrost
+			fg = theme.MillenniumGoldBright
+			borderB = theme.MillenniumGold
+			weight = s.Semibold
 		}
 		ui.Box().Style(
 			s.Height(s.Fill),
-			s.Padding(0, 12),
+			s.Padding(0, 14),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.BorderWidth(0, 0, 2, 0),
 			s.BorderColor(borderB),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(theme.BgSurface)),
+			s.Hover(s.Background(s.RGBA(229, 188, 97, 0.08))),
 		).OnClick(func() {
-			a.ActiveTab.Set(tab)
+			a.SwitchTab(tab)
 		}).Children(func() {
 			ui.Text(label).Style(
 				s.FontSize(13),
-				s.FontWeight(s.Medium),
+				s.FontWeight(weight),
 				s.TextColor(fg),
 			)
 		})
@@ -545,13 +691,13 @@ func (a *App) renderToast() {
 			s.Position(s.Absolute),
 			s.Right(16),
 			s.Bottom(16),
-			s.Background(theme.BgElevated),
+			s.Background(s.RGBA(14, 19, 32, 0.96)),
 			s.BorderWidth(1),
-			s.BorderColor(theme.BorderStrong),
-			s.Radius(6),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(7),
 			s.Padding(8, 14),
 		).Children(func() {
-			ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(theme.TextPrimary))
+			ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(theme.MillenniumGoldBright))
 		})
 	})
 }
@@ -566,8 +712,8 @@ func (a *App) renderDuelPlaceholder() {
 	).Children(func() {
 		ui.Text("No active duel").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.PrimaryButton("Solo Duel").OnClick(func() { a.ActiveTab.Set(TabSolo) })
-			ui.Button("Servers").OnClick(func() { a.ActiveTab.Set(TabServers) })
+			ui.PrimaryButton("Solo Duel").OnClick(func() { a.SwitchTab(TabSolo) })
+			ui.Button("Servers").OnClick(func() { a.SwitchTab(TabServers) })
 		})
 	})
 }

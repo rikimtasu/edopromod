@@ -181,6 +181,29 @@ type DuelState struct {
 	SelectedIdxs map[int]bool
 	Log          []string
 	LastBanner   string
+
+	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
+	OnAudio func(sfx, bgmHint string)
+}
+
+func (s *DuelState) emitAudio(sfx, bgmHint string) {
+	if s.OnAudio != nil {
+		s.OnAudio(sfx, bgmHint)
+	}
+}
+
+func (s *DuelState) lpMoodHint() string {
+	if s.Winner >= 0 {
+		return ""
+	}
+	diff := s.LP[0] - s.LP[1]
+	if diff >= 3000 || (s.LP[1] > 0 && s.LP[1] <= 2000 && s.LP[0] > s.LP[1]) {
+		return "advantage"
+	}
+	if diff <= -3000 || (s.LP[0] > 0 && s.LP[0] <= 2000 && s.LP[1] > s.LP[0]) {
+		return "disadvantage"
+	}
+	return "duel"
 }
 
 func NewDuelState(db *data.CardDB, title, p0Name, p1Name string, startLP int) *DuelState {
@@ -457,6 +480,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		s.ActivePrompt = Prompt{Kind: PromptGameOver, Title: s.LastBanner}
 		s.AddLog(s.LastBanner)
+		if s.Winner == 0 {
+			s.emitAudio("", "win")
+		} else {
+			s.emitAudio("", "lose")
+		}
 
 	case MsgNewTurn:
 		p := r.u8()
@@ -466,12 +494,14 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		who := s.PlayerNames[s.TurnPlayer]
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, who)
 		s.AddLog(fmt.Sprintf("── Turn %d (%s) ──", s.Turn, who))
+		s.emitAudio("nextturn", "")
 
 	case MsgNewPhase:
 		ph := r.u16()
 		s.Phase = ph
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, s.PhaseFullName())
 		s.AddLog("Phase → " + s.PhaseFullName())
+		s.emitAudio("phase", "")
 
 	case MsgDraw:
 		rawP := r.u8()
@@ -501,12 +531,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 		}
 		s.AddLog(fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt))
+		if cnt > 0 {
+			s.emitAudio("draw", "")
+		}
 
 	case MsgMove:
 		code := r.u32()
 		prev := r.readLoc(compat)
 		curr := r.readLoc(compat)
-		_ = r.u32() // reason
+		reason := r.u32()
 		pPrev := s.mapPlayer(prev.con)
 		pCurr := s.mapPlayer(curr.con)
 		card := s.removeFrom(pPrev, uint32(prev.loc), int(prev.seq))
@@ -527,6 +560,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.AddLog(fmt.Sprintf("%s placed %s on field", s.PlayerNames[pCurr], s.cardName(card.Code)))
 		} else if uint32(curr.loc) == LocGrave {
 			s.AddLog(fmt.Sprintf("%s sent to GY", s.cardName(card.Code)))
+			// ReasonDestroy = 0x1
+			if reason&0x1 != 0 && (uint32(prev.loc) == LocMZone || uint32(prev.loc) == LocSZone) {
+				s.emitAudio("destroyed", "")
+			}
 		} else if uint32(curr.loc) == LocRemoved {
 			s.AddLog(fmt.Sprintf("%s banished", s.cardName(card.Code)))
 		}
@@ -545,6 +582,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			fc.Pos = newPos
 			s.fillStats(fc)
 		}
+		s.emitAudio("flip", "")
 
 	case MsgSet:
 		code := r.u32()
@@ -557,24 +595,30 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			fc.Pos = wl.pos
 		}
 		s.AddLog(fmt.Sprintf("%s set a card", s.PlayerNames[con]))
+		s.emitAudio("set", "")
 
 	case MsgSummoning, MsgSpSummoning, MsgFlipSummoning:
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
 		kind := "Normal Summoned"
+		sfx := "summon"
 		if msgType == MsgSpSummoning {
 			kind = "Special Summoned"
+			sfx = "specialsummon"
 		} else if msgType == MsgFlipSummoning {
 			kind = "Flip Summoned"
+			sfx = "flip"
 		}
 		s.AddLog(fmt.Sprintf("%s %s %s", s.PlayerNames[con], kind, s.cardName(code)))
+		s.emitAudio(sfx, "")
 
 	case MsgChaining:
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
 		s.AddLog(fmt.Sprintf("%s activated %s!", s.PlayerNames[con], s.cardName(code)))
+		s.emitAudio("activate", "")
 
 	case MsgAttack:
 		att := r.readLoc(compat)
@@ -596,6 +640,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 			s.AddLog(fmt.Sprintf("%s attacks %s!", attName, defName))
 		}
+		s.emitAudio("attack", "")
 
 	case MsgDamage:
 		p := s.mapPlayer(r.u8())
@@ -605,12 +650,14 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.LP[p] = 0
 		}
 		s.AddLog(fmt.Sprintf("%s took %d damage (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+		s.emitAudio("damage", s.lpMoodHint())
 
 	case MsgRecover:
 		p := s.mapPlayer(r.u8())
 		val := int(r.u32())
 		s.LP[p] += val
 		s.AddLog(fmt.Sprintf("%s gained %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+		s.emitAudio("gainlp", s.lpMoodHint())
 
 	case MsgPayLPCost:
 		p := s.mapPlayer(r.u8())
@@ -620,10 +667,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.LP[p] = 0
 		}
 		s.AddLog(fmt.Sprintf("%s paid %d LP (LP: %d)", s.PlayerNames[p], val, s.LP[p]))
+		s.emitAudio("damage", s.lpMoodHint())
 
 	case MsgLPUpdate:
 		p := s.mapPlayer(r.u8())
 		s.LP[p] = int(r.u32())
+		s.emitAudio("", s.lpMoodHint())
 
 	case MsgSelectIdleCmd:
 		rp := int(r.u8())
