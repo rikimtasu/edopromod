@@ -21,6 +21,16 @@ func (a *App) renderDeckEditor() {
 	ui.Effect(func() {
 		_ = a.SearchQuery.Get()
 		_ = a.SearchCategory.Get()
+		_ = a.SearchSubtype.Get()
+		_ = a.SearchAttr.Get()
+		_ = a.SearchRace.Get()
+		_ = a.SearchLimit.Get()
+		_ = a.SearchLevel.Get()
+		_ = a.SearchScale.Get()
+		_ = a.SearchATKMin.Get()
+		_ = a.SearchATKMax.Get()
+		_ = a.SearchDEFMin.Get()
+		_ = a.SearchDEFMax.Get()
 		_ = a.SearchSort.Get()
 		_ = a.SelectedBanlist.Get()
 		a.RunSearch()
@@ -124,6 +134,10 @@ func (a *App) renderCardInspector() {
 						ui.Text(card.PrimaryKind()).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(frameColor))
 					}
 
+					if !a.SetHidePasscodes.Get() {
+						ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(10.5), s.TextColor(theme.TextDim))
+					}
+
 					if db != nil {
 						if arches := db.ArchetypesOf(card); len(arches) > 0 {
 							ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
@@ -168,65 +182,97 @@ func (a *App) renderCardInspector() {
 
 func (a *App) renderDeckCanvas() {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Single toolbar row with YDKE import/export & Deck AI
-		ui.Row().Style(
+		// Two-row compact vanilla toolbar: Deck/Banlist/File Ops + Test Hand / YDKE / Deck AI
+		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Background(theme.BgGlass),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(s.RGBA(229, 188, 97, 0.20)),
-			s.Padding(8, 12),
-			s.Align(s.Center),
+			s.Padding(7, 12),
 			s.Gap(6),
 			s.Shrink(0),
 		).Children(func() {
-			ui.Dynamic(func() {
-				names := a.DeckNames.Get()
-				if len(names) == 0 {
-					names = []string{"Untitled"}
-				}
-				ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(130))
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Dynamic(func() {
+					names := a.DeckNames.Get()
+					if len(names) == 0 {
+						names = []string{"Untitled"}
+					}
+					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(150))
+				})
+				ui.Dynamic(func() {
+					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(160))
+				})
+				ui.Button("Save").OnClick(func() { a.saveCurrentDeck() })
+				ui.Button("Save As").OnClick(func() {
+					if cur := a.CurrentDeck.Get(); cur != nil {
+						a.SaveAsName.Set(cur.Name + " Copy")
+					}
+					a.SaveAsOpen.Set(true)
+				})
+				ui.Button("Rename").OnClick(func() {
+					if cur := a.CurrentDeck.Get(); cur != nil {
+						a.RenameName.Set(cur.Name)
+						a.RenameOpen.Set(true)
+					}
+				})
+				ui.Button("Delete").OnClick(func() {
+					if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
+						a.DeleteDeckOpen.Set(true)
+					}
+				})
 			})
-			ui.Dynamic(func() {
-				ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(s.Width(145))
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Button("Sort").OnClick(func() {
+						if d := a.CurrentDeck.Get(); d != nil {
+							d.SortDeck(a.GetDB())
+							a.DeckDirty.Set(true)
+							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+							a.Audio.PlaySFX(audio.SFXShuffle)
+						}
+					})
+					ui.Button("Shuffle").OnClick(func() {
+						if d := a.CurrentDeck.Get(); d != nil {
+							d.Shuffle()
+							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+							a.Audio.PlaySFX(audio.SFXShuffle)
+						}
+					})
+					ui.Button("Clear").OnClick(func() {
+						if d := a.CurrentDeck.Get(); d != nil {
+							d.Main = nil
+							d.Extra = nil
+							d.Side = nil
+							a.DeckDirty.Set(true)
+							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+						}
+					})
+					ui.Button("YDKE").OnClick(func() {
+						a.YDKEError.Set("")
+						a.YDKEInput.Set("")
+						a.YDKESaveName.Set("")
+						a.YDKEOpen.Set(true)
+					})
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Button("Test Hand").OnClick(func() {
+						d := a.CurrentDeck.Get()
+						if d == nil || len(d.Main) == 0 {
+							a.ShowToast("Add cards to your deck first")
+							return
+						}
+						a.LaunchDuel(DuelLaunchConfig{
+							Mode:       "handtest",
+							Title:      "Test Hand · " + d.Name,
+							PlayerName: a.SetNickname.Get(),
+							PlayerDeck: d.Clone(),
+							NoShuffle:  a.SetNoShuffle.Get(),
+						})
+					})
+					ui.PrimaryButton("Deck AI").OnClick(func() { a.DeckAIOpen.Set(true) })
+				})
 			})
-			ui.Button("Save").OnClick(func() { a.saveCurrentDeck() })
-			ui.Button("Save As").OnClick(func() {
-				if cur := a.CurrentDeck.Get(); cur != nil {
-					a.SaveAsName.Set(cur.Name + " Copy")
-				}
-				a.SaveAsOpen.Set(true)
-			})
-			ui.Button("YDKE").OnClick(func() {
-				a.YDKEError.Set("")
-				a.YDKEInput.Set("")
-				a.YDKESaveName.Set("")
-				a.YDKEOpen.Set(true)
-			})
-			ui.Button("Sort").OnClick(func() {
-				if d := a.CurrentDeck.Get(); d != nil {
-					d.SortDeck(a.GetDB())
-					a.DeckDirty.Set(true)
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					a.Audio.PlaySFX(audio.SFXShuffle)
-				}
-			})
-			ui.Button("Shuffle").OnClick(func() {
-				if d := a.CurrentDeck.Get(); d != nil {
-					d.Shuffle()
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					a.Audio.PlaySFX(audio.SFXShuffle)
-				}
-			})
-			ui.Button("Clear").OnClick(func() {
-				if d := a.CurrentDeck.Get(); d != nil {
-					d.Main = nil
-					d.Extra = nil
-					d.Side = nil
-					a.DeckDirty.Set(true)
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-				}
-			})
-			ui.PrimaryButton("Deck AI").OnClick(func() { a.DeckAIOpen.Set(true) })
 		})
 
 		// Flat, high-density Main / Extra / Side grids
@@ -384,7 +430,17 @@ func (a *App) renderCardPool() {
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.TextInput(a.SearchQuery).Placeholder("Search...").Style(s.Grow(1))
-				ui.Select(a.SearchSort, []string{"Name", "ATK", "Level", "ID"}).Style(s.Width(84))
+				ui.Select(a.SearchSort, []string{"Name", "ATK", "DEF", "Level", "ID"}).Style(s.Width(76))
+				ui.Dynamic(func() {
+					open := a.FiltersOpen.Get()
+					lbl := "Filters"
+					if open {
+						lbl = "Hide"
+					}
+					ui.Button(lbl).Style(s.Padding(5, 8), s.FontSize(11.5)).OnClick(func() {
+						a.FiltersOpen.Set(!open)
+					})
+				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 				cats := []string{"All", "Monster", "Extra", "Spell", "Trap"}
@@ -407,6 +463,59 @@ func (a *App) renderCardPool() {
 						})
 					})
 				}
+			})
+
+			// Collapsible Vanilla EDOPro Advanced Filter Drawer (Attribute, Race, Subtype, Limit, Lv/Scale, ATK/DEF)
+			ui.Dynamic(func() {
+				if !a.FiltersOpen.Get() {
+					return
+				}
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Background(s.RGBA(10, 14, 24, 0.85)),
+					s.BorderWidth(1),
+					s.BorderColor(s.RGBA(229, 188, 97, 0.24)),
+					s.Radius(6),
+					s.Padding(8),
+					s.Gap(6),
+				).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						attrs := append([]string{"All Attr"}, data.AllAttributes()[1:]...)
+						races := append([]string{"All Race"}, data.AllRaces()[1:]...)
+						ui.Select(a.SearchAttr, attrs).Style(s.Grow(1), s.MinWidth(0))
+						ui.Select(a.SearchRace, races).Style(s.Grow(1), s.MinWidth(0))
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Select(a.SearchSubtype, []string{"All Type", "Normal", "Effect", "Fusion", "Ritual", "Synchro", "Xyz", "Pendulum", "Link", "Tuner"}).Style(s.Grow(1), s.MinWidth(0))
+						ui.Select(a.SearchLimit, []string{"All Limit", "Forbidden", "Limited", "Semi-Limited", "Unlimited"}).Style(s.Grow(1), s.MinWidth(0))
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.TextInput(a.SearchLevel).Placeholder("Lv/Rk/Lk").Style(s.Grow(1), s.MinWidth(0))
+						ui.TextInput(a.SearchScale).Placeholder("Scale").Style(s.Grow(1), s.MinWidth(0))
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.TextInput(a.SearchATKMin).Placeholder("ATK >=").Style(s.Grow(1), s.MinWidth(0))
+						ui.TextInput(a.SearchATKMax).Placeholder("ATK <=").Style(s.Grow(1), s.MinWidth(0))
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.TextInput(a.SearchDEFMin).Placeholder("DEF >=").Style(s.Grow(1), s.MinWidth(0))
+						ui.TextInput(a.SearchDEFMax).Placeholder("DEF <=").Style(s.Grow(1), s.MinWidth(0))
+						ui.Button("Reset").Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
+							a.SearchQuery.Set("")
+							a.SearchCategory.Set("All")
+							a.SearchSubtype.Set("All Type")
+							a.SearchAttr.Set("All Attr")
+							a.SearchRace.Set("All Race")
+							a.SearchLimit.Set("All Limit")
+							a.SearchLevel.Set("")
+							a.SearchScale.Set("")
+							a.SearchATKMin.Set("")
+							a.SearchATKMax.Set("")
+							a.SearchDEFMin.Set("")
+							a.SearchDEFMax.Set("")
+						})
+					})
+				})
 			})
 		})
 
@@ -449,15 +558,27 @@ func (a *App) renderCardPool() {
 							s.SingleLine(true),
 						)
 					})
-					ui.Text("+").Style(
-						s.FontSize(16),
-						s.FontWeight(s.Bold),
-						s.TextColor(theme.TextMuted),
-						s.Padding(4, 6),
-						s.Cursor(s.CursorPointer),
-					).OnClick(func() {
-						a.InspectedCard.Set(card)
-						a.addCardToDeck(card.ID, false)
+					ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+						ui.Text("+").Style(
+							s.FontSize(15),
+							s.FontWeight(s.Bold),
+							s.TextColor(theme.MillenniumGold),
+							s.Padding(4, 5),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.InspectedCard.Set(card)
+							a.addCardToDeck(card.ID, false)
+						})
+						ui.Text("S").Style(
+							s.FontSize(11),
+							s.FontWeight(s.Bold),
+							s.TextColor(theme.DuelCyan),
+							s.Padding(4, 4),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							a.InspectedCard.Set(card)
+							a.addCardToDeck(card.ID, true)
+						})
 					})
 				})
 			}).RowHeight(56).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -494,7 +615,7 @@ func (a *App) saveCurrentDeck() {
 		d.Name = name
 		d.Path = filepath.Join(data.DeckDir(a.Root), name+".ydk")
 	}
-	if err := data.SaveDeck(d); err != nil {
+	if err := data.SaveDeckWithOptions(d, a.GetDB(), a.SetAddCardNames.Get()); err != nil {
 		a.ShowToast("Save failed: " + err.Error())
 		return
 	}
@@ -703,6 +824,82 @@ func (a *App) renderSaveAsModal() {
 				a.SaveAsOpen.Set(false)
 				a.RefreshDeckList(name)
 				a.ShowToast("Saved " + name)
+			})
+		})
+	})
+}
+
+func (a *App) renderRenameDeckModal() {
+	ui.Dialog(a.RenameOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(360),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(8),
+			s.Padding(16),
+			s.Gap(12),
+		)
+		ui.Text("Rename Deck").Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+		ui.TextInput(a.RenameName).Placeholder("New deck name").Style(s.Width(s.Fill))
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("Cancel").OnClick(func() { a.RenameOpen.Set(false) })
+			ui.PrimaryButton("Rename").OnClick(func() {
+				cur := a.CurrentDeck.Get()
+				if cur == nil {
+					return
+				}
+				newPath, err := data.RenameDeck(a.Root, cur.Name, a.RenameName.Get())
+				if err != nil {
+					a.ShowToast(err.Error())
+					return
+				}
+				newName := data.SanitizeDeckName(a.RenameName.Get())
+				cur.Name = newName
+				cur.Path = newPath
+				a.RenameOpen.Set(false)
+				a.RefreshDeckList(newName)
+				a.ShowToast("Renamed to " + newName)
+			})
+		})
+	})
+}
+
+func (a *App) renderDeleteDeckModal() {
+	ui.Dialog(a.DeleteDeckOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(360),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.DuelCrimson),
+			s.Radius(8),
+			s.Padding(16),
+			s.Gap(12),
+		)
+		name := ""
+		if cur := a.CurrentDeck.Get(); cur != nil {
+			name = cur.Name
+		}
+		ui.Text("Delete Deck?").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.DuelCrimson))
+		ui.Text(name).Style(s.FontSize(13), s.TextColor(theme.TextPrimary))
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("Cancel").OnClick(func() { a.DeleteDeckOpen.Set(false) })
+			ui.PrimaryButton("Delete").OnClick(func() {
+				if err := data.DeleteDeck(a.Root, name); err != nil {
+					a.ShowToast("Delete failed: " + err.Error())
+					return
+				}
+				a.DeleteDeckOpen.Set(false)
+				names := data.ListDecks(a.Root)
+				a.DeckNames.Set(names)
+				if len(names) > 0 {
+					a.SelectedDeck.Set(names[0])
+					a.loadDeckByName(names[0])
+				} else {
+					a.CurrentDeck.Set(&data.Deck{Name: "Untitled"})
+					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+				}
+				a.ShowToast("Deleted " + name)
 			})
 		})
 	})

@@ -19,10 +19,13 @@ const (
 	CTOSHandResult   uint8 = 0x03
 	CTOSTPResult     uint8 = 0x04
 	CTOSPlayerInfo   uint8 = 0x10
+	CTOSCreateGame   uint8 = 0x11
 	CTOSJoinGame     uint8 = 0x12
 	CTOSLeaveGame    uint8 = 0x13
 	CTOSSurrender    uint8 = 0x14
+	CTOSChat         uint8 = 0x16
 	CTOSHSReady      uint8 = 0x22
+	CTOSHSNotReady   uint8 = 0x23
 	CTOSHSStart      uint8 = 0x25
 
 	STOCGameMsg        uint8 = 0x01
@@ -53,9 +56,12 @@ type NetClient struct {
 	sendMu sync.Mutex
 	closed bool
 
-	OnGameMsg func(msgType uint8, payload []byte, compat bool)
-	OnStatus  func(status string)
-	OnError   func(err error)
+	OnGameMsg    func(msgType uint8, payload []byte, compat bool)
+	OnStatus     func(status string)
+	OnChat       func(sender, text string)
+	OnSelectHand func()
+	OnSelectTP   func()
+	OnError      func(err error)
 }
 
 func (c *NetClient) Connect() error {
@@ -126,6 +132,33 @@ func (c *NetClient) SendReady() error     { return c.sendPacket(CTOSHSReady, nil
 func (c *NetClient) SendStart() error     { return c.sendPacket(CTOSHSStart, nil) }
 func (c *NetClient) SendSurrender() error { return c.sendPacket(CTOSSurrender, nil) }
 
+func (c *NetClient) SendHandResult(hand uint8) error {
+	return c.sendPacket(CTOSHandResult, []byte{hand})
+}
+
+func (c *NetClient) SendTPResult(goFirst bool) error {
+	v := uint8(0)
+	if goFirst {
+		v = 1
+	}
+	return c.sendPacket(CTOSTPResult, []byte{v})
+}
+
+func (c *NetClient) SendChat(msg string) error {
+	if msg == "" {
+		return nil
+	}
+	u16 := utf16.Encode([]rune(msg))
+	if len(u16) > 255 {
+		u16 = u16[:255]
+	}
+	buf := make([]byte, (len(u16)+1)*2)
+	for i, ch := range u16 {
+		binary.LittleEndian.PutUint16(buf[i*2:], ch)
+	}
+	return c.sendPacket(CTOSChat, buf)
+}
+
 func (c *NetClient) SendResponse(resp []byte) error {
 	return c.sendPacket(CTOSResponse, resp)
 }
@@ -192,14 +225,50 @@ func (c *NetClient) readLoop() {
 			_ = c.SendStart()
 
 		case STOCSelectHand:
-			// Auto-pick Rock (1) for instant flow; UI can also expose RPS later
-			_ = c.sendPacket(CTOSHandResult, []byte{1})
+			if c.OnSelectHand != nil {
+				c.OnSelectHand()
+			} else {
+				_ = c.SendHandResult(1)
+			}
 			if c.OnStatus != nil {
 				c.OnStatus("Rock-Paper-Scissors...")
 			}
 
 		case STOCSelectTP:
-			_ = c.sendPacket(CTOSTPResult, []byte{1}) // Go first
+			if c.OnSelectTP != nil {
+				c.OnSelectTP()
+			} else {
+				_ = c.SendTPResult(true)
+			}
+			if c.OnStatus != nil {
+				c.OnStatus("Choose turn order...")
+			}
+
+		case STOCChat:
+			if len(payload) >= 4 {
+				player := binary.LittleEndian.Uint16(payload[0:2])
+				rawMsg := payload[2:]
+				u16 := make([]uint16, len(rawMsg)/2)
+				for i := range u16 {
+					u16[i] = binary.LittleEndian.Uint16(rawMsg[i*2:])
+				}
+				n := 0
+				for n < len(u16) && u16[n] != 0 {
+					n++
+				}
+				txt := string(utf16.Decode(u16[:n]))
+				if txt != "" {
+					sender := fmt.Sprintf("P%d", player)
+					if player >= 0x10 {
+						sender = "System"
+					}
+					if c.OnChat != nil {
+						c.OnChat(sender, txt)
+					} else if c.OnStatus != nil {
+						c.OnStatus("[chat] " + txt)
+					}
+				}
+			}
 
 		case STOCDuelStart:
 			if c.OnStatus != nil {

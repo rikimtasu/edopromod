@@ -106,12 +106,15 @@ func (a *App) renderServers() {
 				s.Gap(8),
 			).Children(func() {
 				ui.TextInput(a.SetNickname).Placeholder("Nickname").Style(s.Width(140))
-				ui.TextInput(a.CustomRoomPass).Placeholder("Room / Pass").Style(s.Width(170))
+				ui.TextInput(a.CustomRoomPass).Placeholder("Room / Pass").Style(s.Width(160))
 				ui.PrimaryButton("Join").OnClick(func() {
 					a.joinSelectedServerRoom(a.CustomRoomPass.Get(), "Custom")
 				})
+				ui.Button("Host").OnClick(func() {
+					a.HostOpen.Set(true)
+				})
 				ui.Spacer()
-				ui.TextInput(a.RoomFilter).Placeholder("Filter...").Style(s.Width(190))
+				ui.TextInput(a.RoomFilter).Placeholder("Filter...").Style(s.Width(180))
 				ui.Checkbox(a.ShowStartedRoom, "Started")
 				ui.Button("Refresh").OnClick(func() { a.RefreshRooms() })
 			})
@@ -237,4 +240,93 @@ func (a *App) joinSelectedServerRoom(pass, label string) {
 		PlayerName: a.SetNickname.Get(),
 		PlayerDeck: a.CurrentDeck.Get(),
 	})
+}
+
+func (a *App) renderHostRoomModal() {
+	ui.Dialog(a.HostOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(480),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(10),
+			s.Padding(20),
+			s.Gap(12),
+		)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text("Host Room").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+			ui.Button("Close").OnClick(func() { a.HostOpen.Set(false) })
+		})
+
+		formRow("Duel Mode", func() {
+			ui.Select(a.HostMode, []string{"Match (Bo3)", "Single (Bo1)", "Tag (2v2)"}).Style(s.Width(250))
+		})
+		formRow("Master Rule", func() {
+			ui.Select(a.HostRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(250))
+		})
+		formRow("LP / Hand / Draw", func() {
+			ui.Row().Style(s.Width(250), s.Gap(6)).Children(func() {
+				ui.TextInput(a.HostLP).Placeholder("8000").Style(s.Grow(1), s.MinWidth(0))
+				ui.TextInput(a.HostHand).Placeholder("5").Style(s.Width(54))
+				ui.TextInput(a.HostDraw).Placeholder("1").Style(s.Width(54))
+			})
+		})
+		formRow("Time Limit (s)", func() {
+			ui.TextInput(a.HostTime).Placeholder("180").Style(s.Width(250))
+		})
+		formRow("Room Password", func() {
+			ui.TextInput(a.HostPass).Placeholder("Optional password").Style(s.Width(250))
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
+			ui.Checkbox(a.HostNoCheck, "No Check Deck")
+			ui.Checkbox(a.HostNoShuffle, "No Shuffle Deck")
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("Cancel").OnClick(func() { a.HostOpen.Set(false) })
+			ui.PrimaryButton("Create & Join").OnClick(func() {
+				code := a.buildHostRoomCode()
+				a.HostOpen.Set(false)
+				a.CustomRoomPass.Set(code)
+				a.joinSelectedServerRoom(code, "Host")
+			})
+		})
+	})
+}
+
+func (a *App) buildHostRoomCode() string {
+	var parts []string
+	switch a.HostMode.Get() {
+	case "Single (Bo1)":
+		parts = append(parts, "S")
+	case "Tag (2v2)":
+		parts = append(parts, "T")
+	default:
+		parts = append(parts, "M")
+	}
+	if r := a.HostRule.Get(); r == "MR4" {
+		parts = append(parts, "MR4")
+	} else if r == "MR3" {
+		parts = append(parts, "MR3")
+	}
+	if lp := strings.TrimSpace(a.HostLP.Get()); lp != "" && lp != "8000" {
+		parts = append(parts, "LP"+lp)
+	}
+	if h := strings.TrimSpace(a.HostHand.Get()); h != "" && h != "5" {
+		parts = append(parts, "ST"+h)
+	}
+	if d := strings.TrimSpace(a.HostDraw.Get()); d != "" && d != "1" {
+		parts = append(parts, "DR"+d)
+	}
+	if tm := strings.TrimSpace(a.HostTime.Get()); tm != "" && tm != "180" {
+		parts = append(parts, "TM"+tm)
+	}
+	if a.HostNoCheck.Get() {
+		parts = append(parts, "NC")
+	}
+	if a.HostNoShuffle.Get() {
+		parts = append(parts, "NS")
+	}
+	return strings.Join(parts, ",") + "#" + strings.TrimSpace(a.HostPass.Get())
 }

@@ -21,7 +21,11 @@ const (
 	OCG_DUEL_STATUS_AWAITING  = 1
 	OCG_DUEL_STATUS_CONTINUE  = 2
 
-	DUEL_MODE_MR5 uint64 = 0x2E800
+	DUEL_MODE_MR5         uint64 = 0x2E800
+	DUEL_MODE_MR4         uint64 = 0x26800
+	DUEL_MODE_MR3         uint64 = 0x20800
+	DUEL_PSEUDO_SHUFFLE   uint64 = 0x10
+	DUEL_ATTACK_FIRST_TRN uint64 = 0x20
 )
 
 // C-ABI structs matching subprojects/ocgcore/ocgapi_types.h (64-bit Windows ABI).
@@ -78,6 +82,15 @@ type ocgNewCardInfo struct {
 }
 
 // OCGCore dynamically loads ocgcore.dll via pure-Go syscall (zero CGO, subprojects/ocgcore untouched).
+type ocgQueryInfo struct {
+	Flags      uint32
+	Con        uint8
+	_pad       [3]byte
+	Loc        uint32
+	Seq        uint32
+	OverlaySeq uint32
+}
+
 type OCGCore struct {
 	dll             *syscall.LazyDLL
 	pGetVersion     *syscall.LazyProc
@@ -89,6 +102,7 @@ type OCGCore struct {
 	pDuelGetMessage *syscall.LazyProc
 	pDuelSetResp    *syscall.LazyProc
 	pLoadScript     *syscall.LazyProc
+	pQueryLocation  *syscall.LazyProc
 }
 
 var (
@@ -164,6 +178,7 @@ func LoadOCGCore(root string) (*OCGCore, error) {
 			pDuelGetMessage: dll.NewProc("OCG_DuelGetMessage"),
 			pDuelSetResp:    dll.NewProc("OCG_DuelSetResponse"),
 			pLoadScript:     dll.NewProc("OCG_LoadScript"),
+			pQueryLocation:  dll.NewProc("OCG_DuelQueryLocation"),
 		}
 	})
 	return ocgInst, ocgErr
@@ -299,6 +314,10 @@ func (o *OCGCore) Version() (int, int) {
 }
 
 func (o *OCGCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog func(string)) (*NativeDuel, error) {
+	return o.NewDuelWithOptions(root, db, DUEL_MODE_MR5, startLP, 5, 1, onLog)
+}
+
+func (o *OCGCore) NewDuelWithOptions(root string, db *data.CardDB, flags uint64, startLP, startHand, drawCount uint32, onLog func(string)) (*NativeDuel, error) {
 	initCallbacks()
 
 	var dirs []string
@@ -335,12 +354,15 @@ func (o *OCGCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog fu
 	if startLP == 0 {
 		startLP = 8000
 	}
+	if flags == 0 {
+		flags = DUEL_MODE_MR5
+	}
 
 	opts := ocgDuelOptions{
-		Seed:  seed,
-		Flags: DUEL_MODE_MR5,
-		Team1: ocgPlayer{StartingLP: startLP, StartingDrawCount: 5, DrawCountPerTurn: 1},
-		Team2: ocgPlayer{StartingLP: startLP, StartingDrawCount: 5, DrawCountPerTurn: 1},
+		Seed:           seed,
+		Flags:          flags,
+		Team1:          ocgPlayer{StartingLP: startLP, StartingDrawCount: startHand, DrawCountPerTurn: drawCount},
+		Team2:          ocgPlayer{StartingLP: startLP, StartingDrawCount: startHand, DrawCountPerTurn: drawCount},
 		CardReader:     cbCardReader,
 		Payload1:       id,
 		ScriptReader:   cbScriptReader,
@@ -367,6 +389,38 @@ func (o *OCGCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog fu
 	// Preload constant.lua & utility.lua just like official EDOPro!
 	nd.loadNamedScript("constant.lua")
 	nd.loadNamedScript("utility.lua")
+	return nd, nil
+}
+
+// LoadScriptBytes runs raw Lua code inside the active ocgcore duel (for Puzzles and Hand Test).
+func (nd *NativeDuel) LoadScriptBytes(raw []byte, name string) bool {
+	if nd == nil || nd.handle == 0 || len(raw) == 0 {
+		return false
+	}
+	nb := append([]byte(name), 0)
+	r, _, _ := nd.core.pLoadScript.Call(
+		nd.handle,
+		uintptr(unsafe.Pointer(&raw[0])),
+		uintptr(len(raw)),
+		uintptr(unsafe.Pointer(&nb[0])),
+	)
+	return r != 0
+}
+
+// NewPuzzleDuel runs a vanilla EDOPro .lua puzzle script natively on ocgcore64.dll.
+func (o *OCGCore) NewPuzzleDuel(root string, db *data.CardDB, scriptPath string, onLog func(string)) (*NativeDuel, error) {
+	raw, err := os.ReadFile(scriptPath)
+	if err != nil {
+		return nil, fmt.Errorf("read puzzle script: %w", err)
+	}
+	nd, err := o.NewDuelWithOptions(root, db, DUEL_MODE_MR5, 8000, 0, 1, onLog)
+	if err != nil {
+		return nil, err
+	}
+	if !nd.LoadScriptBytes(raw, filepath.Base(scriptPath)) {
+		nd.Close()
+		return nil, fmt.Errorf("failed executing puzzle script %s", filepath.Base(scriptPath))
+	}
 	return nd, nil
 }
 
@@ -472,6 +526,164 @@ func (nd *NativeDuel) Close() {
 	activeCoresMu.Lock()
 	delete(activeCores, nd.ctxID)
 	activeCoresMu.Unlock()
+}
+
+// SyncFromCore queries live card codes, positions, ATK/DEF, levels, overlays, and counters from ocgcore64.dll.
+func (nd *NativeDuel) SyncFromCore(st *DuelState) {
+	if nd == nil || nd.handle == 0 || st == nil || nd.core.pQueryLocation == nil {
+		return
+	}
+	const (
+		qCode     uint32 = 0x1
+		qPosition uint32 = 0x2
+		qLevel    uint32 = 0x10
+		qRank     uint32 = 0x20
+		qAttack   uint32 = 0x100
+		qDefense  uint32 = 0x200
+		qOverlay  uint32 = 0x10000
+		qCounters uint32 = 0x20000
+		qEnd      uint32 = 0x80000000
+		qFlags           = qCode | qPosition | qLevel | qRank | qAttack | qDefense | qOverlay | qCounters
+	)
+
+	queryLoc := func(rawTeam uint8, loc uint32) []*FieldCard {
+		qi := ocgQueryInfo{Flags: qFlags, Con: rawTeam, Loc: loc}
+		var length uint32
+		ptr, _, _ := nd.core.pQueryLocation.Call(
+			nd.handle,
+			uintptr(unsafe.Pointer(&length)),
+			uintptr(unsafe.Pointer(&qi)),
+		)
+		if ptr == 0 || length < 6 {
+			return nil
+		}
+		buf := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), length)
+		// OCG_DuelQueryLocation prepends a 4-byte uint32 total buffer size before the TLV entries
+		pos := 4
+		mapped := st.mapPlayer(rawTeam)
+		var res []*FieldCard
+		seq := 0
+		for pos+2 <= len(buf) {
+			chunkLen := int(binary.LittleEndian.Uint16(buf[pos : pos+2]))
+			pos += 2
+			if chunkLen == 0 {
+				res = append(res, nil)
+				seq++
+				continue
+			}
+			fc := &FieldCard{Con: mapped, Loc: loc, Seq: seq, Pos: PosFaceUpAttack}
+			// Read TLV chunks until QUERY_END
+			for {
+				if chunkLen < 4 || pos+chunkLen > len(buf) {
+					pos = len(buf)
+					break
+				}
+				tag := binary.LittleEndian.Uint32(buf[pos : pos+4])
+				dataBuf := buf[pos+4 : pos+chunkLen]
+				pos += chunkLen
+				if tag == qEnd {
+					break
+				}
+				switch tag {
+				case qCode:
+					if len(dataBuf) >= 4 {
+						fc.Code = binary.LittleEndian.Uint32(dataBuf[0:4])
+					}
+				case qPosition:
+					if len(dataBuf) >= 4 {
+						fc.Pos = binary.LittleEndian.Uint32(dataBuf[0:4])
+					}
+				case qLevel:
+					if len(dataBuf) >= 4 {
+						if lv := binary.LittleEndian.Uint32(dataBuf[0:4]); lv > 0 {
+							fc.Level = lv
+						}
+					}
+				case qRank:
+					if len(dataBuf) >= 4 {
+						if rk := binary.LittleEndian.Uint32(dataBuf[0:4]); rk > 0 {
+							fc.Level = rk
+						}
+					}
+				case qAttack:
+					if len(dataBuf) >= 4 {
+						fc.ATK = int32(binary.LittleEndian.Uint32(dataBuf[0:4]))
+					}
+				case qDefense:
+					if len(dataBuf) >= 4 {
+						fc.DEF = int32(binary.LittleEndian.Uint32(dataBuf[0:4]))
+					}
+				case qOverlay:
+					if len(dataBuf) >= 4 {
+						oc := int(binary.LittleEndian.Uint32(dataBuf[0:4]))
+						for oi := 0; oi < oc && 4+(oi+1)*4 <= len(dataBuf); oi++ {
+							fc.Overlays = append(fc.Overlays, binary.LittleEndian.Uint32(dataBuf[4+oi*4:]))
+						}
+					}
+				case qCounters:
+					if len(dataBuf) >= 4 {
+						cc := int(binary.LittleEndian.Uint32(dataBuf[0:4]))
+						total := 0
+						for ci := 0; ci < cc && 4+(ci+1)*4 <= len(dataBuf); ci++ {
+							v := binary.LittleEndian.Uint32(dataBuf[4+ci*4:])
+							total += int(v >> 16)
+						}
+						fc.Counters = total
+					}
+				}
+				if pos+2 > len(buf) {
+					break
+				}
+				chunkLen = int(binary.LittleEndian.Uint16(buf[pos : pos+2]))
+				pos += 2
+			}
+			if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
+				st.fillStats(fc)
+			}
+			res = append(res, fc)
+			seq++
+		}
+		return res
+	}
+
+	for rawTeam := uint8(0); rawTeam < 2; rawTeam++ {
+		p := st.mapPlayer(rawTeam)
+		mCards := queryLoc(rawTeam, LocMZone)
+		for i := range st.MZone[p] {
+			st.MZone[p][i] = nil
+		}
+		for i, fc := range mCards {
+			if i < len(st.MZone[p]) && fc != nil && (fc.Code != 0 || fc.Pos != 0) {
+				st.MZone[p][i] = fc
+			}
+		}
+		sCards := queryLoc(rawTeam, LocSZone)
+		for i := range st.SZone[p] {
+			st.SZone[p][i] = nil
+		}
+		for i, fc := range sCards {
+			if i < len(st.SZone[p]) && fc != nil && (fc.Code != 0 || fc.Pos != 0) {
+				st.SZone[p][i] = fc
+			}
+		}
+		st.Hand[p] = compactCards(queryLoc(rawTeam, LocHand))
+		st.Grave[p] = compactCards(queryLoc(rawTeam, LocGrave))
+		st.Removed[p] = compactCards(queryLoc(rawTeam, LocRemoved))
+		st.Extra[p] = compactCards(queryLoc(rawTeam, LocExtra))
+		st.ExtraCount[p] = len(st.Extra[p])
+		st.DeckCount[p] = len(compactCards(queryLoc(rawTeam, LocDeck)))
+	}
+}
+
+func compactCards(in []*FieldCard) []*FieldCard {
+	out := make([]*FieldCard, 0, len(in))
+	for _, c := range in {
+		if c != nil {
+			c.Seq = len(out)
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 type RawPacket struct {

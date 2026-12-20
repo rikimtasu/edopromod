@@ -60,8 +60,16 @@ func TestVisualPhase1Views(t *testing.T) {
 	app.ActiveTab.Set(views.TabServers)
 	saveShot(t, tr, outDir, "01_servers.png")
 
+	app.HostOpen.Set(true)
+	saveShot(t, tr, outDir, "01b_host_modal.png")
+	app.HostOpen.Set(false)
+
 	app.ActiveTab.Set(views.TabDeck)
 	saveShot(t, tr, outDir, "02_deck_studio.png")
+
+	app.FiltersOpen.Set(true)
+	saveShot(t, tr, outDir, "02b_deck_filters.png")
+	app.FiltersOpen.Set(false)
 
 	app.DeckAIOpen.Set(true)
 	saveShot(t, tr, outDir, "03_deck_ai.png")
@@ -72,10 +80,100 @@ func TestVisualPhase1Views(t *testing.T) {
 	app.YDKEOpen.Set(false)
 
 	app.ActiveTab.Set(views.TabSolo)
+	app.SoloSubMode.Set("Bot Duel")
 	saveShot(t, tr, outDir, "04_solo.png")
+
+	app.SoloSubMode.Set("Puzzles")
+	saveShot(t, tr, outDir, "04b_puzzles.png")
+	app.SoloSubMode.Set("Bot Duel")
+
+	app.ActiveTab.Set(views.TabReplays)
+	saveShot(t, tr, outDir, "06_replays.png")
 
 	app.ActiveTab.Set(views.TabSettings)
 	saveShot(t, tr, outDir, "05_settings.png")
+}
+
+// TestVanillaPuzzleHandTestAndReplay verifies real ocgcore64.dll Lua Puzzle execution,
+// Deck Test Hand solitaire mode, and vanilla .yrpX Replay playback!
+func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
+	root := data.ResolveRuntimeRoot()
+	app := views.NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	app.LoadSync()
+	dc := views.AttachDuelController(app)
+
+	outDir := filepath.Join("..", "build", "mygo_shots")
+	_ = os.MkdirAll(outDir, 0o755)
+	tr := ui.NewTester(app.View, 1440, 900)
+	defer tr.Close()
+
+	// 1. Live Lua Puzzle on ocgcore64.dll
+	puzzles := app.Puzzles.Get()
+	if len(puzzles) == 0 {
+		t.Fatalf("expected official Project Ignis puzzles under %s/puzzles", root)
+	}
+	chosen := puzzles[0]
+	for _, pz := range puzzles {
+		if pz.Name == "Naim_DuelLinks_1_1" {
+			chosen = pz
+			break
+		}
+	}
+	app.LaunchDuel(views.DuelLaunchConfig{
+		Mode:       "puzzle",
+		Title:      "Puzzle · " + chosen.Name,
+		PlayerName: "Player",
+		Puzzle:     chosen,
+	})
+	if dc.Session == nil || dc.Session.State == nil {
+		t.Fatalf("puzzle failed to start")
+	}
+	st := dc.Session.State
+	t.Logf("Puzzle %s live: LP=%d/%d Hand=%d Opp=%s Hint=%q",
+		chosen.Name, st.LP[0], st.LP[1], len(st.Hand[0]), st.PlayerNames[1], st.HintBanner)
+	if len(st.Hand[0]) == 0 {
+		t.Fatalf("expected puzzle hand populated via MSG_RELOAD_FIELD + SyncFromCore")
+	}
+	saveShot(t, tr, outDir, "09_puzzle_live.png")
+	dc.Leave()
+
+	// 2. Live Test Hand solitaire on ocgcore64.dll
+	d := app.CurrentDeck.Get()
+	if d != nil && len(d.Main) >= 40 {
+		app.LaunchDuel(views.DuelLaunchConfig{
+			Mode:       "handtest",
+			Title:      "Test Hand · " + d.Name,
+			PlayerName: "Player",
+			PlayerDeck: d.Clone(),
+		})
+		if dc.Session == nil || len(dc.Session.State.Hand[0]) < 5 {
+			t.Fatalf("expected >=5 cards in Test Hand opening hand")
+		}
+		dc.Leave()
+	}
+
+	// 3. Live Vanilla .yrpX Replay playback
+	replays := app.Replays.Get()
+	if len(replays) > 0 {
+		for _, rp := range replays {
+			if rp.Format == "yrpX" {
+				app.LaunchDuel(views.DuelLaunchConfig{
+					Mode:       "replay",
+					Title:      "Replay · " + rp.Name,
+					ReplayPath: rp.Path,
+				})
+				if dc.Session == nil || dc.Session.ReplayFile == nil {
+					t.Fatalf("failed starting replay %s", rp.Path)
+				}
+				dc.Session.ReplayTogglePause() // pause for crisp deterministic screenshot
+				dc.Session.ReplayStep()
+				saveShot(t, tr, outDir, "10_replay_playback.png")
+				dc.Leave()
+				break
+			}
+		}
+	}
 }
 
 // TestPhase2NativeOCGCoreDuel verifies live ocgcore.dll duel creation, Turn 1 drawing,

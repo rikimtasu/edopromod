@@ -3,6 +3,8 @@ package views
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
@@ -13,17 +15,38 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// DuelController attaches a live Phase 2 Duel Board & ocgcore/TCP session to App.
+// DuelController attaches a full vanilla-parity Duel Board & ocgcore/TCP/Replay/Puzzle session to App.
 type DuelController struct {
 	App              *App
 	Session          *duel.Session
+	LastConfig       DuelLaunchConfig
 	Version          *ui.Signal[int]
 	SelectedCard     *ui.Signal[*duel.FieldCard]
 	MenuCardKey      *ui.Signal[string] // "con:loc:seq" of card currently showing action buttons
 	ConfirmSurrender *ui.Signal[bool]
+
+	// Pile viewer overlay (GY / Banished / Extra)
+	PileModalOpen  *ui.Signal[bool]
+	PileModalTitle *ui.Signal[string]
+	PileModalCards *ui.Signal[[]*duel.FieldCard]
+
+	// Side rail tab ("log" or "chat") + chat input
+	RailTab   *ui.Signal[string]
+	ChatInput *ui.Signal[string]
+
+	// Chain mode UI signal ("auto", "on", "off")
+	ChainMode *ui.Signal[string]
+
+	// Announce Card search input + Counter allocation map
+	AnnounceQuery *ui.Signal[string]
+	CounterAlloc  map[int]int
+
+	// Save Replay modal
+	SaveReplayOpen *ui.Signal[bool]
+	SaveReplayName *ui.Signal[string]
 }
 
-// AttachDuelController wires the native GPU Duel Board into the Phase 1 App shell.
+// AttachDuelController wires the native GPU Duel Board into the App shell.
 func AttachDuelController(app *App) *DuelController {
 	dc := &DuelController{
 		App:              app,
@@ -31,6 +54,16 @@ func AttachDuelController(app *App) *DuelController {
 		SelectedCard:     ui.NewSignal[*duel.FieldCard](nil),
 		MenuCardKey:      ui.NewSignal(""),
 		ConfirmSurrender: ui.NewSignal(false),
+		PileModalOpen:    ui.NewSignal(false),
+		PileModalTitle:   ui.NewSignal(""),
+		PileModalCards:   newSliceSignal([]*duel.FieldCard{}),
+		RailTab:          ui.NewSignal("log"),
+		ChatInput:        ui.NewSignal(""),
+		ChainMode:        ui.NewSignal("auto"),
+		AnnounceQuery:    ui.NewSignal(""),
+		CounterAlloc:     map[int]int{},
+		SaveReplayOpen:   ui.NewSignal(false),
+		SaveReplayName:   ui.NewSignal(""),
 	}
 	app.DuelViewFunc = func(_ *App) {
 		dc.Render()
@@ -45,7 +78,8 @@ func (dc *DuelController) bump() {
 	dc.App.uiDo(func() {
 		dc.Version.Set(dc.Version.Get() + 1)
 		if dc.Session != nil && dc.Session.State != nil {
-			dc.App.DuelActive.Set(dc.Session.State.Winner < 0)
+			isLockedMode := dc.Session.Mode == "solo" || dc.Session.Mode == "online"
+			dc.App.DuelActive.Set(isLockedMode && dc.Session.State.Winner < 0)
 			dc.App.DuelSummary.Set(dc.Session.State.LastBanner)
 		}
 	})
@@ -70,9 +104,15 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		dc.Session.Close()
 		dc.Session = nil
 	}
+	dc.LastConfig = cfg
 	dc.MenuCardKey.Set("")
 	dc.SelectedCard.Set(nil)
 	dc.ConfirmSurrender.Set(false)
+	dc.PileModalOpen.Set(false)
+	dc.SaveReplayOpen.Set(false)
+	dc.AnnounceQuery.Set("")
+	dc.CounterAlloc = map[int]int{}
+	dc.ChainMode.Set("auto")
 
 	db := dc.App.GetDB()
 	pDeck := cfg.PlayerDeck
@@ -82,7 +122,66 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		}
 	}
 
-	if cfg.Mode == "online" {
+	switch cfg.Mode {
+	case "replay":
+		sess, err := duel.StartReplay(dc.App.Root, db, cfg.ReplayPath, dc.bump)
+		if err != nil {
+			dc.App.DuelActive.Set(false)
+			dc.App.ShowToast("Replay error: " + err.Error())
+			dc.App.SwitchTab(TabReplays)
+			return
+		}
+		dc.Session = sess
+		dc.wireSessionAudio(sess)
+		dc.App.DuelActive.Set(false)
+		if dc.App.Audio != nil {
+			dc.App.Audio.PlayBGM(audio.BGMDuel)
+		}
+		dc.bump()
+		return
+
+	case "puzzle":
+		sess, err := duel.StartPuzzle(dc.App.Root, db, cfg.PlayerName, cfg.Puzzle, dc.bump)
+		if err != nil {
+			dc.App.DuelActive.Set(false)
+			dc.App.ShowToast("Puzzle error: " + err.Error())
+			dc.App.SwitchTab(TabSolo)
+			return
+		}
+		dc.Session = sess
+		dc.wireSessionAudio(sess)
+		dc.App.DuelActive.Set(false)
+		if dc.App.Audio != nil {
+			dc.App.Audio.PlayBGM(audio.BGMDuel)
+		}
+		if len(sess.State.Hand[0]) > 0 {
+			dc.SelectedCard.Set(sess.State.Hand[0][0])
+		}
+		dc.bump()
+		return
+
+	case "handtest":
+		sess, err := duel.StartHandTest(dc.App.Root, db, cfg.PlayerName, pDeck, cfg.NoShuffle, dc.bump)
+		if err != nil {
+			dc.App.DuelActive.Set(false)
+			dc.App.ShowToast("Test Hand error: " + err.Error())
+			dc.App.SwitchTab(TabDeck)
+			return
+		}
+		dc.Session = sess
+		dc.wireSessionAudio(sess)
+		dc.App.DuelActive.Set(false)
+		if dc.App.Audio != nil {
+			dc.App.Audio.PlayBGM(audio.BGMDuel)
+			dc.App.Audio.PlaySFX(audio.SFXDraw)
+		}
+		if len(sess.State.Hand[0]) > 0 {
+			dc.SelectedCard.Set(sess.State.Hand[0][0])
+		}
+		dc.bump()
+		return
+
+	case "online":
 		sess, err := duel.StartOnline(
 			db, cfg.Title, cfg.Host, cfg.Port, cfg.Pass,
 			cfg.IsSrvPro, cfg.PlayerName, pDeck,
@@ -98,7 +197,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		return
 	}
 
-	// Local Native Solo Bot Duel via ocgcore.dll!
+	// Default: Local Native Solo Bot Duel via ocgcore64.dll!
 	var botDeck *data.Deck
 	if cfg.BotMode == "deck" && cfg.BotDeckPath != "" {
 		botDeck, _ = data.LoadDeck(cfg.BotDeckPath)
@@ -116,6 +215,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		dc.App.SoloStatus.Set("Error: " + err.Error())
 		return
 	}
+	sess.AutoSaveReplay = dc.App.SetAutoSaveReplay.Get()
 	dc.Session = sess
 	dc.wireSessionAudio(sess)
 	dc.App.SoloStatus.Set("Active: " + cfg.Title)
@@ -131,13 +231,28 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 }
 
 func (dc *DuelController) Leave() {
-	dc.ConfirmSurrender.Set(false)
+	mode := ""
 	if dc.Session != nil {
+		mode = dc.Session.Mode
 		dc.Session.Close()
 		dc.Session = nil
 	}
+	dc.ConfirmSurrender.Set(false)
+	dc.PileModalOpen.Set(false)
+	dc.SaveReplayOpen.Set(false)
 	dc.App.DuelActive.Set(false)
-	dc.App.SwitchTab(TabSolo)
+	dc.App.RefreshReplays()
+
+	switch mode {
+	case "handtest":
+		dc.App.SwitchTab(TabDeck)
+	case "replay":
+		dc.App.SwitchTab(TabReplays)
+	case "online":
+		dc.App.SwitchTab(TabServers)
+	default:
+		dc.App.SwitchTab(TabSolo)
+	}
 	dc.bump()
 }
 
@@ -159,21 +274,25 @@ func (dc *DuelController) Render() {
 				s.Background(theme.BgCanvas),
 			).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-					// 1. Top Duel HUD (LP Bars + Turn/Phase Strip + Controls)
+					// 1. Top Duel HUD (LP Bars + Turn/Phase Strip + Mode Controls)
 					dc.renderTopHUD(st)
 
-					// 2. Main Area: Playmat + Right Inspector/Log Rail
+					// 2. Main Area: Playmat + Right Inspector/Log/Chat Rail
 					ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(0)).Children(func() {
 						dc.renderArenaPlaymat(st)
 						dc.renderDuelSideRail(st)
 					})
 				})
 
-				// 3. Interactive Modal Overlays (Select Card / Chain / YesNo / Position / GameOver)
+				// 3. Interactive Prompt Overlays
 				dc.renderPromptOverlay(st)
 
-				// 4. Surrender confirmation modal (prevents accidental forfeit during locked duel)
+				// 4. Pile Viewer Modal (GY / Banished / Extra)
+				dc.renderPileModal()
+
+				// 5. Surrender Confirmation & Save Replay Modals
 				dc.renderSurrenderConfirm()
+				dc.renderSaveReplayModal()
 			})
 		})
 	})
@@ -206,7 +325,88 @@ func (dc *DuelController) renderSurrenderConfirm() {
 	})
 }
 
+func (dc *DuelController) renderSaveReplayModal() {
+	ui.Dialog(dc.SaveReplayOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(380),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(10),
+			s.Padding(18),
+			s.Gap(12),
+		)
+		ui.Text("Save Replay (.yrpX)").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+		ui.TextInput(dc.SaveReplayName).Placeholder("Replay filename").Style(s.Width(s.Fill))
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button("Cancel").OnClick(func() { dc.SaveReplayOpen.Set(false) })
+			ui.PrimaryButton("Save").OnClick(func() {
+				if dc.Session == nil {
+					return
+				}
+				dest, err := dc.Session.SaveReplay(dc.SaveReplayName.Get())
+				if err != nil {
+					dc.App.ShowToast("Replay save failed: " + err.Error())
+					return
+				}
+				dc.SaveReplayOpen.Set(false)
+				dc.App.RefreshReplays()
+				dc.App.ShowToast("Saved " + filepath.Base(dest))
+			})
+		})
+	})
+}
+
+func (dc *DuelController) renderPileModal() {
+	ui.Dialog(dc.PileModalOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(640),
+			s.MaxHeight(540),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(10),
+			s.Padding(18),
+			s.Gap(12),
+		)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text(dc.PileModalTitle.Get()).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+			ui.Button("Close").OnClick(func() { dc.PileModalOpen.Set(false) })
+		})
+		cards := dc.PileModalCards.Get()
+		if len(cards) == 0 {
+			ui.Text("Empty zone").Style(s.FontSize(13), s.TextColor(theme.TextMuted))
+			return
+		}
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(430)).Children(func() {
+			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+				for _, fc := range cards {
+					card := fc
+					if card == nil {
+						continue
+					}
+					bm := dc.App.Art.CardBack()
+					if card.Code != 0 {
+						bm = dc.App.Art.Get(card.Code)
+					}
+					ui.Box().Style(
+						s.Width(76), s.Height(110), s.Radius(4), s.Overflow(s.Clip),
+						s.BorderWidth(1), s.BorderColor(theme.BorderDefault),
+						s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.MillenniumGold)),
+					).OnClick(func() {
+						dc.SelectedCard.Set(card)
+						dc.PileModalOpen.Set(false)
+					}).Children(func() {
+						ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				}
+			})
+		})
+	})
+}
+
 func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
+	mode := dc.Session.Mode
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(58),
@@ -214,103 +414,55 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 		s.Background(s.RGBA(11, 15, 26, 0.96)),
 		s.BorderWidth(0, 0, 1.5, 0),
 		s.BorderColor(s.RGBA(229, 188, 97, 0.32)),
-		s.Padding(6, 18),
+		s.Padding(6, 16),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
-		s.Gap(16),
+		s.Gap(12),
 	).Children(func() {
 		// Player 1 LP Gauge (Cyan → Millennium Gold)
 		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.DuelCyan, theme.MillenniumGold, false, st.TurnPlayer == 0)
 
-		// Center Iconic Turn Emblem + Glowing Phase Rail
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			turnNum := st.Turn
-			if turnNum == 0 {
-				turnNum = 1
-			}
-			turnTxt := fmt.Sprintf("TURN %d", turnNum)
-			turnBorder := theme.MillenniumGold
-			turnText := theme.MillenniumGoldBright
-			if st.TurnPlayer == 1 {
-				turnBorder = theme.DuelCrimson
-				turnText = theme.DuelCrimson
-			}
-			ui.Box().Style(
-				s.Background(s.RGBA(18, 24, 40, 0.92)),
-				s.BorderWidth(1.5),
-				s.BorderColor(turnBorder),
-				s.Radius(6),
-				s.Padding(4, 10),
-			).Children(func() {
-				ui.Text(turnTxt).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(turnText))
-			})
+		// Center Controls: Replay playback bar OR Turn + Phase Rail
+		if mode == "replay" {
+			dc.renderReplayControls()
+		} else {
+			dc.renderTurnPhaseRail(st)
+		}
 
-			phases := []struct {
-				label string
-				match bool
-				click func()
-				can   bool
-			}{
-				{"DP", st.Phase == duel.PhaseDraw, nil, false},
-				{"SP", st.Phase == duel.PhaseStandby, nil, false},
-				{"M1", st.Phase == duel.PhaseMain1, nil, false},
-				{"BP", st.Phase == duel.PhaseBattleSt || st.Phase == duel.PhaseBattle || st.Phase == duel.PhaseDamage, func() {
-					if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP {
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(6)
+		// Right Controls: Opponent LP + Chain Mode + Mute + Mode Action
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, theme.MillenniumAmber, true, st.TurnPlayer == 1)
+
+			// Vanilla EDOPro Chain Mode toggle (Auto / On / Off)
+			if mode != "replay" {
+				ui.Dynamic(func() {
+					cm := dc.ChainMode.Get()
+					lbl := "Chain: Auto"
+					col := theme.TextSecondary
+					if cm == "on" {
+						lbl = "Chain: On"
+						col = theme.MillenniumGoldBright
+					} else if cm == "off" {
+						lbl = "Chain: Off"
+						col = theme.TextDim
 					}
-				}, st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP},
-				{"M2", st.Phase == duel.PhaseMain2, func() {
-					if st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanM2 {
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(2)
-					}
-				}, st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanM2},
-				{"EP", st.Phase == duel.PhaseEnd, func() {
-					if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP {
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(7)
-					} else if st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP {
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(3)
-					}
-				}, (st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP) ||
-					(st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP)},
-			}
-			for _, ph := range phases {
-				p := ph
-				bg := s.RGBA(15, 20, 34, 0.80)
-				fg := theme.TextDim
-				border := theme.BorderSubtle
-				if p.match {
-					bg = s.RGBA(229, 188, 97, 0.24)
-					fg = theme.MillenniumGoldBright
-					border = theme.MillenniumGold
-				} else if p.can {
-					bg = s.RGBA(78, 201, 155, 0.16)
-					fg = theme.TextPrimary
-					border = theme.DuelEmerald
-				}
-				el := ui.Box().Style(
-					s.Background(bg),
-					s.BorderWidth(1),
-					s.BorderColor(border),
-					s.Radius(6),
-					s.Padding(5, 10),
-					s.Cursor(s.CursorPointer),
-				)
-				if p.can && p.click != nil {
-					el.OnClick(p.click)
-				}
-				el.Children(func() {
-					ui.Text(p.label).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fg))
+					ui.Box().Style(
+						s.Padding(5, 8),
+						s.Radius(6),
+						s.Background(theme.BgSurface),
+						s.BorderWidth(1),
+						s.BorderColor(theme.BorderSubtle),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.BorderColor(theme.MillenniumGold)),
+					).OnClick(func() {
+						if dc.Session != nil {
+							dc.ChainMode.Set(dc.Session.CycleChainMode())
+						}
+					}).Children(func() {
+						ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(col))
+					})
 				})
 			}
-		})
-
-		// Opponent LP Gauge + Audio Toggle + Surrender (or Return when duel finished)
-		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, theme.MillenniumAmber, true, st.TurnPlayer == 1)
 
 			// Quick in-duel Audio Mute toggle
 			ui.Dynamic(func() {
@@ -338,16 +490,156 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState) {
 				})
 			})
 
-			if st.Winner < 0 {
-				ui.Button("Surrender").Style(s.Padding(5, 11), s.FontSize(11.5)).OnClick(func() {
-					dc.ConfirmSurrender.Set(true)
+			switch mode {
+			case "handtest":
+				ui.Button("Reset Hand").Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+					dc.Start(dc.LastConfig)
 				})
-			} else {
-				ui.PrimaryButton("Leave Duel").Style(s.Padding(5, 12), s.FontSize(11.5)).OnClick(func() {
+				ui.PrimaryButton("Deck").Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
 					dc.Leave()
 				})
+			case "puzzle":
+				ui.Button("Restart").Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+					dc.Start(dc.LastConfig)
+				})
+				ui.Button("Exit").Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
+					dc.Leave()
+				})
+			case "replay":
+				ui.PrimaryButton("Exit").Style(s.Padding(5, 11), s.FontSize(11.5)).OnClick(func() {
+					dc.Leave()
+				})
+			default:
+				if st.Winner < 0 {
+					ui.Button("Surrender").Style(s.Padding(5, 11), s.FontSize(11.5)).OnClick(func() {
+						dc.ConfirmSurrender.Set(true)
+					})
+				} else {
+					ui.PrimaryButton("Leave Duel").Style(s.Padding(5, 12), s.FontSize(11.5)).OnClick(func() {
+						dc.Leave()
+					})
+				}
 			}
 		})
+	})
+}
+
+func (dc *DuelController) renderReplayControls() {
+	sess := dc.Session
+	if sess == nil || sess.ReplayFile == nil {
+		return
+	}
+	playLbl := "Pause"
+	if sess.ReplayPaused {
+		playLbl = "Play"
+	}
+	ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.PrimaryButton(playLbl).Style(s.Padding(5, 12), s.FontSize(11.5)).OnClick(func() {
+			sess.ReplayTogglePause()
+		})
+		ui.Button("Step").Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
+			sess.ReplayStep()
+		})
+		for _, sp := range []int{1, 2, 4} {
+			spd := sp
+			lbl := fmt.Sprintf("%dx", spd)
+			if sess.ReplaySpeed == spd {
+				ui.PrimaryButton(lbl).Style(s.Padding(5, 8), s.FontSize(11)).OnClick(func() { sess.ReplaySetSpeed(spd) })
+			} else {
+				ui.Button(lbl).Style(s.Padding(5, 8), s.FontSize(11)).OnClick(func() { sess.ReplaySetSpeed(spd) })
+			}
+		}
+		ui.Button("Restart").Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
+			sess.ReplayRestart()
+		})
+		ui.Text(fmt.Sprintf("%d/%d", sess.ReplayIdx, len(sess.ReplayFile.Packets))).Style(s.FontSize(11), s.TextColor(theme.TextMuted))
+	})
+}
+
+func (dc *DuelController) renderTurnPhaseRail(st *duel.DuelState) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+		turnNum := st.Turn
+		if turnNum == 0 {
+			turnNum = 1
+		}
+		turnTxt := fmt.Sprintf("TURN %d", turnNum)
+		turnBorder := theme.MillenniumGold
+		turnText := theme.MillenniumGoldBright
+		if st.TurnPlayer == 1 {
+			turnBorder = theme.DuelCrimson
+			turnText = theme.DuelCrimson
+		}
+		ui.Box().Style(
+			s.Background(s.RGBA(18, 24, 40, 0.92)),
+			s.BorderWidth(1.5),
+			s.BorderColor(turnBorder),
+			s.Radius(6),
+			s.Padding(4, 9),
+		).Children(func() {
+			ui.Text(turnTxt).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(turnText))
+		})
+
+		phases := []struct {
+			label string
+			match bool
+			click func()
+			can   bool
+		}{
+			{"DP", st.Phase == duel.PhaseDraw, nil, false},
+			{"SP", st.Phase == duel.PhaseStandby, nil, false},
+			{"M1", st.Phase == duel.PhaseMain1, nil, false},
+			{"BP", st.Phase == duel.PhaseBattleSt || st.Phase == duel.PhaseBattle || st.Phase == duel.PhaseDamage, func() {
+				if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP {
+					dc.MenuCardKey.Set("")
+					dc.Session.SendInt(6)
+				}
+			}, st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP},
+			{"M2", st.Phase == duel.PhaseMain2, func() {
+				if st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanM2 {
+					dc.MenuCardKey.Set("")
+					dc.Session.SendInt(2)
+				}
+			}, st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanM2},
+			{"EP", st.Phase == duel.PhaseEnd, func() {
+				if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP {
+					dc.MenuCardKey.Set("")
+					dc.Session.SendInt(7)
+				} else if st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP {
+					dc.MenuCardKey.Set("")
+					dc.Session.SendInt(3)
+				}
+			}, (st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP) ||
+				(st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP)},
+		}
+		for _, ph := range phases {
+			p := ph
+			bg := s.RGBA(15, 20, 34, 0.80)
+			fg := theme.TextDim
+			border := theme.BorderSubtle
+			if p.match {
+				bg = s.RGBA(229, 188, 97, 0.24)
+				fg = theme.MillenniumGoldBright
+				border = theme.MillenniumGold
+			} else if p.can {
+				bg = s.RGBA(78, 201, 155, 0.16)
+				fg = theme.TextPrimary
+				border = theme.DuelEmerald
+			}
+			el := ui.Box().Style(
+				s.Background(bg),
+				s.BorderWidth(1),
+				s.BorderColor(border),
+				s.Radius(6),
+				s.Padding(5, 9),
+				s.Cursor(s.CursorPointer),
+			)
+			if p.can && p.click != nil {
+				el.OnClick(p.click)
+			}
+			el.Children(func() {
+				ui.Text(p.label).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fg))
+			})
+		}
 	})
 }
 
@@ -364,24 +656,23 @@ func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, c2 s.C
 		frameBorder = theme.MillenniumGold
 	}
 	ui.Column().Style(
-		s.Width(226),
+		s.Width(206),
 		s.Background(s.RGBA(14, 19, 32, 0.85)),
 		s.BorderWidth(1),
 		s.BorderColor(frameBorder),
 		s.Radius(7),
-		s.Padding(5, 10),
+		s.Padding(5, 9),
 		s.Gap(4),
 	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			if alignRight {
-				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(c1))
-				ui.Text(name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
+				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true), s.TextAlign(s.End))
 			} else {
-				ui.Text(name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(c1))
+				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
 			}
 		})
-		// Metallic beveled LP energy gauge
 		ui.Box().Style(s.Width(s.Fill), s.Height(7), s.Radius(3.5)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(r, s.Hex("#0B101C"), 3.5)
 			if pct > 0 {
@@ -407,12 +698,12 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 		s.Direction(s.Stacked),
 		s.Overflow(s.Clip),
 	).Children(func() {
-		// Layer 1: Authentic Yu-Gi-Oh! arena hex texture at rich low-glare opacity
+		// Layer 1: Authentic Yu-Gi-Oh! arena hex texture
 		if bg := dc.App.Art.Texture("bg.png"); bg != nil {
 			ui.Image(bg).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.30))
 		}
 
-		// Layer 2: Obsidian Duel Field scrim + Crimson/Cyan territory glow + Millennium center energy line
+		// Layer 2: Obsidian Duel Field scrim + Crimson/Cyan territory glow + Millennium center line
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: 180,
@@ -423,7 +714,6 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 					{At: 1, Color: s.RGBA(9, 16, 30, 0.86)},
 				},
 			}, 0)
-			// Center radial Millennium gold energy glow
 			p.FillRadialGradient(r, ui.RadialGradient{
 				Center: ui.Point{X: 0.5, Y: 0.46},
 				Radius: 0.45,
@@ -434,7 +724,6 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 			}, 0)
 			midY := r.Y + r.H*0.465
 			p.Line(r.X+28, midY, r.X+r.W-28, midY, 1.5, s.RGBA(229, 188, 97, 0.35))
-			// Subtle duel mat frame border lines
 			p.Line(r.X+42, r.Y+54, r.X+r.W-42, r.Y+54, 1, s.RGBA(226, 84, 100, 0.22))
 			p.Line(r.X+42, r.Y+r.H-122, r.X+r.W-42, r.Y+r.H-122, 1, s.RGBA(88, 199, 234, 0.24))
 		})
@@ -443,84 +732,113 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState) {
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Padding(10, 14),
-			s.Gap(8),
+			s.Padding(8, 14),
+			s.Gap(7),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
-		// Opponent Hand Strip (face-down sleek cards)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5), s.Height(46), s.Shrink(0)).Children(func() {
-			showN := len(st.Hand[1])
-			if showN > 8 {
-				showN = 8
-			}
-			for i := 0; i < showN; i++ {
-				ui.Box().Style(
-					s.Width(30), s.Height(42), s.Radius(4), s.Overflow(s.Clip),
-					s.BorderWidth(1), s.BorderColor(theme.BorderDefault),
+			// Puzzle Hint or Live Chain Stack strip
+			if len(st.ChainStack) > 0 {
+				ui.Row().Style(
+					s.Background(s.RGBA(26, 18, 48, 0.92)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.DuelViolet),
+					s.Radius(8),
+					s.Padding(4, 12),
+					s.Gap(8),
+					s.Align(s.Center),
 				).Children(func() {
-					ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Text("CHAIN").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					for _, cl := range st.ChainStack {
+						ui.Text(fmt.Sprintf("CL%d · %s", cl.LinkNo, cl.Name)).Style(s.FontSize(11), s.TextColor(theme.TextPrimary))
+					}
+				})
+			} else if dc.Session.Mode == "puzzle" && st.HintBanner != "" {
+				firstLine := strings.Split(st.HintBanner, "\n")[0]
+				ui.Box().Style(
+					s.Background(s.RGBA(18, 24, 40, 0.90)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.BorderGold),
+					s.Radius(7),
+					s.Padding(4, 12),
+				).Children(func() {
+					ui.Text(firstLine).Style(s.FontSize(11.5), s.TextColor(theme.MillenniumGoldBright), s.SingleLine(true))
 				})
 			}
-			if len(st.Hand[1]) > 0 {
-				ui.Text(fmt.Sprintf("%d", len(st.Hand[1]))).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextMuted), s.Padding(0, 0, 0, 4))
-			}
-		})
 
-		// Opponent Field: Backrow (Deck | S4..S0 | Field | GY)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-			dc.renderPileZone("DECK", st.DeckCount[1], nil, theme.BorderDefault)
-			for seq := 4; seq >= 0; seq-- {
-				dc.renderBoardSlot(st, 1, duel.LocSZone, seq, "S/T")
-			}
-			dc.renderBoardSlot(st, 1, duel.LocSZone, 5, "FIELD")
-		})
-
-		// Opponent Monster Row (Extra | M4..M0 | GY)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-			dc.renderPileZone("EXTRA", st.ExtraCount[1], nil, theme.Purple)
-			for seq := 4; seq >= 0; seq-- {
-				dc.renderBoardSlot(st, 1, duel.LocMZone, seq, "MON")
-			}
-			dc.renderPileZone("GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.Orange)
-		})
-
-		// Center EMZ Bridge (unobstructed; shows prompt pill only when zone selection is active)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Height(86)).Children(func() {
-			dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.TextDim)
-			dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ")
-			ui.Box().Style(s.Width(296), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				if st.ActivePrompt.Kind == duel.PromptSelectPlace {
-					ui.Text("Select Zone").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.AccentMint))
+			// Opponent Hand Strip
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(5), s.Height(42), s.Shrink(0)).Children(func() {
+				showN := len(st.Hand[1])
+				if showN > 8 {
+					showN = 8
+				}
+				for i := 0; i < showN; i++ {
+					ui.Box().Style(
+						s.Width(28), s.Height(40), s.Radius(3), s.Overflow(s.Clip),
+						s.BorderWidth(1), s.BorderColor(theme.BorderDefault),
+					).Children(func() {
+						ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				}
+				if len(st.Hand[1]) > 0 {
+					ui.Text(fmt.Sprintf("%d", len(st.Hand[1]))).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.TextMuted), s.Padding(0, 0, 0, 4))
 				}
 			})
-			dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ")
-			dc.renderPileZone("BAN", len(st.Removed[0]), topCard(st.Removed[0]), theme.AccentMint)
-		})
 
-		// Player Monster Row (Field | M0..M4 | GY)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-			dc.renderBoardSlot(st, 0, duel.LocSZone, 5, "FIELD")
-			for seq := 0; seq < 5; seq++ {
-				dc.renderBoardSlot(st, 0, duel.LocMZone, seq, "MON")
-			}
-			dc.renderPileZone("GY", len(st.Grave[0]), topCard(st.Grave[0]), theme.AccentFrost)
-		})
+			// Opponent Backrow (Deck | S4..S0 | Field)
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				dc.renderPileZone("DECK", st.DeckCount[1], nil, theme.BorderDefault, nil)
+				for seq := 4; seq >= 0; seq-- {
+					dc.renderBoardSlot(st, 1, duel.LocSZone, seq, "S/T")
+				}
+				dc.renderBoardSlot(st, 1, duel.LocSZone, 5, "FIELD")
+			})
 
-		// Player Backrow (Extra | S0..S4 | Deck)
-		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-			dc.renderPileZone("EXTRA", st.ExtraCount[0], nil, theme.Purple)
-			for seq := 0; seq < 5; seq++ {
-				dc.renderBoardSlot(st, 0, duel.LocSZone, seq, "S/T")
-			}
-			dc.renderPileZone("DECK", st.DeckCount[0], nil, theme.AccentFrost)
-		})
+			// Opponent Monster Row (Extra | M4..M0 | GY)
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				dc.renderPileZone("EXTRA", st.ExtraCount[1], nil, theme.Purple, st.Extra[1])
+				for seq := 4; seq >= 0; seq-- {
+					dc.renderBoardSlot(st, 1, duel.LocMZone, seq, "MON")
+				}
+				dc.renderPileZone("GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.Orange, st.Grave[1])
+			})
 
-		// Floating Action Bar for Selected Actionable Card (Zero clipped buttons!)
-		dc.renderActionRibbon(st)
+			// Center EMZ Bridge
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Height(86)).Children(func() {
+				dc.renderPileZone("BAN", len(st.Removed[1]), topCard(st.Removed[1]), theme.TextDim, st.Removed[1])
+				dc.renderBoardSlot(st, 0, duel.LocMZone, 5, "EMZ")
+				ui.Box().Style(s.Width(296), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					if st.ActivePrompt.Kind == duel.PromptSelectPlace {
+						ui.Text("Select Highlighted Zone").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.DuelEmerald))
+					}
+				})
+				dc.renderBoardSlot(st, 0, duel.LocMZone, 6, "EMZ")
+				dc.renderPileZone("BAN", len(st.Removed[0]), topCard(st.Removed[0]), theme.AccentMint, st.Removed[0])
+			})
 
-		// Player Hand Fan
-		dc.renderPlayerHand(st)
+			// Player Monster Row (Field | M0..M4 | GY)
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				dc.renderBoardSlot(st, 0, duel.LocSZone, 5, "FIELD")
+				for seq := 0; seq < 5; seq++ {
+					dc.renderBoardSlot(st, 0, duel.LocMZone, seq, "MON")
+				}
+				dc.renderPileZone("GY", len(st.Grave[0]), topCard(st.Grave[0]), theme.AccentFrost, st.Grave[0])
+			})
+
+			// Player Backrow (Extra | S0..S4 | Deck)
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				dc.renderPileZone("EXTRA", st.ExtraCount[0], nil, theme.Purple, st.Extra[0])
+				for seq := 0; seq < 5; seq++ {
+					dc.renderBoardSlot(st, 0, duel.LocSZone, seq, "S/T")
+				}
+				dc.renderPileZone("DECK", st.DeckCount[0], nil, theme.AccentFrost, nil)
+			})
+
+			// Floating Action Ribbon
+			dc.renderActionRibbon(st)
+
+			// Player Hand Fan
+			dc.renderPlayerHand(st)
 		})
 	})
 }
@@ -535,7 +853,6 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	actions := st.ActionsForCard(con, loc, seq)
 	selectablePlace := st.IsZoneSelectable(con, loc, seq)
 
-	// Territory-coded Yu-Gi-Oh! duel field zones (Opponent Crimson · EMZ Mystic Violet · Player Cyan · Playable Gold)
 	border := s.RGBA(88, 199, 234, 0.34)
 	bg := s.RGBA(12, 18, 32, 0.62)
 	bw := float32(1)
@@ -561,7 +878,7 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	key := fmt.Sprintf("%d:%d:%d", con, loc, seq)
 	el := ui.Box().Style(
 		s.Width(94),
-		s.Height(94),
+		s.Height(92),
 		s.Radius(6),
 		s.Background(bg),
 		s.BorderWidth(bw),
@@ -596,7 +913,7 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 			fg := theme.TextDim
 			if selectablePlace {
 				txt = "PLACE"
-				fg = theme.AccentMint
+				fg = theme.DuelEmerald
 			}
 			ui.Text(txt).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(fg))
 			return
@@ -606,8 +923,7 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 		if card.IsFaceUp() && card.Code != 0 {
 			bm = dc.App.Art.Get(card.Code)
 		}
-		// Defense position uses horizontal card framing; Attack uses vertical card framing
-		w, h := float32(60), float32(86)
+		w, h := float32(60), float32(84)
 		if card.IsDefense() {
 			w, h = 84, 58
 		}
@@ -615,21 +931,37 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 			ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 
-		// Crisp ATK/DEF stat pill overlay on face-up monsters
 		if loc == duel.LocMZone && card.IsFaceUp() && card.Code != 0 {
 			statStr := fmt.Sprintf("%d/%d", card.ATK, card.DEF)
-			statColor := theme.AccentFrost
+			statColor := theme.DuelCyan
 			if card.IsDefense() {
-				statColor = theme.Yellow
+				statColor = theme.MillenniumGold
 			}
 			ui.Box().Style(
 				s.Position(s.Absolute),
 				s.Bottom(2),
-				s.Background(s.RGBA(12, 16, 24, 0.88)),
+				s.Background(s.RGBA(10, 14, 24, 0.90)),
 				s.Radius(4),
 				s.Padding(1, 5),
 			).Children(func() {
 				ui.Text(statStr).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(statColor), s.SingleLine(true))
+			})
+		}
+
+		// Overlay material & Counter badges
+		if len(card.Overlays) > 0 {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Top(2), s.Left(2),
+				s.Background(s.RGBA(32, 18, 56, 0.92)), s.Radius(4), s.Padding(1, 4),
+			).Children(func() {
+				ui.Text(fmt.Sprintf("X:%d", len(card.Overlays))).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.DuelViolet))
+			})
+		} else if card.Counters > 0 {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Top(2), s.Left(2),
+				s.Background(s.RGBA(38, 28, 12, 0.92)), s.Radius(4), s.Padding(1, 4),
+			).Children(func() {
+				ui.Text(fmt.Sprintf("C:%d", card.Counters)).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
 			})
 		}
 
@@ -647,10 +979,10 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	})
 }
 
-func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color) {
+func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color, pile []*duel.FieldCard) {
 	ui.Box().Style(
 		s.Width(72),
-		s.Height(94),
+		s.Height(92),
 		s.Radius(6),
 		s.Background(s.RGBA(18, 24, 36, 0.55)),
 		s.BorderWidth(1),
@@ -659,9 +991,16 @@ func (dc *DuelController) renderPileZone(label string, count int, top *duel.Fiel
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Overflow(s.Clip),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.BorderColor(theme.MillenniumGold)),
 	).OnClick(func() {
 		if top != nil {
 			dc.SelectedCard.Set(top)
+		}
+		if len(pile) > 0 {
+			dc.PileModalTitle.Set(fmt.Sprintf("%s (%d)", label, len(pile)))
+			dc.PileModalCards.Set(pile)
+			dc.PileModalOpen.Set(true)
 		}
 	}).Children(func() {
 		if top != nil && top.Code != 0 {
@@ -735,7 +1074,7 @@ func (dc *DuelController) renderActionRibbon(st *duel.DuelState) {
 func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(112),
+		s.Height(110),
 		s.Shrink(0),
 		s.Align(s.End),
 		s.Justify(s.Center),
@@ -749,13 +1088,13 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 			selected := dc.MenuCardKey.Get() == key
 
 			border := theme.BorderDefault
-			h := float32(102)
+			h := float32(100)
 			if selected {
 				border = theme.MillenniumGoldBright
-				h = 112
+				h = 110
 			} else if len(actions) > 0 {
 				border = theme.MillenniumGold
-				h = 109
+				h = 107
 			}
 
 			ui.Box().Style(
@@ -795,7 +1134,7 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 						ui.Text(shortActionLabel(actions[0].Label)).Style(
 							s.FontSize(9),
 							s.FontWeight(s.Bold),
-							s.TextColor(theme.AccentFrost),
+							s.TextColor(theme.MillenniumGoldBright),
 							s.SingleLine(true),
 						)
 					})
@@ -807,16 +1146,16 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState) {
 
 func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 	ui.Column().Style(
-		s.Width(296),
+		s.Width(295),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.BgSidebar),
+		s.Background(theme.BgGlass),
 		s.BorderWidth(0, 0, 0, 1),
-		s.BorderColor(theme.BorderSubtle),
+		s.BorderColor(s.RGBA(229, 188, 97, 0.22)),
 		s.Padding(12),
 		s.Gap(10),
 	).Children(func() {
-		// Card Inspector Card
+		// Selected Card Inspector
 		ui.Dynamic(func() {
 			fc := dc.SelectedCard.Get()
 			var card *data.Card
@@ -837,13 +1176,13 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 						ui.Text(card.Name).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary), s.MaxLines(2))
 						if card.IsMonster() {
 							ui.Text(card.AttributeName()+" · "+card.RaceName()).Style(s.FontSize(11), s.TextColor(frameC))
-							ui.Text(card.StatSummary()).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.TextPrimary))
+							ui.Text(card.StatSummary()).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
 						} else {
 							ui.Text(card.PrimaryKind()).Style(s.FontSize(11.5), s.TextColor(frameC))
 						}
 					})
 				})
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(140)).Children(func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Height(130)).Children(func() {
 					_, eff := card.SplitDescription()
 					ui.Text(eff).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.TextSecondary))
 				})
@@ -851,22 +1190,71 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState) {
 			ui.Divider()
 		})
 
-		// Duel Event Log
-		ui.Text("LOG").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
-
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-				start := 0
-				if len(st.Log) > 35 {
-					start = len(st.Log) - 35
-				}
-				for _, line := range st.Log[start:] {
-					c := theme.TextSecondary
-					if len(line) > 0 && line[0] == 0xe2 { // "── Turn ..."
-						c = theme.AccentFrost
+		// Log / Chat Switcher
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			for _, tab := range []struct {
+				id, label string
+			}{{"log", "LOG"}, {"chat", "CHAT"}} {
+				tb := tab
+				ui.Dynamic(func() {
+					active := dc.RailTab.Get() == tb.id
+					col := theme.TextDim
+					if active {
+						col = theme.MillenniumGoldBright
 					}
-					ui.Text(line).Style(s.FontSize(11), s.LineHeight(1.35), s.TextColor(c))
-				}
+					ui.Text(tb.label).Style(
+						s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(col), s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						dc.RailTab.Set(tb.id)
+					})
+				})
+			}
+		})
+
+		ui.Dynamic(func() {
+			if dc.RailTab.Get() == "chat" {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(6), s.MinHeight(0)).Children(func() {
+					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+							if len(st.Chat) == 0 {
+								ui.Text("No messages").Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
+								return
+							}
+							for _, m := range st.Chat {
+								ui.Text(m.Sender+": "+m.Text).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(theme.TextPrimary))
+							}
+						})
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.TextInput(dc.ChatInput).Placeholder("Chat...").Style(s.Grow(1))
+						ui.Button("Send").Style(s.Padding(5, 10), s.FontSize(11)).OnClick(func() {
+							txt := strings.TrimSpace(dc.ChatInput.Get())
+							if txt != "" && dc.Session != nil {
+								dc.ChatInput.Set("")
+								dc.Session.SendChat(txt)
+							}
+						})
+					})
+				})
+				return
+			}
+
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					start := 0
+					if len(st.Log) > 40 {
+						start = len(st.Log) - 40
+					}
+					for _, line := range st.Log[start:] {
+						c := theme.TextSecondary
+						if len(line) > 0 && line[0] == 0xe2 { // "── Turn ..."
+							c = theme.MillenniumGold
+						} else if strings.HasPrefix(line, "CL") {
+							c = theme.DuelViolet
+						}
+						ui.Text(line).Style(s.FontSize(11), s.LineHeight(1.35), s.TextColor(c))
+					}
+				})
 			})
 		})
 	})
@@ -882,21 +1270,22 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 	ui.Box().Style(
 		s.Position(s.Absolute),
 		s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
-		s.Background(s.RGBA(8, 11, 18, 0.70)),
+		s.Background(s.RGBA(8, 11, 18, 0.72)),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 	).Children(func() {
 		ui.Column().Style(
-			s.Width(540),
+			s.Width(560),
+			s.MaxHeight(640),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1.5),
-			s.BorderColor(theme.AccentFrost),
-			s.Radius(14),
+			s.BorderColor(theme.MillenniumGold),
+			s.Radius(12),
 			s.Padding(22),
 			s.Gap(14),
 			s.Align(s.Center),
 		).Children(func() {
-			ui.Text(pr.Title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary), s.TextAlign(s.Center))
+			ui.Text(pr.Title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright), s.TextAlign(s.Center))
 
 			switch pr.Kind {
 			case duel.PromptSelectYesNo, duel.PromptSelectEffectYN:
@@ -939,13 +1328,13 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					for _, ch := range pr.Cards {
 						c := ch
 						ui.Column().Style(
-							s.Width(96), s.Background(theme.BgElevated), s.BorderWidth(1), s.BorderColor(theme.AccentFrost),
+							s.Width(96), s.Background(theme.BgElevated), s.BorderWidth(1), s.BorderColor(theme.MillenniumGold),
 							s.Radius(8), s.Padding(6), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer),
 						).OnClick(func() {
 							dc.Session.SendInt(int32(c.Index))
 						}).Children(func() {
 							ui.Image(dc.App.Art.Get(c.Code)).Fit(ui.Contain).Style(s.Width(74), s.Height(108), s.Radius(4))
-							ui.Text("Activate").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.AccentFrost))
+							ui.Text("Activate").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
 						})
 					}
 				})
@@ -960,7 +1349,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						picked := st.SelectedIdxs[c.Index]
 						bCol := theme.BorderDefault
 						if picked {
-							bCol = theme.AccentMint
+							bCol = theme.DuelEmerald
 						}
 						ui.Column().Style(
 							s.Width(88), s.Background(theme.BgElevated), s.BorderWidth(2), s.BorderColor(bCol),
@@ -998,8 +1387,209 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					}
 				})
 
+			case duel.PromptSelectUnselect:
+				ui.Row().Style(s.Wrap(true), s.Gap(10), s.Justify(s.Center)).Children(func() {
+					for _, ch := range pr.Cards {
+						c := ch
+						bCol := theme.BorderDefault
+						lbl := "Select"
+						if c.Selected {
+							bCol = theme.DuelEmerald
+							lbl = "Selected"
+						}
+						ui.Column().Style(
+							s.Width(88), s.Background(theme.BgElevated), s.BorderWidth(2), s.BorderColor(bCol),
+							s.Radius(8), s.Padding(5), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							dc.Session.SendUnselectCard(c.Index, false)
+						}).Children(func() {
+							ui.Image(dc.App.Art.Get(c.Code)).Fit(ui.Contain).Style(s.Width(72), s.Height(104), s.Radius(4))
+							ui.Text(lbl).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(bCol))
+						})
+					}
+				})
+				if pr.Cancelable {
+					ui.PrimaryButton("Finish / Cancel").OnClick(func() {
+						dc.Session.SendUnselectCard(0, true)
+					})
+				}
+
+			case duel.PromptSelectSum:
+				curSum := uint32(0)
+				for _, ch := range pr.Cards {
+					if st.SelectedIdxs[ch.Index] {
+						curSum += ch.Value
+					}
+				}
+				ui.Text(fmt.Sprintf("Current Sum: %d / %d", curSum, pr.TargetSum)).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.DuelCyan))
+				ui.Row().Style(s.Wrap(true), s.Gap(10), s.Justify(s.Center)).Children(func() {
+					for _, ch := range pr.Cards {
+						c := ch
+						picked := st.SelectedIdxs[c.Index]
+						bCol := theme.BorderDefault
+						if picked {
+							bCol = theme.MillenniumGold
+						}
+						ui.Column().Style(
+							s.Width(88), s.Background(theme.BgElevated), s.BorderWidth(2), s.BorderColor(bCol),
+							s.Radius(8), s.Padding(5), s.Align(s.Center), s.Gap(3), s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							if c.Selected {
+								return // must-select material
+							}
+							if st.SelectedIdxs[c.Index] {
+								delete(st.SelectedIdxs, c.Index)
+							} else {
+								st.SelectedIdxs[c.Index] = true
+							}
+							dc.bump()
+						}).Children(func() {
+							ui.Image(dc.App.Art.Get(c.Code)).Fit(ui.Contain).Style(s.Width(72), s.Height(102), s.Radius(4))
+							ui.Text(fmt.Sprintf("Lv %d", c.Value)).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+						})
+					}
+				})
+				ui.PrimaryButton("Confirm Materials").OnClick(func() {
+					var idxs []int
+					for _, ch := range pr.Cards {
+						if st.SelectedIdxs[ch.Index] {
+							idxs = append(idxs, ch.Index)
+						}
+					}
+					dc.Session.SendCardSelection(idxs, false)
+				})
+
+			case duel.PromptSelectCounter:
+				used := 0
+				for _, v := range dc.CounterAlloc {
+					used += v
+				}
+				ui.Text(fmt.Sprintf("Removed: %d / %d", used, pr.TargetSum)).Style(s.FontSize(12.5), s.TextColor(theme.MillenniumGold))
+				ui.Row().Style(s.Wrap(true), s.Gap(10), s.Justify(s.Center)).Children(func() {
+					for _, ch := range pr.Cards {
+						c := ch
+						cur := dc.CounterAlloc[c.Index]
+						ui.Column().Style(
+							s.Width(92), s.Background(theme.BgElevated), s.BorderWidth(1.5), s.BorderColor(theme.BorderGold),
+							s.Radius(8), s.Padding(6), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							if uint32(used) < pr.TargetSum && uint32(cur) < c.Value {
+								dc.CounterAlloc[c.Index] = cur + 1
+							} else {
+								dc.CounterAlloc[c.Index] = 0
+							}
+							dc.bump()
+						}).Children(func() {
+							ui.Image(dc.App.Art.Get(c.Code)).Fit(ui.Contain).Style(s.Width(72), s.Height(102), s.Radius(4))
+							ui.Text(fmt.Sprintf("%d / %d", cur, c.Value)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+						})
+					}
+				})
+				if uint32(used) == pr.TargetSum {
+					ui.PrimaryButton("Confirm Counters").OnClick(func() {
+						counts := make([]uint16, len(pr.Cards))
+						for i, ch := range pr.Cards {
+							counts[i] = uint16(dc.CounterAlloc[ch.Index])
+						}
+						dc.CounterAlloc = map[int]int{}
+						dc.Session.SendCounterSelection(counts)
+					})
+				}
+
+			case duel.PromptRPS:
+				ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.PrimaryButton("Rock").Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(2) })
+					ui.PrimaryButton("Paper").Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(3) })
+					ui.PrimaryButton("Scissors").Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(1) })
+				})
+
+			case duel.PromptSelectTP:
+				ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.PrimaryButton("Go First").Style(s.Padding(10, 24)).OnClick(func() { dc.Session.SendTP(true) })
+					ui.Button("Go Second").Style(s.Padding(10, 24)).OnClick(func() { dc.Session.SendTP(false) })
+				})
+
+			case duel.PromptAnnounceAttrib:
+				attrs := []struct {
+					bit  uint64
+					name string
+				}{
+					{0x01, "EARTH"}, {0x02, "WATER"}, {0x04, "FIRE"},
+					{0x08, "WIND"}, {0x10, "LIGHT"}, {0x20, "DARK"}, {0x40, "DIVINE"},
+				}
+				ui.Row().Style(s.Wrap(true), s.Gap(8), s.Justify(s.Center)).Children(func() {
+					for _, a := range attrs {
+						if pr.AvailMask&a.bit == 0 {
+							continue
+						}
+						bit := a.bit
+						ui.PrimaryButton(a.name).OnClick(func() { dc.Session.SendInt(int32(bit)) })
+					}
+				})
+
+			case duel.PromptAnnounceRace:
+				races := data.AllRaces()[1:] // skip "All"
+				ui.Row().Style(s.Wrap(true), s.Gap(6), s.Justify(s.Center)).Children(func() {
+					for i, name := range races {
+						bit := uint64(1) << uint(i)
+						if pr.AvailMask&bit == 0 {
+							continue
+						}
+						b := bit
+						ui.Button(name).Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
+							dc.Session.SendInt(int32(b))
+						})
+					}
+				})
+
+			case duel.PromptAnnounceNumber:
+				ui.Row().Style(s.Wrap(true), s.Gap(8), s.Justify(s.Center)).Children(func() {
+					for i, num := range pr.Options {
+						idx := i
+						ui.PrimaryButton(fmt.Sprintf("%d", num)).Style(s.Padding(6, 14)).OnClick(func() {
+							dc.Session.SendInt(int32(idx))
+						})
+					}
+				})
+
+			case duel.PromptAnnounceCard:
+				ui.TextInput(dc.AnnounceQuery).Placeholder("Type card name...").Style(s.Width(s.Fill))
+				ui.Dynamic(func() {
+					db := dc.App.GetDB()
+					if db == nil {
+						return
+					}
+					matches := db.Filter(data.SearchFilter{Query: dc.AnnounceQuery.Get(), SortBy: "Name", LimitOnly: -1, Level: -1, Scale: -1, ATKMin: -1, ATKMax: -1, DEFMin: -1, DEFMax: -1}, 12)
+					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+							for _, c := range matches {
+								card := c
+								ui.Row().Style(
+									s.Width(s.Fill), s.Padding(6, 10), s.Radius(6),
+									s.Background(theme.BgElevated), s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(theme.BgHover)),
+								).OnClick(func() {
+									dc.AnnounceQuery.Set("")
+									dc.Session.SendInt(int32(card.ID))
+								}).Children(func() {
+									ui.Text(card.Name).Style(s.FontSize(12.5), s.TextColor(theme.TextPrimary))
+								})
+							}
+						})
+					})
+				})
+
 			case duel.PromptGameOver:
 				ui.Row().Style(s.Gap(10)).Children(func() {
+					if dc.Session != nil && len(dc.Session.Recorded) > 4 && dc.Session.Mode != "replay" {
+						ui.Button("Save Replay").OnClick(func() {
+							dc.SaveReplayName.Set("Duel_" + time.Now().Format("20060102_150405"))
+							dc.SaveReplayOpen.Set(true)
+						})
+					}
+					if dc.Session != nil && dc.Session.Mode == "puzzle" {
+						ui.Button("Restart Puzzle").OnClick(func() { dc.Start(dc.LastConfig) })
+					}
 					ui.PrimaryButton("Return to Lobby").OnClick(func() { dc.Leave() })
 					ui.Button("Deck Studio").OnClick(func() {
 						dc.Leave()

@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
+	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -22,13 +25,14 @@ const (
 	TabServers  NavTab = "servers"
 	TabSolo     NavTab = "solo"
 	TabDeck     NavTab = "deck"
+	TabReplays  NavTab = "replays"
 	TabDuel     NavTab = "duel"
 	TabSettings NavTab = "settings"
 )
 
-// DuelLaunchConfig describes a native duel session (Solo Bot or Online/SrvPro).
+// DuelLaunchConfig describes a native duel session (Solo Bot, Online/SrvPro, Hand Test, Puzzle, or Replay).
 type DuelLaunchConfig struct {
-	Mode         string // "solo" or "online"
+	Mode         string // "solo", "online", "handtest", "puzzle", "replay"
 	Title        string
 	Host         string
 	Port         int
@@ -42,6 +46,9 @@ type DuelLaunchConfig struct {
 	Format       string
 	StartLP      int
 	GoFirstMode  string // "rps", "first", "second"
+	NoShuffle    bool
+	Puzzle       data.PuzzleEntry
+	ReplayPath   string
 }
 
 // App holds all shared reactive state for the EDOProMod MyGo client.
@@ -70,6 +77,18 @@ type App struct {
 	CustomRoomPass  *ui.Signal[string]
 	ShowStartedRoom *ui.Signal[bool]
 
+	// Host Room Modal
+	HostOpen      *ui.Signal[bool]
+	HostMode      *ui.Signal[string]
+	HostRule      *ui.Signal[string]
+	HostLP        *ui.Signal[string]
+	HostHand      *ui.Signal[string]
+	HostDraw      *ui.Signal[string]
+	HostTime      *ui.Signal[string]
+	HostNoCheck   *ui.Signal[bool]
+	HostNoShuffle *ui.Signal[bool]
+	HostPass      *ui.Signal[string]
+
 	// Deck Studio
 	DeckNames       *ui.Signal[[]string]
 	SelectedDeck    *ui.Signal[string]
@@ -80,13 +99,27 @@ type App struct {
 	InspectedCard   *ui.Signal[*data.Card]
 	SearchQuery     *ui.Signal[string]
 	SearchCategory  *ui.Signal[string]
+	SearchSubtype   *ui.Signal[string]
+	SearchAttr      *ui.Signal[string]
+	SearchRace      *ui.Signal[string]
+	SearchLimit     *ui.Signal[string]
+	SearchLevel     *ui.Signal[string]
+	SearchScale     *ui.Signal[string]
+	SearchATKMin    *ui.Signal[string]
+	SearchATKMax    *ui.Signal[string]
+	SearchDEFMin    *ui.Signal[string]
+	SearchDEFMax    *ui.Signal[string]
+	FiltersOpen     *ui.Signal[bool]
 	SearchSort      *ui.Signal[string]
 	SearchResults   *ui.Signal[[]*data.Card]
 	DeckDirty       *ui.Signal[bool]
 
-	// Save As Dialog
-	SaveAsOpen *ui.Signal[bool]
-	SaveAsName *ui.Signal[string]
+	// Deck File Dialogs
+	SaveAsOpen     *ui.Signal[bool]
+	SaveAsName     *ui.Signal[string]
+	RenameOpen     *ui.Signal[bool]
+	RenameName     *ui.Signal[string]
+	DeleteDeckOpen *ui.Signal[bool]
 
 	// YDKE / Deck Import-Export Dialog
 	YDKEOpen     *ui.Signal[bool]
@@ -105,7 +138,8 @@ type App struct {
 	DeckAIReport    *ui.Signal[string]
 	DeckAIArchetype *ui.Signal[[]string]
 
-	// Solo Bot Duel Config
+	// Solo Bot Duel & Puzzles Config
+	SoloSubMode      *ui.Signal[string] // "Bot Duel" or "Puzzles"
 	SoloPlayerDeck   *ui.Signal[string]
 	SoloBotMode      *ui.Signal[string]
 	SoloBotDeck      *ui.Signal[string]
@@ -114,18 +148,38 @@ type App struct {
 	SoloStartLP      *ui.Signal[string]
 	SoloTurnOrder    *ui.Signal[string]
 	SoloStatus       *ui.Signal[string]
+	Puzzles          *ui.Signal[[]data.PuzzleEntry]
+	PuzzleCategories *ui.Signal[[]string]
+	PuzzleCategory   *ui.Signal[string]
+	PuzzleQuery      *ui.Signal[string]
+	SelectedPuzzle   *ui.Signal[*data.PuzzleEntry]
 
-	// Settings
-	SetNickname    *ui.Signal[string]
-	SetPreferOCG   *ui.Signal[bool]
-	SetEnableSound *ui.Signal[bool]
-	SetEnableMusic *ui.Signal[bool]
-	SetSoundVol    *ui.Signal[float64]
-	SetMusicVol    *ui.Signal[float64]
-	SetVSync       *ui.Signal[bool]
-	SetShowFPS     *ui.Signal[bool]
-	SetAutoChain   *ui.Signal[bool]
-	SetNoCheckDeck *ui.Signal[bool]
+	// Replays
+	Replays          *ui.Signal[[]duel.ReplayEntry]
+	SelectedReplay   *ui.Signal[string]
+	ReplayRenameOpen *ui.Signal[bool]
+	ReplayRenameName *ui.Signal[string]
+
+	// Settings & Repositories
+	SetNickname       *ui.Signal[string]
+	SetLanguage       *ui.Signal[string]
+	Languages         *ui.Signal[[]string]
+	SetPreferOCG      *ui.Signal[bool]
+	SetEnableSound    *ui.Signal[bool]
+	SetEnableMusic    *ui.Signal[bool]
+	SetSoundVol       *ui.Signal[float64]
+	SetMusicVol       *ui.Signal[float64]
+	SetVSync          *ui.Signal[bool]
+	SetShowFPS        *ui.Signal[bool]
+	SetAutoChain      *ui.Signal[bool]
+	SetNoCheckDeck    *ui.Signal[bool]
+	SetNoShuffle      *ui.Signal[bool]
+	SetHidePasscodes  *ui.Signal[bool]
+	SetAddCardNames   *ui.Signal[bool]
+	SetAutoSaveReplay *ui.Signal[bool]
+	Repos             *ui.Signal[[]data.RepoInfo]
+	ReposSyncing      *ui.Signal[bool]
+	ReposStatus       *ui.Signal[string]
 
 	// Phase 2 Duel Board hook
 	DuelViewFunc func(a *App)
@@ -200,6 +254,17 @@ func NewApp(root string, dispatch func(func())) *App {
 		CustomRoomPass:  ui.NewSignal("M#"),
 		ShowStartedRoom: ui.NewSignal(true),
 
+		HostOpen:      ui.NewSignal(false),
+		HostMode:      ui.NewSignal("Match (Bo3)"),
+		HostRule:      ui.NewSignal("MR5"),
+		HostLP:        ui.NewSignal("8000"),
+		HostHand:      ui.NewSignal("5"),
+		HostDraw:      ui.NewSignal("1"),
+		HostTime:      ui.NewSignal("180"),
+		HostNoCheck:   ui.NewSignal(false),
+		HostNoShuffle: ui.NewSignal(false),
+		HostPass:      ui.NewSignal(""),
+
 		DeckNames:       newSliceSignal(deckNames),
 		SelectedDeck:    ui.NewSignal(defaultDeck),
 		CurrentDeck:     ui.NewSignal(&data.Deck{Name: defaultDeck}),
@@ -209,12 +274,26 @@ func NewApp(root string, dispatch func(func())) *App {
 		InspectedCard:   ui.NewSignal[*data.Card](nil),
 		SearchQuery:     ui.NewSignal(""),
 		SearchCategory:  ui.NewSignal("All"),
+		SearchSubtype:   ui.NewSignal("All Type"),
+		SearchAttr:      ui.NewSignal("All Attr"),
+		SearchRace:      ui.NewSignal("All Race"),
+		SearchLimit:     ui.NewSignal("All Limit"),
+		SearchLevel:     ui.NewSignal(""),
+		SearchScale:     ui.NewSignal(""),
+		SearchATKMin:    ui.NewSignal(""),
+		SearchATKMax:    ui.NewSignal(""),
+		SearchDEFMin:    ui.NewSignal(""),
+		SearchDEFMax:    ui.NewSignal(""),
+		FiltersOpen:     ui.NewSignal(false),
 		SearchSort:      ui.NewSignal("Name"),
 		SearchResults:   newSliceSignal([]*data.Card{}),
 		DeckDirty:       ui.NewSignal(false),
 
-		SaveAsOpen: ui.NewSignal(false),
-		SaveAsName: ui.NewSignal(""),
+		SaveAsOpen:     ui.NewSignal(false),
+		SaveAsName:     ui.NewSignal(""),
+		RenameOpen:     ui.NewSignal(false),
+		RenameName:     ui.NewSignal(""),
+		DeleteDeckOpen: ui.NewSignal(false),
 
 		YDKEOpen:     ui.NewSignal(false),
 		YDKEInput:    ui.NewSignal(""),
@@ -231,6 +310,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIReport:    ui.NewSignal(""),
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
+		SoloSubMode:      ui.NewSignal("Bot Duel"),
 		SoloPlayerDeck:   ui.NewSignal(defaultDeck),
 		SoloBotMode:      ui.NewSignal("Deck File"),
 		SoloBotDeck:      ui.NewSignal(botDeck),
@@ -239,17 +319,36 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloStartLP:      ui.NewSignal("8000"),
 		SoloTurnOrder:    ui.NewSignal("Go First"),
 		SoloStatus:       ui.NewSignal(""),
+		Puzzles:          newSliceSignal([]data.PuzzleEntry{}),
+		PuzzleCategories: newSliceSignal([]string{"All"}),
+		PuzzleCategory:   ui.NewSignal("All"),
+		PuzzleQuery:      ui.NewSignal(""),
+		SelectedPuzzle:   ui.NewSignal[*data.PuzzleEntry](nil),
 
-		SetNickname:    ui.NewSignal(cfg.Nickname),
-		SetPreferOCG:   ui.NewSignal(cfg.PreferOCGArt),
-		SetEnableSound: ui.NewSignal(cfg.EnableSound),
-		SetEnableMusic: ui.NewSignal(cfg.EnableMusic),
-		SetSoundVol:    ui.NewSignal(cfg.SoundVolume),
-		SetMusicVol:    ui.NewSignal(cfg.MusicVolume),
-		SetVSync:       ui.NewSignal(cfg.VSync),
-		SetShowFPS:     ui.NewSignal(cfg.ShowFPS),
-		SetAutoChain:   ui.NewSignal(cfg.AutoChain),
-		SetNoCheckDeck: ui.NewSignal(cfg.NoCheckDeck),
+		Replays:          newSliceSignal(duel.ListReplays(root)),
+		SelectedReplay:   ui.NewSignal(""),
+		ReplayRenameOpen: ui.NewSignal(false),
+		ReplayRenameName: ui.NewSignal(""),
+
+		SetNickname:       ui.NewSignal(cfg.Nickname),
+		SetLanguage:       ui.NewSignal(cfg.Language),
+		Languages:         newSliceSignal(data.ListLanguages(root)),
+		SetPreferOCG:      ui.NewSignal(cfg.PreferOCGArt),
+		SetEnableSound:    ui.NewSignal(cfg.EnableSound),
+		SetEnableMusic:    ui.NewSignal(cfg.EnableMusic),
+		SetSoundVol:       ui.NewSignal(cfg.SoundVolume),
+		SetMusicVol:       ui.NewSignal(cfg.MusicVolume),
+		SetVSync:          ui.NewSignal(cfg.VSync),
+		SetShowFPS:        ui.NewSignal(cfg.ShowFPS),
+		SetAutoChain:      ui.NewSignal(cfg.AutoChain),
+		SetNoCheckDeck:    ui.NewSignal(cfg.NoCheckDeck),
+		SetNoShuffle:      ui.NewSignal(cfg.NoShuffleDeck),
+		SetHidePasscodes:  ui.NewSignal(cfg.HidePasscodes),
+		SetAddCardNames:   ui.NewSignal(cfg.AddCardNames),
+		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
+		Repos:             newSliceSignal(data.LoadRepos(root)),
+		ReposSyncing:      ui.NewSignal(false),
+		ReposStatus:       ui.NewSignal(""),
 
 		DuelActive:  ui.NewSignal(false),
 		DuelSummary: ui.NewSignal(""),
@@ -291,7 +390,7 @@ func (a *App) GetDB() *data.CardDB {
 }
 
 func (a *App) LoadSync() {
-	db, err := data.LoadCardDB(a.Root)
+	db, err := data.LoadCardDBWithLang(a.Root, a.SetLanguage.Get())
 	if err == nil && db != nil {
 		a.mu.Lock()
 		a.DB = db
@@ -315,6 +414,9 @@ func (a *App) LoadSync() {
 			a.Art.GetSync(c.ID)
 		}
 	}
+	a.RefreshPuzzles()
+	a.RefreshReplays()
+	a.Repos.Set(data.LoadRepos(a.Root))
 	srvs := a.Servers.Get()
 	for i := range srvs {
 		srvs[i].Online = true
@@ -325,7 +427,7 @@ func (a *App) LoadSync() {
 
 func (a *App) StartAsync() {
 	go func() {
-		db, err := data.LoadCardDB(a.Root)
+		db, err := data.LoadCardDBWithLang(a.Root, a.Config.Language)
 		if err != nil || db == nil {
 			return
 		}
@@ -334,11 +436,17 @@ func (a *App) StartAsync() {
 		a.mu.Unlock()
 
 		arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+		puzzles := data.ListPuzzles(a.Root)
+		replays := duel.ListReplays(a.Root)
+		repos := data.LoadRepos(a.Root)
 		a.uiDo(func() {
 			a.applyLoadedDB(db)
 			if len(arches) > 0 {
 				a.DeckAIArchetype.Set(arches)
 			}
+			a.applyPuzzles(puzzles)
+			a.Replays.Set(replays)
+			a.Repos.Set(repos)
 		})
 	}()
 
@@ -351,6 +459,54 @@ func (a *App) StartAsync() {
 		})
 		a.RefreshRooms()
 	}()
+}
+
+// ReloadDBAsync reloads cards.cdb, banlists, and language packs in the background (after repo sync or language switch).
+func (a *App) ReloadDBAsync(lang string) {
+	go func() {
+		db, err := data.LoadCardDBWithLang(a.Root, lang)
+		if err != nil || db == nil {
+			return
+		}
+		a.mu.Lock()
+		a.DB = db
+		a.mu.Unlock()
+		puzzles := data.ListPuzzles(a.Root)
+		a.uiDo(func() {
+			a.applyLoadedDB(db)
+			a.applyPuzzles(puzzles)
+			a.ShowToast(fmt.Sprintf("Loaded %d cards (%s)", len(db.Cards), lang))
+		})
+	}()
+}
+
+func (a *App) RefreshPuzzles() {
+	a.applyPuzzles(data.ListPuzzles(a.Root))
+}
+
+func (a *App) applyPuzzles(list []data.PuzzleEntry) {
+	a.Puzzles.Set(list)
+	cats := []string{"All"}
+	seen := map[string]bool{"All": true}
+	for _, p := range list {
+		if !seen[p.Category] {
+			seen[p.Category] = true
+			cats = append(cats, p.Category)
+		}
+	}
+	a.PuzzleCategories.Set(cats)
+	if a.SelectedPuzzle.Get() == nil && len(list) > 0 {
+		first := list[0]
+		a.SelectedPuzzle.Set(&first)
+	}
+}
+
+func (a *App) RefreshReplays() {
+	list := duel.ListReplays(a.Root)
+	a.Replays.Set(list)
+	if a.SelectedReplay.Get() == "" && len(list) > 0 {
+		a.SelectedReplay.Set(list[0].Path)
+	}
 }
 
 func (a *App) applyLoadedDB(db *data.CardDB) {
@@ -409,12 +565,54 @@ func (a *App) RunSearch() {
 	if db == nil {
 		return
 	}
+	parseOptInt := func(raw string) int {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return -1
+		}
+		v, err := strconv.Atoi(s)
+		if err != nil || v < 0 {
+			return -1
+		}
+		return v
+	}
+	cat := a.SearchCategory.Get()
+	if sub := a.SearchSubtype.Get(); sub != "" && sub != "All" && sub != "All Type" {
+		cat = sub
+	}
+	attr := a.SearchAttr.Get()
+	if attr == "All Attr" {
+		attr = "All"
+	}
+	race := a.SearchRace.Get()
+	if race == "All Race" {
+		race = "All"
+	}
+	limOnly := -1
+	switch a.SearchLimit.Get() {
+	case "Forbidden":
+		limOnly = 0
+	case "Limited":
+		limOnly = 1
+	case "Semi-Limited":
+		limOnly = 2
+	case "Unlimited":
+		limOnly = 3
+	}
 	res := db.Filter(data.SearchFilter{
 		Query:     a.SearchQuery.Get(),
-		Category:  a.SearchCategory.Get(),
+		Category:  cat,
+		Attribute: attr,
+		Race:      race,
+		Level:     parseOptInt(a.SearchLevel.Get()),
+		Scale:     parseOptInt(a.SearchScale.Get()),
+		ATKMin:    parseOptInt(a.SearchATKMin.Get()),
+		ATKMax:    parseOptInt(a.SearchATKMax.Get()),
+		DEFMin:    parseOptInt(a.SearchDEFMin.Get()),
+		DEFMax:    parseOptInt(a.SearchDEFMax.Get()),
 		SortBy:    a.SearchSort.Get(),
 		Banlist:   db.BanlistByName(a.SelectedBanlist.Get()),
-		LimitOnly: -1,
+		LimitOnly: limOnly,
 	}, 400)
 	a.SearchResults.Set(res)
 }
@@ -478,7 +676,9 @@ func (a *App) ToggleMute() {
 }
 
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
-	a.DuelActive.Set(true)
+	// Lock navigation during live Solo/Online duels; Hand Test, Puzzles, and Replays remain cleanly exitable.
+	lockNav := cfg.Mode == "solo" || cfg.Mode == "online"
+	a.DuelActive.Set(lockNav)
 	a.ActiveTab.Set(TabDuel)
 	if a.Audio != nil {
 		a.Audio.PlayBGM(audio.BGMDuel)
@@ -546,7 +746,7 @@ func (a *App) View() {
 		).Children(func() {
 			// Lock navigation during an active duel by hiding the top tab bar completely.
 			ui.Dynamic(func() {
-				if a.DuelActive.Get() && a.ActiveTab.Get() == TabDuel {
+				if a.ActiveTab.Get() == TabDuel && (a.DuelActive.Get() || a.DuelViewFunc != nil) {
 					return
 				}
 				a.renderTopBar()
@@ -567,6 +767,8 @@ func (a *App) View() {
 						a.renderSolo()
 					case TabDeck:
 						a.renderDeckEditor()
+					case TabReplays:
+						a.renderReplays()
 					case TabDuel:
 						if a.DuelViewFunc != nil {
 							a.DuelViewFunc(a)
@@ -583,6 +785,10 @@ func (a *App) View() {
 		a.renderDeckAIModal()
 		a.renderYDKEModal()
 		a.renderSaveAsModal()
+		a.renderRenameDeckModal()
+		a.renderDeleteDeckModal()
+		a.renderHostRoomModal()
+		a.renderReplayRenameModal()
 		a.renderToast()
 	})
 }
@@ -614,6 +820,7 @@ func (a *App) renderTopBar() {
 			a.topTab(TabServers, "Servers")
 			a.topTab(TabSolo, "Solo")
 			a.topTab(TabDeck, "Decks")
+			a.topTab(TabReplays, "Replays")
 			ui.Dynamic(func() {
 				if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
 					a.topTab(TabDuel, "Duel")

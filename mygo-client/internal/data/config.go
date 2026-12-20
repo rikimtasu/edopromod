@@ -20,29 +20,34 @@ type SystemConfig struct {
 	EnableMusic   bool
 	SoundVolume   float64
 	MusicVolume   float64
-	VSync         bool
-	ShowFPS       bool
-	AutoChain     bool
-	NoCheckDeck   bool
-	rawLines      []string
-	keyToLineIdx  map[string]int
+	VSync          bool
+	ShowFPS        bool
+	AutoChain      bool
+	NoCheckDeck    bool
+	NoShuffleDeck  bool
+	HidePasscodes  bool
+	AddCardNames   bool
+	AutoSaveReplay bool
+	rawLines       []string
+	keyToLineIdx   map[string]int
 }
 
 func LoadSystemConfig(root string) *SystemConfig {
 	cfg := &SystemConfig{
-		Path:         filepath.Join(root, "config", "system.conf"),
-		Nickname:     "Player",
-		LastDeck:     "",
-		LastServer:   "[SRVPRO] MyCard / SrvPro OCG (Casual)",
-		PreferOCGArt: true,
-		Language:     "English",
-		EnableSound:  true,
-		EnableMusic:  true,
-		SoundVolume:  0.8,
-		MusicVolume:  0.6,
-		VSync:        true,
-		ShowFPS:      true,
-		keyToLineIdx: make(map[string]int),
+		Path:           filepath.Join(root, "config", "system.conf"),
+		Nickname:       "Player",
+		LastDeck:       "",
+		LastServer:     "[SRVPRO] MyCard / SrvPro OCG (Casual)",
+		PreferOCGArt:   true,
+		Language:       "English",
+		EnableSound:    true,
+		EnableMusic:    true,
+		SoundVolume:    0.8,
+		MusicVolume:    0.6,
+		VSync:          true,
+		ShowFPS:        true,
+		AutoSaveReplay: true,
+		keyToLineIdx:   make(map[string]int),
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -110,6 +115,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AutoChain = v != "0"
 		case "noCheckDeckContent":
 			cfg.NoCheckDeck = v != "0"
+		case "noShuffleDeck":
+			cfg.NoShuffleDeck = v != "0"
+		case "hide_passcodes":
+			cfg.HidePasscodes = v != "0"
+		case "add_card_names":
+			cfg.AddCardNames = v != "0"
+		case "auto_save_replay":
+			cfg.AutoSaveReplay = v != "0"
 		}
 	}
 	return cfg
@@ -139,6 +152,7 @@ func (c *SystemConfig) Save() error {
 	set("lastdeck", c.LastDeck)
 	set("lastServer", c.LastServer)
 	set("prefer_ocg_art", b2s(c.PreferOCGArt))
+	set("locale", c.Language)
 	set("enable_sound", b2s(c.EnableSound))
 	set("enable_music", b2s(c.EnableMusic))
 	set("sound_volume", strconv.Itoa(int(c.SoundVolume*100+0.5)))
@@ -147,6 +161,10 @@ func (c *SystemConfig) Save() error {
 	set("show_fps", b2s(c.ShowFPS))
 	set("autochain", b2s(c.AutoChain))
 	set("noCheckDeckContent", b2s(c.NoCheckDeck))
+	set("noShuffleDeck", b2s(c.NoShuffleDeck))
+	set("hide_passcodes", b2s(c.HidePasscodes))
+	set("add_card_names", b2s(c.AddCardNames))
+	set("auto_save_replay", b2s(c.AutoSaveReplay))
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err

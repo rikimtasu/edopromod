@@ -95,6 +95,11 @@ func LoadDeck(path string) (*Deck, error) {
 
 // SaveDeck writes a Deck back to disk in standard .ydk format.
 func SaveDeck(d *Deck) error {
+	return SaveDeckWithOptions(d, nil, false)
+}
+
+// SaveDeckWithOptions writes a Deck to disk, optionally including "# Card Name" comments like vanilla EDOPro.
+func SaveDeckWithOptions(d *Deck, db *CardDB, addNames bool) error {
 	if d == nil || d.Path == "" {
 		return fmt.Errorf("deck path is empty")
 	}
@@ -102,22 +107,58 @@ func SaveDeck(d *Deck) error {
 		return err
 	}
 	var sb strings.Builder
-	sb.WriteString("#created by EDOProMod MyGo\n#main\n")
-	for _, id := range d.Main {
+	writeID := func(id uint32) {
+		if addNames && db != nil {
+			if c := db.Cards[id]; c != nil && c.Name != "" {
+				sb.WriteString("# ")
+				sb.WriteString(c.Name)
+				sb.WriteByte('\n')
+			}
+		}
 		sb.WriteString(strconv.FormatUint(uint64(id), 10))
 		sb.WriteByte('\n')
+	}
+	sb.WriteString("#created by EDOProMod MyGo\n#main\n")
+	for _, id := range d.Main {
+		writeID(id)
 	}
 	sb.WriteString("#extra\n")
 	for _, id := range d.Extra {
-		sb.WriteString(strconv.FormatUint(uint64(id), 10))
-		sb.WriteByte('\n')
+		writeID(id)
 	}
 	sb.WriteString("!side\n")
 	for _, id := range d.Side {
-		sb.WriteString(strconv.FormatUint(uint64(id), 10))
-		sb.WriteByte('\n')
+		writeID(id)
 	}
 	return os.WriteFile(d.Path, []byte(sb.String()), 0o644)
+}
+
+// RenameDeck renames a .ydk file on disk and returns the new path.
+func RenameDeck(root, oldName, newName string) (string, error) {
+	clean := SanitizeDeckName(newName)
+	if clean == "" {
+		return "", fmt.Errorf("invalid deck name")
+	}
+	oldPath := filepath.Join(DeckDir(root), oldName+".ydk")
+	newPath := filepath.Join(DeckDir(root), clean+".ydk")
+	if strings.EqualFold(oldPath, newPath) {
+		return newPath, nil
+	}
+	if _, err := os.Stat(newPath); err == nil {
+		return "", fmt.Errorf("a deck named %q already exists", clean)
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		return "", err
+	}
+	return newPath, nil
+}
+
+// DeleteDeck removes a .ydk deck file from disk.
+func DeleteDeck(root, name string) error {
+	if name == "" {
+		return fmt.Errorf("no deck selected")
+	}
+	return os.Remove(filepath.Join(DeckDir(root), name+".ydk"))
 }
 
 // Clone returns a deep copy of the deck.

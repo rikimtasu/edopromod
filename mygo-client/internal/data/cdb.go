@@ -443,18 +443,67 @@ type CardDB struct {
 	BanlistNames []string
 }
 
-// SearchFilter controls deck editor card filtering.
+// SearchFilter controls full vanilla EDOPro deck editor card filtering.
 type SearchFilter struct {
 	Query     string
-	Category  string // "All", "Monster", "Spell", "Trap", "Extra", "Pendulum", "Tuner"
+	Category  string // "All", "Monster", "Extra", "Spell", "Trap", "Normal", "Effect", "Fusion", "Ritual", "Synchro", "Xyz", "Pendulum", "Link", "Tuner"
 	Attribute string // "All", "DARK", "LIGHT", "FIRE", "WATER", "WIND", "EARTH", "DIVINE"
-	SortBy    string // "Name", "ATK", "Level", "Newest"
+	Race      string // "All", "Dragon", "Spellcaster", ...
+	Level     int    // -1=Any, >=0 exact Level/Rank/Link
+	Scale     int    // -1=Any, >=0 exact Pendulum Scale
+	ATKMin    int    // -1=Any
+	ATKMax    int    // -1=Any
+	DEFMin    int    // -1=Any
+	DEFMax    int    // -1=Any
+	SortBy    string // "Name", "ATK", "DEF", "Level", "ID"
 	Banlist   *Banlist
-	LimitOnly int // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited
+	LimitOnly int // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
+}
+
+// AllAttributes returns the vanilla EDOPro attribute filter list.
+func AllAttributes() []string {
+	return []string{"All", "DARK", "LIGHT", "EARTH", "WATER", "FIRE", "WIND", "DIVINE"}
+}
+
+// AllRaces returns all 26 official Yu-Gi-Oh! monster types for filtering.
+func AllRaces() []string {
+	return []string{
+		"All", "Warrior", "Spellcaster", "Fairy", "Fiend", "Zombie", "Machine",
+		"Aqua", "Pyro", "Rock", "Winged Beast", "Plant", "Insect", "Thunder",
+		"Dragon", "Beast", "Beast-Warrior", "Dinosaur", "Fish", "Sea Serpent",
+		"Reptile", "Psychic", "Divine-Beast", "Creator God", "Wyrm", "Cyberse", "Illusion",
+	}
+}
+
+// ListLanguages discovers available card database language packs under config/languages/.
+func ListLanguages(root string) []string {
+	out := []string{"English"}
+	entries, err := os.ReadDir(filepath.Join(root, "config", "languages"))
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		code := strings.ToLower(e.Name())
+		switch code {
+		case "ja":
+			out = append(out, "Japanese (ja)")
+		default:
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // LoadCardDB loads cards.cdb, delta-bagooska overlays, Japanese names, strings.conf, and lflists.
 func LoadCardDB(root string) (*CardDB, error) {
+	return LoadCardDBWithLang(root, "English")
+}
+
+// LoadCardDBWithLang loads the card database and optionally applies a localized language overlay.
+func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 	db := &CardDB{
 		Root:       root,
 		Cards:      make(map[uint32]*Card, 16000),
@@ -490,10 +539,20 @@ func LoadCardDB(root string) (*CardDB, error) {
 		_ = db.loadCDB(p, false)
 	}
 
-	// 3. Overlay optional Japanese names from config/languages/ja/cards.cdb for JP search!
+	// 3. Overlay optional Japanese names from config/languages/ja/cards.cdb for JP search (and display if selected)
 	jaCDB := filepath.Join(root, "config", "languages", "ja", "cards.cdb")
 	if fileExists(jaCDB) {
 		_ = db.loadCDB(jaCDB, true)
+	}
+	langLow := strings.ToLower(strings.TrimSpace(lang))
+	if strings.HasPrefix(langLow, "ja") || strings.Contains(langLow, "(ja)") {
+		if fileExists(jaCDB) {
+			_ = db.loadCDB(jaCDB, false)
+		} else if matches, err := filepath.Glob(filepath.Join(root, "config", "languages", "ja", "locales", "ja-JP", "*.cdb")); err == nil {
+			for _, m := range matches {
+				_ = db.loadCDB(m, false)
+			}
+		}
 	}
 
 	// 4. Build sorted slice & search fold strings
@@ -784,6 +843,34 @@ func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 			if !c.IsTrap() {
 				continue
 			}
+		case "Normal":
+			if !c.IsMonster() || c.Type&TypeNormal == 0 {
+				continue
+			}
+		case "Effect":
+			if !c.IsMonster() || c.Type&TypeEffect == 0 {
+				continue
+			}
+		case "Fusion":
+			if c.Type&TypeFusion == 0 {
+				continue
+			}
+		case "Ritual":
+			if c.Type&TypeRitual == 0 {
+				continue
+			}
+		case "Synchro":
+			if c.Type&TypeSynchro == 0 {
+				continue
+			}
+		case "Xyz":
+			if c.Type&TypeXyz == 0 {
+				continue
+			}
+		case "Link":
+			if c.Type&TypeLink == 0 {
+				continue
+			}
 		case "Pendulum":
 			if !c.IsPendulum() {
 				continue
@@ -798,6 +885,37 @@ func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 			if c.AttributeName() != f.Attribute {
 				continue
 			}
+		}
+
+		if f.Race != "" && f.Race != "All" {
+			if c.RaceName() != f.Race {
+				continue
+			}
+		}
+
+		if f.Level >= 0 {
+			if !c.IsMonster() || int(c.Level()) != f.Level {
+				continue
+			}
+		}
+
+		if f.Scale >= 0 {
+			if !c.IsPendulum() || int(c.LScale()) != f.Scale {
+				continue
+			}
+		}
+
+		if f.ATKMin >= 0 && (!c.IsMonster() || int(c.ATK) < f.ATKMin) {
+			continue
+		}
+		if f.ATKMax >= 0 && (!c.IsMonster() || c.ATK < 0 || int(c.ATK) > f.ATKMax) {
+			continue
+		}
+		if f.DEFMin >= 0 && (!c.IsMonster() || c.IsLink() || int(c.DEF) < f.DEFMin) {
+			continue
+		}
+		if f.DEFMax >= 0 && (!c.IsMonster() || c.IsLink() || c.DEF < 0 || int(c.DEF) > f.DEFMax) {
+			continue
 		}
 
 		if f.LimitOnly >= 0 && f.Banlist != nil {
@@ -848,6 +966,10 @@ func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 		case "ATK":
 			if a.ATK != b.ATK {
 				return a.ATK > b.ATK
+			}
+		case "DEF":
+			if a.DEF != b.DEF {
+				return a.DEF > b.DEF
 			}
 		case "Level":
 			if a.Level() != b.Level() {

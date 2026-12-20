@@ -49,33 +49,56 @@ const (
 	MsgSelectOption     uint8 = 14
 	MsgSelectCard       uint8 = 15
 	MsgSelectChain      uint8 = 16
-	MsgSelectPlace      uint8 = 18
-	MsgSelectPosition   uint8 = 19
-	MsgSelectTribute    uint8 = 20
-	MsgSelectUnselect   uint8 = 26
-	MsgConfirmCards     uint8 = 31
-	MsgShuffleDeck      uint8 = 32
-	MsgShuffleHand      uint8 = 33
-	MsgShuffleExtra     uint8 = 39
-	MsgNewTurn          uint8 = 40
-	MsgNewPhase         uint8 = 41
-	MsgMove             uint8 = 50
-	MsgPosChange        uint8 = 53
-	MsgSet              uint8 = 54
-	MsgSwap             uint8 = 55
-	MsgSummoning        uint8 = 60
-	MsgSummoned         uint8 = 61
-	MsgSpSummoning      uint8 = 62
-	MsgSpSummoned       uint8 = 63
-	MsgFlipSummoning    uint8 = 64
-	MsgChaining         uint8 = 70
-	MsgDraw             uint8 = 90
-	MsgDamage           uint8 = 91
-	MsgRecover          uint8 = 92
-	MsgLPUpdate         uint8 = 94
-	MsgPayLPCost        uint8 = 100
-	MsgAttack           uint8 = 110
-	MsgBattle           uint8 = 111
+	MsgSelectPlace       uint8 = 18
+	MsgSelectPosition    uint8 = 19
+	MsgSelectTribute     uint8 = 20
+	MsgSelectCounter     uint8 = 22
+	MsgSelectSum         uint8 = 23
+	MsgSelectDisfield    uint8 = 24
+	MsgSelectUnselect    uint8 = 26
+	MsgConfirmDeckTop    uint8 = 30
+	MsgConfirmCards      uint8 = 31
+	MsgShuffleDeck       uint8 = 32
+	MsgShuffleHand       uint8 = 33
+	MsgShuffleExtra      uint8 = 39
+	MsgNewTurn           uint8 = 40
+	MsgNewPhase          uint8 = 41
+	MsgMove              uint8 = 50
+	MsgPosChange         uint8 = 53
+	MsgSet               uint8 = 54
+	MsgSwap              uint8 = 55
+	MsgSummoning         uint8 = 60
+	MsgSummoned          uint8 = 61
+	MsgSpSummoning       uint8 = 62
+	MsgSpSummoned        uint8 = 63
+	MsgFlipSummoning     uint8 = 64
+	MsgChaining          uint8 = 70
+	MsgChained           uint8 = 71
+	MsgChainSolving      uint8 = 72
+	MsgChainSolved       uint8 = 73
+	MsgChainEnd          uint8 = 74
+	MsgChainNegated      uint8 = 75
+	MsgChainDisabled     uint8 = 76
+	MsgDraw              uint8 = 90
+	MsgDamage            uint8 = 91
+	MsgRecover           uint8 = 92
+	MsgEquip             uint8 = 93
+	MsgLPUpdate          uint8 = 94
+	MsgPayLPCost         uint8 = 100
+	MsgAddCounter        uint8 = 101
+	MsgRemoveCounter     uint8 = 102
+	MsgAttack            uint8 = 110
+	MsgBattle            uint8 = 111
+	MsgTossCoin          uint8 = 130
+	MsgTossDice          uint8 = 131
+	MsgRockPaperScissors uint8 = 132
+	MsgAnnounceRace      uint8 = 140
+	MsgAnnounceAttrib    uint8 = 141
+	MsgAnnounceCard      uint8 = 142
+	MsgAnnounceNumber    uint8 = 143
+	MsgReloadField       uint8 = 162
+	MsgAIName            uint8 = 163
+	MsgShowHint          uint8 = 164
 )
 
 // FieldCard represents a single card instance on the duel field or in a zone.
@@ -88,7 +111,22 @@ type FieldCard struct {
 	ATK      int32
 	DEF      int32
 	Level    uint32
+	Counters int
 	Overlays []uint32
+}
+
+// ChainLink tracks an active effect on the chain stack.
+type ChainLink struct {
+	LinkNo int
+	Code   uint32
+	Con    int
+	Name   string
+}
+
+// ChatMessage stores a line in the duel chat log.
+type ChatMessage struct {
+	Sender string
+	Text   string
 }
 
 func (c *FieldCard) IsFaceUp() bool  { return c != nil && c.Pos&PosFaceUp != 0 }
@@ -108,6 +146,15 @@ const (
 	PromptSelectEffectYN
 	PromptSelectOption
 	PromptSelectTribute
+	PromptSelectUnselect
+	PromptSelectSum
+	PromptSelectCounter
+	PromptAnnounceRace
+	PromptAnnounceAttrib
+	PromptAnnounceNumber
+	PromptAnnounceCard
+	PromptRPS
+	PromptSelectTP
 	PromptGameOver
 )
 
@@ -123,13 +170,15 @@ type ActionOption struct {
 }
 
 type CardChoice struct {
-	Index int
-	Code  uint32
-	Con   int
-	Loc   uint32
-	Seq   int
-	Pos   uint32
-	Desc  uint64
+	Index    int
+	Code     uint32
+	Con      int
+	Loc      uint32
+	Seq      int
+	Pos      uint32
+	Desc     uint64
+	Value    uint32 // sum level or counter count
+	Selected bool   // for SelectUnselect / SelectSum must-select
 }
 
 type Prompt struct {
@@ -140,6 +189,8 @@ type Prompt struct {
 	Forced     bool
 	Min        int
 	Max        int
+	TargetSum  uint32 // SelectSum target value or Counter target count
+	AvailMask  uint64 // AnnounceRace / AnnounceAttrib bitmask
 	Actions    []ActionOption
 	CanBP      bool
 	CanM2      bool
@@ -179,7 +230,11 @@ type DuelState struct {
 
 	ActivePrompt Prompt
 	SelectedIdxs map[int]bool
+	ChainStack   []ChainLink
+	HintBanner   string
+	NeedsSync    bool
 	Log          []string
+	Chat         []ChatMessage
 	LastBanner   string
 
 	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
@@ -617,8 +672,151 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
-		s.AddLog(fmt.Sprintf("%s activated %s!", s.PlayerNames[con], s.cardName(code)))
+		name := s.cardName(code)
+		s.ChainStack = append(s.ChainStack, ChainLink{
+			LinkNo: len(s.ChainStack) + 1,
+			Code:   code,
+			Con:    con,
+			Name:   name,
+		})
+		s.AddLog(fmt.Sprintf("CL%d: %s activated %s!", len(s.ChainStack), s.PlayerNames[con], name))
 		s.emitAudio("activate", "")
+
+	case MsgChainSolving:
+		cl := int(r.u8())
+		s.AddLog(fmt.Sprintf("Resolving Chain Link %d", cl))
+
+	case MsgChainNegated, MsgChainDisabled:
+		cl := int(r.u8())
+		s.AddLog(fmt.Sprintf("Chain Link %d negated!", cl))
+
+	case MsgChainEnd:
+		s.ChainStack = nil
+
+	case MsgShuffleDeck, MsgShuffleHand, MsgShuffleExtra:
+		s.emitAudio("shuffle", "")
+
+	case MsgEquip:
+		s.emitAudio("equip", "")
+
+	case MsgAddCounter:
+		_ = r.u16() // counter type
+		con := s.mapPlayer(r.u8())
+		loc := uint32(r.u8())
+		seq := int(r.u8())
+		cnt := int(r.u16())
+		if fc := s.getCard(con, loc, seq); fc != nil {
+			fc.Counters += cnt
+		}
+		s.emitAudio("addcounter", "")
+
+	case MsgRemoveCounter:
+		_ = r.u16()
+		con := s.mapPlayer(r.u8())
+		loc := uint32(r.u8())
+		seq := int(r.u8())
+		cnt := int(r.u16())
+		if fc := s.getCard(con, loc, seq); fc != nil {
+			fc.Counters -= cnt
+			if fc.Counters < 0 {
+				fc.Counters = 0
+			}
+		}
+		s.emitAudio("removecounter", "")
+
+	case MsgTossCoin:
+		p := s.mapPlayer(r.u8())
+		cnt := int(r.u8())
+		res := make([]string, 0, cnt)
+		for i := 0; i < cnt; i++ {
+			if r.u8() != 0 {
+				res = append(res, "Heads")
+			} else {
+				res = append(res, "Tails")
+			}
+		}
+		s.AddLog(fmt.Sprintf("%s tossed coin: %v", s.PlayerNames[p], res))
+		s.emitAudio("coinflip", "")
+
+	case MsgTossDice:
+		p := s.mapPlayer(r.u8())
+		cnt := int(r.u8())
+		res := make([]int, 0, cnt)
+		for i := 0; i < cnt; i++ {
+			res = append(res, int(r.u8()))
+		}
+		s.AddLog(fmt.Sprintf("%s rolled dice: %v", s.PlayerNames[p], res))
+		s.emitAudio("diceroll", "")
+
+	case MsgAIName:
+		nLen := int(r.u16())
+		if nLen > 0 && r.off+nLen <= len(r.b) {
+			name := string(r.b[r.off : r.off+nLen])
+			r.off += nLen
+			if name != "" {
+				s.PlayerNames[1] = name
+			}
+		}
+
+	case MsgShowHint:
+		hLen := int(r.u16())
+		if hLen > 0 && r.off+hLen <= len(r.b) {
+			txt := string(r.b[r.off : r.off+hLen])
+			r.off += hLen
+			if txt != "" {
+				s.HintBanner = txt
+				s.AddLog("[Hint] " + txt)
+			}
+		}
+
+	case MsgReloadField:
+		if compat {
+			_ = r.u8()
+		} else {
+			_ = r.u32()
+		}
+		for i := 0; i < 2; i++ {
+			p := s.mapPlayer(uint8(i))
+			s.LP[p] = int(r.u32())
+			for seq := 0; seq < 7; seq++ {
+				s.MZone[p][seq] = nil
+				if r.u8() != 0 {
+					pos := uint32(r.u8())
+					xyz := r.count(compat)
+					s.MZone[p][seq] = &FieldCard{Con: p, Loc: LocMZone, Seq: seq, Pos: pos, Overlays: make([]uint32, xyz)}
+				}
+			}
+			for seq := 0; seq < 8; seq++ {
+				s.SZone[p][seq] = nil
+				if r.u8() != 0 {
+					pos := uint32(r.u8())
+					if !compat {
+						_ = r.u32()
+					}
+					s.SZone[p][seq] = &FieldCard{Con: p, Loc: LocSZone, Seq: seq, Pos: pos}
+				}
+			}
+			s.DeckCount[p] = r.count(compat)
+			hCnt := r.count(compat)
+			s.Hand[p] = make([]*FieldCard, hCnt)
+			for k := 0; k < hCnt; k++ {
+				s.Hand[p][k] = &FieldCard{Con: p, Loc: LocHand, Seq: k, Pos: PosFaceUpAttack}
+			}
+			gCnt := r.count(compat)
+			s.Grave[p] = make([]*FieldCard, gCnt)
+			rmCnt := r.count(compat)
+			s.Removed[p] = make([]*FieldCard, rmCnt)
+			exCnt := r.count(compat)
+			s.ExtraCount[p] = exCnt
+			_ = r.count(compat) // extra pendulum count
+		}
+		if s.LP[0] > s.StartLP {
+			s.StartLP = s.LP[0]
+		}
+		if s.LP[1] > s.StartLP {
+			s.StartLP = s.LP[1]
+		}
+		s.NeedsSync = true
 
 	case MsgAttack:
 		att := r.readLoc(compat)
@@ -886,7 +1084,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.SelectedIdxs = map[int]bool{}
 		return true, rp
 
-	case MsgSelectPlace:
+	case MsgSelectPlace, MsgSelectDisfield:
 		rp := int(r.u8())
 		minSel := int(r.u8())
 		if minSel < 1 {
@@ -956,6 +1154,182 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Player:  rp,
 			Title:   "Select an Effect Option",
 			Options: opts,
+		}
+		return true, rp
+
+	case MsgSelectUnselect:
+		rp := int(r.u8())
+		finishable := r.u8() != 0
+		cancelable := r.u8() != 0
+		minSel := r.count(compat)
+		maxSel := r.count(compat)
+		cnt1 := r.count(compat)
+		pr := Prompt{
+			Kind:       PromptSelectUnselect,
+			Player:     rp,
+			Title:      "Select or Unselect Card",
+			Cancelable: finishable || cancelable,
+			Min:        minSel,
+			Max:        maxSel,
+		}
+		for i := 0; i < cnt1; i++ {
+			code := r.u32()
+			wl := r.readLoc(compat)
+			pr.Cards = append(pr.Cards, CardChoice{
+				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Selected: false,
+			})
+		}
+		cnt2 := r.count(compat)
+		for i := 0; i < cnt2; i++ {
+			code := r.u32()
+			wl := r.readLoc(compat)
+			pr.Cards = append(pr.Cards, CardChoice{
+				Index: cnt1 + i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Selected: true,
+			})
+		}
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		return true, rp
+
+	case MsgSelectSum:
+		var rp int
+		var mode uint8
+		if compat {
+			mode = r.u8()
+			rp = int(r.u8())
+		} else {
+			rp = int(r.u8())
+			mode = r.u8()
+		}
+		_ = mode
+		targetVal := r.u32()
+		minSel := r.count(compat)
+		maxSel := r.count(compat)
+		mustCnt := r.count(compat)
+		pr := Prompt{
+			Kind:      PromptSelectSum,
+			Player:    rp,
+			Title:     fmt.Sprintf("Select Material(s) totaling %d", targetVal),
+			Min:       minSel,
+			Max:       maxSel,
+			TargetSum: targetVal,
+		}
+		for i := 0; i < mustCnt; i++ {
+			code := r.u32()
+			wl := r.readLoc(compat)
+			val := r.u32()
+			pr.Cards = append(pr.Cards, CardChoice{
+				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Value: val & 0xffff, Selected: true,
+			})
+		}
+		optCnt := r.count(compat)
+		for i := 0; i < optCnt; i++ {
+			code := r.u32()
+			wl := r.readLoc(compat)
+			val := r.u32()
+			pr.Cards = append(pr.Cards, CardChoice{
+				Index: mustCnt + i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Value: val & 0xffff, Selected: false,
+			})
+		}
+		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
+		for i := 0; i < mustCnt; i++ {
+			s.SelectedIdxs[i] = true
+		}
+		return true, rp
+
+	case MsgSelectCounter:
+		rp := int(r.u8())
+		_ = r.u16() // counter type
+		need := int(r.u16())
+		cnt := r.count(compat)
+		pr := Prompt{
+			Kind:      PromptSelectCounter,
+			Player:    rp,
+			Title:     fmt.Sprintf("Remove %d Counter(s)", need),
+			Min:       need,
+			Max:       need,
+			TargetSum: uint32(need),
+		}
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			con := s.mapPlayer(r.u8())
+			loc := uint32(r.u8())
+			seq := int(r.u8())
+			avail := uint32(r.u16())
+			pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Value: avail})
+		}
+		s.ActivePrompt = pr
+		return true, rp
+
+	case MsgRockPaperScissors:
+		rp := int(r.u8())
+		s.ActivePrompt = Prompt{
+			Kind:   PromptRPS,
+			Player: rp,
+			Title:  "Rock · Paper · Scissors",
+		}
+		return true, rp
+
+	case MsgAnnounceRace:
+		rp := int(r.u8())
+		cnt := int(r.u8())
+		var avail uint64
+		if compat {
+			avail = uint64(r.u32())
+		} else if r.off+8 <= len(r.b) {
+			avail = binary.LittleEndian.Uint64(r.b[r.off : r.off+8])
+			r.off += 8
+		}
+		s.ActivePrompt = Prompt{
+			Kind:      PromptAnnounceRace,
+			Player:    rp,
+			Title:     fmt.Sprintf("Declare %d Monster Type(s)", cnt),
+			Min:       cnt,
+			Max:       cnt,
+			AvailMask: avail,
+		}
+		return true, rp
+
+	case MsgAnnounceAttrib:
+		rp := int(r.u8())
+		cnt := int(r.u8())
+		avail := uint64(r.u32())
+		s.ActivePrompt = Prompt{
+			Kind:      PromptAnnounceAttrib,
+			Player:    rp,
+			Title:     fmt.Sprintf("Declare %d Attribute(s)", cnt),
+			Min:       cnt,
+			Max:       cnt,
+			AvailMask: avail,
+		}
+		return true, rp
+
+	case MsgAnnounceNumber:
+		rp := int(r.u8())
+		cnt := int(r.u8())
+		var opts []uint64
+		for i := 0; i < cnt; i++ {
+			if compat {
+				opts = append(opts, uint64(r.u32()))
+			} else {
+				opts = append(opts, r.desc(false))
+			}
+		}
+		s.ActivePrompt = Prompt{
+			Kind:    PromptAnnounceNumber,
+			Player:  rp,
+			Title:   "Declare a Number",
+			Options: opts,
+		}
+		return true, rp
+
+	case MsgAnnounceCard:
+		rp := int(r.u8())
+		s.ActivePrompt = Prompt{
+			Kind:   PromptAnnounceCard,
+			Player: rp,
+			Title:  "Declare a Card Name",
 		}
 		return true, rp
 	}

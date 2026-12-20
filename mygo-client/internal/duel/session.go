@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -12,14 +13,30 @@ import (
 	"edopromod/mygo-client/internal/deckopt"
 )
 
-// Session manages either a local native ocgcore.dll Solo Bot Duel OR an Online/SrvPro TCP Duel.
+// Session manages Solo Bot Duels, Online/SrvPro TCP Duels, Deck Hand Tests, Lua Puzzles, and .yrpX Replays.
 type Session struct {
 	mu       sync.Mutex
+	Root     string
+	Mode     string // "solo", "online", "handtest", "puzzle", "replay"
 	State    *DuelState
 	native   *NativeDuel
 	netCli   *NetClient
 	closed   bool
 	onChange func()
+
+	// Chain prompt policy: "auto", "on", "off"
+	ChainMode string
+
+	// Replay recording (all local & online game packets)
+	Recorded       []RawPacket
+	AutoSaveReplay bool
+
+	// Replay playback state
+	ReplayFile   *ReplayFile
+	ReplayIdx    int
+	ReplayPaused bool
+	ReplaySpeed  int // 1, 2, 4
+	replayStop   chan struct{}
 }
 
 // StartLocalSolo boots a full MR5 local duel directly on ocgcore.dll with a tactical AI opponent!
@@ -85,15 +102,277 @@ func StartLocalSolo(
 	nd.Start()
 
 	sess := &Session{
-		State:    st,
-		native:   nd,
-		onChange: onChange,
+		Root:           root,
+		Mode:           "solo",
+		State:          st,
+		native:         nd,
+		onChange:       onChange,
+		ChainMode:      "auto",
+		AutoSaveReplay: true,
 	}
 	st.AddLog(fmt.Sprintf("Loaded ocgcore.dll · %s (%d/%d) vs EDOPBot (%d/%d)",
 		playerDeck.Name, len(playerDeck.Main), len(playerDeck.Extra),
 		len(botDeck.Main), len(botDeck.Extra)))
 	sess.pumpLocal()
 	return sess, nil
+}
+
+// StartHandTest launches a vanilla EDOPro Test Hand solitaire session directly on ocgcore64.dll.
+func StartHandTest(
+	root string,
+	db *data.CardDB,
+	playerName string,
+	deck *data.Deck,
+	noShuffle bool,
+	onChange func(),
+) (*Session, error) {
+	if deck == nil || len(deck.Main) == 0 {
+		return nil, fmt.Errorf("deck is empty")
+	}
+	core, err := LoadOCGCore(root)
+	if err != nil {
+		return nil, err
+	}
+	flags := DUEL_MODE_MR5
+	if noShuffle {
+		flags |= DUEL_PSEUDO_SHUFFLE
+	}
+	st := NewDuelState(db, "Test Hand · "+deck.Name, playerName, "Training Dummy", 8000)
+	nd, err := core.NewDuelWithOptions(root, db, flags, 8000, 5, 1, func(msg string) {
+		st.AddLog("[core] " + msg)
+	})
+	if err != nil {
+		return nil, err
+	}
+	st.LocalPlayer = 0
+	st.DeckCount[0] = len(deck.Main)
+	st.ExtraCount[0] = len(deck.Extra)
+	st.DeckCount[1] = len(deck.Main)
+	st.ExtraCount[1] = len(deck.Extra)
+	nd.AddDeck(0, deck)
+	nd.AddDeck(1, deck)
+	nd.Start()
+
+	sess := &Session{
+		Root:      root,
+		Mode:      "handtest",
+		State:     st,
+		native:    nd,
+		onChange:  onChange,
+		ChainMode: "auto",
+	}
+	st.AddLog(fmt.Sprintf("Test Hand started · %s (%d/%d)", deck.Name, len(deck.Main), len(deck.Extra)))
+	sess.pumpLocal()
+	return sess, nil
+}
+
+// StartPuzzle launches a vanilla EDOPro .lua Duel Puzzle natively on ocgcore64.dll!
+func StartPuzzle(
+	root string,
+	db *data.CardDB,
+	playerName string,
+	puzzle data.PuzzleEntry,
+	onChange func(),
+) (*Session, error) {
+	core, err := LoadOCGCore(root)
+	if err != nil {
+		return nil, err
+	}
+	st := NewDuelState(db, "Puzzle · "+puzzle.Name, playerName, "Puzzle AI", 8000)
+	if puzzle.Description != "" {
+		st.HintBanner = puzzle.Description
+	}
+	nd, err := core.NewPuzzleDuel(root, db, puzzle.Path, func(msg string) {
+		st.AddLog("[puzzle] " + msg)
+	})
+	if err != nil {
+		return nil, err
+	}
+	st.LocalPlayer = 0
+	nd.Start()
+
+	sess := &Session{
+		Root:      root,
+		Mode:      "puzzle",
+		State:     st,
+		native:    nd,
+		onChange:  onChange,
+		ChainMode: "auto",
+	}
+	st.AddLog("Loaded Puzzle: " + puzzle.Name)
+	sess.pumpLocal()
+	return sess, nil
+}
+
+// StartReplay opens and plays back a vanilla EDOPro .yrpX replay file!
+func StartReplay(
+	root string,
+	db *data.CardDB,
+	replayPath string,
+	onChange func(),
+) (*Session, error) {
+	rf, err := LoadYRPX(replayPath)
+	if err != nil {
+		return nil, err
+	}
+	p0, p1 := "Player 1", "Player 2"
+	if len(rf.Players) >= 1 && rf.Players[0] != "" {
+		p0 = rf.Players[0]
+	}
+	if len(rf.Players) >= 2 && rf.Players[1] != "" {
+		p1 = rf.Players[1]
+	}
+	st := NewDuelState(db, "Replay · "+rf.Name, p0, p1, 8000)
+	sess := &Session{
+		Root:         root,
+		Mode:         "replay",
+		State:        st,
+		onChange:     onChange,
+		ReplayFile:   rf,
+		ReplayIdx:    0,
+		ReplayPaused: false,
+		ReplaySpeed:  1,
+		replayStop:   make(chan struct{}),
+	}
+	st.AddLog(fmt.Sprintf("Loaded Replay %s (%d events, %d turns)", rf.Name, len(rf.Packets), rf.TurnCount))
+	// Step initial setup packets (Start + opening draws) immediately so board renders populated!
+	sess.stepReplaySetupLocked()
+	go sess.replayLoop()
+	return sess, nil
+}
+
+func (s *Session) stepReplaySetupLocked() {
+	if s.ReplayFile == nil {
+		return
+	}
+	for s.ReplayIdx < len(s.ReplayFile.Packets) && s.ReplayIdx < 12 {
+		p := s.ReplayFile.Packets[s.ReplayIdx]
+		s.ReplayIdx++
+		s.State.ApplyMessage(p.Type, p.Data, false)
+		if p.Type == MsgNewPhase && s.State.Phase == PhaseMain1 {
+			break
+		}
+	}
+}
+
+func (s *Session) replayLoop() {
+	for {
+		s.mu.Lock()
+		if s.closed || s.ReplayFile == nil {
+			s.mu.Unlock()
+			return
+		}
+		paused := s.ReplayPaused
+		spd := s.ReplaySpeed
+		if spd <= 0 {
+			spd = 1
+		}
+		done := s.ReplayIdx >= len(s.ReplayFile.Packets)
+		s.mu.Unlock()
+
+		delay := time.Duration(650/spd) * time.Millisecond
+		select {
+		case <-s.replayStop:
+			return
+		case <-time.After(delay):
+		}
+		if paused || done {
+			continue
+		}
+		s.ReplayStep()
+	}
+}
+
+// ReplayStep advances one meaningful event in replay playback mode.
+func (s *Session) ReplayStep() {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil || s.ReplayIdx >= len(s.ReplayFile.Packets) {
+		s.mu.Unlock()
+		return
+	}
+	// Apply packets until a visible game state update occurs
+	for steps := 0; steps < 6 && s.ReplayIdx < len(s.ReplayFile.Packets); steps++ {
+		p := s.ReplayFile.Packets[s.ReplayIdx]
+		s.ReplayIdx++
+		s.State.ApplyMessage(p.Type, p.Data, false)
+		if p.Type == MsgMove || p.Type == MsgDraw || p.Type == MsgNewPhase || p.Type == MsgNewTurn ||
+			p.Type == MsgSummoning || p.Type == MsgSpSummoning || p.Type == MsgAttack || p.Type == MsgDamage ||
+			p.Type == MsgChaining || p.Type == MsgWin {
+			break
+		}
+	}
+	if s.ReplayIdx >= len(s.ReplayFile.Packets) && s.State.Winner < 0 {
+		s.State.LastBanner = "Replay Finished"
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (s *Session) ReplayTogglePause() {
+	s.mu.Lock()
+	s.ReplayPaused = !s.ReplayPaused
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (s *Session) ReplaySetSpeed(mult int) {
+	if mult != 1 && mult != 2 && mult != 4 {
+		mult = 1
+	}
+	s.mu.Lock()
+	s.ReplaySpeed = mult
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (s *Session) ReplayRestart() {
+	s.mu.Lock()
+	if s.ReplayFile == nil {
+		s.mu.Unlock()
+		return
+	}
+	st := NewDuelState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1], 8000)
+	st.OnAudio = s.State.OnAudio
+	s.State = st
+	s.ReplayIdx = 0
+	s.ReplayPaused = false
+	s.stepReplaySetupLocked()
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+// SaveReplay writes the recorded duel packet stream as a vanilla-compatible .yrpX file.
+func (s *Session) SaveReplay(name string) (string, error) {
+	s.mu.Lock()
+	root := s.Root
+	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
+	pkts := append([]RawPacket(nil), s.Recorded...)
+	s.mu.Unlock()
+
+	if len(pkts) == 0 {
+		return "", fmt.Errorf("no duel events recorded")
+	}
+	clean := data.SanitizeDeckName(name)
+	if clean == "" {
+		clean = "Duel_" + time.Now().Format("20060102_150405")
+	}
+	dest := filepath.Join(ReplayDir(root), clean+".yrpX")
+	if err := SaveYRPX(dest, p0, p1, pkts); err != nil {
+		return "", err
+	}
+	return dest, nil
 }
 
 // StartOnline connects to a live EDOPro or MyCard/SrvPro TCP server.
@@ -113,8 +392,10 @@ func StartOnline(
 	st.LastBanner = fmt.Sprintf("Connecting to %s:%d (%s)...", host, port, pass)
 
 	sess := &Session{
-		State:    st,
-		onChange: onChange,
+		Mode:      "online",
+		State:     st,
+		onChange:  onChange,
+		ChainMode: "auto",
 	}
 
 	cli := &NetClient{
@@ -133,6 +414,35 @@ func StartOnline(
 				onChange()
 			}
 		},
+		OnChat: func(sender, text string) {
+			sess.mu.Lock()
+			st.Chat = append(st.Chat, ChatMessage{Sender: sender, Text: text})
+			if len(st.Chat) > 80 {
+				st.Chat = st.Chat[len(st.Chat)-80:]
+			}
+			st.AddLog(fmt.Sprintf("[%s] %s", sender, text))
+			st.emitAudio("chatmessage", "")
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnSelectHand: func() {
+			sess.mu.Lock()
+			st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnSelectTP: func() {
+			sess.mu.Lock()
+			st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
 		OnError: func(err error) {
 			sess.mu.Lock()
 			st.LastBanner = "Disconnected: " + err.Error()
@@ -144,7 +454,23 @@ func StartOnline(
 		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
 			sess.mu.Lock()
+			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 			st.ApplyMessage(msgType, payload, compat)
+			// Auto-decline optional chains if user set ChainMode == "off"
+			if sess.ChainMode == "off" && st.ActivePrompt.Kind == PromptSelectChain && st.ActivePrompt.Cancelable {
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				cli := sess.netCli
+				sess.mu.Unlock()
+				if cli != nil {
+					var b [4]byte
+					binary.LittleEndian.PutUint32(b[:], ^uint32(0))
+					_ = cli.SendResponse(b[:])
+				}
+				if onChange != nil {
+					onChange()
+				}
+				return
+			}
 			sess.mu.Unlock()
 			if onChange != nil {
 				onChange()
@@ -232,6 +558,93 @@ func (s *Session) SendPlaceSelection(con int, loc uint32, seq int) {
 	s.SendBytes([]byte{rawP, uint8(loc), uint8(seq)})
 }
 
+// SendUnselectCard toggles a card index (or finishes with cancel=true) for MSG_SELECT_UNSELECT_CARD.
+func (s *Session) SendUnselectCard(idx int, finish bool) {
+	if finish {
+		s.SendInt(-1)
+		return
+	}
+	s.SendCardSelection([]int{idx}, false)
+}
+
+// SendCounterSelection sends per-card counter removal counts for MSG_SELECT_COUNTER.
+func (s *Session) SendCounterSelection(counts []uint16) {
+	buf := make([]byte, len(counts)*2)
+	for i, c := range counts {
+		binary.LittleEndian.PutUint16(buf[i*2:], c)
+	}
+	s.SendBytes(buf)
+}
+
+// SendRPS sends Rock (2) / Scissors (1) / Paper (3) for both online STOC_SELECT_HAND and native MSG_ROCK_PAPER_SCISSORS.
+func (s *Session) SendRPS(choice uint8) {
+	s.mu.Lock()
+	cli := s.netCli
+	isNative := s.native != nil
+	s.State.ActivePrompt = Prompt{Kind: PromptNone}
+	s.mu.Unlock()
+	if isNative {
+		s.SendInt(int32(choice))
+		return
+	}
+	if cli != nil {
+		_ = cli.SendHandResult(choice)
+	}
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
+// SendTP sends Go First (true) or Go Second (false) for online STOC_SELECT_TP.
+func (s *Session) SendTP(goFirst bool) {
+	s.mu.Lock()
+	cli := s.netCli
+	s.State.ActivePrompt = Prompt{Kind: PromptNone}
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendTPResult(goFirst)
+	}
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
+// SendChat sends a chat message in online duels (or logs locally in solo duels).
+func (s *Session) SendChat(msg string) {
+	if msg == "" {
+		return
+	}
+	s.mu.Lock()
+	cli := s.netCli
+	s.State.Chat = append(s.State.Chat, ChatMessage{Sender: s.State.PlayerNames[0], Text: msg})
+	if len(s.State.Chat) > 80 {
+		s.State.Chat = s.State.Chat[len(s.State.Chat)-80:]
+	}
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendChat(msg)
+	}
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
+// CycleChainMode switches between Auto -> Hold (On) -> Ignore (Off) like vanilla EDOPro!
+func (s *Session) CycleChainMode() string {
+	s.mu.Lock()
+	switch s.ChainMode {
+	case "auto":
+		s.ChainMode = "on"
+	case "on":
+		s.ChainMode = "off"
+	default:
+		s.ChainMode = "auto"
+	}
+	m := s.ChainMode
+	s.mu.Unlock()
+	return m
+}
+
 func (s *Session) Surrender() {
 	s.mu.Lock()
 	if s.netCli != nil {
@@ -254,6 +667,14 @@ func (s *Session) Close() {
 		return
 	}
 	s.closed = true
+	if s.replayStop != nil {
+		close(s.replayStop)
+		s.replayStop = nil
+	}
+	autoSave := s.AutoSaveReplay && s.Mode == "solo" && len(s.Recorded) > 4 && s.Root != ""
+	root := s.Root
+	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
+	pkts := append([]RawPacket(nil), s.Recorded...)
 	if s.native != nil {
 		s.native.Close()
 		s.native = nil
@@ -263,10 +684,14 @@ func (s *Session) Close() {
 		s.netCli = nil
 	}
 	s.mu.Unlock()
+
+	if autoSave {
+		_ = SaveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts)
+	}
 }
 
 // pumpLocal steps ocgcore.dll until either the human player (LocalPlayer) has a prompt or the duel ends!
-// Any prompt targeting the Bot is answered automatically by our tactical MR5 AI.
+// Any prompt targeting the Bot is answered automatically by our tactical MR5 AI (or passes in Hand Test).
 func (s *Session) pumpLocal() {
 	s.mu.Lock()
 	if s.native == nil || s.closed {
@@ -280,23 +705,44 @@ func (s *Session) pumpLocal() {
 		var pendingPrompt bool
 		var promptPlayer int
 		for _, pkt := range pkts {
+			s.Recorded = append(s.Recorded, RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)})
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, false)
 			if needs {
 				pendingPrompt = true
 				promptPlayer = rp
 			}
 		}
+		if s.State.NeedsSync {
+			s.State.NeedsSync = false
+			s.native.SyncFromCore(s.State)
+		}
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
+			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && len(s.Recorded) > 4 {
+				_ = SaveYRPX(filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX"),
+					s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded)
+			}
 			break
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && pendingPrompt {
 			if promptPlayer == s.State.LocalPlayer {
-				// Human's turn to respond!
+				// Auto-decline optional chains when user set ChainMode == "off"
+				if s.ChainMode == "off" && s.State.ActivePrompt.Kind == PromptSelectChain && s.State.ActivePrompt.Cancelable {
+					s.State.ActivePrompt = Prompt{Kind: PromptNone}
+					s.native.SetResponseInt(-1)
+					continue
+				}
+				// Sync live stats/counters before presenting prompt to player
+				s.native.SyncFromCore(s.State)
 				break
 			}
-			// Bot's turn to respond: compute tactical AI move and keep stepping!
-			resp := computeBotResponse(s.State)
+			// Opponent AI response (in Hand Test mode, training dummy simply passes turns!)
+			var resp []byte
+			if s.Mode == "handtest" {
+				resp = computePassDummyResponse(s.State)
+			} else {
+				resp = computeBotResponse(s.State)
+			}
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
 			s.native.SetResponse(resp)
 		}
@@ -310,6 +756,26 @@ func (s *Session) pumpLocal() {
 
 	if cb != nil {
 		cb()
+	}
+}
+
+func computePassDummyResponse(st *DuelState) []byte {
+	var b [4]byte
+	switch st.ActivePrompt.Kind {
+	case PromptIdleCmd:
+		binary.LittleEndian.PutUint32(b[:], 7) // End Phase immediately
+		return b[:]
+	case PromptBattleCmd:
+		binary.LittleEndian.PutUint32(b[:], 3) // End Phase
+		return b[:]
+	case PromptSelectChain:
+		binary.LittleEndian.PutUint32(b[:], ^uint32(0)) // Decline chain
+		return b[:]
+	case PromptSelectYesNo, PromptSelectEffectYN:
+		binary.LittleEndian.PutUint32(b[:], 0)
+		return b[:]
+	default:
+		return computeBotResponse(st)
 	}
 }
 
