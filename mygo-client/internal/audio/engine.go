@@ -95,7 +95,8 @@ type Engine struct {
 	bgmSamples   []int16
 	bgmPos       int
 	bgmLoop      bool
-	bgmFadeIn    int // remaining fade-in frames
+	bgmStreaming bool // true while background progressive decoder is still appending PCM
+	bgmFadeIn    int  // remaining fade-in frames
 
 	voices []sfxVoice
 
@@ -606,25 +607,44 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 		e.bgmSamples = pcm
 		e.bgmPos = 0
 		e.bgmLoop = loop
-		e.bgmFadeIn = TargetSampleRate / 4
+		e.bgmStreaming = false
+		e.bgmFadeIn = TargetSampleRate / 12
 		e.mu.Unlock()
 		return
 	}
 	target := e.currentTrack
+	e.bgmSamples = nil
+	e.bgmPos = 0
+	e.bgmLoop = loop
+	e.bgmStreaming = true
+	e.bgmFadeIn = TargetSampleRate / 12
 	e.mu.Unlock()
 
 	loadBGM := func() {
-		pcm, err := DecodeFile(target)
-		if err != nil || len(pcm) == 0 {
-			return
-		}
+		var full []int16
+		err := StreamDecodeFile(target, func(chunk []int16) bool {
+			if len(chunk) == 0 {
+				return true
+			}
+			full = append(full, chunk...)
+			e.mu.Lock()
+			if e.currentTrack != target || e.closed {
+				e.mu.Unlock()
+				return false
+			}
+			e.bgmSamples = append(e.bgmSamples, chunk...)
+			e.mu.Unlock()
+			return true
+		})
 		e.mu.Lock()
-		e.putBGMCacheLocked(target, pcm)
-		if e.currentTrack == target && !e.closed {
-			e.bgmSamples = pcm
-			e.bgmPos = 0
-			e.bgmLoop = loop
-			e.bgmFadeIn = TargetSampleRate / 4
+		if err == nil && len(full) > 0 {
+			e.putBGMCacheLocked(target, full)
+			if e.currentTrack == target && !e.closed {
+				e.bgmSamples = full
+				e.bgmStreaming = false
+			}
+		} else if e.currentTrack == target {
+			e.bgmStreaming = false
 		}
 		e.mu.Unlock()
 	}
@@ -783,6 +803,7 @@ func (e *Engine) PlayBGM(cat BGMCategory) {
 		e.currentTrack = ""
 		e.bgmSamples = nil
 		e.bgmPos = 0
+		e.bgmStreaming = false
 		e.mu.Unlock()
 		return
 	}
@@ -854,14 +875,16 @@ func (e *Engine) MixPCM(dst []byte) int {
 		sfxGain = e.soundVol * 0.85
 	}
 
-	const fadeFrames = TargetSampleRate / 4
+	const fadeFrames = TargetSampleRate / 12
 
 	for i := 0; i < frames; i++ {
 		var mixL, mixR int32
 
 		if bgmGain > 0 && len(e.bgmSamples) >= 2 {
 			if e.bgmPos+1 >= len(e.bgmSamples) {
-				if e.bgmLoop {
+				if e.bgmStreaming {
+					// Background decoder is still appending PCM chunks; hold position briefly
+				} else if e.bgmLoop {
 					e.bgmPos = 0
 				} else {
 					e.bgmSamples = nil
@@ -870,7 +893,7 @@ func (e *Engine) MixPCM(dst []byte) int {
 					}
 				}
 			}
-			if len(e.bgmSamples) >= 2 {
+			if len(e.bgmSamples) >= 2 && e.bgmPos+1 < len(e.bgmSamples) {
 				g := bgmGain
 				if e.bgmFadeIn > 0 {
 					progress := float64(fadeFrames-e.bgmFadeIn) / float64(fadeFrames)

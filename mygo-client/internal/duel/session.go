@@ -922,7 +922,7 @@ func (s *Session) SendInt(val int32) {
 // SendBytes sends raw response bytes to ocgcore.dll or the online server.
 func (s *Session) SendBytes(resp []byte) {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || (s.native != nil && s.pumping) {
 		s.mu.Unlock()
 		return
 	}
@@ -1359,12 +1359,14 @@ func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer 
 		}
 		_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
 		_ = b.SendUpdateData(botTeam, uint8(LocExtra), s.native.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
-	case MsgSelectChain, MsgNewTurn:
-		for _, t := range []uint8{0, 1} {
-			_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
-			_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
+	case MsgSelectChain, MsgNewTurn, MsgSelectPlace, MsgSelectDisfield, MsgSelectCard, MsgSelectTribute, MsgSelectUnselect, MsgSelectSum, MsgSelectEffectYN, MsgSelectYesNo, MsgSelectPosition:
+		if pkt.Type == MsgNewTurn || promptPlayer == int(botTeam) {
+			for _, t := range []uint8{0, 1} {
+				_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
+				_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
+			}
+			_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
 		}
-		_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
 	}
 
 	// Only send interactive prompts to edopbot when they target the bot's team.
@@ -1397,8 +1399,12 @@ func (s *Session) pumpLocal() {
 
 		var pendingPrompt bool
 		var promptPlayer int
+		var sawRetry bool
 		for _, pkt := range pkts {
 			s.Recorded = append(s.Recorded, RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)})
+			if pkt.Type == MsgRetry {
+				sawRetry = true
+			}
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, false)
 			s.forwardToBotLocked(pkt, needs, rp)
 			if needs {
@@ -1424,6 +1430,7 @@ func (s *Session) pumpLocal() {
 			if promptPlayer == s.State.LocalPlayer {
 				// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
 				if ShouldAutoDeclineChain(s.ChainMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes) {
+					s.State.LastPrompt = s.State.ActivePrompt
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
 					s.native.SetResponseInt(-1)
 					continue
@@ -1433,9 +1440,15 @@ func (s *Session) pumpLocal() {
 				break
 			}
 			// Opponent AI response: prefer live edopbot sidecar when active.
+			// Preserve LastPrompt so any ocgcore MsgRetry restores the bot's prompt (never the human's).
+			s.State.LastPrompt = s.State.ActivePrompt
 			var resp []byte
 			if s.Mode == "handtest" {
 				resp = computePassDummyResponse(s.State)
+			} else if sawRetry {
+				// If ocgcore rejected edopbot's previous move, recover immediately with built-in AI.
+				s.State.AddLog("[edopbot] move rejected by core — recovering with built-in move")
+				resp = computeBotResponse(s.State, steps)
 			} else if s.botBridge != nil && !s.botBridge.IsClosed() {
 				bridge := s.botBridge
 				cb := s.onChange
@@ -1461,6 +1474,7 @@ func (s *Session) pumpLocal() {
 			} else {
 				resp = computeBotResponse(s.State, steps)
 			}
+			s.State.LastBanner = ""
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
 			s.native.SetResponse(resp)
 		}

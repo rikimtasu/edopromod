@@ -369,6 +369,10 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		dc.bump()
 	}
 
+	// Start duel BGM immediately so music plays with zero wait during EDOPBot startup.
+	if dc.App.Audio != nil {
+		dc.App.Audio.PlayBGM(audio.BGMDuel)
+	}
 	// Launch EDOPBot asynchronously so sidecar startup & -autobuild never freeze the UI thread.
 	if cfg.BotEngine != "builtin" && dc.App.Dispatch != nil {
 		dc.App.SoloStatus.Set("Starting EDOPBot...")
@@ -1270,41 +1274,43 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 		}
 
 		// Layer 1: Restored EDOPro 3D Perspective Duel Field / Custom Playmat
+		// Tightly framed to the centered 7-column duel board so perspective edges align with the zones.
 		if field3D {
+			matW := float32(760)
+			matTopPad, matBotPad := float32(56), float32(82)
+			if compact {
+				matW = 450
+				matTopPad, matBotPad = 38, 62
+			}
 			if mat3D := dc.App.Art.Playmat3D(); mat3D != nil {
-				ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Sp1, theme.Sp2, 74, theme.Sp2)).Children(func() {
-					ui.Image(mat3D).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				ui.Box().IgnoreInput(true).Style(
+					s.Width(s.Fill), s.Height(s.Fill),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Padding(matTopPad, theme.Sp2, matBotPad, theme.Sp2),
+				).Children(func() {
+					ui.Box().IgnoreInput(true).Style(s.Width(matW), s.MaxWidth(s.Fill), s.Height(s.Fill)).Children(func() {
+						ui.Image(mat3D).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
 				})
 			}
 			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-				topY := r.Y + r.H*0.06
-				botY := r.Y + r.H*0.84
-				topInset := r.W * 0.135
-				botInset := r.W * 0.02
-				gridCol := theme.ColorAccent.Alpha(0.20)
-				// Converging 3D perspective column guidelines (7 columns)
-				for i := 0; i <= 7; i++ {
-					u := float32(i) / 7.0
-					xTop := r.X + topInset + (r.W-2*topInset)*u
-					xBot := r.X + botInset + (r.W-2*botInset)*u
-					w := float32(1)
-					if i == 0 || i == 7 {
-						w = 1.5
-					}
-					p.Line(xTop, topY, xBot, botY, w, gridCol)
+				boardW := matW
+				if boardW > r.W-16 {
+					boardW = r.W - 16
 				}
-				// Foreshortened horizontal row dividers + glowing center duel line
-				for idx, frac := range []float32{0.0, 0.18, 0.37, 0.50, 0.65, 0.83, 1.0} {
-					y := topY + (botY-topY)*frac
-					inset := topInset + (botInset-topInset)*frac
-					col := gridCol
-					lw := float32(1)
-					if idx == 3 {
-						col = theme.ColorAccent.Alpha(0.55)
-						lw = 1.8
-					}
-					p.Line(r.X+inset, y, r.X+r.W-inset, y, lw, col)
-				}
+				boardLeft := r.X + (r.W-boardW)*0.5
+				boardRight := boardLeft + boardW
+				topY := r.Y + matTopPad + (r.H-matTopPad-matBotPad)*0.025
+				botY := r.Y + matTopPad + (r.H-matTopPad-matBotPad)*0.960
+				topInset := boardW * 0.115
+				botInset := boardW * 0.012
+				railCol := theme.ColorAccent.Alpha(0.32)
+				// Clean 3D perspective tabletop rails + center EMZ duel divider
+				p.Line(boardLeft+topInset, topY, boardLeft+botInset, botY, 1.5, railCol)
+				p.Line(boardRight-topInset, topY, boardRight-botInset, botY, 1.5, railCol)
+				midY := topY + (botY-topY)*0.48
+				midInset := topInset + (botInset-topInset)*0.48
+				p.Line(boardLeft+midInset+4, midY, boardRight-midInset-4, midY, 1.6, theme.ColorAccent.Alpha(0.45))
 			})
 		} else {
 			if flatMat := dc.App.Art.Playmat(); flatMat != nil {
@@ -1462,11 +1468,26 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						if rem < 1 {
 							rem = 1
 						}
-						txt := "Select Zone"
+						txt := "Click a glowing PLACE zone"
 						if st.ActivePrompt.Min > 1 {
-							txt = fmt.Sprintf("Select %d More", rem)
+							txt = fmt.Sprintf("Select %d PLACE zones", rem)
 						}
-						ui.Text(txt).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Row().Style(
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1), s.BorderColor(theme.ColorAccent),
+							s.Radius(6), s.Padding(3, 8), s.Gap(6), s.Align(s.Center),
+						).Children(func() {
+							ui.Text(txt).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Box().Style(
+								s.Padding(2, 6), s.Radius(4),
+								s.Background(theme.AccentSubtle), s.BorderWidth(1), s.BorderColor(theme.ColorAccent),
+								s.Cursor(s.CursorPointer),
+							).OnClick(func() {
+								dc.autoPickPlace(st)
+							}).Children(func() {
+								ui.Text("Auto").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
+						})
 					} else if len(dc.SelectedPlaces) > 0 {
 						dc.SelectedPlaces = nil
 					}
@@ -1611,6 +1632,42 @@ func (dc *DuelController) handlePlaceClick(st *duel.DuelState, con int, loc uint
 		return
 	}
 	dc.bump()
+}
+
+func (dc *DuelController) autoPickPlace(st *duel.DuelState) {
+	if st == nil || st.ActivePrompt.Kind != duel.PromptSelectPlace || dc.Session == nil {
+		return
+	}
+	need := st.ActivePrompt.Min
+	if need < 1 {
+		need = 1
+	}
+	mask := st.ActivePrompt.PlaceMask
+	var choices []duel.PlaceChoice
+	// Prefer center-outward monster zones (2, 1, 3, 0, 4, 5, 6), then S/T zones.
+	for _, con := range []int{0, 1} {
+		base := 0
+		if con == 1 {
+			base = 16
+		}
+		for _, seq := range []int{2, 1, 3, 0, 4, 5, 6} {
+			if len(choices) >= need {
+				break
+			}
+			if mask&(1<<uint(base+seq)) != 0 {
+				choices = append(choices, duel.PlaceChoice{Con: con, Loc: duel.LocMZone, Seq: seq})
+			}
+		}
+		for seq := 0; seq < 8 && len(choices) < need; seq++ {
+			if mask&(1<<uint(base+8+seq)) != 0 {
+				choices = append(choices, duel.PlaceChoice{Con: con, Loc: duel.LocSZone, Seq: seq})
+			}
+		}
+	}
+	if len(choices) > 0 {
+		dc.SelectedPlaces = nil
+		dc.Session.SendPlaceSelections(choices)
+	}
 }
 
 func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint32, seq int, label string, compact bool) {

@@ -3,6 +3,9 @@ package data
 import (
 	"image"
 	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -38,5 +41,26 @@ func TestRenderDefaultPlaymat3D(t *testing.T) {
 	out := RenderDefaultPlaymat3D(320, 200)
 	if out.RGBAAt(160, 100).A == 0 {
 		t.Fatal("expected default 3D playmat center to be opaque")
+	}
+}
+
+func TestArtCacheDoesNotAutoLoadLegacyFieldPNG(t *testing.T) {
+	root := t.TempDir()
+	texDir := filepath.Join(root, "textures")
+	if err := os.MkdirAll(texDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Write a valid PNG at textures/field.png — NewArtCache must NOT auto-load it as custom playmat.
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	f, err := os.Create(filepath.Join(texDir, "field.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = png.Encode(f, img)
+	_ = f.Close()
+
+	ac := NewArtCache(root, false, nil)
+	if ac.Playmat() != nil {
+		t.Fatal("expected legacy field.png not to auto-load as custom playmat")
 	}
 }

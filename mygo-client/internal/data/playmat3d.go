@@ -36,12 +36,12 @@ func WarpPlaymat3D(src image.Image, outW, outH int) *image.RGBA {
 		}
 	}
 
-	topY := float64(outH) * 0.035
-	botY := float64(outH) * 0.955
-	lipH := math.Max(4, float64(outH)*0.018)
-	topInset := float64(outW) * 0.135
-	botInset := float64(outW) * 0.018
-	const perspK = 1.65 // projective depth foreshortening factor
+	topY := float64(outH) * 0.025
+	botY := float64(outH) * 0.960
+	lipH := math.Max(5, float64(outH)*0.022)
+	topInset := float64(outW) * 0.115
+	botInset := float64(outW) * 0.012
+	const perspK = 1.48 // projective depth foreshortening matching oppBack(0.80)->pBack(1.06)
 
 	sampleBilinear := func(u, v float64) (uint8, uint8, uint8, uint8) {
 		fx := u * float64(sw-1)
@@ -136,11 +136,11 @@ func WarpPlaymat3D(src image.Image, outW, outH int) *image.RGBA {
 				continue
 			}
 
-			// Crisp 2px outer frame border around the 3D mat
+			// Subtle outer frame border around the 3D mat
 			edgeDistX := math.Min(float64(x)-leftX, rightX-float64(x))
 			edgeDistY := math.Min(yf-topY, botY-yf)
-			if edgeDistX < 2.2 || edgeDistY < 2.2 {
-				dst.SetRGBA(x, y, color.RGBA{136, 192, 208, 170})
+			if edgeDistX < 1.8 || edgeDistY < 1.8 {
+				dst.SetRGBA(x, y, color.RGBA{120, 170, 198, 120})
 				continue
 			}
 

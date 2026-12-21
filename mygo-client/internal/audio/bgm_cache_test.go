@@ -1,7 +1,10 @@
 package audio
 
 import (
+	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -29,5 +32,55 @@ func TestBGMCacheLRUCap(t *testing.T) {
 	}
 	if !hasNewest {
 		t.Fatalf("expected newest track_9.ogg to remain in bgmCache")
+	}
+}
+
+func TestStreamDecodeFileProgressiveWAV(t *testing.T) {
+	// Verify StreamDecodeFile emits valid stereo PCM and Engine plays it with MixPCM.
+	dir := t.TempDir()
+	bgmDir := filepath.Join(dir, "sound", "BGM", "duel")
+	if err := os.MkdirAll(bgmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wavPath := filepath.Join(bgmDir, "test_duel.wav")
+	// Minimal 44100 Hz stereo 16-bit PCM WAV with 1024 stereo frames (4096 bytes)
+	dataLen := 1024 * 4
+	wav := make([]byte, 44+dataLen)
+	copy(wav[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(36+dataLen))
+	copy(wav[8:12], "WAVE")
+	copy(wav[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(wav[16:20], 16)
+	binary.LittleEndian.PutUint16(wav[20:22], 1)
+	binary.LittleEndian.PutUint16(wav[22:24], 2)
+	binary.LittleEndian.PutUint32(wav[24:28], TargetSampleRate)
+	binary.LittleEndian.PutUint32(wav[28:32], TargetSampleRate*4)
+	binary.LittleEndian.PutUint16(wav[32:34], 4)
+	binary.LittleEndian.PutUint16(wav[34:36], 16)
+	copy(wav[36:40], "data")
+	binary.LittleEndian.PutUint32(wav[40:44], uint32(dataLen))
+	for i := 0; i < 1024*2; i++ {
+		binary.LittleEndian.PutUint16(wav[44+i*2:], uint16(8000))
+	}
+	if err := os.WriteFile(wavPath, wav, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var totalSamples int
+	if err := StreamDecodeFile(wavPath, func(chunk []int16) bool {
+		totalSamples += len(chunk)
+		return true
+	}); err != nil {
+		t.Fatalf("StreamDecodeFile failed: %v", err)
+	}
+	if totalSamples != 2048 {
+		t.Fatalf("expected 2048 stereo samples, got %d", totalSamples)
+	}
+
+	e := NewHeadlessEngine(dir, Config{EnableMusic: true, MusicVolume: 0.8})
+	e.PlayBGM(BGMDuel)
+	buf := make([]byte, 512)
+	if n := e.MixPCM(buf); n != 512 {
+		t.Fatalf("expected 512 mixed bytes, got %d", n)
 	}
 }

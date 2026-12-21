@@ -85,12 +85,12 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 			}
 		}
 	}
-	// Auto-load default custom playmat from textures/ if present
+	// Auto-load default custom playmat from textures/ if present.
+	// Intentionally skip legacy field.png/field2.png which contain baked-in zone outlines
+	// that conflict with our interactive 7-column duel board.
 	for _, cand := range []string{
 		filepath.Join(root, "textures", "playmat.png"),
 		filepath.Join(root, "textures", "playmat.jpg"),
-		filepath.Join(root, "textures", "field.png"),
-		filepath.Join(root, "textures", "field2.png"),
 	} {
 		if ac.SetCustomPlaymat(cand) {
 			break

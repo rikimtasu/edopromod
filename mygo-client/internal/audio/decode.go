@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -67,21 +68,21 @@ func DecodeFile(path string) ([]int16, error) {
 			return nil, err
 		}
 		defer f.Close()
-		return decodeMP3(f)
+		return decodeMP3(bufio.NewReaderSize(f, 64*1024))
 	case ".ogg":
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
-		return decodeOGG(f)
+		return decodeOGG(bufio.NewReaderSize(f, 64*1024))
 	case ".flac":
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
-		return decodeFLAC(f)
+		return decodeFLAC(bufio.NewReaderSize(f, 64*1024))
 	case ".aiff", ".aif":
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -90,6 +91,223 @@ func DecodeFile(path string) ([]int16, error) {
 		return decodeAIFF(raw)
 	default:
 		return nil, fmt.Errorf("unsupported audio format: %s", ext)
+	}
+}
+
+// StreamDecodeFile decodes an audio file progressively in ~185ms–370ms stereo 44100 Hz int16 PCM chunks
+// so BGM playback begins almost immediately instead of waiting for full-file decoding.
+// Returning false from onChunk aborts decoding early (e.g. when the user switches tracks).
+func StreamDecodeFile(path string, onChunk func(chunk []int16) bool) error {
+	if onChunk == nil {
+		return nil
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".mp3":
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return streamDecodeMP3(bufio.NewReaderSize(f, 64*1024), onChunk)
+	case ".ogg":
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return streamDecodeOGG(bufio.NewReaderSize(f, 64*1024), onChunk)
+	case ".flac":
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return streamDecodeFLAC(bufio.NewReaderSize(f, 64*1024), onChunk)
+	default:
+		pcm, err := DecodeFile(path)
+		if err != nil {
+			return err
+		}
+		if len(pcm) > 0 {
+			onChunk(pcm)
+		}
+		return nil
+	}
+}
+
+func streamDecodeMP3(r io.Reader, onChunk func([]int16) bool) error {
+	dec, err := mp3.NewDecoder(r)
+	if err != nil {
+		return err
+	}
+	sr := dec.SampleRate()
+	// Start with a compact ~185ms initial chunk so audio begins within ~15ms, then stream ~370ms chunks.
+	buf := make([]byte, 32768)
+	var carry [4]byte
+	carryLen := 0
+	first := true
+	for {
+		n, rErr := dec.Read(buf)
+		if n > 0 {
+			total := carryLen + n
+			aligned := (total / 4) * 4
+			if aligned > 0 {
+				samples := make([]int16, aligned/2)
+				for i := 0; i < aligned/2; i++ {
+					var b0, b1 byte
+					off := i * 2
+					if off < carryLen {
+						b0 = carry[off]
+					} else {
+						b0 = buf[off-carryLen]
+					}
+					if off+1 < carryLen {
+						b1 = carry[off+1]
+					} else {
+						b1 = buf[off+1-carryLen]
+					}
+					samples[i] = int16(uint16(b0) | uint16(b1)<<8)
+				}
+				if sr != TargetSampleRate && sr > 0 {
+					samples = resampleStereo(samples, sr, TargetSampleRate)
+				}
+				if !onChunk(samples) {
+					return nil
+				}
+			}
+			rem := total - aligned
+			if rem > 0 {
+				for i := 0; i < rem; i++ {
+					off := aligned + i
+					if off < carryLen {
+						carry[i] = carry[off]
+					} else {
+						carry[i] = buf[off-carryLen]
+					}
+				}
+			}
+			carryLen = rem
+			if first {
+				first = false
+				buf = make([]byte, 65536)
+			}
+		}
+		if rErr == io.EOF {
+			return nil
+		}
+		if rErr != nil {
+			return rErr
+		}
+	}
+}
+
+func streamDecodeOGG(r io.Reader, onChunk func([]int16) bool) error {
+	dec, err := oggvorbis.NewReader(r)
+	if err != nil {
+		return err
+	}
+	ch := dec.Channels()
+	sr := dec.SampleRate()
+	if ch <= 0 {
+		return fmt.Errorf("empty ogg vorbis stream")
+	}
+	fbuf := make([]float32, 8192*ch)
+	first := true
+	for {
+		n, rErr := dec.Read(fbuf)
+		if n > 0 {
+			frames := n / ch
+			if frames > 0 {
+				out := make([]int16, frames*2)
+				for f := 0; f < frames; f++ {
+					l := floatToInt16(fbuf[f*ch])
+					rVal := l
+					if ch >= 2 {
+						rVal = floatToInt16(fbuf[f*ch+1])
+					}
+					out[f*2] = l
+					out[f*2+1] = rVal
+				}
+				if sr != TargetSampleRate && sr > 0 {
+					out = resampleStereo(out, sr, TargetSampleRate)
+				}
+				if !onChunk(out) {
+					return nil
+				}
+			}
+			if first {
+				first = false
+				fbuf = make([]float32, 16384*ch)
+			}
+		}
+		if rErr == io.EOF {
+			return nil
+		}
+		if rErr != nil {
+			return rErr
+		}
+	}
+}
+
+func streamDecodeFLAC(r io.Reader, onChunk func([]int16) bool) error {
+	stream, err := flac.New(r)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+
+	info := stream.Info
+	if info == nil || info.NChannels == 0 {
+		return fmt.Errorf("invalid flac stream info")
+	}
+	bps := int(info.BitsPerSample)
+	if bps <= 0 {
+		bps = 16
+	}
+	shift := bps - 16
+	sr := int(info.SampleRate)
+	chunk := make([]int16, 0, 16384)
+	flush := func() bool {
+		if len(chunk) == 0 {
+			return true
+		}
+		emit := chunk
+		if sr != TargetSampleRate && sr > 0 {
+			emit = resampleStereo(chunk, sr, TargetSampleRate)
+		}
+		chunk = make([]int16, 0, 32768)
+		return onChunk(emit)
+	}
+
+	for {
+		frame, fErr := stream.ParseNext()
+		if fErr == io.EOF {
+			flush()
+			return nil
+		}
+		if fErr != nil {
+			flush()
+			return nil
+		}
+		nCh := len(frame.Subframes)
+		if nCh == 0 {
+			continue
+		}
+		nSamples := len(frame.Subframes[0].Samples)
+		for i := 0; i < nSamples; i++ {
+			lRaw := frame.Subframes[0].Samples[i]
+			rRaw := lRaw
+			if nCh >= 2 && i < len(frame.Subframes[1].Samples) {
+				rRaw = frame.Subframes[1].Samples[i]
+			}
+			chunk = append(chunk, scaleBitDepth(lRaw, shift), scaleBitDepth(rRaw, shift))
+		}
+		if len(chunk) >= 16384 {
+			if !flush() {
+				return nil
+			}
+		}
 	}
 }
 
