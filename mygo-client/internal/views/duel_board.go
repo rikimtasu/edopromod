@@ -17,6 +17,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// duelCardDrag carries the source card metadata while dragging a card onto the duel field.
+type duelCardDrag struct {
+	Con     int
+	Loc     uint32
+	Seq     int
+	Code    uint32
+	Actions []duel.ActionOption
+}
+
 // DuelController attaches a full vanilla-parity Duel Board & ocgcore/TCP/Replay/Puzzle session to App.
 type DuelController struct {
 	App              *App
@@ -27,6 +36,13 @@ type DuelController struct {
 	SelectedCard     *ui.Signal[*duel.FieldCard]
 	MenuCardKey      *ui.Signal[string] // "con:loc:seq" of card currently showing action buttons
 	ConfirmSurrender *ui.Signal[bool]
+
+	// Drag-to-field state & drop-target auto-placement
+	DraggingCard        *ui.Signal[*duelCardDrag]
+	DragHoverZone       *ui.Signal[*duel.ZoneRef]
+	PendingDropZone     *duel.ZoneRef
+	PendingAttackTarget *duel.ZoneRef
+	lastRightClick      time.Time
 
 	// Pile viewer & quick-search drawer (GY / Banished / Extra)
 	PileModalOpen  *ui.Signal[bool]
@@ -69,6 +85,8 @@ func AttachDuelController(app *App) *DuelController {
 		SelectedCard:     ui.NewSignal[*duel.FieldCard](nil),
 		MenuCardKey:      ui.NewSignal(""),
 		ConfirmSurrender: ui.NewSignal(false),
+		DraggingCard:     ui.NewSignal[*duelCardDrag](nil),
+		DragHoverZone:    ui.NewSignal[*duel.ZoneRef](nil),
 		PileModalOpen:    ui.NewSignal(false),
 		PileModalTitle:   ui.NewSignal(""),
 		PileModalCards:   newSliceSignal([]*duel.FieldCard{}),
@@ -101,6 +119,40 @@ func (dc *DuelController) bump() {
 		dc.Version.Set(dc.Version.Get() + 1)
 		if dc.Session != nil && dc.Session.State != nil {
 			st := dc.Session.State
+			// Auto-place into the exact slot where the player dropped a dragged card.
+			if dc.PendingDropZone != nil {
+				pz := dc.PendingDropZone
+				switch st.ActivePrompt.Kind {
+				case duel.PromptSelectPlace:
+					dc.PendingDropZone = nil
+					if st.ActivePrompt.Min <= 1 && st.IsZoneSelectable(pz.Con, pz.Loc, pz.Seq) {
+						dc.Session.SendPlaceSelection(pz.Con, pz.Loc, pz.Seq)
+						return
+					}
+				case duel.PromptSelectPosition, duel.PromptSelectTribute, duel.PromptSelectCard, duel.PromptSelectSum:
+					// Keep pending zone through intermediate summon position / material prompts.
+				default:
+					dc.PendingDropZone = nil
+				}
+			}
+			// Auto-select the exact opponent monster when dragging an attacker onto it in Battle Phase.
+			if dc.PendingAttackTarget != nil {
+				pt := dc.PendingAttackTarget
+				switch st.ActivePrompt.Kind {
+				case duel.PromptSelectCard:
+					dc.PendingAttackTarget = nil
+					if st.ActivePrompt.Min == 1 && st.ActivePrompt.Max == 1 {
+						for _, ch := range st.ActivePrompt.Cards {
+							if ch.Con == pt.Con && ch.Loc == pt.Loc && ch.Seq == pt.Seq {
+								dc.Session.SendCardSelection([]int{ch.Index}, false)
+								return
+							}
+						}
+					}
+				default:
+					dc.PendingAttackTarget = nil
+				}
+			}
 			isLockedMode := dc.Session.Mode == "solo" || dc.Session.Mode == "online"
 			dc.App.DuelActive.Set(isLockedMode && st.Winner < 0)
 			dc.App.DuelSummary.Set(st.LastBanner)
@@ -165,6 +217,10 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.LogFilter.Set("all")
 	dc.MenuCardKey.Set("")
 	dc.SelectedCard.Set(nil)
+	dc.DraggingCard.Set(nil)
+	dc.DragHoverZone.Set(nil)
+	dc.PendingDropZone = nil
+	dc.PendingAttackTarget = nil
 	dc.ConfirmSurrender.Set(false)
 	dc.PileModalOpen.Set(false)
 	dc.SaveReplayOpen.Set(false)
@@ -246,7 +302,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 
 	case "online":
 		sess, err := duel.StartOnline(
-			db, cfg.Title, cfg.Host, cfg.Port, cfg.Pass,
+			db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
 			cfg.IsSrvPro, cfg.PlayerName, pDeck,
 			dc.bump,
 		)
@@ -335,6 +391,10 @@ func (dc *DuelController) Leave() {
 	dc.PileModalOpen.Set(false)
 	dc.SaveReplayOpen.Set(false)
 	dc.SelectedPlaces = nil
+	dc.DraggingCard.Set(nil)
+	dc.DragHoverZone.Set(nil)
+	dc.PendingDropZone = nil
+	dc.PendingAttackTarget = nil
 	dc.SortOrder = nil
 	dc.CounterAlloc = map[int]int{}
 	dc.App.DuelActive.Set(false)
@@ -377,8 +437,14 @@ func (dc *DuelController) Render() {
 		})
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		dc.PileModalOpen.Set(false)
-		dc.SaveReplayOpen.Set(false)
+		if dc.PileModalOpen.Get() || dc.SaveReplayOpen.Get() {
+			dc.PileModalOpen.Set(false)
+			dc.SaveReplayOpen.Set(false)
+			return
+		}
+		if dc.Session != nil && dc.Session.State != nil {
+			dc.handleRightClickCancel(dc.Session.State)
+		}
 	})
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -396,7 +462,11 @@ func (dc *DuelController) Render() {
 				s.Height(s.Fill),
 				s.Direction(s.Stacked),
 				s.Background(theme.BgCanvas),
-			).Children(func() {
+			).OnPointer(func(e ui.PointerEvent) {
+				if e.Kind == ui.PointerPress && e.Button == 1 {
+					dc.handleRightClickCancel(st)
+				}
+			}).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 					compact := dc.App.isCompact()
 					// 1. Top Duel HUD (LP Bars + Turn/Phase Strip + Mode Controls)
@@ -1094,7 +1164,13 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 		s.Direction(s.Stacked),
 		s.Background(theme.ColorCanvas),
 		s.Overflow(s.Clip),
-	).Children(func() {
+	).OnDragOver(func(v *duelCardDrag, over bool) {
+		if !over {
+			dc.DragHoverZone.Set(nil)
+		}
+	}).OnDrop(func(v *duelCardDrag, _ ui.Point) {
+		dc.handleCardDrop(st, v, nil)
+	}).Children(func() {
 		// Layer 1: Flat structural duel divider line (zero gradients, zero background noise)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			midY := r.Y + r.H*0.465
@@ -1314,10 +1390,15 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 			})
 		}
 
-		// Layer 4: Shadowverse: Worlds Beyond 60fps GPU VFX Overlay (100% click-through)
+		// Layer 4: Shadowverse: Worlds Beyond 60fps GPU VFX + Movement/Target/Drag Arrows (100% click-through)
 		if dc.FX != nil {
 			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-				dc.FX.Paint(p, r)
+				var dragFrom, dragTo *duel.ZoneRef
+				if d := dc.DraggingCard.Get(); d != nil {
+					dragFrom = &duel.ZoneRef{Con: d.Con, Loc: d.Loc, Seq: d.Seq}
+					dragTo = dc.DragHoverZone.Get()
+				}
+				dc.FX.PaintOverlay(p, r, st, dragFrom, dragTo)
 			})
 		}
 	})
@@ -1390,11 +1471,28 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	}
 	disabledZone := st.IsZoneDisabled(con, loc, seq)
 	targetedCard := card != nil && st.IsCardTargeted(con, loc, seq)
+	drag := dc.DraggingCard.Get()
+	dragValid := drag != nil && canDropOnSlot(st, drag, con, loc, seq, card != nil)
+	hoverZone := dc.DragHoverZone.Get()
+	dragHovered := dragValid && hoverZone != nil && hoverZone.Con == con && hoverZone.Loc == loc && hoverZone.Seq == seq
 
 	border := theme.ColorBorder
 	bg := theme.ColorSurface
 	bw := float32(1)
-	if disabledZone {
+	if dragHovered {
+		if con == 1 {
+			border = theme.DuelCrimson
+			bg = s.RGBA(110, 24, 38, 0.45)
+		} else {
+			border = theme.DuelEmerald
+			bg = s.RGBA(18, 76, 54, 0.48)
+		}
+		bw = 2.5
+	} else if dragValid {
+		border = theme.DuelEmerald.Alpha(0.75)
+		bg = s.RGBA(16, 56, 44, 0.25)
+		bw = 1.5
+	} else if disabledZone {
 		border = theme.InkMuted
 		bg = theme.ColorCanvas
 	} else if placePickedIdx >= 0 {
@@ -1437,7 +1535,17 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 		s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.BorderColor(theme.ColorAccent)),
-	).OnClick(func() {
+	).OnDragOver(func(v *duelCardDrag, over bool) {
+		if over && canDropOnSlot(st, v, con, loc, seq, card != nil) {
+			dc.DragHoverZone.Set(&duel.ZoneRef{Con: con, Loc: loc, Seq: seq})
+		} else if !over {
+			if cur := dc.DragHoverZone.Get(); cur != nil && cur.Con == con && cur.Loc == loc && cur.Seq == seq {
+				dc.DragHoverZone.Set(nil)
+			}
+		}
+	}).OnDrop(func(v *duelCardDrag, _ ui.Point) {
+		dc.handleCardDrop(st, v, &duel.ZoneRef{Con: con, Loc: loc, Seq: seq})
+	}).OnClick(func() {
 		if selectablePlace {
 			dc.handlePlaceClick(st, con, loc, seq)
 			return
@@ -1455,6 +1563,18 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 			dc.MenuCardKey.Set("")
 		}
 	})
+	if con == 0 && card != nil && len(actions) > 0 {
+		payload := &duelCardDrag{Con: con, Loc: loc, Seq: seq, Code: card.Code, Actions: actions}
+		el.Drag(payload).OnDragging(func(dragging bool) {
+			if dragging {
+				dc.SelectedCard.Set(card)
+				dc.DraggingCard.Set(payload)
+			} else {
+				dc.DraggingCard.Set(nil)
+				dc.DragHoverZone.Set(nil)
+			}
+		})
+	}
 
 	el.Children(func() {
 		if card == nil {
@@ -1663,16 +1783,7 @@ func (dc *DuelController) renderActionRibbon(st *duel.DuelState) {
 			for _, act := range actions {
 				a := act
 				ui.PrimaryButton(a.Label).Style(s.Padding(5, 12), s.FontSize(11.5)).OnClick(func() {
-					dc.MenuCardKey.Set("")
-					if st.ActivePrompt.Kind == duel.PromptBattleCmd {
-						cat := 0
-						if a.Category == 8 {
-							cat = 1 // Attack
-						}
-						dc.Session.SendInt(int32((a.Index << 16) | cat))
-					} else {
-						dc.Session.SendInt(int32((a.Index << 16) | a.Category))
-					}
+					dc.executeAction(st, a)
 				})
 			}
 			ui.Button("Cancel").Style(s.Padding(5, 10), s.FontSize(11.5)).OnClick(func() {
@@ -1718,7 +1829,7 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
 				h = baseH + 4
 			}
 
-			ui.Box().Style(
+			handEl := ui.Box().Style(
 				s.Width(cardW),
 				s.Height(h),
 				s.Radius(4),
@@ -1739,7 +1850,20 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
 				} else {
 					dc.MenuCardKey.Set("")
 				}
-			}).Children(func() {
+			})
+			if len(actions) > 0 {
+				payload := &duelCardDrag{Con: 0, Loc: duel.LocHand, Seq: idx, Code: card.Code, Actions: actions}
+				handEl.Drag(payload).OnDragging(func(dragging bool) {
+					if dragging {
+						dc.SelectedCard.Set(card)
+						dc.DraggingCard.Set(payload)
+					} else {
+						dc.DraggingCard.Set(nil)
+						dc.DragHoverZone.Set(nil)
+					}
+				})
+			}
+			handEl.Children(func() {
 				ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				if len(actions) > 0 {
 					actLbl := shortActionLabel(actions[0].Label)
@@ -1890,7 +2014,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 		s.Background(s.RGBA(8, 11, 18, 0.72)),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-	).Children(func() {
+	).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress && e.Button == 1 {
+			dc.handleRightClickCancel(st)
+		}
+	}).Children(func() {
 		ui.Column().Style(
 			s.Width(560),
 			s.MaxHeight(640),
@@ -1901,7 +2029,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			s.Padding(22),
 			s.Gap(14),
 			s.Align(s.Center),
-		).Children(func() {
+		).OnPointer(func(e ui.PointerEvent) {
+			if e.Kind == ui.PointerPress && e.Button == 1 {
+				dc.handleRightClickCancel(st)
+			}
+		}).Children(func() {
 			ui.Text(pr.Title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright), s.TextAlign(s.Center))
 
 			switch pr.Kind {
@@ -1974,7 +2106,10 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					})
 				})
 				if pr.Cancelable {
-					ui.Button("Decline Chain").OnClick(func() { dc.Session.SendInt(-1) })
+					ui.Column().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						ui.Button("Decline Chain").OnClick(func() { dc.Session.SendInt(-1) })
+						ui.Text("Right-click anywhere to decline").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+					})
 				}
 
 			case duel.PromptSelectCard, duel.PromptSelectTribute:
@@ -2522,4 +2657,185 @@ func (dc *DuelController) choiceCardName(st *duel.DuelState, c duel.CardChoice) 
 		}
 	}
 	return fmt.Sprintf("#%d", c.Code)
+}
+
+// handleRightClickCancel cancels/declines the active cancelable prompt, action ribbon, pile drawer,
+// or in-progress multi-zone pick on right-click (or Escape), matching vanilla EDOPro UX.
+func (dc *DuelController) handleRightClickCancel(st *duel.DuelState) {
+	now := time.Now()
+	if now.Sub(dc.lastRightClick) < 50*time.Millisecond {
+		return
+	}
+	dc.lastRightClick = now
+
+	if dc.PileModalOpen.Get() {
+		dc.PileModalOpen.Set(false)
+		return
+	}
+	if dc.MenuCardKey.Get() != "" {
+		dc.MenuCardKey.Set("")
+		return
+	}
+	if dc.Session == nil || st == nil {
+		return
+	}
+	pr := st.ActivePrompt
+	switch pr.Kind {
+	case duel.PromptSelectChain:
+		if pr.Cancelable {
+			dc.Session.SendInt(-1)
+		}
+	case duel.PromptSelectEffectYN, duel.PromptSelectYesNo:
+		dc.Session.SendInt(0)
+	case duel.PromptSelectCard, duel.PromptSelectTribute:
+		if pr.Cancelable {
+			dc.Session.SendCardSelection(nil, true)
+		}
+	case duel.PromptSelectUnselect:
+		if pr.Cancelable {
+			dc.Session.SendUnselectCard(0, true)
+		}
+	case duel.PromptSelectPlace:
+		if len(dc.SelectedPlaces) > 0 {
+			dc.SelectedPlaces = dc.SelectedPlaces[:len(dc.SelectedPlaces)-1]
+			dc.bump()
+		}
+	}
+}
+
+func (dc *DuelController) executeAction(st *duel.DuelState, a duel.ActionOption) {
+	if dc.Session == nil || st == nil {
+		return
+	}
+	dc.MenuCardKey.Set("")
+	if st.ActivePrompt.Kind == duel.PromptBattleCmd {
+		cat := 0
+		if a.Category == 8 {
+			cat = 1 // Attack
+		}
+		dc.Session.SendInt(int32((a.Index << 16) | cat))
+		return
+	}
+	dc.Session.SendInt(int32((a.Index << 16) | a.Category))
+}
+
+func canDropOnSlot(st *duel.DuelState, drag *duelCardDrag, con int, loc uint32, seq int, occupied bool) bool {
+	if st == nil || drag == nil || len(drag.Actions) == 0 {
+		return false
+	}
+	hasCat := func(cats ...int) bool {
+		for _, a := range drag.Actions {
+			for _, c := range cats {
+				if a.Category == c {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// Battle Phase: drag your monster onto opponent's monster zone (or opponent side) to attack.
+	if st.ActivePrompt.Kind == duel.PromptBattleCmd && hasCat(8) {
+		return con == 1 && loc == duel.LocMZone
+	}
+	// Main Phase: dropping onto your own zones.
+	if con != 0 {
+		return false
+	}
+	if drag.Loc == loc && drag.Seq == seq {
+		return false
+	}
+	if loc == duel.LocMZone {
+		if occupied {
+			return false
+		}
+		return hasCat(0, 1, 3, 5)
+	}
+	if loc == duel.LocSZone {
+		if occupied {
+			return false
+		}
+		return hasCat(4, 5)
+	}
+	return false
+}
+
+func (dc *DuelController) handleCardDrop(st *duel.DuelState, drag *duelCardDrag, target *duel.ZoneRef) {
+	dc.DraggingCard.Set(nil)
+	dc.DragHoverZone.Set(nil)
+	if dc.Session == nil || st == nil || drag == nil {
+		return
+	}
+	act, ok := pickActionForDrop(st, drag, target)
+	if !ok {
+		return
+	}
+	dc.PendingDropZone = nil
+	dc.PendingAttackTarget = nil
+	if target != nil {
+		if st.ActivePrompt.Kind == duel.PromptBattleCmd && act.Category == 8 && target.Con == 1 && target.Loc == duel.LocMZone {
+			cp := *target
+			dc.PendingAttackTarget = &cp
+		} else if target.Con == 0 && (target.Loc == duel.LocMZone || target.Loc == duel.LocSZone) {
+			cp := *target
+			dc.PendingDropZone = &cp
+		}
+	}
+	dc.executeAction(st, act)
+}
+
+func pickActionForDrop(st *duel.DuelState, drag *duelCardDrag, target *duel.ZoneRef) (duel.ActionOption, bool) {
+	if st == nil || drag == nil {
+		return duel.ActionOption{}, false
+	}
+	actions := st.ActionsForCard(drag.Con, drag.Loc, drag.Seq)
+	if len(actions) == 0 {
+		return duel.ActionOption{}, false
+	}
+	findCat := func(cats ...int) (duel.ActionOption, bool) {
+		for _, want := range cats {
+			for _, a := range actions {
+				if a.Category == want {
+					return a, true
+				}
+			}
+		}
+		return duel.ActionOption{}, false
+	}
+
+	// Battle Phase drop: prioritize Attack when dragged to opponent side or general field.
+	if st.ActivePrompt.Kind == duel.PromptBattleCmd {
+		if target != nil && target.Con == 1 {
+			if a, ok := findCat(8); ok {
+				return a, true
+			}
+			return duel.ActionOption{}, false
+		}
+		if a, ok := findCat(8, 5); ok {
+			return a, true
+		}
+		return actions[0], true
+	}
+
+	// Dropped directly onto a specific player zone
+	if target != nil {
+		if target.Con != 0 {
+			return duel.ActionOption{}, false
+		}
+		if target.Loc == duel.LocMZone {
+			if a, ok := findCat(0, 1, 3, 5, 2); ok {
+				return a, true
+			}
+		} else if target.Loc == duel.LocSZone {
+			if a, ok := findCat(5, 4); ok {
+				return a, true
+			}
+		}
+		return actions[0], true
+	}
+
+	// Dropped anywhere on the open playmat: execute primary play (Summon / SpSummon / Activate / Set / Repos).
+	if a, ok := findCat(0, 1, 5, 8, 4, 3, 2); ok {
+		return a, true
+	}
+	return actions[0], true
 }

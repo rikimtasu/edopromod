@@ -114,11 +114,18 @@ func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 	case duel.VisualChain:
 		dur = 980 * time.Millisecond
 		accent = theme.ColorAccent
+	case duel.VisualTarget:
+		dur = 1150 * time.Millisecond
+		if ev.FromCon == 1 {
+			accent = theme.DuelCrimson
+		} else {
+			accent = theme.ColorAccent
+		}
 	case duel.VisualDraw:
-		dur = 480 * time.Millisecond
+		dur = 520 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualMove:
-		dur = 460 * time.Millisecond
+		dur = 680 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualDestroy:
 		dur = 740 * time.Millisecond
@@ -225,6 +232,11 @@ func (fx *DuelFX) DisplayLP(target [2]int, now time.Time) ([2]int, bool) {
 }
 
 func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
+	fx.PaintOverlay(p, r, nil, nil, nil)
+}
+
+// PaintOverlay renders active GPU VFX plus persistent live chain-target arrows and drag-aiming arrows.
+func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dragFrom *duel.ZoneRef, dragTo *duel.ZoneRef) {
 	fx.mu.Lock()
 	now := fx.fixedNow
 	if now.IsZero() {
@@ -244,7 +256,18 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 	fx.events = active
 	fx.mu.Unlock()
 
-	if len(snapshot) == 0 {
+	hasChainArrows := false
+	if st != nil {
+		for _, cl := range st.ChainStack {
+			if !cl.Solved && cl.Loc != 0 && len(cl.Targets) > 0 {
+				hasChainArrows = true
+				break
+			}
+		}
+	}
+	hasDragArrow := dragFrom != nil && dragTo != nil
+
+	if len(snapshot) == 0 && !hasChainArrows && !hasDragArrow {
 		return
 	}
 
@@ -276,6 +299,43 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 	}
 
 	drawAll := func() {
+		// Persistent live targeting arrows for active chain links
+		if hasChainArrows {
+			for _, cl := range st.ChainStack {
+				if cl.Solved || cl.Loc == 0 || len(cl.Targets) == 0 {
+					continue
+				}
+				col := theme.ColorAccent
+				if cl.Con == 1 {
+					col = theme.DuelCrimson
+				}
+				w := float32(3.2)
+				alpha := float32(0.78)
+				if cl.Solving {
+					w = 4.4
+					alpha = 0.96
+				}
+				sx, sy := zoneAnchor(r, cl.Con, cl.Loc, cl.Seq)
+				for _, tg := range cl.Targets {
+					tx, ty := zoneAnchor(r, tg.Con, tg.Loc, tg.Seq)
+					mx, my := arrowArcControl(sx, sy, tx, ty, 38)
+					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, w, 13, col, theme.ColorInk, alpha, true)
+				}
+			}
+		}
+
+		// Live drag-to-field aiming arrow
+		if hasDragArrow {
+			sx, sy := zoneAnchor(r, dragFrom.Con, dragFrom.Loc, dragFrom.Seq)
+			tx, ty := zoneAnchor(r, dragTo.Con, dragTo.Loc, dragTo.Seq)
+			col := theme.DuelEmerald
+			if dragTo.Con == 1 {
+				col = theme.DuelCrimson
+			}
+			mx, my := arrowArcControl(sx, sy, tx, ty, 44)
+			paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, 4.0, 14, col, theme.ColorInk, 0.92, true)
+		}
+
 		for _, it := range snapshot {
 			elapsed := now.Sub(it.start)
 			t := clamp01(float32(elapsed.Seconds() / it.duration.Seconds()))
@@ -286,6 +346,8 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 				fx.paintDestroyShatter(p, r, it, t, reduce)
 			case duel.VisualChain:
 				fx.paintChainVortex(p, r, it, t, elapsed, reduce)
+			case duel.VisualTarget:
+				fx.paintTargetArrow(p, r, it, t, reduce)
 			case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
 				fx.paintSummonImpact(p, r, it, t, elapsed, reduce)
 			case duel.VisualAttack:
@@ -536,14 +598,8 @@ func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float
 		head := easeSnappy(lt)
 		tail := clamp01((t - 0.20) / 0.42)
 		if head > tail {
-			var path ui.Path
-			path.MoveTo(sx, sy).QuadTo(mx, my, tx, ty).Trim(tail, head)
 			fade := clamp01(1.0 - max32(0, t-0.38)/0.26)
-			p.StrokePath(&path, 6.5, accent.Alpha(0.86*fade))
-			p.StrokePath(&path, 2.2, theme.ColorInk.Alpha(0.96*fade))
-
-			px, py := quadBezier(sx, sy, mx, my, tx, ty, head)
-			paintDiamond(p, px, py, 9.5*fade, theme.ColorInk.Alpha(0.96*fade))
+			paintCurvedArrow(p, sx, sy, mx, my, tx, ty, tail, head, 5.8, 16, accent, theme.ColorInk, fade, false)
 		}
 	}
 
@@ -617,6 +673,38 @@ func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, theme.ColorAccent.Alpha(fade))
 }
 
+func (fx *DuelFX) paintTargetArrow(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
+	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
+	tx, ty := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+	dist := float32(math.Hypot(float64(tx-sx), float64(ty-sy)))
+	fade := clamp01(1.0 - max32(0, t-0.76)/0.24)
+	if dist < 14 {
+		// Self-targeting effect: crisp pulsing reticle ring on the card itself
+		rad := float32(28) + easeSnappy(clamp01(t/0.35))*18
+		p.StrokePath(circlePath(tx, ty, rad), 3.0, it.accent.Alpha(0.92*fade))
+		p.StrokePath(circlePath(tx, ty, rad*0.72), 1.6, theme.ColorInk.Alpha(0.85*fade))
+		return
+	}
+
+	head := float32(1.0)
+	if !reduce {
+		head = easeSnappy(clamp01(t / 0.28))
+	}
+	mx, my := arrowArcControl(sx, sy, tx, ty, 42)
+	paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, head, 4.4, 15, it.accent, theme.ColorInk, fade, head >= 0.92)
+
+	// Optional CL badge near arrow midpoint for chain-link targets
+	if it.ev.LinkNo > 0 && head > 0.55 {
+		bx, by := quadBezier(sx, sy, mx, my, tx, ty, 0.5)
+		badge := fmt.Sprintf("CL%d", it.ev.LinkNo)
+		l := p.ShapeText(badge, s.Of(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold)), 0)
+		br := ui.Rect{X: bx - l.Width*0.5 - 5, Y: by - l.Height*0.5 - 2, W: l.Width + 10, H: l.Height + 4}
+		p.Fill(br, theme.ColorSurface.Alpha(0.95*fade), 4)
+		p.Border(br, it.accent.Alpha(fade), 1.2, 4)
+		p.Text(l, bx-l.Width*0.5, by-l.Height*0.5, it.accent.Alpha(fade))
+	}
+}
+
 func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
 	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
 	tx, ty := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
@@ -630,23 +718,15 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	c2y := sy + dy*0.82 - 44
 
 	head := easeSnappy(t)
-	tail := clamp01(head - 0.36)
 	fade := clamp01(1.0 - max32(0, t-0.72)/0.28)
 
-	// Layered velocity ribbon trail sampled cleanly along the cubic Bezier arc
-	var path ui.Path
-	const segs = 18
-	for i := 0; i <= segs; i++ {
-		u := tail + (head-tail)*float32(i)/segs
-		bx, by := cubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, u)
-		if i == 0 {
-			path.MoveTo(bx, by)
-		} else {
-			path.LineTo(bx, by)
-		}
+	// Clear directional arrow from source zone pointing straight to destination zone
+	mx, my := arrowArcControl(sx, sy, tx, ty, 44)
+	arrowHeadT := easeSnappy(clamp01(t / 0.55))
+	if reduce {
+		arrowHeadT = 1.0
 	}
-	p.StrokePath(&path, 4.0, it.accent.Alpha(0.55*fade))
-	p.StrokePath(&path, 1.6, theme.ColorInk.Alpha(0.88*fade))
+	paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, arrowHeadT, 3.6, 13, it.accent, theme.ColorInk, 0.88*fade, arrowHeadT >= 0.90)
 
 	px, py := cubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, head)
 	// Airborne lift scale peaks at mid-arc
@@ -834,12 +914,20 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 		return float32(idx-2) * zoneStep
 	}
 
+	loc = loc &^ duel.LocOverlay
 	switch loc {
 	case duel.LocMZone:
+		// Left EMZ = Player M5 / Opponent M6; Right EMZ = Player M6 / Opponent M5.
 		if seq == 5 {
+			if con == 1 {
+				return cx + zoneStep, r.Y + r.H*0.465
+			}
 			return cx - zoneStep, r.Y + r.H*0.465
 		}
 		if seq == 6 {
+			if con == 1 {
+				return cx - zoneStep, r.Y + r.H*0.465
+			}
 			return cx + zoneStep, r.Y + r.H*0.465
 		}
 		if con == 0 {
@@ -878,10 +966,17 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 		}
 		return cx - 3.4*zoneStep, r.Y + r.H*0.40
 	case duel.LocHand:
-		if con == 0 {
-			return cx, r.Y + r.H - 64
+		handSpread := float32(seq-2) * 52
+		if handSpread < -180 {
+			handSpread = -180
 		}
-		return cx, r.Y + 42
+		if handSpread > 180 {
+			handSpread = 180
+		}
+		if con == 0 {
+			return cx + handSpread, r.Y + r.H - 64
+		}
+		return cx - handSpread*0.5, r.Y + 42
 	}
 	return cx, r.Y + r.H*0.465
 }
@@ -981,6 +1076,92 @@ func scaleAround(cx, cy, sc float32) ui.Matrix {
 func quadBezier(x0, y0, cx, cy, x1, y1, t float32) (float32, float32) {
 	u := 1 - t
 	return u*u*x0 + 2*u*t*cx + t*t*x1, u*u*y0 + 2*u*t*cy + t*t*y1
+}
+
+func quadBezierDeriv(x0, y0, cx, cy, x1, y1, t float32) (float32, float32) {
+	u := 1 - t
+	return 2*u*(cx-x0) + 2*t*(x1-cx), 2*u*(cy-y0) + 2*t*(y1-cy)
+}
+
+func arrowArcControl(sx, sy, tx, ty, lift float32) (float32, float32) {
+	dx := tx - sx
+	dy := ty - sy
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	if dist < 1 {
+		return sx, sy - lift
+	}
+	// Perpendicular normal bowing cleanly upward/outward so horizontal and vertical arrows both curve nicely
+	nx := -dy / dist
+	ny := dx / dist
+	if ny > 0 {
+		nx = -nx
+		ny = -ny
+	}
+	bend := clampFloat(dist*0.18, 16, lift)
+	return (sx+tx)*0.5 + nx*bend, (sy+ty)*0.5 + ny*bend
+}
+
+// paintCurvedArrow draws a dual-stroke curved directional arrow with a sharp filled arrowhead
+// and optional origin/target reticle markers.
+func paintCurvedArrow(
+	p *ui.Painter,
+	sx, sy, cx, cy, tx, ty float32,
+	tailT, headT, width, headSize float32,
+	mainCol, coreCol s.Color,
+	alpha float32,
+	showEndpoints bool,
+) {
+	if alpha <= 0.01 || headT <= tailT+0.01 {
+		return
+	}
+	dist := float32(math.Hypot(float64(tx-sx), float64(ty-sy)))
+	if dist < 12 {
+		return
+	}
+
+	// Sample the curved shaft up to slightly before the arrowhead base so the tip stays razor sharp.
+	var shaft ui.Path
+	const segs = 20
+	for i := 0; i <= segs; i++ {
+		u := tailT + (headT-tailT)*float32(i)/segs
+		bx, by := quadBezier(sx, sy, cx, cy, tx, ty, u)
+		if i == 0 {
+			shaft.MoveTo(bx, by)
+		} else {
+			shaft.LineTo(bx, by)
+		}
+	}
+	p.StrokePath(&shaft, width+2.2, theme.ColorCanvas.Alpha(0.65*alpha))
+	p.StrokePath(&shaft, width, mainCol.Alpha(0.92*alpha))
+	p.StrokePath(&shaft, max32(1.2, width*0.36), coreCol.Alpha(0.90*alpha))
+
+	// Sharp chevron arrowhead at headT
+	tipX, tipY := quadBezier(sx, sy, cx, cy, tx, ty, headT)
+	vx, vy := quadBezierDeriv(sx, sy, cx, cy, tx, ty, headT)
+	vLen := float32(math.Hypot(float64(vx), float64(vy)))
+	if vLen > 0.001 {
+		ux, uy := vx/vLen, vy/vLen
+		px, py := -uy, ux // perpendicular
+		baseX := tipX - ux*headSize
+		baseY := tipY - uy*headSize
+		notchX := tipX - ux*(headSize*0.72)
+		notchY := tipY - uy*(headSize*0.72)
+		wing := headSize * 0.54
+
+		var head ui.Path
+		head.MoveTo(tipX, tipY).
+			LineTo(baseX+px*wing, baseY+py*wing).
+			LineTo(notchX, notchY).
+			LineTo(baseX-px*wing, baseY-py*wing).
+			Close()
+		p.FillPath(&head, mainCol.Alpha(0.98*alpha))
+		p.StrokePath(&head, 1.1, coreCol.Alpha(0.90*alpha))
+	}
+
+	if showEndpoints {
+		p.Fill(ui.Rect{X: sx - 4, Y: sy - 4, W: 8, H: 8}, mainCol.Alpha(0.90*alpha), 4)
+		p.StrokePath(circlePath(tx, ty, 18), 2.0, mainCol.Alpha(0.85*alpha))
+	}
 }
 
 func cubicBezier(x0, y0, x1, y1, x2, y2, x3, y3, t float32) (float32, float32) {

@@ -47,18 +47,156 @@ func (s ServerConfig) IsSrvPro() bool {
 // RoomInfo represents a live lobby room or SrvPro quick-join room.
 type RoomInfo struct {
 	ID           string
+	NumericID    uint32
 	Name         string
 	Pass         string
 	AllowedCards string
+	AllowedRule  int // raw EDOPro rule index (0=OCG, 1=TCG, 2=OCG/TCG, 3=Prerelease, 4=Anything goes)
 	Mode         string
+	Team1        int
+	Team2        int
+	BestOf       int
+	IsRelay      bool
 	Rule         string
 	Banlist      string
+	BanlistHash  uint32
 	Players      string
 	Notes        string
 	Status       string // "Open", "Started", "Quick-Join"
 	Locked       bool
 	Started      bool
+	IsCustom     bool // non-standard MR5 / LP / deck sizes / no_check / no_shuffle (matches vanilla room coloring)
 	IsPreset     bool
+}
+
+// Vanilla EDOPro duel flag & forbidden type bitmasks (matching gframe/ocgapi_constants.h).
+const (
+	duelUseTrapsInNewChain     uint64 = 0x04
+	duel6StepBattleStep        uint64 = 0x08
+	duelPseudoShuffle          uint64 = 0x10
+	duelTriggerPrivateKnow     uint64 = 0x20
+	duelRelay                  uint64 = 0x80
+	duelOCGObsoleteIgnition    uint64 = 0x100
+	duel1stTurnDraw            uint64 = 0x200
+	duel1FaceUpField           uint64 = 0x400
+	duelPZone                  uint64 = 0x800
+	duelSeparatePZone          uint64 = 0x1000
+	duelEMZone                 uint64 = 0x2000
+	duelFSXMMZone              uint64 = 0x4000
+	duelTrapMonstersNotUseZone uint64 = 0x8000
+	duelReturnToDeckTriggers   uint64 = 0x10000
+	duelTriggerOnlyInLoc       uint64 = 0x20000
+	duelSpSummonOnceOldNegate  uint64 = 0x40000
+	duelCannotSummonOathOld    uint64 = 0x80000
+	duelNoStandbyPhase         uint64 = 0x100000
+	duelNoMainPhase2           uint64 = 0x200000
+	duel3ColumnsField          uint64 = 0x400000
+	duelDrawUntil5             uint64 = 0x800000
+	duelNoHandLimit            uint64 = 0x1000000
+	duelUnlimitedSummons       uint64 = 0x2000000
+	duelInvertedQuickPriority  uint64 = 0x4000000
+	duelEquipNotSentMissingTgt uint64 = 0x8000000
+	duel0ATKDestroyed          uint64 = 0x10000000
+	duelStoreAttackReplays     uint64 = 0x20000000
+	duelSingleChainDamageSub   uint64 = 0x40000000
+	duelCanReposNonSumPlayer   uint64 = 0x80000000
+	duelTCGSegocNonPublic      uint64 = 0x100000000
+	duelTCGSegocFirstTrigger   uint64 = 0x200000000
+	duelTCGFastEffectIgnition  uint64 = 0x400000000
+	duelExtraDeckRitual        uint64 = 0x800000000
+
+	duelModeSpeed = duel3ColumnsField | duelNoMainPhase2 | duelTrapMonstersNotUseZone | duelTriggerOnlyInLoc
+	duelModeRush  = duel3ColumnsField | duelNoMainPhase2 | duelNoStandbyPhase | duel1stTurnDraw |
+		duelInvertedQuickPriority | duelDrawUntil5 | duelNoHandLimit | duelUnlimitedSummons |
+		duelTrapMonstersNotUseZone | duelTriggerOnlyInLoc | duelExtraDeckRitual
+	duelModeMR1  = duelOCGObsoleteIgnition | duel1stTurnDraw | duel1FaceUpField | duelSpSummonOnceOldNegate | duelReturnToDeckTriggers | duelCannotSummonOathOld
+	duelModeGOAT = duelModeMR1 | duelTCGFastEffectIgnition | duelUseTrapsInNewChain | duel6StepBattleStep |
+		duelTriggerPrivateKnow | duelEquipNotSentMissingTgt | duel0ATKDestroyed | duelStoreAttackReplays |
+		duelSingleChainDamageSub | duelCanReposNonSumPlayer | duelTCGSegocNonPublic | duelTCGSegocFirstTrigger
+	duelModeMR2 = duel1stTurnDraw | duel1FaceUpField | duelSpSummonOnceOldNegate | duelReturnToDeckTriggers | duelCannotSummonOathOld
+	duelModeMR3 = duelPZone | duelSeparatePZone | duelSpSummonOnceOldNegate | duelReturnToDeckTriggers | duelCannotSummonOathOld
+	duelModeMR4 = duelPZone | duelEMZone | duelSpSummonOnceOldNegate | duelReturnToDeckTriggers | duelCannotSummonOathOld
+	duelModeMR5 = duelPZone | duelEMZone | duelFSXMMZone | duelTrapMonstersNotUseZone | duelTriggerOnlyInLoc
+
+	duelModeMR1Forb uint32 = TypeXyz | TypePendulum | TypeLink
+	duelModeMR2Forb uint32 = TypePendulum | TypeLink
+	duelModeMR3Forb uint32 = TypeLink
+	duelModeMR4Forb uint32 = 0
+	duelModeMR5Forb uint32 = 0
+)
+
+// FormatEDOProRule decodes an EDOPro room's (duel_flag, forbidden_types) into the exact vanilla EDOPro Rule column string
+// (MR 1..5, TCG MR 1..5, GOAT, Rush, Speed, Custom) and returns the numeric master rule (1..5, or 6 for non-MR).
+func FormatEDOProRule(duelFlag uint64, forbidden uint32) (string, int) {
+	if duelFlag == 0 {
+		return "MR 5", 5
+	}
+	clean := duelFlag &^ (duelRelay | duelTCGSegocNonPublic | duelPseudoShuffle)
+	rule := 6
+	switch clean {
+	case duelModeMR1:
+		if forbidden == duelModeMR1Forb {
+			rule = 1
+		}
+	case duelModeMR2:
+		if forbidden == duelModeMR2Forb {
+			rule = 2
+		}
+	case duelModeMR3:
+		if forbidden == duelModeMR3Forb {
+			rule = 3
+		}
+	case duelModeMR4:
+		if forbidden == duelModeMR4Forb {
+			rule = 4
+		}
+	case duelModeMR5:
+		if forbidden == duelModeMR5Forb {
+			rule = 5
+		}
+	}
+	if rule == 6 {
+		noRelay := duelFlag &^ (duelRelay | duelPseudoShuffle)
+		switch noRelay {
+		case duelModeGOAT:
+			return "GOAT", 6
+		case duelModeRush:
+			return "Rush", 6
+		case duelModeSpeed:
+			return "Speed", 6
+		default:
+			return "Custom", 6
+		}
+	}
+	prefix := ""
+	if duelFlag&duelTCGSegocNonPublic != 0 {
+		prefix = "TCG "
+	}
+	return fmt.Sprintf("%sMR %d", prefix, rule), rule
+}
+
+// FormatAllowedCards maps EDOPro's room.rule integer to vanilla strings.conf !system (1900 + rule).
+func FormatAllowedCards(rule int) string {
+	switch rule {
+	case 0:
+		return "OCG"
+	case 1:
+		return "TCG"
+	case 2, 5:
+		return "OCG/TCG"
+	case 3:
+		return "Prerelease"
+	case 4:
+		return "Anything goes"
+	case 10:
+		return "Speed"
+	case 11:
+		return "Rush"
+	case 12:
+		return "Legend"
+	default:
+		return "OCG/TCG"
+	}
 }
 
 type configsFile struct {
@@ -145,11 +283,16 @@ func SrvProPresets() []RoomInfo {
 			Name:         "M#",
 			Pass:         "M#",
 			AllowedCards: "OCG/TCG",
-			Mode:         "Match (Bo3)",
-			Rule:         "MR5",
+			AllowedRule:  2,
+			Mode:         "[1vs1] (best of 3)",
+			Team1:        1,
+			Team2:        1,
+			BestOf:       3,
+			Rule:         "MR 5",
 			Banlist:      "OCG Latest",
 			Players:      "M#",
-			Status:       "Quick-Join",
+			Notes:        "SrvPro Match (Best of 3, MR 5, 8000 LP)",
+			Status:       "Open",
 			IsPreset:     true,
 		},
 		{
@@ -157,11 +300,16 @@ func SrvProPresets() []RoomInfo {
 			Name:         "S#",
 			Pass:         "S#",
 			AllowedCards: "OCG/TCG",
-			Mode:         "Single (Bo1)",
-			Rule:         "MR5",
+			AllowedRule:  2,
+			Mode:         "[1vs1]",
+			Team1:        1,
+			Team2:        1,
+			BestOf:       1,
+			Rule:         "MR 5",
 			Banlist:      "OCG Latest",
 			Players:      "S#",
-			Status:       "Quick-Join",
+			Notes:        "SrvPro Single Duel (MR 5, 8000 LP)",
+			Status:       "Open",
 			IsPreset:     true,
 		},
 		{
@@ -169,11 +317,16 @@ func SrvProPresets() []RoomInfo {
 			Name:         "T#",
 			Pass:         "T#",
 			AllowedCards: "OCG/TCG",
-			Mode:         "Tag (2v2)",
-			Rule:         "MR5",
+			AllowedRule:  2,
+			Mode:         "[2vs2]",
+			Team1:        2,
+			Team2:        2,
+			BestOf:       1,
+			Rule:         "MR 5",
 			Banlist:      "OCG Latest",
 			Players:      "T#",
-			Status:       "Quick-Join",
+			Notes:        "SrvPro 2v2 Tag Duel (MR 5)",
+			Status:       "Open",
 			IsPreset:     true,
 		},
 		{
@@ -181,11 +334,16 @@ func SrvProPresets() []RoomInfo {
 			Name:         "AI#",
 			Pass:         "AI#",
 			AllowedCards: "OCG/TCG",
-			Mode:         "Single vs AI",
-			Rule:         "MR5",
+			AllowedRule:  2,
+			Mode:         "[1vs1]",
+			Team1:        1,
+			Team2:        1,
+			BestOf:       1,
+			Rule:         "MR 5",
 			Banlist:      "OCG Latest",
 			Players:      "AI#",
-			Status:       "Quick-Join",
+			Notes:        "SrvPro Server AI Duel",
+			Status:       "Open",
 			IsPreset:     true,
 		},
 	}
@@ -201,11 +359,22 @@ type edoproRoomJSON struct {
 	Team2        int             `json:"team2"`
 	BestOf       int             `json:"best_of"`
 	DuelFlag     uint64          `json:"duel_flag"`
-	Forbidden    int             `json:"forbidden_types"`
+	Forbidden    uint32          `json:"forbidden_types"`
+	ExtraRules   int             `json:"extra_rules"`
 	BanlistHash  uint32          `json:"banlist_hash"`
 	BanlistName  string          `json:"banlist_name"`
 	Rule         int             `json:"rule"`
 	StartLP      int             `json:"start_lp"`
+	StartHand    int             `json:"start_hand"`
+	DrawCount    int             `json:"draw_count"`
+	NoCheck      bool            `json:"no_check"`
+	NoShuffle    bool            `json:"no_shuffle"`
+	MainMin      int             `json:"main_min"`
+	MainMax      int             `json:"main_max"`
+	ExtraMin     int             `json:"extra_min"`
+	ExtraMax     int             `json:"extra_max"`
+	SideMin      int             `json:"side_min"`
+	SideMax      int             `json:"side_max"`
 	IsStarted    string          `json:"istart"`
 	Users        []struct {
 		Name string `json:"name"`
@@ -218,7 +387,7 @@ type edoproRoomListResp struct {
 }
 
 // FetchRooms queries live EDOPro JSON rooms or returns SrvPro quick-join rooms (with automatic 403 fallback).
-func FetchRooms(ctx context.Context, srv ServerConfig) ([]RoomInfo, string, error) {
+func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, string, error) {
 	if srv.IsSrvPro() && strings.EqualFold(srv.RoomListType, "preset_only") {
 		return SrvProPresets(), "SrvPro Quick-Join Rooms (TCP Verified)", nil
 	}
@@ -279,9 +448,24 @@ func FetchRooms(ctx context.Context, srv ServerConfig) ([]RoomInfo, string, erro
 		return nil, "", err
 	}
 
-	rooms := make([]RoomInfo, 0, len(parsed.Rooms))
-	for _, r := range parsed.Rooms {
+	rooms := ParseEDOProRoomsJSON(parsed.Rooms, db)
+
+	if len(rooms) == 0 && srv.IsSrvPro() {
+		return SrvProPresets(), "SrvPro Quick-Join Rooms", nil
+	}
+	return rooms, fmt.Sprintf("%d live rooms", len(rooms)), nil
+}
+
+// ParseEDOProRoomsJSON converts raw EDOPro /api/getrooms entries into display-ready RoomInfo rows
+// matching vanilla gframe/server_lobby.cpp (rule, banlist hash lookup, relay flag, custom-room detection).
+func ParseEDOProRoomsJSON(rawRooms []edoproRoomJSON, db *CardDB) []RoomInfo {
+	rooms := make([]RoomInfo, 0, len(rawRooms))
+	for _, r := range rawRooms {
 		idStr := strings.Trim(string(r.RoomID), `"`)
+		var numID uint32
+		if n, err := fmt.Sscanf(idStr, "%d", &numID); err != nil || n != 1 {
+			numID = 0
+		}
 		var players []string
 		for _, u := range r.Users {
 			if strings.TrimSpace(u.Name) != "" {
@@ -295,61 +479,93 @@ func FetchRooms(ctx context.Context, srv ServerConfig) ([]RoomInfo, string, erro
 		if t2 == 0 {
 			t2 = 1
 		}
-		mode := fmt.Sprintf("%dv%d", t1, t2)
+		isRelay := (r.DuelFlag & duelRelay) != 0
+		mode := fmt.Sprintf("[%dvs%d]", t1, t2)
 		if r.BestOf > 1 {
-			mode += fmt.Sprintf(" (Bo%d)", r.BestOf)
+			mode += fmt.Sprintf(" (best of %d)", r.BestOf)
+		}
+		if isRelay {
+			mode += " (Relay)"
 		}
 		started := strings.EqualFold(r.IsStarted, "start") || strings.EqualFold(r.IsStarted, "true")
 		status := "Open"
 		if started {
 			status = "Started"
 		}
-		ban := r.BanlistName
+		ban := strings.TrimSpace(r.BanlistName)
 		if ban == "" {
-			ban = "Standard"
+			if db != nil {
+				ban = db.BanlistNameByHash(r.BanlistHash)
+			} else if r.BanlistHash == 0 {
+				ban = "N/A"
+			} else {
+				ban = "???"
+			}
 		}
-		allowed := "OCG/TCG"
-		switch r.Rule {
-		case 0:
-			allowed = "OCG"
-		case 1:
-			allowed = "TCG"
-		case 2, 5:
-			allowed = "OCG/TCG"
-		case 3:
-			allowed = "Prerelease"
-		case 4:
-			allowed = "Anything goes"
-		}
+		ruleStr, ruleNum := FormatEDOProRule(r.DuelFlag, r.Forbidden)
+		allowed := FormatAllowedCards(r.Rule)
+
+		// Vanilla EDOPro custom-room check (server_lobby.cpp:145)
+		noShuffle := r.NoShuffle || (r.DuelFlag&duelPseudoShuffle) != 0
+		normalSizes := (r.MainMin == 0 || r.MainMin == 40) &&
+			(r.MainMax == 0 || r.MainMax == 60) &&
+			r.ExtraMin == 0 &&
+			(r.ExtraMax == 0 || r.ExtraMax == 15) &&
+			r.SideMin == 0 &&
+			(r.SideMax == 0 || r.SideMax == 15)
+		normalLP := r.StartLP == 0 || r.StartLP == 8000
+		normalHand := r.StartHand == 0 || r.StartHand == 5
+		normalDraw := r.DrawCount == 0 || r.DrawCount == 1
+		isNormal := ruleNum == 5 && !r.NoCheck && normalSizes && !noShuffle && normalLP && normalHand && normalDraw
+
 		rooms = append(rooms, RoomInfo{
 			ID:           idStr,
+			NumericID:    numID,
 			Name:         r.RoomName,
 			Pass:         idStr,
 			AllowedCards: allowed,
+			AllowedRule:  r.Rule,
 			Mode:         mode,
-			Rule:         "MR5",
+			Team1:        t1,
+			Team2:        t2,
+			BestOf:       r.BestOf,
+			IsRelay:      isRelay,
+			Rule:         ruleStr,
 			Banlist:      ban,
+			BanlistHash:  r.BanlistHash,
 			Players:      strings.Join(players, ", "),
 			Notes:        r.RoomNotes,
 			Status:       status,
 			Locked:       r.NeedPass,
 			Started:      started,
+			IsCustom:     !isNormal,
 		})
 	}
 
-	// Open rooms first
+	// Open rooms first, then Started rooms (matching vanilla server_lobby.cpp:159-162)
 	sort.SliceStable(rooms, func(i, j int) bool {
 		if rooms[i].Started != rooms[j].Started {
 			return !rooms[i].Started
 		}
-		if rooms[i].Locked != rooms[j].Locked {
-			return !rooms[i].Locked
-		}
 		return false
 	})
+	return rooms
+}
 
-	if len(rooms) == 0 && srv.IsSrvPro() {
-		return SrvProPresets(), "SrvPro Quick-Join Rooms", nil
+// ResolveRoomBanlists re-resolves Banlist names against a freshly loaded CardDB (e.g., if rooms arrived before CardDB finished loading).
+func ResolveRoomBanlists(rooms []RoomInfo, db *CardDB) []RoomInfo {
+	if db == nil || len(rooms) == 0 {
+		return rooms
 	}
-	return rooms, fmt.Sprintf("%d live rooms", len(rooms)), nil
+	out := make([]RoomInfo, len(rooms))
+	copy(out, rooms)
+	for i := range out {
+		if out[i].IsPreset {
+			continue
+		}
+		if out[i].Banlist == "" || out[i].Banlist == "???" || out[i].Banlist == "Standard" {
+			out[i].Banlist = db.BanlistNameByHash(out[i].BanlistHash)
+		}
+	}
+	return out
 }

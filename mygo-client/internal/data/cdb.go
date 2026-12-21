@@ -416,8 +416,10 @@ func (c *Card) SetcodeList() []uint16 {
 
 // Banlist represents a single section from *.lflist.conf.
 type Banlist struct {
-	Name   string
-	Limits map[uint32]int // cardID -> 0 (Forbidden), 1 (Limited), 2 (Semi-Limited)
+	Name      string
+	Hash      uint32
+	Whitelist bool
+	Limits    map[uint32]int // cardID -> 0 (Forbidden), 1 (Limited), 2 (Semi-Limited), 3 (Unlimited/Whitelist)
 }
 
 func (b *Banlist) LimitOf(c *Card) int {
@@ -432,19 +434,23 @@ func (b *Banlist) LimitOf(c *Card) int {
 			return v
 		}
 	}
+	if b.Whitelist {
+		return 0
+	}
 	return 3
 }
 
 // CardDB holds all loaded cards, archetype setnames, and banlists.
 type CardDB struct {
-	Root         string
-	Cards        map[uint32]*Card
-	Sorted       []*Card
-	Setnames     map[uint16]string
-	AllSetnames  []string
-	SystemStrs   map[int]string
-	Banlists     []*Banlist
-	BanlistNames []string
+	Root           string
+	Cards          map[uint32]*Card
+	Sorted         []*Card
+	Setnames       map[uint16]string
+	AllSetnames    []string
+	SystemStrs     map[int]string
+	Banlists       []*Banlist
+	BanlistNames   []string
+	BanlistsByHash map[uint32]*Banlist
 }
 
 // ResolveDesc resolves an ocgcore / YGOPro effect or prompt description ID
@@ -571,10 +577,11 @@ func LoadCardDB(root string) (*CardDB, error) {
 // LoadCardDBWithLang loads the card database and optionally applies a localized language overlay.
 func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 	db := &CardDB{
-		Root:       root,
-		Cards:      make(map[uint32]*Card, 16000),
-		Setnames:   make(map[uint16]string, 800),
-		SystemStrs: make(map[int]string, 1024),
+		Root:           root,
+		Cards:          make(map[uint32]*Card, 16000),
+		Setnames:       make(map[uint16]string, 800),
+		SystemStrs:     make(map[int]string, 1024),
+		BanlistsByHash: make(map[uint32]*Banlist, 64),
 	}
 
 	// 1. Parse strings.conf (!setname and !system)
@@ -681,11 +688,16 @@ func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 		return strings.ToLower(db.AllSetnames[i]) < strings.ToLower(db.AllSetnames[j])
 	})
 
-	// 6. Parse Banlists from repositories/lflists/*.lflist.conf
+	// 6. Parse Banlists from expansions/lflist.conf, lflist.conf, repositories/lflists/, and lflists/
+	db.loadBanlistFile(filepath.Join(root, "expansions", "lflist.conf"))
+	db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
 	db.loadBanlists(filepath.Join(root, "repositories", "lflists"))
-	if len(db.Banlists) == 0 {
-		db.loadBanlists(filepath.Join(root, "lflists"))
-	}
+	db.loadBanlists(filepath.Join(root, "lflists"))
+	// Append "N/A (Unlimited)" option at the end with hash 0 (matching vanilla EDOPro N/A banlist)
+	naList := &Banlist{Name: "N/A (Unlimited)", Hash: 0, Limits: map[uint32]int{}}
+	db.Banlists = append(db.Banlists, naList)
+	db.BanlistNames = append(db.BanlistNames, naList.Name)
+	db.BanlistsByHash[0] = naList
 
 	return db, nil
 }
@@ -871,44 +883,107 @@ func (db *CardDB) loadBanlists(dir string) {
 	})
 
 	for _, file := range files {
-		f, err := os.Open(file)
-		if err != nil {
+		db.loadBanlistFile(file)
+	}
+}
+
+// loadBanlistFile parses one *.lflist.conf file and computes the exact vanilla EDOPro LFList hash
+// (matching gframe/deck_manager.cpp LoadLFListSingle).
+func (db *CardDB) loadBanlistFile(file string) {
+	f, err := os.Open(file)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	if db.BanlistsByHash == nil {
+		db.BanlistsByHash = make(map[uint32]*Banlist, 64)
+	}
+
+	commit := func(bl *Banlist) {
+		if bl == nil || bl.Name == "" {
+			return
+		}
+		if _, dup := db.BanlistsByHash[bl.Hash]; dup && bl.Hash != 0 {
+			return
+		}
+		db.Banlists = append(db.Banlists, bl)
+		db.BanlistNames = append(db.BanlistNames, bl.Name)
+		db.BanlistsByHash[bl.Hash] = bl
+	}
+
+	sc := bufio.NewScanner(f)
+	var cur *Banlist
+	for sc.Scan() {
+		line := strings.TrimSpace(strings.TrimSuffix(sc.Text(), "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		sc := bufio.NewScanner(f)
-		var cur *Banlist
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			if strings.HasPrefix(line, "!") {
-				name := strings.TrimSpace(strings.TrimPrefix(line, "!"))
-				if name != "" {
-					cur = &Banlist{Name: name, Limits: make(map[uint32]int, 256)}
-					db.Banlists = append(db.Banlists, cur)
-					db.BanlistNames = append(db.BanlistNames, name)
+		if strings.HasPrefix(line, "!") {
+			commit(cur)
+			name := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+			if name != "" {
+				cur = &Banlist{
+					Name:   name,
+					Hash:   0x7dfcee6a,
+					Limits: make(map[uint32]int, 256),
 				}
-				continue
+			} else {
+				cur = nil
 			}
-			if cur == nil {
-				continue
-			}
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				continue
-			}
-			id, err1 := strconv.ParseUint(fields[0], 10, 32)
-			lim, err2 := strconv.Atoi(fields[1])
-			if err1 == nil && err2 == nil && lim >= 0 && lim <= 2 {
-				cur.Limits[uint32(id)] = lim
-			}
+			continue
 		}
-		f.Close()
+		if cur == nil {
+			continue
+		}
+		if strings.HasPrefix(line, "$whitelist") {
+			cur.Whitelist = true
+			continue
+		}
+		sp := strings.IndexByte(line, ' ')
+		if sp <= 0 {
+			continue
+		}
+		id64, err1 := strconv.ParseUint(strings.TrimSpace(line[:sp]), 10, 32)
+		if err1 != nil || id64 == 0 {
+			continue
+		}
+		rest := strings.TrimLeft(line[sp+1:], " \t")
+		end := 0
+		for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || (end == 0 && rest[end] == '-')) {
+			end++
+		}
+		if end == 0 {
+			continue
+		}
+		lim, err2 := strconv.Atoi(rest[:end])
+		if err2 != nil {
+			continue
+		}
+		code := uint32(id64)
+		cur.Limits[code] = lim
+		shiftL := uint(27+lim) & 31
+		shiftR := uint(5-lim) & 31
+		cur.Hash = cur.Hash ^ ((code << 18) | (code >> 14)) ^ ((code << shiftL) | (code >> shiftR))
 	}
-	// Append "Unlimited" option at the end
-	db.Banlists = append(db.Banlists, &Banlist{Name: "N/A (Unlimited)", Limits: map[uint32]int{}})
-	db.BanlistNames = append(db.BanlistNames, "N/A (Unlimited)")
+	commit(cur)
+}
+
+// BanlistNameByHash resolves an EDOPro room's banlist_hash to its human-readable LFList name.
+// Matches vanilla gframe/server_lobby.cpp (0 -> "N/A", unknown -> "???").
+func (db *CardDB) BanlistNameByHash(hash uint32) string {
+	if hash == 0 {
+		return "N/A"
+	}
+	if db != nil && db.BanlistsByHash != nil {
+		if bl := db.BanlistsByHash[hash]; bl != nil && bl.Name != "" {
+			if bl.Name == "N/A (Unlimited)" {
+				return "N/A"
+			}
+			return bl.Name
+		}
+	}
+	return "???"
 }
 
 func (db *CardDB) BanlistByName(name string) *Banlist {

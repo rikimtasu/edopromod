@@ -37,6 +37,7 @@ type DuelLaunchConfig struct {
 	Title        string
 	Host         string
 	Port         int
+	GameID       uint32 // EDOPro roomid when joining an existing EDOPro room
 	Pass         string
 	IsSrvPro     bool
 	PlayerName   string
@@ -75,13 +76,20 @@ type App struct {
 	DB *data.CardDB
 
 	// Servers & Rooms
-	Servers         *ui.Signal[[]data.ServerConfig]
-	SelectedServer  *ui.Signal[int]
-	Rooms           *ui.Signal[[]data.RoomInfo]
-	RoomFilter      *ui.Signal[string]
-	RoomsLoading    *ui.Signal[bool]
-	CustomRoomPass  *ui.Signal[string]
-	ShowStartedRoom *ui.Signal[bool]
+	Servers           *ui.Signal[[]data.ServerConfig]
+	SelectedServer    *ui.Signal[int]
+	Rooms             *ui.Signal[[]data.RoomInfo]
+	RoomFilter        *ui.Signal[string]
+	RoomAllowedFilter *ui.Signal[string]
+	RoomBanlistFilter *ui.Signal[string]
+	RoomRelayOnly     *ui.Signal[bool]
+	RoomsLoading      *ui.Signal[bool]
+	CustomRoomPass    *ui.Signal[string]
+	ShowStartedRoom   *ui.Signal[bool]
+	ShowLockedRoom    *ui.Signal[bool]
+	LockedRoomOpen    *ui.Signal[bool]
+	LockedRoomPass    *ui.Signal[string]
+	LockedRoomTarget  *ui.Signal[*data.RoomInfo]
 
 	// Host Room Modal
 	HostOpen       *ui.Signal[bool]
@@ -275,8 +283,14 @@ type App struct {
 	SetHidePasscodes  *ui.Signal[bool]
 	SetAddCardNames   *ui.Signal[bool]
 	SetAutoSaveReplay *ui.Signal[bool]
+	SetAutoUpdateBot  *ui.Signal[bool]
 	SetCustomBG       *ui.Signal[string]
 	SetCustomCover    *ui.Signal[string]
+	BotVersion        *ui.Signal[string]
+	BotLatestVersion  *ui.Signal[string]
+	BotInstalledOK    *ui.Signal[bool]
+	BotUpdating       *ui.Signal[bool]
+	BotUpdateStatus   *ui.Signal[string]
 	Repos             *ui.Signal[[]data.RepoInfo]
 	ReposSyncing      *ui.Signal[bool]
 
@@ -349,6 +363,12 @@ func NewApp(root string, dispatch func(func())) *App {
 		eng = audio.NewEngine(root, audioCfg)
 	}
 
+	botMeta, _, botOK := data.LoadInstalledBotVersion(root)
+	botVer := botMeta.Version
+	if botVer == "" && botOK {
+		botVer = "bundled"
+	}
+
 	a := &App{
 		Root:     root,
 		Config:   cfg,
@@ -363,13 +383,20 @@ func NewApp(root string, dispatch func(func())) *App {
 		DBReady:    ui.NewSignal(false),
 		AudioMuted: ui.NewSignal(false),
 
-		Servers:         newSliceSignal(servers),
-		SelectedServer:  ui.NewSignal(0),
-		Rooms:           newSliceSignal(data.SrvProPresets()),
-		RoomFilter:      ui.NewSignal(""),
-		RoomsLoading:    ui.NewSignal(false),
-		CustomRoomPass:  ui.NewSignal("M#"),
-		ShowStartedRoom: ui.NewSignal(true),
+		Servers:           newSliceSignal(servers),
+		SelectedServer:    ui.NewSignal(0),
+		Rooms:             newSliceSignal(data.SrvProPresets()),
+		RoomFilter:        ui.NewSignal(""),
+		RoomAllowedFilter: ui.NewSignal("All Cards"),
+		RoomBanlistFilter: ui.NewSignal("All Banlists"),
+		RoomRelayOnly:     ui.NewSignal(false),
+		RoomsLoading:      ui.NewSignal(false),
+		CustomRoomPass:    ui.NewSignal("M#"),
+		ShowStartedRoom:   ui.NewSignal(false),
+		ShowLockedRoom:    ui.NewSignal(false),
+		LockedRoomOpen:    ui.NewSignal(false),
+		LockedRoomPass:    ui.NewSignal(""),
+		LockedRoomTarget:  ui.NewSignal[*data.RoomInfo](nil),
 
 		HostOpen:       ui.NewSignal(false),
 		HostPresets:    newSliceSignal(data.AllRoomPresets(root)),
@@ -549,8 +576,14 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetHidePasscodes:  ui.NewSignal(cfg.HidePasscodes),
 		SetAddCardNames:   ui.NewSignal(cfg.AddCardNames),
 		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
+		SetAutoUpdateBot:  ui.NewSignal(cfg.AutoUpdateBot),
 		SetCustomBG:       ui.NewSignal(cfg.CustomBG),
 		SetCustomCover:    ui.NewSignal(cfg.CustomCover),
+		BotVersion:        ui.NewSignal(botVer),
+		BotLatestVersion:  ui.NewSignal(""),
+		BotInstalledOK:    ui.NewSignal(botOK),
+		BotUpdating:       ui.NewSignal(false),
+		BotUpdateStatus:   ui.NewSignal(""),
 		Repos:             newSliceSignal(data.LoadRepos(root)),
 		ReposSyncing:      ui.NewSignal(false),
 		ReposStatus:       ui.NewSignal(""),
@@ -667,6 +700,12 @@ func (a *App) StartAsync() {
 		// Auto-sync card databases, banlists, Lua scripts, puzzles, starter decks, and audio on launch.
 		if data.ShouldBackgroundSync(a.Root, 6*time.Hour) {
 			a.runAutoBootstrap(false)
+		}
+		// Independently check & update the built-in EDOPBot sidecars without updating the main app.
+		if a.Config.AutoUpdateBot || !a.BotInstalledOK.Get() {
+			if data.ShouldAutoCheckBot(a.Root, 6*time.Hour) {
+				a.runBotUpdate(false, false)
+			}
 		}
 	}()
 
@@ -787,6 +826,124 @@ func (a *App) runAutoBootstrap(force bool) {
 	})
 }
 
+// UpdateBotNow triggers a manual check & in-place update of EDOPBot from rikimtasu/edopbot.
+func (a *App) UpdateBotNow() {
+	if a.BotUpdating.Get() {
+		return
+	}
+	if a.DuelActive.Get() || a.DeckAIRunning.Get() {
+		msg := a.T("settings.bot_busy")
+		a.BotUpdateStatus.Set(msg)
+		a.ShowToast(msg)
+		return
+	}
+	go func() {
+		a.runBotUpdate(true, false)
+	}()
+}
+
+// runBotUpdate checks rikimtasu/edopbot GitHub Releases and updates only the built-in bot sidecars in place.
+func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
+	if a.BotUpdating.Get() {
+		return
+	}
+	if a.DuelActive.Get() || a.DeckAIRunning.Get() {
+		if manual {
+			a.uiDo(func() {
+				msg := a.T("settings.bot_busy")
+				a.BotUpdateStatus.Set(msg)
+				a.ShowToast(msg)
+			})
+		}
+		return
+	}
+
+	a.uiDo(func() {
+		a.BotUpdating.Set(true)
+		if manual {
+			a.BotUpdateStatus.Set("Checking latest EDOPBot release...")
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	res, err := data.UpdateBotToLatest(ctx, a.Root, data.BotUpdateOptions{
+		IgnoreCooldown: manual,
+		ForceReinstall: forceReinstall,
+		Cooldown:       6 * time.Hour,
+		OnProgress: func(status string) {
+			a.uiDo(func() {
+				a.BotUpdateStatus.Set(status)
+				if strings.HasPrefix(status, "Downloading") || strings.HasPrefix(status, "Installing") {
+					a.SyncBanner.Set(status)
+				}
+			})
+		},
+	})
+
+	if a.DeckOpt != nil {
+		a.DeckOpt.RefreshPaths()
+	}
+	meta, _, botOK := data.LoadInstalledBotVersion(a.Root)
+	ver := meta.Version
+	if ver == "" && botOK {
+		ver = "bundled"
+	}
+
+	var refreshedArches []string
+	if res.Updated && a.DeckOpt != nil {
+		if db := a.GetDB(); db != nil {
+			refreshedArches = a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+		}
+	}
+
+	a.uiDo(func() {
+		a.BotUpdating.Set(false)
+		a.BotInstalledOK.Set(botOK)
+		a.BotVersion.Set(ver)
+		if res.Release != nil && res.Release.TagName != "" {
+			a.BotLatestVersion.Set(res.Release.TagName)
+		}
+		if strings.Contains(a.SyncBanner.Get(), "EDOPBot") {
+			a.SyncBanner.Set("")
+		}
+		if len(refreshedArches) > 0 {
+			a.DeckAIArchetype.Set(refreshedArches)
+		}
+		if err != nil {
+			if manual {
+				msg := "Bot update failed: " + err.Error()
+				a.BotUpdateStatus.Set(msg)
+				a.ShowToast(msg)
+			} else {
+				a.BotUpdateStatus.Set("")
+			}
+			return
+		}
+		if res.Updated {
+			if botOK && a.SoloBotEngine.Get() == "Built-in AI" {
+				a.SoloBotEngine.Set("EDOPBot")
+			}
+			msg := a.Tf("settings.bot_updated", res.CurrentVersion)
+			a.BotUpdateStatus.Set(msg)
+			a.ShowToast(msg)
+			return
+		}
+		if manual {
+			shownVer := ver
+			if shownVer == "" {
+				shownVer = a.T("settings.bot_bundled")
+			}
+			msg := a.Tf("settings.bot_up_to_date", shownVer)
+			a.BotUpdateStatus.Set(msg)
+			a.ShowToast(msg)
+		} else {
+			a.BotUpdateStatus.Set("")
+		}
+	})
+}
+
 // ReloadDBAsync reloads cards.cdb, banlists, and language packs in the background (after repo sync or language switch).
 func (a *App) ReloadDBAsync(lang string) {
 	go func() {
@@ -857,6 +1014,9 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)
 		a.SelectedBanlist.Set(db.BanlistNames[0])
+	}
+	if curRooms := a.Rooms.Get(); len(curRooms) > 0 {
+		a.Rooms.Set(data.ResolveRoomBanlists(curRooms, db))
 	}
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
@@ -986,7 +1146,7 @@ func (a *App) RefreshRooms() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		rooms, _, err := data.FetchRooms(ctx, srv)
+		rooms, _, err := data.FetchRooms(ctx, srv, a.GetDB())
 		a.uiDo(func() {
 			a.RoomsLoading.Set(false)
 			if err != nil {
@@ -1085,6 +1245,15 @@ func (a *App) View() {
 		}
 	})
 
+	// Persist built-in bot auto-update toggle immediately when switched.
+	ui.Effect(func() {
+		autoBot := a.SetAutoUpdateBot.Get()
+		if a.Config != nil && a.Config.AutoUpdateBot != autoBot {
+			a.Config.AutoUpdateBot = autoBot
+			_ = a.Config.Save()
+		}
+	})
+
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -1152,6 +1321,7 @@ func (a *App) View() {
 		a.renderEffectFilterModal()
 		a.renderHostRoomModal()
 		a.renderDirectConnectModal()
+		a.renderLockedRoomModal()
 		a.renderReplayRenameModal()
 		a.renderVideoExportModal()
 		a.renderDeckNotesModal()

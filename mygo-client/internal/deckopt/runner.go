@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -43,6 +44,7 @@ type Result struct {
 }
 
 type Runner struct {
+	mu         sync.RWMutex
 	Root       string
 	DeckOptExe string
 	EdopBotExe string
@@ -50,16 +52,29 @@ type Runner struct {
 }
 
 func NewRunner(root string) *Runner {
-	return &Runner{
-		Root:       root,
-		DeckOptExe: data.FindSidecarBinary(root, "deckopt"),
-		EdopBotExe: data.FindSidecarBinary(root, "edopbot"),
-		IndexerExe: data.FindSidecarBinary(root, "indexer"),
-	}
+	r := &Runner{Root: root}
+	r.RefreshPaths()
+	return r
+}
+
+// RefreshPaths re-discovers sidecar binary paths after an in-place bot update.
+func (r *Runner) RefreshPaths() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.DeckOptExe = data.FindSidecarBinary(r.Root, "deckopt")
+	r.EdopBotExe = data.FindSidecarBinary(r.Root, "edopbot")
+	r.IndexerExe = data.FindSidecarBinary(r.Root, "indexer")
+}
+
+func (r *Runner) paths() (deckOpt, edopBot, indexer string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.DeckOptExe, r.EdopBotExe, r.IndexerExe
 }
 
 func (r *Runner) Available() bool {
-	return r.DeckOptExe != ""
+	deckOpt, _, _ := r.paths()
+	return deckOpt != ""
 }
 
 func (r *Runner) cdbPath() string {
@@ -119,12 +134,13 @@ func (r *Runner) ListMergedArchetypes(db *data.CardDB, format string) []string {
 	}
 
 	// 1. Official deckopt meta presets
-	if r.DeckOptExe != "" {
+	deckOptExe, _, _ := r.paths()
+	if deckOptExe != "" {
 		args := []string{"-list-deck-types", "-format", nonEmpty(format, "ocg")}
 		if lf := r.lflistsDir(); lf != "" {
 			args = append(args, "-lflists", lf)
 		}
-		cmd := exec.Command(r.DeckOptExe, args...)
+		cmd := exec.Command(deckOptExe, args...)
 		cmd.Dir = r.Root
 		if raw, err := cmd.CombinedOutput(); err == nil {
 			for _, line := range strings.Split(string(raw), "\n") {
@@ -160,15 +176,16 @@ func (r *Runner) ListMergedArchetypes(db *data.CardDB, format string) []string {
 
 // Run executes deckopt.exe asynchronously (call in goroutine).
 func (r *Runner) Run(ctx context.Context, req Request) Result {
-	if r.DeckOptExe == "" {
+	deckOptExe, _, indexerExe := r.paths()
+	if deckOptExe == "" {
 		return Result{Success: false, Report: "Error: deckopt.exe sidecar not found under ./runtime/sidecars/edopbot/"}
 	}
 
 	// Ensure card_index.db exists
 	idxPath := r.indexPath()
 	if st, err := os.Stat(idxPath); err != nil || st.Size() < 4096 {
-		if r.IndexerExe != "" && r.scriptsDir() != "" {
-			idxCmd := exec.CommandContext(ctx, r.IndexerExe,
+		if indexerExe != "" && r.scriptsDir() != "" {
+			idxCmd := exec.CommandContext(ctx, indexerExe,
 				"-cdb", r.cdbPath(),
 				"-scripts", r.scriptsDir(),
 				"-out", idxPath,
@@ -272,7 +289,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 		suggested = data.SanitizeDeckName(nonEmpty(strings.TrimSpace(req.Query)+" Brew", "AI Brew"))
 	}
 
-	cmd := exec.CommandContext(ctx, r.DeckOptExe, args...)
+	cmd := exec.CommandContext(ctx, deckOptExe, args...)
 	cmd.Dir = r.Root
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -318,7 +335,8 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 
 // SpawnBotClient starts edopbot.exe connecting to host:port with the requested deck or autobuild archetype.
 func (r *Runner) SpawnBotClient(ctx context.Context, host string, port int, pass, botName, deckPath, autobuildQuery, format string) (*exec.Cmd, error) {
-	if r.EdopBotExe == "" {
+	_, edopBotExe, _ := r.paths()
+	if edopBotExe == "" {
 		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/")
 	}
 	args := []string{
@@ -346,7 +364,7 @@ func (r *Runner) SpawnBotClient(ctx context.Context, host string, port int, pass
 	if idx := r.indexPath(); fileExists(idx) {
 		args = append(args, "-index", idx)
 	}
-	cmd := exec.CommandContext(ctx, r.EdopBotExe, args...)
+	cmd := exec.CommandContext(ctx, edopBotExe, args...)
 	cmd.Dir = r.Root
 	if err := cmd.Start(); err != nil {
 		return nil, err

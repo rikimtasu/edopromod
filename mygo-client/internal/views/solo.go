@@ -85,7 +85,32 @@ func (a *App) renderSoloBotForm() {
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
 				).Children(func() {
-					ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+						ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Dynamic(func() {
+							ver := a.BotVersion.Get()
+							ok := a.BotInstalledOK.Get()
+							updating := a.BotUpdating.Get()
+							badge := "EDOPBot"
+							if ver != "" && ver != "bundled" {
+								badge = "EDOPBot " + ver
+							} else if !ok {
+								badge = "EDOPBot · " + a.T("settings.bot_missing")
+							}
+							btnLbl := a.T("settings.bot_update")
+							if updating {
+								btnLbl = a.T("settings.bot_updating")
+							}
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Text(badge).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+								ui.Button(btnLbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									if !updating {
+										a.UpdateBotNow()
+									}
+								})
+							})
+						})
+					})
 
 					formRow(a.T("solo.your_deck"), func() {
 						ui.Dynamic(func() {
@@ -149,6 +174,9 @@ func (a *App) renderSoloBotForm() {
 					ui.Dynamic(func() {
 						if msg := a.SoloStatus.Get(); msg != "" {
 							ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
+						}
+						if bmsg := a.BotUpdateStatus.Get(); bmsg != "" {
+							ui.Text(bmsg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 						}
 					})
 				})

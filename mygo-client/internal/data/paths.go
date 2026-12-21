@@ -78,3 +78,25 @@ func FindSidecarBinary(root, name string) string {
 	}
 	return ""
 }
+
+// ResolveBotSidecarDir returns the directory where edopbot sidecar binaries live (or should be installed).
+// It prefers an existing sidecars/edopbot folder under root, then any discovered sidecar directory,
+// falling back to <root>/sidecars/edopbot so standalone updates always land beside the app.
+func ResolveBotSidecarDir(root string) string {
+	local := filepath.Join(root, "sidecars", "edopbot")
+	if st, err := os.Stat(local); err == nil && st.IsDir() {
+		if abs, err := filepath.Abs(local); err == nil {
+			return abs
+		}
+		return local
+	}
+	for _, bin := range []string{"edopbot", "deckopt", "indexer"} {
+		if found := FindSidecarBinary(root, bin); found != "" {
+			return filepath.Dir(found)
+		}
+	}
+	if abs, err := filepath.Abs(local); err == nil {
+		return abs
+	}
+	return local
+}

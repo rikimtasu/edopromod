@@ -132,15 +132,25 @@ type FieldCard struct {
 	Overlays []uint32
 }
 
+// ZoneRef identifies a specific card zone on the duel field (in local perspective).
+type ZoneRef struct {
+	Con int
+	Loc uint32
+	Seq int
+}
+
 // ChainLink tracks an active effect on the chain stack.
 type ChainLink struct {
 	LinkNo  int
 	Code    uint32
 	Con     int
+	Loc     uint32
+	Seq     int
 	Name    string
 	Solving bool
 	Solved  bool
 	Negated bool
+	Targets []ZoneRef
 }
 
 // ChatMessage stores a line in the duel chat log.
@@ -189,6 +199,7 @@ const (
 	VisualFlipSummon
 	VisualAttack
 	VisualChain
+	VisualTarget
 	VisualDraw
 	VisualMove
 	VisualDestroy
@@ -250,6 +261,7 @@ type Prompt struct {
 	Title           string
 	Cancelable      bool
 	Forced          bool
+	SpeCount        uint8 // SelectChain timing hint count (0 = no special timing, 0x7f = trigger selection)
 	Min             int
 	Max             int
 	MustCount       int    // SelectSum must-select card count
@@ -938,6 +950,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		if uint32(curr.loc)&LocOverlay != 0 {
 			s.attachOverlay(pCurr, int(curr.seq), card.Code)
+			if uint32(prev.loc) != 0 {
+				s.emitVisual(VisualEvent{
+					Kind: VisualMove, Code: card.Code, CardName: s.cardName(card.Code),
+					FromCon: pPrev, FromLoc: uint32(prev.loc) &^ LocOverlay, FromSeq: int(prev.seq),
+					ToCon: pCurr, ToLoc: uint32(curr.loc) &^ LocOverlay, ToSeq: int(curr.seq),
+				})
+			}
 			break
 		}
 		card.Con = pCurr
@@ -947,38 +966,35 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.fillStats(card)
 		s.placeAt(pCurr, uint32(curr.loc), int(curr.seq), card)
 
+		destroyedOnField := false
 		if uint32(curr.loc) == LocMZone && card.IsFaceUp() {
 			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s placed %s on field", s.PlayerNames[pCurr], s.cardName(card.Code)))
 		} else if uint32(curr.loc) == LocGrave {
 			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s sent to GY", s.cardName(card.Code)))
 			// ReasonDestroy = 0x1
 			if reason&0x1 != 0 && (uint32(prev.loc) == LocMZone || uint32(prev.loc) == LocSZone) {
+				destroyedOnField = true
 				s.emitAudio("destroyed", "")
 				s.emitVisual(VisualEvent{
 					Kind: VisualDestroy, Code: card.Code, CardName: s.cardName(card.Code),
 					FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
 					ToCon: pCurr, ToLoc: LocGrave,
 				})
-			} else if uint32(prev.loc) == LocMZone || uint32(prev.loc) == LocSZone || uint32(prev.loc) == LocHand {
-				s.emitVisual(VisualEvent{
-					Kind: VisualMove, Code: card.Code,
-					FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
-					ToCon: pCurr, ToLoc: LocGrave,
-				})
 			}
 		} else if uint32(curr.loc) == LocRemoved {
 			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s banished", s.cardName(card.Code)))
-			s.emitVisual(VisualEvent{
-				Kind: VisualMove, Code: card.Code,
-				FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
-				ToCon: pCurr, ToLoc: LocRemoved,
-			})
-		} else if uint32(prev.loc) != 0 && uint32(curr.loc) != 0 && (uint32(prev.loc) != uint32(curr.loc) || pPrev != pCurr) {
-			s.emitVisual(VisualEvent{
-				Kind: VisualMove, Code: card.Code,
-				FromCon: pPrev, FromLoc: uint32(prev.loc), FromSeq: int(prev.seq),
-				ToCon: pCurr, ToLoc: uint32(curr.loc), ToSeq: int(curr.seq),
-			})
+		}
+
+		fromLoc := uint32(prev.loc) &^ LocOverlay
+		toLoc := uint32(curr.loc) &^ LocOverlay
+		if fromLoc != 0 && toLoc != 0 && (fromLoc != toLoc || pPrev != pCurr || int(prev.seq) != int(curr.seq)) {
+			if !destroyedOnField {
+				s.emitVisual(VisualEvent{
+					Kind: VisualMove, Code: card.Code, CardName: s.cardName(card.Code),
+					FromCon: pPrev, FromLoc: fromLoc, FromSeq: int(prev.seq),
+					ToCon: pCurr, ToLoc: toLoc, ToSeq: int(curr.seq),
+				})
+			}
 		}
 
 	case MsgPosChange:
@@ -1052,6 +1068,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			LinkNo: linkNo,
 			Code:   code,
 			Con:    con,
+			Loc:    uint32(wl.loc) &^ LocOverlay,
+			Seq:    int(wl.seq),
 			Name:   name,
 		})
 		s.AddLogEvent(LogChain, con, code, fmt.Sprintf("CL%d: %s activated %s", linkNo, s.PlayerNames[con], name))
@@ -1150,13 +1168,46 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if msgType == MsgBecomeTarget && s.TargetedZones == nil {
 			s.TargetedZones = map[string]bool{}
 		}
+		// Identify active chain link (resolving link if solving, else latest link on stack) for target arrows.
+		activeChainIdx := -1
+		if len(s.ChainStack) > 0 {
+			activeChainIdx = len(s.ChainStack) - 1
+			for ci := range s.ChainStack {
+				if s.ChainStack[ci].Solving {
+					activeChainIdx = ci
+					break
+				}
+			}
+		}
 		for i := 0; i < cnt; i++ {
 			wl := r.readLoc(compat)
 			p := s.mapPlayer(wl.con)
-			loc := uint32(wl.loc)
+			loc := uint32(wl.loc) &^ LocOverlay
 			seq := int(wl.seq)
 			if msgType == MsgBecomeTarget {
 				s.TargetedZones[fmt.Sprintf("%d:%d:%d", p, loc, seq)] = true
+			}
+			if activeChainIdx >= 0 && loc != 0 {
+				cl := &s.ChainStack[activeChainIdx]
+				if msgType == MsgBecomeTarget {
+					dup := false
+					for _, tg := range cl.Targets {
+						if tg.Con == p && tg.Loc == loc && tg.Seq == seq {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						cl.Targets = append(cl.Targets, ZoneRef{Con: p, Loc: loc, Seq: seq})
+					}
+				}
+				if cl.Loc != 0 {
+					s.emitVisual(VisualEvent{
+						Kind: VisualTarget, Code: cl.Code, CardName: cl.Name, LinkNo: cl.LinkNo,
+						FromCon: cl.Con, FromLoc: cl.Loc, FromSeq: cl.Seq,
+						ToCon: p, ToLoc: loc, ToSeq: seq,
+					})
+				}
 			}
 			fc := s.getCard(p, loc, seq)
 			name := "face-down card"
@@ -1189,6 +1240,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		tgCard := s.getCard(pDst, uint32(dst.loc), int(dst.seq))
 		if eqCard != nil && tgCard != nil {
 			s.AddLogEvent(LogMove, pSrc, eqCard.Code, fmt.Sprintf("%s equipped to %s", s.cardName(eqCard.Code), s.cardName(tgCard.Code)))
+			s.emitVisual(VisualEvent{
+				Kind: VisualTarget, Code: eqCard.Code, CardName: s.cardName(eqCard.Code),
+				FromCon: pSrc, FromLoc: uint32(src.loc) &^ LocOverlay, FromSeq: int(src.seq),
+				ToCon: pDst, ToLoc: uint32(dst.loc) &^ LocOverlay, ToSeq: int(dst.seq),
+			})
 		}
 
 	case MsgUnequip:
@@ -1203,6 +1259,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		dstCard := s.getCard(pDst, uint32(dst.loc), int(dst.seq))
 		if srcCard != nil && dstCard != nil {
 			s.AddLogEvent(LogChain, pSrc, srcCard.Code, fmt.Sprintf("%s continuously targets %s", s.cardName(srcCard.Code), s.cardName(dstCard.Code)))
+			s.emitVisual(VisualEvent{
+				Kind: VisualTarget, Code: srcCard.Code, CardName: s.cardName(srcCard.Code),
+				FromCon: pSrc, FromLoc: uint32(src.loc) &^ LocOverlay, FromSeq: int(src.seq),
+				ToCon: pDst, ToLoc: uint32(dst.loc) &^ LocOverlay, ToSeq: int(dst.seq),
+			})
 		}
 
 	case MsgCancelTarget:
@@ -1650,14 +1711,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgSelectChain:
 		rp := int(r.u8())
 		var cnt int
+		var speCount uint8
 		var forced bool
 		if compat {
 			cnt = int(r.u8())
-			_ = r.u8() // specount
+			speCount = r.u8()
 			_ = r.u32()
 			_ = r.u32()
 		} else {
-			_ = r.u8() // specount
+			speCount = r.u8()
 			forced = r.u8() != 0
 			_ = r.u32()
 			_ = r.u32()
@@ -1669,6 +1731,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Title:      "Activate a card effect in Chain?",
 			Cancelable: !forced,
 			Forced:     forced,
+			SpeCount:   speCount,
 		}
 		for i := 0; i < cnt; i++ {
 			if compat {

@@ -95,10 +95,20 @@ func (a *App) renderServers() {
 												s.SingleLine(true),
 											)
 										})
-										pingText := fmt.Sprintf("%dms", 38+idx*29)
-										pingCol := theme.InkSecondary
-										if idx < 2 {
-											pingCol = theme.ColorAccent
+										pingText := "..."
+										pingCol := theme.InkMuted
+										if srv.Online && srv.PingMs >= 0 {
+											pingText = fmt.Sprintf("%dms", srv.PingMs)
+											if srv.PingMs < 100 {
+												pingCol = s.Hex("#3FA982")
+											} else if srv.PingMs < 200 {
+												pingCol = theme.ColorAccent
+											} else {
+												pingCol = theme.InkSecondary
+											}
+										} else if srv.PingMs < 0 {
+											pingText = "Offline"
+											pingCol = s.Hex("#E06666")
 										}
 										ui.Text(pingText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(pingCol), s.Shrink(0))
 									})
@@ -159,102 +169,224 @@ func (a *App) renderCompactServerBar() {
 	})
 }
 
+func (a *App) selectedServerConfig() (data.ServerConfig, bool) {
+	srvs := a.Servers.Get()
+	idx := a.SelectedServer.Get()
+	if idx < 0 || idx >= len(srvs) {
+		return data.ServerConfig{}, false
+	}
+	return srvs[idx], true
+}
+
 func (a *App) renderRoomsToolbar(compact bool) {
 	padH := theme.Sp4
 	if compact {
 		padH = theme.Sp3
 	}
-	ui.Row().Style(
+	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Shrink(0),
 		s.Background(theme.ColorSurface),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp2, padH),
-		s.Wrap(true),
-		s.Align(s.Center),
-		s.Gap(theme.Sp2),
+		s.Gap(0),
 	).Children(func() {
-		if compact {
-			ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(116))
-			ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room")).Style(s.Grow(1), s.MinWidth(72))
-			ui.PrimaryButton(a.T("servers.join")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-				a.joinSelectedServerRoom(a.CustomRoomPass.Get(), "Custom")
+		// Row 1: Nickname, SrvPro quick-join (when SrvPro server selected), Host, Direct IP, Refresh
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(theme.Sp2, padH),
+			s.Wrap(true),
+			s.Align(s.Center),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			if compact {
+				ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(116))
+				ui.Dynamic(func() {
+					if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+						ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room")).Style(s.Grow(1), s.MinWidth(72))
+						ui.PrimaryButton(a.T("servers.join")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							a.joinSelectedServerRoom(0, a.CustomRoomPass.Get(), "Custom")
+						})
+					}
+				})
+				ui.Button(a.T("servers.host")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+					a.HostOpen.Set(true)
+				})
+				ui.Button(a.T("servers.direct_ip")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+					a.DirectOpen.Set(true)
+				})
+				ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+					a.RefreshRooms()
+				})
+				return
+			}
+
+			ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(148))
+			ui.Dynamic(func() {
+				if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+					ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room_pass")).Style(s.Width(136))
+					ui.PrimaryButton(a.T("servers.join")).OnClick(func() {
+						a.joinSelectedServerRoom(0, a.CustomRoomPass.Get(), "Custom")
+					})
+				}
 			})
-			ui.Button(a.T("servers.host")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+			ui.Button(a.T("servers.host")).OnClick(func() {
 				a.HostOpen.Set(true)
 			})
-			ui.Button(a.T("servers.direct_ip")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+			ui.Button(a.T("servers.direct_ip")).OnClick(func() {
 				a.DirectOpen.Set(true)
 			})
-			ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
-				a.RefreshRooms()
-			})
-			return
-		}
+			ui.Spacer()
+			ui.TextInput(a.RoomFilter).Placeholder(a.T("servers.filter")).Style(s.Width(180))
+			ui.Button(a.T("common.refresh")).OnClick(func() { a.RefreshRooms() })
+		})
 
-		ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(136))
-		ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room_pass")).Style(s.Width(148))
-		ui.PrimaryButton(a.T("servers.join")).OnClick(func() {
-			a.joinSelectedServerRoom(a.CustomRoomPass.Get(), "Custom")
-		})
-		ui.Button(a.T("servers.host")).OnClick(func() {
-			a.HostOpen.Set(true)
-		})
-		ui.Button(a.T("servers.direct_ip")).OnClick(func() {
-			a.DirectOpen.Set(true)
-		})
-		ui.Spacer()
-		ui.TextInput(a.RoomFilter).Placeholder(a.T("servers.filter")).Style(s.Width(168))
-		ui.Checkbox(a.ShowStartedRoom, a.T("servers.started"))
-		ui.Button(a.T("common.refresh")).OnClick(func() { a.RefreshRooms() })
+		// Row 2: Vanilla EDOPro Filter Bar (Allowed Cards, Forbidden List, Relay, Show locked/started rooms)
+		if !compact {
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Padding(theme.Sp1, padH, theme.Sp2, padH),
+				s.Wrap(true),
+				s.Align(s.Center),
+				s.Gap(theme.Sp2),
+			).Children(func() {
+				allowedOpts := []string{"All Cards", "OCG", "TCG", "OCG/TCG", "Prerelease", "Anything goes"}
+				ui.Select(a.RoomAllowedFilter, allowedOpts).Style(s.Width(144))
+
+				ui.Dynamic(func() {
+					banOpts := []string{"All Banlists", "N/A"}
+					seen := map[string]bool{"All Banlists": true, "N/A": true}
+					for _, bn := range a.BanlistNames.Get() {
+						if bn == "N/A (Unlimited)" || seen[bn] {
+							continue
+						}
+						seen[bn] = true
+						banOpts = append(banOpts, bn)
+					}
+					ui.Select(a.RoomBanlistFilter, banOpts).Style(s.Width(176))
+				})
+
+				ui.Dynamic(func() {
+					active := a.RoomRelayOnly.Get()
+					bg := theme.ColorCanvas
+					bc := theme.ColorBorder
+					fg := theme.InkSecondary
+					if active {
+						bg = theme.AccentSubtle
+						bc = theme.ColorAccent
+						fg = theme.ColorAccent
+					}
+					ui.Box().Style(
+						s.Padding(4, 10),
+						s.Radius(5),
+						s.Background(bg),
+						s.BorderWidth(1),
+						s.BorderColor(bc),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						a.RoomRelayOnly.Set(!active)
+					}).Children(func() {
+						ui.Text(a.T("servers.relay")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+					})
+				})
+
+				ui.Checkbox(a.ShowLockedRoom, a.T("servers.locked"))
+				ui.Checkbox(a.ShowStartedRoom, a.T("servers.started"))
+			})
+		}
 	})
 }
 
 func (a *App) renderRoomsList(compact bool) {
-	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-		ui.Dynamic(func() {
-			if a.RoomsLoading.Get() {
-				ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
-					ui.Text(a.T("servers.loading")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
-				})
-				return
-			}
-			rooms := a.Rooms.Get()
-			q := strings.ToLower(strings.TrimSpace(a.RoomFilter.Get()))
-			showStarted := a.ShowStartedRoom.Get()
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(0)).Children(func() {
+		// Sticky Vanilla EDOPro Column Headers (desktop)
+		if !compact {
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Shrink(0),
+				s.Background(theme.ColorSurface),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(theme.ColorBorder),
+				s.Padding(theme.Sp2, theme.Sp3),
+				s.Align(s.Center),
+				s.Gap(theme.Sp2),
+			).Children(func() {
+				hdrStyle := []s.Attr{s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted), s.SingleLine(true)}
+				ui.Box().Style(s.Width(20), s.Shrink(0))
+				ui.Text(a.T("servers.col_allowed")).Style(append([]s.Attr{s.Width(104), s.Shrink(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_mode")).Style(append([]s.Attr{s.Width(164), s.Shrink(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_rule")).Style(append([]s.Attr{s.Width(76), s.Shrink(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_banlist")).Style(append([]s.Attr{s.Width(132), s.Shrink(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_players")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_notes")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+				ui.Text(a.T("servers.col_status")).Style(append([]s.Attr{s.Width(58), s.Shrink(0)}, hdrStyle...)...)
+				ui.Box().Style(s.Width(64), s.Shrink(0))
+			})
+		}
 
-			var filtered []data.RoomInfo
-			for _, rm := range rooms {
-				if rm.Started && !showStarted {
-					continue
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				if a.RoomsLoading.Get() {
+					ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+						ui.Text(a.T("servers.loading")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+					})
+					return
 				}
-				if q != "" {
-					hay := strings.ToLower(rm.Name + " " + rm.Players + " " + rm.Banlist + " " + rm.Notes + " " + rm.Mode)
-					if !strings.Contains(hay, q) {
+				rooms := a.Rooms.Get()
+				q := strings.ToLower(strings.TrimSpace(a.RoomFilter.Get()))
+				showStarted := a.ShowStartedRoom.Get()
+				showLocked := a.ShowLockedRoom.Get()
+				allowedFilter := a.RoomAllowedFilter.Get()
+				banlistFilter := a.RoomBanlistFilter.Get()
+				relayOnly := a.RoomRelayOnly.Get()
+
+				var filtered []data.RoomInfo
+				for _, rm := range rooms {
+					if rm.Locked && !showLocked {
 						continue
 					}
+					if rm.Started && !showStarted {
+						continue
+					}
+					if relayOnly && !rm.IsRelay {
+						continue
+					}
+					if allowedFilter != "" && allowedFilter != "All Cards" && !strings.EqualFold(rm.AllowedCards, allowedFilter) {
+						continue
+					}
+					if banlistFilter != "" && banlistFilter != "All Banlists" && !strings.EqualFold(rm.Banlist, banlistFilter) {
+						continue
+					}
+					if q != "" {
+						hay := strings.ToLower(rm.Name + " " + rm.Players + " " + rm.Banlist + " " + rm.Notes + " " + rm.Mode + " " + rm.Rule + " " + rm.AllowedCards)
+						if !strings.Contains(hay, q) {
+							continue
+						}
+					}
+					filtered = append(filtered, rm)
 				}
-				filtered = append(filtered, rm)
-			}
 
-			if len(filtered) == 0 {
-				ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
-					ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+				if len(filtered) == 0 {
+					ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+						ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+					})
+					return
+				}
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+					for _, rm := range filtered {
+						a.renderRoomRow(rm, compact)
+					}
 				})
-				return
-			}
-
-			ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
-				for _, rm := range filtered {
-					a.renderRoomRow(rm, compact)
-				}
 			})
 		})
 	})
 }
 
 func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
+	onJoin := func() {
+		a.joinRoomInfo(room)
+	}
 	if compact {
 		ui.Row().Style(
 			s.Width(s.Fill),
@@ -267,22 +399,41 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 			s.Gap(theme.Sp2),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
-				ui.Text(room.Mode).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-				meta := fmt.Sprintf("%s · %s", room.Banlist, room.Rule)
+				title := room.Mode + " · " + room.Rule
+				if room.Locked {
+					title = "🔒 " + title
+				}
+				ui.Text(title).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+				meta := fmt.Sprintf("%s · %s", room.AllowedCards, room.Banlist)
 				if room.Players != "" {
 					meta = room.Players + " · " + room.Banlist
 				}
 				ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 			})
-			btnText := "Join"
+			btnText := a.T("servers.join")
 			if room.Started {
-				btnText = "Watch"
+				btnText = a.T("replays.watch")
 			}
-			ui.Button(btnText).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
-				a.joinSelectedServerRoom(room.Pass, room.Mode)
-			})
+			ui.Button(btnText).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(onJoin)
 		})
 		return
+	}
+
+	// Match vanilla EDOPro row color semantics: Started = dimmed, Custom = accent highlight, Normal MR5 = primary ink
+	primaryCol := theme.ColorInk
+	secondaryCol := theme.InkSecondary
+	ruleCol := theme.ColorInk
+	banCol := theme.ColorAccent
+	statusCol := s.Hex("#3FA982")
+	if room.Started {
+		primaryCol = theme.InkMuted
+		secondaryCol = theme.InkMuted
+		ruleCol = theme.InkMuted
+		banCol = theme.InkMuted
+		statusCol = theme.InkMuted
+	} else if room.IsCustom {
+		ruleCol = theme.ColorAccent
+		primaryCol = theme.ColorAccent
 	}
 
 	ui.Row().Style(
@@ -290,51 +441,127 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		s.Background(theme.ColorCanvas),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp3, theme.Sp4),
+		s.Padding(theme.Sp2, theme.Sp3),
 		s.Align(s.Center),
-		s.Gap(theme.Sp4),
+		s.Gap(theme.Sp2),
 		s.Hover(s.Background(theme.ColorSurface)),
 	).Children(func() {
-		ui.Text(room.Mode).Style(s.Width(148), s.Shrink(0), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-		ui.Text(room.Banlist).Style(s.Width(160), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent), s.SingleLine(true))
-		ui.Text(room.Rule+" · "+room.AllowedCards).Style(s.Width(140), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
+		lockTxt := ""
+		if room.Locked {
+			lockTxt = "🔒"
+		}
+		ui.Text(lockTxt).Style(s.Width(20), s.Shrink(0), s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent), s.TextAlign(s.Center))
+		ui.Text(room.AllowedCards).Style(s.Width(104), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(secondaryCol), s.SingleLine(true))
+		ui.Text(room.Mode).Style(s.Width(164), s.Shrink(0), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(primaryCol), s.SingleLine(true))
+		ui.Text(room.Rule).Style(s.Width(76), s.Shrink(0), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(ruleCol), s.SingleLine(true))
+		ui.Text(room.Banlist).Style(s.Width(132), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(banCol), s.SingleLine(true))
 
 		players := room.Players
 		if players == "" {
-			players = room.Pass
+			players = room.Name
 		}
-		ui.Text(players).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+		ui.Text(players).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(secondaryCol), s.SingleLine(true))
+		ui.Text(room.Notes).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
+		ui.Text(room.Status).Style(s.Width(58), s.Shrink(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(statusCol), s.SingleLine(true))
 
-		if room.Notes != "" {
-			ui.Text(room.Notes).Style(s.Width(180), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
-		}
-
-		btnText := "Join"
+		btnText := a.T("servers.join")
 		if room.Started {
-			btnText = "Watch"
+			btnText = a.T("replays.watch")
 		}
-		ui.Button(btnText).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
-			a.joinSelectedServerRoom(room.Pass, room.Mode)
-		})
+		ui.Button(btnText).Style(s.Width(64), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(onJoin)
 	})
 }
 
-func (a *App) joinSelectedServerRoom(pass, label string) {
-	srvs := a.Servers.Get()
-	idx := a.SelectedServer.Get()
-	if idx < 0 || idx >= len(srvs) {
+func (a *App) joinRoomInfo(room data.RoomInfo) {
+	srv, ok := a.selectedServerConfig()
+	if !ok {
 		return
 	}
-	srv := srvs[idx]
+	if room.Locked && !room.IsPreset {
+		cp := room
+		a.LockedRoomTarget.Set(&cp)
+		a.LockedRoomPass.Set("")
+		a.LockedRoomOpen.Set(true)
+		return
+	}
+	if srv.IsSrvPro() {
+		a.joinSelectedServerRoom(0, room.Pass, room.Mode)
+		return
+	}
+	// Vanilla EDOPro server: join by numeric roomid (GameID) with empty password for unlocked rooms.
+	a.joinSelectedServerRoom(room.NumericID, "", room.Mode)
+}
+
+func (a *App) joinSelectedServerRoom(gameID uint32, pass, label string) {
+	srv, ok := a.selectedServerConfig()
+	if !ok {
+		return
+	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:       "online",
 		Title:      srv.Name + " · " + label,
 		Host:       srv.Address,
 		Port:       srv.DuelPort,
+		GameID:     gameID,
 		Pass:       pass,
 		IsSrvPro:   srv.IsSrvPro(),
 		PlayerName: a.SetNickname.Get(),
 		PlayerDeck: a.CurrentDeck.Get(),
+	})
+}
+
+func (a *App) renderLockedRoomModal() {
+	ui.Dynamic(func() {
+		if !a.LockedRoomOpen.Get() {
+			return
+		}
+		rm := a.LockedRoomTarget.Get()
+		if rm == nil {
+			return
+		}
+		room := *rm
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(theme.ScrimOverlay),
+			s.Padding(theme.Sp3),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.MaxWidth(380),
+				s.Background(theme.ColorSurface),
+				s.BorderWidth(1),
+				s.BorderColor(theme.ColorAccent),
+				s.Radius(8),
+				s.Padding(theme.Sp5),
+				s.Gap(theme.Sp3),
+			).Children(func() {
+				ui.Text("🔒 " + a.T("servers.locked_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				if room.Players != "" {
+					ui.Text(room.Mode + " · " + room.Players).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+				}
+				ui.TextInput(a.LockedRoomPass).Placeholder(a.T("servers.locked_hint")).Style(s.Width(s.Fill))
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+					ui.Button(a.T("common.cancel")).OnClick(func() {
+						a.LockedRoomOpen.Set(false)
+					})
+					ui.PrimaryButton(a.T("servers.join")).OnClick(func() {
+						pw := strings.TrimSpace(a.LockedRoomPass.Get())
+						if pw == "" {
+							return
+						}
+						a.LockedRoomOpen.Set(false)
+						if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() && room.ID != "" {
+							a.joinSelectedServerRoom(0, room.ID+"$"+pw, room.Mode)
+							return
+						}
+						a.joinSelectedServerRoom(room.NumericID, pw, room.Mode)
+					})
+				})
+			})
+		})
 	})
 }
 
@@ -516,7 +743,7 @@ func (a *App) renderHostRoomModal() {
 						passCode := a.buildHostRoomCode()
 						a.CustomRoomPass.Set(passCode)
 						a.HostOpen.Set(false)
-						a.joinSelectedServerRoom(passCode, "Host "+a.HostMode.Get())
+						a.joinSelectedServerRoom(0, passCode, "Host "+a.HostMode.Get())
 					})
 				})
 			})

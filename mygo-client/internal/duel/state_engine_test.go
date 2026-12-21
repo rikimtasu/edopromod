@@ -461,3 +461,88 @@ func TestMsgSelectTributeDoubleValueAndMissingMessages(t *testing.T) {
 		t.Fatalf("expected remaining GY card Seq to re-index to 0, got %+v", st.Grave[0])
 	}
 }
+
+func TestVisualTargetAndMoveArrowsAndSelectChainSpeCount(t *testing.T) {
+	db := makeTestDB()
+	st := NewDuelState(db, "Test", "You", "Opp", 8000)
+	var events []VisualEvent
+	st.OnVisual = func(ev VisualEvent) {
+		events = append(events, ev)
+	}
+
+	var u32 [4]byte
+	appendLoc := func(dst []byte, con, loc uint8, seq, pos uint32) []byte {
+		dst = append(dst, con, loc)
+		binary.LittleEndian.PutUint32(u32[:], seq)
+		dst = append(dst, u32[:]...)
+		binary.LittleEndian.PutUint32(u32[:], pos)
+		dst = append(dst, u32[:]...)
+		return dst
+	}
+
+	// 1. MSG_MOVE from Hand -> MZone emits VisualMove with exact source and destination anchors
+	st.Hand[0] = []*FieldCard{{Code: 89631139, Con: 0, Loc: LocHand, Seq: 0}}
+	var mv []byte
+	binary.LittleEndian.PutUint32(u32[:], 89631139)
+	mv = append(mv, u32[:]...)
+	mv = appendLoc(mv, 0, uint8(LocHand), 0, 0)
+	mv = appendLoc(mv, 0, uint8(LocMZone), 2, PosFaceUpAttack)
+	binary.LittleEndian.PutUint32(u32[:], 0) // reason
+	mv = append(mv, u32[:]...)
+	st.ApplyMessage(MsgMove, mv, false)
+
+	foundMove := false
+	for _, ev := range events {
+		if ev.Kind == VisualMove && ev.FromLoc == LocHand && ev.ToLoc == LocMZone && ev.ToSeq == 2 {
+			foundMove = true
+		}
+	}
+	if !foundMove {
+		t.Fatalf("expected VisualMove from Hand to MZone[2], got %+v", events)
+	}
+
+	// 2. MSG_CHAINING + MSG_BECOME_TARGET records ChainLink.Targets and emits VisualTarget arrow
+	events = nil
+	st.MZone[1][1] = &FieldCard{Code: 14558127, Con: 1, Loc: LocMZone, Seq: 1, Pos: PosFaceUpAttack}
+	var ch []byte
+	binary.LittleEndian.PutUint32(u32[:], 89631139)
+	ch = append(ch, u32[:]...)
+	ch = appendLoc(ch, 0, uint8(LocMZone), 2, PosFaceUpAttack)
+	st.ApplyMessage(MsgChaining, ch, false)
+
+	var tgt []byte
+	binary.LittleEndian.PutUint32(u32[:], 1)
+	tgt = append(tgt, u32[:]...)
+	tgt = appendLoc(tgt, 1, uint8(LocMZone), 1, PosFaceUpAttack)
+	st.ApplyMessage(MsgBecomeTarget, tgt, false)
+
+	if len(st.ChainStack) != 1 || len(st.ChainStack[0].Targets) != 1 {
+		t.Fatalf("expected ChainStack[0] to record 1 target, got %+v", st.ChainStack)
+	}
+	foundTarget := false
+	for _, ev := range events {
+		if ev.Kind == VisualTarget && ev.FromCon == 0 && ev.FromLoc == LocMZone && ev.FromSeq == 2 &&
+			ev.ToCon == 1 && ev.ToLoc == LocMZone && ev.ToSeq == 1 {
+			foundTarget = true
+		}
+	}
+	if !foundTarget {
+		t.Fatalf("expected VisualTarget arrow from MZone(0,2) to MZone(1,1), got %+v", events)
+	}
+
+	// 3. MSG_SELECT_CHAIN captures SpeCount = 0 so Auto mode auto-declines it
+	var sc []byte
+	sc = append(sc, 0, 0, 0)                // rp=0, specount=0, forced=0
+	sc = append(sc, 0, 0, 0, 0, 0, 0, 0, 0) // hint0, hint1
+	binary.LittleEndian.PutUint32(u32[:], 1) // count=1
+	sc = append(sc, u32[:]...)
+	binary.LittleEndian.PutUint32(u32[:], 14558127)
+	sc = append(sc, u32[:]...)
+	sc = appendLoc(sc, 0, uint8(LocHand), 0, 0)
+	sc = append(sc, 0, 0, 0, 0, 0, 0, 0, 0) // desc u64
+	sc = append(sc, 0)                      // client mode
+	st.ApplyMessage(MsgSelectChain, sc, false)
+	if st.ActivePrompt.SpeCount != 0 || !ShouldAutoDeclineChain(ChainModeAuto, st) {
+		t.Fatalf("expected SpeCount=0 SelectChain to auto-decline under ChainModeAuto, got prompt=%+v", st.ActivePrompt)
+	}
+}

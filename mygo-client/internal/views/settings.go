@@ -268,7 +268,72 @@ func (a *App) renderSettings() {
 					// Section 3: BGM Jukebox & SE/BGM Customization
 					a.renderAudioCustomizerPanel()
 
-					// Section 4: Repositories
+					// Section 4: Built-in Bot (EDOPBot) Independent Updater
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorSurface),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(8),
+						s.Padding(cardPad),
+						s.Gap(theme.Sp3),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+							ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Dynamic(func() {
+								updating := a.BotUpdating.Get()
+								lbl := a.T("settings.bot_update")
+								if updating {
+									lbl = a.T("settings.bot_updating")
+								}
+								ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+									if !updating {
+										a.UpdateBotNow()
+									}
+								})
+							})
+						})
+
+						formRow(a.T("settings.bot_version"), func() {
+							ui.Dynamic(func() {
+								ver := a.BotVersion.Get()
+								ok := a.BotInstalledOK.Get()
+								statusLbl := a.T("settings.bot_ready")
+								stColor := theme.ColorAccent
+								if !ok {
+									statusLbl = a.T("settings.bot_missing")
+									stColor = theme.InkMuted
+								}
+								verLbl := ver
+								if verLbl == "" || verLbl == "bundled" {
+									if ok {
+										verLbl = a.T("settings.bot_bundled")
+									} else {
+										verLbl = "—"
+									}
+								}
+								ui.Text(verLbl + " · " + statusLbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(stColor))
+							})
+						})
+
+						formRow(a.T("settings.bot_source"), func() {
+							ui.Text("github.com/rikimtasu/edopbot").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						})
+
+						formRow(a.T("settings.bot_auto_update"), func() {
+							ui.Switch(a.SetAutoUpdateBot, "")
+						})
+
+						ui.Text(a.T("settings.bot_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+
+						ui.Dynamic(func() {
+							if msg := a.BotUpdateStatus.Get(); msg != "" {
+								ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+							}
+						})
+					})
+
+					// Section 5: Repositories
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Background(theme.ColorSurface),
@@ -406,6 +471,7 @@ func (a *App) saveSettings() {
 	a.Config.HidePasscodes = a.SetHidePasscodes.Get()
 	a.Config.AddCardNames = a.SetAddCardNames.Get()
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
+	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()

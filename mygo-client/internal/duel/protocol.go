@@ -58,8 +58,9 @@ const (
 	PlayerChangeNotReady uint8 = 0x0a
 	PlayerChangeLeave    uint8 = 0x0b
 
-	// EDOPro v41.0.2 core client version & SrvPro legacy version
-	EDOProClientVersion uint32 = 0x41002
+	// EDOPro v41.0.2 core client version (client 41.0, core 11.0 -> 0x000b0029) & PRO_VERSION 0x1354
+	EDOProProVersion    uint16 = 0x1354
+	EDOProClientVersion uint32 = 41 | (0 << 8) | (11 << 16) | (0 << 24)
 	SrvProClientVersion uint16 = 0x1360
 )
 
@@ -81,6 +82,7 @@ type LobbyState struct {
 type NetClient struct {
 	Host     string
 	Port     int
+	GameID   uint32 // EDOPro roomid when joining an existing room on an EDOPro server
 	Pass     string
 	IsSrvPro bool
 	Name     string
@@ -117,7 +119,7 @@ func (c *NetClient) Connect() error {
 		return err
 	}
 
-	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with ClientVersion for EDOPro)
+	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with gameid + ClientVersion for EDOPro)
 	passBuf := encodeUTF16Fixed(c.Pass, 20)
 	var join []byte
 	if c.IsSrvPro {
@@ -126,7 +128,8 @@ func (c *NetClient) Connect() error {
 		copy(join[8:48], passBuf)
 	} else {
 		join = make([]byte, 52)
-		binary.LittleEndian.PutUint16(join[0:2], 0x1353)
+		binary.LittleEndian.PutUint16(join[0:2], EDOProProVersion)
+		binary.LittleEndian.PutUint32(join[4:8], c.GameID)
 		copy(join[8:48], passBuf)
 		binary.LittleEndian.PutUint32(join[48:52], EDOProClientVersion)
 	}

@@ -738,6 +738,7 @@ func StartOnline(
 	db *data.CardDB,
 	title, host string,
 	port int,
+	gameID uint32,
 	pass string,
 	isSrvPro bool,
 	playerName string,
@@ -764,6 +765,7 @@ func StartOnline(
 	cli := &NetClient{
 		Host:     host,
 		Port:     port,
+		GameID:   gameID,
 		Pass:     pass,
 		IsSrvPro: isSrvPro,
 		Name:     playerName,

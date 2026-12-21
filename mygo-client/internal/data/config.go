@@ -29,6 +29,7 @@ type SystemConfig struct {
 	HidePasscodes  bool
 	AddCardNames   bool
 	AutoSaveReplay bool
+	AutoUpdateBot  bool
 	CustomBG       string
 	CustomCover    string
 	rawLines       []string
@@ -51,6 +52,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		VSync:          true,
 		ShowFPS:        true,
 		AutoSaveReplay: true,
+		AutoUpdateBot:  true,
 		keyToLineIdx:   make(map[string]int),
 	}
 
@@ -131,6 +133,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AddCardNames = v != "0"
 		case "auto_save_replay":
 			cfg.AutoSaveReplay = v != "0"
+		case "auto_update_bot":
+			cfg.AutoUpdateBot = v != "0"
 		case "custom_bg":
 			cfg.CustomBG = v
 		case "custom_cover":
@@ -178,6 +182,7 @@ func (c *SystemConfig) Save() error {
 	set("hide_passcodes", b2s(c.HidePasscodes))
 	set("add_card_names", b2s(c.AddCardNames))
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
+	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
 

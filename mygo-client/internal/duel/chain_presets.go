@@ -39,17 +39,37 @@ func NextChainMode(mode string) string {
 
 // ShouldAutoDeclineChain reports whether an optional chain prompt should be auto-declined
 // under the active chain preset without interrupting the player.
+// Mirrors official EDOPro's MSG_SELECT_CHAIN timing logic (specount == 0 or count == 0).
 func ShouldAutoDeclineChain(mode string, st *DuelState) bool {
-	if st == nil || st.ActivePrompt.Kind != PromptSelectChain || !st.ActivePrompt.Cancelable {
+	if st == nil || st.ActivePrompt.Kind != PromptSelectChain || !st.ActivePrompt.Cancelable || st.ActivePrompt.Forced {
 		return false
 	}
+	count := len(st.ActivePrompt.Cards)
+	speCount := st.ActivePrompt.SpeCount
+	selectTrigger := speCount == 0x7f
+
+	// Never pop up an empty "Activate a card effect in Chain?" modal with 0 activatable cards.
+	if count == 0 {
+		return true
+	}
+
 	switch NormalizeChainMode(mode) {
 	case ChainModeOff:
 		return true
+	case ChainModeOn:
+		// Hold / Always Chain: prompt on every legal timing window with at least 1 card.
+		return false
+	case ChainModeAuto:
+		// Official EDOPro Auto behavior: auto-decline non-timed priority windows (specount == 0)
+		// unless selecting triggers (specount == 0x7f) or forced.
+		return !selectTrigger && speCount == 0
 	case ChainModeSmart:
-		// TurnPlayer is already mapped to local perspective (0 = You, 1 = Opponent).
-		// Skip self-pings during your own open game state, but always prompt on opponent's turn or mid-chain.
-		return st.TurnPlayer == 0 && len(st.ChainStack) == 0
+		// Auto-decline non-timed windows AND own-turn open game state (no active chain),
+		// while always prompting on triggers, opponent turn, or active chain.
+		if !selectTrigger && speCount == 0 {
+			return true
+		}
+		return !selectTrigger && st.TurnPlayer == 0 && len(st.ChainStack) == 0
 	default:
 		return false
 	}
