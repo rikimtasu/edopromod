@@ -10,17 +10,17 @@ import (
 
 // SystemConfig reads and updates config/system.conf while preserving unknown keys and comments.
 type SystemConfig struct {
-	Path          string
-	Nickname      string
-	LastDeck      string
-	LastServer    string
-	PreferOCGArt  bool
-	Language      string
-	UILanguage    string
-	EnableSound   bool
-	EnableMusic   bool
-	SoundVolume   float64
-	MusicVolume   float64
+	Path           string
+	Nickname       string
+	LastDeck       string
+	LastServer     string
+	PreferOCGArt   bool
+	Language       string
+	UILanguage     string
+	EnableSound    bool
+	EnableMusic    bool
+	SoundVolume    float64
+	MusicVolume    float64
 	VSync          bool
 	ShowFPS        bool
 	AutoChain      bool
@@ -31,6 +31,7 @@ type SystemConfig struct {
 	AutoSaveReplay bool
 	AutoUpdateBot  bool
 	Field3D        bool
+	DuelPace       string // "slow", "normal", "fast"
 	CustomBG       string
 	CustomCover    string
 	CustomPlaymat  string
@@ -56,6 +57,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoSaveReplay: true,
 		AutoUpdateBot:  true,
 		Field3D:        true,
+		DuelPace:       "normal",
 		keyToLineIdx:   make(map[string]int),
 	}
 
@@ -140,6 +142,11 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AutoUpdateBot = v != "0"
 		case "field_3d":
 			cfg.Field3D = v != "0"
+		case "duel_pace":
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "slow", "normal", "fast":
+				cfg.DuelPace = strings.ToLower(strings.TrimSpace(v))
+			}
 		case "custom_bg":
 			cfg.CustomBG = v
 		case "custom_cover":
@@ -191,6 +198,7 @@ func (c *SystemConfig) Save() error {
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("field_3d", b2s(c.Field3D))
+	set("duel_pace", c.DuelPace)
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
 	set("custom_playmat", c.CustomPlaymat)

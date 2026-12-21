@@ -213,68 +213,71 @@ func (s *DuelState) applyUpdateData(player int, loc uint32, payload []byte, comp
 	}
 	switch loc {
 	case LocMZone:
-		for i, fc := range cards {
-			if i >= len(s.MZone[player]) {
+		for i := range s.MZone[player] {
+			if i >= len(cards) {
 				break
 			}
-			if fc == nil {
+			fc := cards[i]
+			if fc == nil || (fc.Code == 0 && fc.Pos == 0) {
+				s.MZone[player][i] = nil
 				continue
 			}
 			if s.MZone[player][i] != nil {
-				mergeFieldCard(s.MZone[player][i], fc)
-			} else if fc.Code != 0 || fc.Pos != 0 {
+				s.mergeAndSanitizeCard(s.MZone[player][i], fc)
+			} else {
+				s.sanitizeUpdatedCard(fc)
 				s.MZone[player][i] = fc
 			}
 		}
 	case LocSZone:
-		for i, fc := range cards {
-			if i >= len(s.SZone[player]) {
+		for i := range s.SZone[player] {
+			if i >= len(cards) {
 				break
 			}
-			if fc == nil {
+			fc := cards[i]
+			if fc == nil || (fc.Code == 0 && fc.Pos == 0) {
+				s.SZone[player][i] = nil
 				continue
 			}
 			if s.SZone[player][i] != nil {
-				mergeFieldCard(s.SZone[player][i], fc)
-			} else if fc.Code != 0 || fc.Pos != 0 {
+				s.mergeAndSanitizeCard(s.SZone[player][i], fc)
+			} else {
+				s.sanitizeUpdatedCard(fc)
 				s.SZone[player][i] = fc
 			}
 		}
 	case LocHand:
-		for i, fc := range cards {
-			if fc == nil {
-				continue
-			}
-			if i < len(s.Hand[player]) && s.Hand[player][i] != nil {
-				mergeFieldCard(s.Hand[player][i], fc)
-			}
-		}
+		s.syncPileFromUpdate(player, LocHand, &s.Hand[player], cards)
 	case LocGrave:
-		for i, fc := range cards {
-			if fc == nil {
-				continue
-			}
-			if i < len(s.Grave[player]) && s.Grave[player][i] != nil {
-				mergeFieldCard(s.Grave[player][i], fc)
-			}
-		}
+		s.syncPileFromUpdate(player, LocGrave, &s.Grave[player], cards)
 	case LocRemoved:
-		for i, fc := range cards {
-			if fc == nil {
-				continue
-			}
-			if i < len(s.Removed[player]) && s.Removed[player][i] != nil {
-				mergeFieldCard(s.Removed[player][i], fc)
-			}
-		}
+		s.syncPileFromUpdate(player, LocRemoved, &s.Removed[player], cards)
 	case LocExtra:
-		for i, fc := range cards {
-			if fc == nil {
-				continue
+		s.syncPileFromUpdate(player, LocExtra, &s.Extra[player], cards)
+		if len(s.Extra[player]) > 0 {
+			s.ExtraCount[player] = len(s.Extra[player])
+		}
+	}
+}
+
+func (s *DuelState) syncPileFromUpdate(player int, loc uint32, pile *[]*FieldCard, cards []*FieldCard) {
+	for i, fc := range cards {
+		if fc == nil {
+			continue
+		}
+		if i < len(*pile) && (*pile)[i] != nil {
+			s.mergeAndSanitizeCard((*pile)[i], fc)
+		} else if fc.Code != 0 || fc.Pos != 0 || player == 1 {
+			if fc.Pos == 0 {
+				if loc == LocGrave || (player == 0 && loc == LocHand) {
+					fc.Pos = PosFaceUpAttack
+				} else {
+					fc.Pos = PosFaceDownAttack
+				}
 			}
-			if i < len(s.Extra[player]) && s.Extra[player][i] != nil {
-				mergeFieldCard(s.Extra[player][i], fc)
-			}
+			fc.Seq = len(*pile)
+			s.sanitizeUpdatedCard(fc)
+			*pile = append(*pile, fc)
 		}
 	}
 }
@@ -294,23 +297,65 @@ func (s *DuelState) applyUpdateCard(player int, loc uint32, seq int, payload []b
 		return
 	}
 	if existing := s.getCard(player, loc, seq); existing != nil {
-		mergeFieldCard(existing, fc)
+		s.mergeAndSanitizeCard(existing, fc)
 	} else if loc == LocMZone && seq >= 0 && seq < len(s.MZone[player]) && (fc.Code != 0 || fc.Pos != 0) {
+		s.sanitizeUpdatedCard(fc)
 		s.MZone[player][seq] = fc
 	} else if loc == LocSZone && seq >= 0 && seq < len(s.SZone[player]) && (fc.Code != 0 || fc.Pos != 0) {
+		s.sanitizeUpdatedCard(fc)
 		s.SZone[player][seq] = fc
 	}
 }
 
-func mergeFieldCard(dst, src *FieldCard) {
+func (s *DuelState) sanitizeUpdatedCard(fc *FieldCard) {
+	if fc == nil {
+		return
+	}
+	if !s.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
+		s.MaskHiddenOpponentCard(fc)
+		return
+	}
+	if fc.Code != 0 && (fc.ATK == -2 || fc.DEF == -2 || fc.Level == 0) {
+		origATK, origDEF, origLv := fc.ATK, fc.DEF, fc.Level
+		s.fillStats(fc)
+		if origATK != -2 {
+			fc.ATK = origATK
+		}
+		if origDEF != -2 {
+			fc.DEF = origDEF
+		}
+		if origLv != 0 {
+			fc.Level = origLv
+		}
+	}
+	if fc.ATK == -2 {
+		fc.ATK = 0
+	}
+	if fc.DEF == -2 {
+		fc.DEF = 0
+	}
+	if fc.Counters < 0 {
+		fc.Counters = 0
+	}
+}
+
+func (s *DuelState) mergeAndSanitizeCard(dst, src *FieldCard) {
 	if dst == nil || src == nil {
 		return
 	}
-	if src.Code != 0 {
-		dst.Code = src.Code
-	}
 	if src.Pos != 0 {
 		dst.Pos = src.Pos
+	}
+	if !s.IsCardVisibleToLocal(dst.Con, dst.Loc, dst.Seq, dst.Pos) {
+		s.MaskHiddenOpponentCard(dst)
+		return
+	}
+	if src.Code != 0 {
+		prevCode := dst.Code
+		dst.Code = src.Code
+		if prevCode != src.Code {
+			s.fillStats(dst)
+		}
 	}
 	if src.Level != 0 {
 		dst.Level = src.Level

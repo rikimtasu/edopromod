@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -111,7 +113,7 @@ var (
 	ocgErr  error
 
 	activeCoresMu sync.RWMutex
-	activeCores   = map[uintptr]*coreContext{}
+	activeCores           = map[uintptr]*coreContext{}
 	nextCoreID    uintptr = 1
 
 	cbOnce           sync.Once
@@ -120,13 +122,125 @@ var (
 	cbScriptReader   uintptr
 	cbLogHandler     uintptr
 
-	kernel32DLL    = syscall.NewLazyDLL("kernel32.dll")
+	kernel32DLL     = syscall.NewLazyDLL("kernel32.dll")
 	pGetProcessHeap = kernel32DLL.NewProc("GetProcessHeap")
 	pHeapAlloc      = kernel32DLL.NewProc("HeapAlloc")
 	pHeapFree       = kernel32DLL.NewProc("HeapFree")
 	processHeapOnce sync.Once
 	processHeap     uintptr
+
+	scriptCacheMu   sync.RWMutex
+	scriptDirIndex  = map[string]map[string]string{} // baseDir -> filename -> full path
+	scriptFileCache = map[string][]byte{}            // fullPath -> raw lua bytes
 )
+
+var scriptSubfolders = []string{"", "official", "pre-release", "unofficial", "pre-errata", "rush"}
+
+// ShuffleDeckMain returns a cloned deck whose Main deck has been Fisher-Yates shuffled
+// using crypto/rand (matching vanilla EDOPro's host-side std::shuffle before OCG_DuelNewCard).
+func ShuffleDeckMain(deck *data.Deck) *data.Deck {
+	if deck == nil {
+		return nil
+	}
+	out := deck.Clone()
+	n := len(out.Main)
+	for i := n - 1; i > 0; i-- {
+		r, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			continue
+		}
+		j := int(r.Int64())
+		out.Main[i], out.Main[j] = out.Main[j], out.Main[i]
+	}
+	return out
+}
+
+func resolveScriptDirs(root string) []string {
+	var dirs []string
+	for _, cand := range []string{
+		filepath.Join(root, "repositories", "delta-bagooska", "script"),
+		filepath.Join(root, "script"),
+	} {
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			dirs = append(dirs, cand)
+		}
+	}
+	return dirs
+}
+
+func getScriptDirIndex(base string) map[string]string {
+	scriptCacheMu.RLock()
+	idx, ok := scriptDirIndex[base]
+	scriptCacheMu.RUnlock()
+	if ok {
+		return idx
+	}
+	built := make(map[string]string, 2048)
+	// Populate in priority order: earlier subfolders win.
+	for _, sub := range scriptSubfolders {
+		dir := base
+		if sub != "" {
+			dir = filepath.Join(base, sub)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			name := ent.Name()
+			if _, exists := built[name]; !exists {
+				built[name] = filepath.Join(dir, name)
+			}
+		}
+	}
+	scriptCacheMu.Lock()
+	if existing, exists := scriptDirIndex[base]; exists {
+		scriptCacheMu.Unlock()
+		return existing
+	}
+	scriptDirIndex[base] = built
+	scriptCacheMu.Unlock()
+	return built
+}
+
+func readCachedScriptFile(fullPath string) []byte {
+	scriptCacheMu.RLock()
+	raw, ok := scriptFileCache[fullPath]
+	scriptCacheMu.RUnlock()
+	if ok {
+		return raw
+	}
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return nil
+	}
+	scriptCacheMu.Lock()
+	if len(scriptFileCache) > 8192 {
+		scriptFileCache = make(map[string][]byte, 1024)
+	}
+	scriptFileCache[fullPath] = data
+	scriptCacheMu.Unlock()
+	return data
+}
+
+// WarmOCGCore preloads ocgcore64.dll, indexes Lua script directories, and caches
+// constant.lua / utility.lua in memory so the first duel starts in ~10-20ms.
+func WarmOCGCore(root string) {
+	if root == "" {
+		return
+	}
+	_, _ = LoadOCGCore(root)
+	dirs := resolveScriptDirs(root)
+	ctx := &coreContext{scriptDirs: dirs}
+	for _, base := range dirs {
+		_ = getScriptDirIndex(base)
+	}
+	_ = ctx.readScript("constant.lua")
+	_ = ctx.readScript("utility.lua")
+}
 
 func getProcessHeap() uintptr {
 	processHeapOnce.Do(func() {
@@ -323,16 +437,29 @@ func cStringToGo(ptr uintptr) string {
 }
 
 func (c *coreContext) readScript(name string) []byte {
-	subfolders := []string{"", "official", "pre-release", "unofficial", "pre-errata", "rush"}
+	if name == "" {
+		return nil
+	}
+	hasSep := strings.ContainsAny(name, `/\`)
 	for _, base := range c.scriptDirs {
-		for _, sub := range subfolders {
+		if !hasSep {
+			if idx := getScriptDirIndex(base); idx != nil {
+				if p, ok := idx[name]; ok {
+					if raw := readCachedScriptFile(p); len(raw) > 0 {
+						return raw
+					}
+				}
+				continue
+			}
+		}
+		for _, sub := range scriptSubfolders {
 			var p string
 			if sub == "" {
 				p = filepath.Join(base, name)
 			} else {
 				p = filepath.Join(base, sub, name)
 			}
-			if raw, err := os.ReadFile(p); err == nil {
+			if raw := readCachedScriptFile(p); len(raw) > 0 {
 				return raw
 			}
 		}
@@ -374,15 +501,7 @@ func (o *OCGCore) NewDuelWithOptions(root string, db *data.CardDB, flags uint64,
 func (o *OCGCore) NewDuelWithSeed(root string, db *data.CardDB, seed [4]uint64, flags uint64, startLP, startHand, drawCount uint32, onLog func(string)) (*NativeDuel, error) {
 	initCallbacks()
 
-	var dirs []string
-	for _, cand := range []string{
-		filepath.Join(root, "repositories", "delta-bagooska", "script"),
-		filepath.Join(root, "script"),
-	} {
-		if st, err := os.Stat(cand); err == nil && st.IsDir() {
-			dirs = append(dirs, cand)
-		}
-	}
+	dirs := resolveScriptDirs(root)
 
 	ctx := &coreContext{
 		core:       o,
@@ -619,7 +738,7 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 				seq++
 				continue
 			}
-			fc := &FieldCard{Con: mapped, Loc: loc, Seq: seq, Pos: PosFaceUpAttack}
+			fc := &FieldCard{Con: mapped, Loc: loc, Seq: seq, Pos: 0}
 			// Read TLV chunks until QUERY_END
 			for {
 				if chunkLen < 4 || pos+chunkLen > len(buf) {
@@ -685,7 +804,9 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 				chunkLen = int(binary.LittleEndian.Uint16(buf[pos : pos+2]))
 				pos += 2
 			}
-			if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
+			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
+				st.MaskHiddenOpponentCard(fc)
+			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
 				st.fillStats(fc)
 			}
 			res = append(res, fc)

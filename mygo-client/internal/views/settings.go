@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
@@ -48,7 +49,7 @@ func (a *App) renderSettings() {
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 							ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-							ui.Button("⌨ " + a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button("⌨ "+a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.ShortcutsOpen.Set(true)
 							})
 						})
@@ -141,6 +142,30 @@ func (a *App) renderSettings() {
 						})
 						formRow("3D Duel Field", func() {
 							ui.Switch(a.SetField3D, "")
+						})
+						formRow("Duel Action Speed", func() {
+							ui.Dynamic(func() {
+								cur := a.SetDuelPace.Get()
+								ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+									for _, opt := range []struct {
+										id, lbl string
+									}{
+										{duel.DuelPaceSlow, "Slow"},
+										{duel.DuelPaceNormal, "Normal"},
+										{duel.DuelPaceFast, "Fast"},
+									} {
+										o := opt
+										if cur == o.id {
+											ui.PrimaryButton(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {})
+										} else {
+											ui.Button(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.SetDuelPace.Set(o.id)
+												a.saveSettings()
+											})
+										}
+									}
+								})
+							})
 						})
 						formRow("Custom Playmat", func() {
 							ui.Dynamic(func() {
@@ -380,7 +405,7 @@ func (a *App) renderSettings() {
 										verLbl = "—"
 									}
 								}
-								ui.Text(verLbl + " · " + statusLbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(stColor))
+								ui.Text(verLbl+" · "+statusLbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(stColor))
 							})
 						})
 
@@ -542,6 +567,7 @@ func (a *App) saveSettings() {
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	a.Config.Field3D = a.SetField3D.Get()
+	a.Config.DuelPace = a.SetDuelPace.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
 	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()

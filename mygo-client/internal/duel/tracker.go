@@ -142,11 +142,14 @@ func ComputeDeckTracker(st *DuelState, startMain []uint32, db *data.CardDB) Deck
 		snap.MyCards = rows
 	}
 
-	// 2. Opponent Seen Cards (live visible zones + historical OpponentSeen map)
+	// 2. Opponent Seen Cards (live PUBLIC zones only + historical OpponentSeen map)
 	liveOpp := make(map[uint32]int)
 	liveZone := make(map[uint32]string)
-	recordOpp := func(fc *FieldCard, zone string) {
+	recordOpp := func(fc *FieldCard, zone string, alwaysPublic bool) {
 		if fc == nil || fc.Code == 0 {
+			return
+		}
+		if !alwaysPublic && !st.IsCardVisibleToLocal(1, fc.Loc, fc.Seq, fc.Pos) {
 			return
 		}
 		liveOpp[fc.Code]++
@@ -163,22 +166,22 @@ func ComputeDeckTracker(st *DuelState, startMain []uint32, db *data.CardDB) Deck
 		}
 	}
 	for _, fc := range st.MZone[1] {
-		recordOpp(fc, "Field")
+		recordOpp(fc, "Field", false)
 	}
 	for _, fc := range st.SZone[1] {
-		recordOpp(fc, "S/T")
+		recordOpp(fc, "S/T", false)
 	}
 	for _, fc := range st.Hand[1] {
-		recordOpp(fc, "Hand")
+		recordOpp(fc, "Hand", false)
 	}
 	for _, fc := range st.Grave[1] {
-		recordOpp(fc, "GY")
+		recordOpp(fc, "GY", true)
 	}
 	for _, fc := range st.Removed[1] {
-		recordOpp(fc, "Banished")
+		recordOpp(fc, "Banished", false)
 	}
 	for _, fc := range st.Extra[1] {
-		recordOpp(fc, "Extra")
+		recordOpp(fc, "Extra", false)
 	}
 
 	merged := make(map[uint32]int, len(liveOpp)+len(st.OpponentSeen))

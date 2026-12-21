@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -230,6 +231,18 @@ type VisualEvent struct {
 	SubTitle string
 }
 
+// LiveAction represents the most recent visible duel event for the non-blocking action spotlight.
+type LiveAction struct {
+	Seq      int
+	Turn     int
+	Phase    string
+	Kind     LogKind
+	Player   int
+	CardCode uint32
+	Text     string
+	At       time.Time
+}
+
 type ActionOption struct {
 	Category int // 0=Summon, 1=SpSummon, 2=Repos, 3=MSet, 4=SSet, 5=Activate, 6=ToBP, 7=ToEP, 8=Attack
 	Index    int
@@ -242,17 +255,18 @@ type ActionOption struct {
 }
 
 type CardChoice struct {
-	Index    int
-	Code     uint32
-	Con      int
-	Loc      uint32
-	Seq      int
-	Pos      uint32
-	Desc     uint64
-	DescText string
-	Value    uint32 // sum level or counter count
-	Value2   uint32 // secondary sum value (e.g. Link rating / dual level)
-	Selected bool   // for SelectUnselect / SelectSum must-select
+	Index      int
+	Code       uint32
+	Con        int
+	Loc        uint32
+	Seq        int
+	Pos        uint32
+	Desc       uint64
+	DescText   string
+	ClientMode uint8  // EFFECT_CLIENT_MODE_NORMAL(0), RESOLVE(1), RESET(2)
+	Value      uint32 // sum level or counter count
+	Value2     uint32 // secondary sum value (e.g. Link rating / dual level)
+	Selected   bool   // for SelectUnselect / SelectSum must-select
 }
 
 type Prompt struct {
@@ -260,6 +274,7 @@ type Prompt struct {
 	Player          int // raw engine player (0 or 1)
 	Title           string
 	Cancelable      bool
+	Finishable      bool
 	Forced          bool
 	SpeCount        uint8 // SelectChain timing hint count (0 = no special timing, 0x7f = trigger selection)
 	Min             int
@@ -273,6 +288,7 @@ type Prompt struct {
 	CanBP           bool
 	CanM2           bool
 	CanEP           bool
+	CanShuffle      bool
 	Cards           []CardChoice
 	PlaceMask       uint32 // bit=1 means selectable!
 	PosMask         uint8
@@ -288,6 +304,7 @@ type DuelState struct {
 	PlayerNames   [2]string
 	LocalPlayer   int // which raw team (0 or 1) is the bottom player ("You")
 	IsOnline      bool
+	RevealAll     bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
 	CompatMode    bool
 	IsSrvPro      bool
 	SrvProVersion uint16
@@ -309,21 +326,24 @@ type DuelState struct {
 	DeckCount  [2]int
 	ExtraCount [2]int
 
-	ActivePrompt  Prompt
-	LastPrompt    Prompt
-	SelectedIdxs  map[int]bool
-	ChainStack    []ChainLink
-	HintBanner    string
-	HintSelectMsg string
-	NeedsSync     bool
-	Log           []string
-	LogEntries    []LogEntry
-	LPHistory     []LPSnapshot
-	Chat          []ChatMessage
-	LastBanner    string
-	DisabledZones uint32          // bitmask matching MsgFieldDisabled (local player mapped)
-	TargetedZones map[string]bool // active chain target highlights ("con:loc:seq")
-	RevealedTitle string          // non-blocking card confirm/reveal banner
+	ActivePrompt     Prompt
+	LastPrompt       Prompt
+	SelectedIdxs     map[int]bool
+	ChainStack       []ChainLink
+	HintBanner       string
+	HintSelectMsg    string
+	NeedsSync        bool
+	Log              []string
+	LogEntries       []LogEntry
+	CurrentAction    LiveAction
+	LastVisual       VisualEventKind
+	LPHistory        []LPSnapshot
+	Chat             []ChatMessage
+	LastBanner       string
+	DisabledZones    uint32          // bitmask matching MsgFieldDisabled (local player mapped)
+	TargetedZones    map[string]bool // active chain target highlights ("con:loc:seq")
+	ConfirmedZones   map[string]bool // opponent zones explicitly revealed to local player via MSG_CONFIRM_CARDS
+	RevealedTitle    string          // non-blocking card confirm/reveal banner
 	RevealedCards    []uint32        // card codes shown by MSG_CONFIRM_*
 	OpponentSeen     map[uint32]int  // historical peak/seen opponent card codes for Deck Tracker
 	UsedThisTurn     map[uint32]int  // card activations fired this turn (HOPT aid; reset each turn)
@@ -343,9 +363,49 @@ func (s *DuelState) emitAudio(sfx, bgmHint string) {
 }
 
 func (s *DuelState) emitVisual(ev VisualEvent) {
+	s.LastVisual = ev.Kind
 	if s.OnVisual != nil {
 		s.OnVisual(ev)
 	}
+}
+
+// IsCardVisibleToLocal reports whether the local player (0) is legally allowed to know
+// the identity of a card at (con, loc, seq, pos) under Yu-Gi-Oh! hidden-information rules.
+func (s *DuelState) IsCardVisibleToLocal(con int, loc uint32, seq int, pos uint32) bool {
+	if s == nil || s.RevealAll || con == 0 {
+		return true
+	}
+	baseLoc := loc &^ LocOverlay
+	switch baseLoc {
+	case LocGrave:
+		return true
+	case LocDeck:
+		return false
+	case LocMZone, LocSZone, LocRemoved, LocExtra, LocHand:
+		if pos&PosFaceUp != 0 {
+			return true
+		}
+		if s.ConfirmedZones != nil && s.ConfirmedZones[fmt.Sprintf("%d:%d:%d", con, baseLoc, seq)] {
+			return true
+		}
+		return false
+	default:
+		// Location 0 (virtual/limbo card code selection) is public by definition.
+		return baseLoc == 0
+	}
+}
+
+// MaskHiddenOpponentCard clears private card identity & stats when an opponent card is hidden.
+func (s *DuelState) MaskHiddenOpponentCard(fc *FieldCard) {
+	if s == nil || fc == nil || s.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
+		return
+	}
+	fc.Code = 0
+	fc.ATK = 0
+	fc.DEF = 0
+	fc.Level = 0
+	fc.Counters = 0
+	fc.Overlays = nil
 }
 
 // recordOpponentSeen remembers an opponent card code observed via reveal, chain, or zone movement.
@@ -596,6 +656,18 @@ func (s *DuelState) AddLogEvent(kind LogKind, player int, cardCode uint32, text 
 	if len(s.LogEntries) > 200 {
 		s.LogEntries = s.LogEntries[len(s.LogEntries)-200:]
 	}
+	if kind != LogSystem && text != "" {
+		s.CurrentAction = LiveAction{
+			Seq:      s.CurrentAction.Seq + 1,
+			Turn:     s.Turn,
+			Phase:    s.PhaseLabel(),
+			Kind:     kind,
+			Player:   player,
+			CardCode: cardCode,
+			Text:     text,
+			At:       time.Now(),
+		}
+	}
 }
 
 func (s *DuelState) PhaseLabel() string {
@@ -648,6 +720,46 @@ func (s *DuelState) ActionsForCard(con int, loc uint32, seq int) []ActionOption 
 		}
 	}
 	return out
+}
+
+// ActionsForLoc returns all currently available Idle/Battle actions for any card inside a zone
+// (used for GY / Extra Deck / Banished quick activation badges and drawer buttons).
+func (s *DuelState) ActionsForLoc(con int, loc uint32) []ActionOption {
+	if s.ActivePrompt.Kind != PromptIdleCmd && s.ActivePrompt.Kind != PromptBattleCmd {
+		return nil
+	}
+	var out []ActionOption
+	for _, a := range s.ActivePrompt.Actions {
+		if a.Con == con && a.Loc == loc {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// ChoiceForSlot returns the first active prompt card choice matching (con, loc, seq), if any.
+func (s *DuelState) ChoiceForSlot(con int, loc uint32, seq int) (CardChoice, bool) {
+	choices := s.ChoicesForSlot(con, loc, seq)
+	if len(choices) == 0 {
+		return CardChoice{}, false
+	}
+	return choices[0], true
+}
+
+// ChoicesForSlot returns all active prompt card choices matching (con, loc, seq)
+// (e.g., multiple effects on one card or multiple Xyz Overlay materials under one monster).
+func (s *DuelState) ChoicesForSlot(con int, loc uint32, seq int) []CardChoice {
+	switch s.ActivePrompt.Kind {
+	case PromptSelectCard, PromptSelectTribute, PromptSelectUnselect, PromptSelectSum, PromptSelectChain:
+		var out []CardChoice
+		for _, ch := range s.ActivePrompt.Cards {
+			if ch.Con == con && (ch.Loc&^LocOverlay) == loc && ch.Seq == seq {
+				out = append(out, ch)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // IsZoneSelectable reports whether bit for (con, loc, seq) is selectable during MSG_SELECT_PLACE.
@@ -791,6 +903,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		player := s.mapPlayer(r.u8())
 		val := r.desc(compat)
 		switch hintType {
+		case 2: // HINT_MESSAGE
+			if txt := s.ResolveDesc(val); txt != "" {
+				s.AddLogEvent(LogSystem, player, 0, txt)
+			}
 		case 3: // HINT_SELECTMSG
 			if txt := s.ResolveDesc(val); txt != "" {
 				s.HintSelectMsg = txt
@@ -807,10 +923,14 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			if txt := formatAttribMask(val); txt != "" {
 				s.AddLogEvent(LogSystem, player, 0, fmt.Sprintf("%s declared Attribute: %s", s.PlayerNames[player], txt))
 			}
-		case 8: // HINT_NUMBER
+		case 8: // HINT_CODE
+			code := uint32(val)
+			s.AddLogEvent(LogSystem, player, code, fmt.Sprintf("%s declared card: %s", s.PlayerNames[player], s.cardName(code)))
+		case 9: // HINT_NUMBER
 			s.AddLogEvent(LogSystem, player, 0, fmt.Sprintf("%s declared number: %d", s.PlayerNames[player], val))
-		case 9: // HINT_CARD
-			s.AddLogEvent(LogSystem, player, uint32(val), fmt.Sprintf("Effect hint: %s", s.cardName(uint32(val))))
+		case 10: // HINT_CARD
+			code := uint32(val)
+			s.AddLogEvent(LogSystem, player, code, fmt.Sprintf("Effect hint: %s", s.cardName(code)))
 		}
 
 	case MsgUpdateData:
@@ -895,6 +1015,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.TurnPlayer = s.mapPlayer(p)
 		s.Phase = PhaseDraw
 		s.TargetedZones = nil
+		s.ConfirmedZones = nil
+		s.RevealedCards = nil
+		s.RevealedTitle = ""
 		s.UsedThisTurn = nil
 		s.MutedPromptCodes = nil
 		who := s.PlayerNames[s.TurnPlayer]
@@ -912,6 +1035,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		ph := r.u16()
 		s.Phase = ph
 		s.TargetedZones = nil
+		s.ConfirmedZones = nil
+		s.RevealedCards = nil
+		s.RevealedTitle = ""
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, s.PhaseFullName())
 		s.AddLogEvent(LogPhase, s.TurnPlayer, 0, s.PhaseFullName())
 		s.emitAudio("phase", "")
@@ -926,21 +1052,31 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var lastCode uint32
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
+			var drawPos uint32 = PosFaceUpAttack
 			if !compat {
-				_ = r.u32() // position
+				drawPos = r.u32() // position (POS_FACEUP only if publicly revealed)
 			} else {
+				if code&0x80000000 == 0 && p == 1 {
+					drawPos = PosFaceDownAttack
+				}
 				code &= 0x7fffffff
 			}
-			lastCode = code
+			if p == 1 && !s.RevealAll && (drawPos&PosFaceUp == 0) {
+				code = 0
+				drawPos = PosFaceDownAttack
+			}
+			if code != 0 {
+				lastCode = code
+			}
 			fc := &FieldCard{
 				Code: code,
 				Con:  p,
 				Loc:  LocHand,
 				Seq:  len(s.Hand[p]),
-				Pos:  PosFaceUpAttack,
+				Pos:  drawPos,
 			}
-			if p == 1 {
-				fc.Pos = PosFaceDownAttack
+			if p == 0 && fc.Pos == 0 {
+				fc.Pos = PosFaceUpAttack
 			}
 			s.fillStats(fc)
 			s.Hand[p] = append(s.Hand[p], fc)
@@ -969,7 +1105,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		pCurr := s.mapPlayer(curr.con)
 		var card *FieldCard
 		if uint32(prev.loc)&LocOverlay != 0 {
-			card = s.detachOverlay(pPrev, int(prev.seq), int(prev.pos), code)
+			card = s.detachOverlay(pPrev, uint32(prev.loc)&^LocOverlay, int(prev.seq), int(prev.pos), code)
 		} else {
 			card = s.removeFrom(pPrev, uint32(prev.loc), int(prev.seq))
 		}
@@ -980,7 +1116,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			card.Code = code
 		}
 		if uint32(curr.loc)&LocOverlay != 0 {
-			s.attachOverlay(pCurr, int(curr.seq), card.Code)
+			s.attachOverlay(pCurr, uint32(curr.loc)&^LocOverlay, int(curr.seq), card.Code)
 			if uint32(prev.loc) != 0 {
 				s.emitVisual(VisualEvent{
 					Kind: VisualMove, Code: card.Code, CardName: s.cardName(card.Code),
@@ -994,11 +1130,20 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		card.Loc = uint32(curr.loc)
 		card.Seq = int(curr.seq)
 		card.Pos = curr.pos
-		s.fillStats(card)
+		if !s.IsCardVisibleToLocal(pCurr, uint32(curr.loc), int(curr.seq), curr.pos) {
+			card.Code = 0
+			card.ATK = 0
+			card.DEF = 0
+			card.Level = 0
+			card.Counters = 0
+			card.Overlays = nil
+		} else {
+			s.fillStats(card)
+		}
 		s.placeAt(pCurr, uint32(curr.loc), int(curr.seq), card)
 
 		destroyedOnField := false
-		if uint32(curr.loc) == LocMZone && card.IsFaceUp() {
+		if uint32(curr.loc) == LocMZone && card.IsFaceUp() && card.Code != 0 {
 			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s placed %s on field", s.PlayerNames[pCurr], s.cardName(card.Code)))
 		} else if uint32(curr.loc) == LocGrave {
 			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s sent to GY", s.cardName(card.Code)))
@@ -1013,15 +1158,24 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				})
 			}
 		} else if uint32(curr.loc) == LocRemoved {
-			s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s banished", s.cardName(card.Code)))
+			if card.Code != 0 {
+				s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s banished", s.cardName(card.Code)))
+			} else {
+				s.AddLogEvent(LogMove, pCurr, 0, fmt.Sprintf("%s banished a card face-down", s.PlayerNames[pCurr]))
+			}
 		}
 
 		fromLoc := uint32(prev.loc) &^ LocOverlay
 		toLoc := uint32(curr.loc) &^ LocOverlay
 		if fromLoc != 0 && toLoc != 0 && (fromLoc != toLoc || pPrev != pCurr || int(prev.seq) != int(curr.seq)) {
 			if !destroyedOnField {
+				visCode := card.Code
+				visName := ""
+				if visCode != 0 {
+					visName = s.cardName(visCode)
+				}
 				s.emitVisual(VisualEvent{
-					Kind: VisualMove, Code: card.Code, CardName: s.cardName(card.Code),
+					Kind: VisualMove, Code: visCode, CardName: visName,
 					FromCon: pPrev, FromLoc: fromLoc, FromSeq: int(prev.seq),
 					ToCon: pCurr, ToLoc: toLoc, ToSeq: int(curr.seq),
 				})
@@ -1033,14 +1187,21 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		con := s.mapPlayer(r.u8())
 		loc := uint32(r.u8())
 		seq := int(r.u8())
-		_ = r.u8() // prev pos
+		prevPos := uint32(r.u8())
 		newPos := uint32(r.u8())
 		if fc := s.getCard(con, loc, seq); fc != nil {
-			if code != 0 {
-				fc.Code = code
+			if (prevPos&PosFaceUp != 0) && (newPos&PosFaceDown != 0) {
+				fc.Counters = 0
 			}
 			fc.Pos = newPos
-			s.fillStats(fc)
+			if !s.IsCardVisibleToLocal(con, loc, seq, newPos) {
+				s.MaskHiddenOpponentCard(fc)
+			} else {
+				if code != 0 {
+					fc.Code = code
+				}
+				s.fillStats(fc)
+			}
 		}
 		s.emitAudio("flip", "")
 
@@ -1049,10 +1210,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
 		if fc := s.getCard(con, uint32(wl.loc), int(wl.seq)); fc != nil {
-			if code != 0 {
+			fc.Pos = wl.pos
+			if !s.IsCardVisibleToLocal(con, uint32(wl.loc), int(wl.seq), wl.pos) {
+				s.MaskHiddenOpponentCard(fc)
+			} else if code != 0 {
 				fc.Code = code
 			}
-			fc.Pos = wl.pos
 		}
 		s.AddLogEvent(LogMove, con, 0, fmt.Sprintf("%s set a card", s.PlayerNames[con]))
 		s.emitAudio("set", "")
@@ -1072,6 +1235,20 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			kind = "Flip Summoned"
 			sfx = "flip"
 			vKind = VisualFlipSummon
+		}
+		if fc := s.getCard(con, uint32(wl.loc), int(wl.seq)); fc != nil {
+			if wl.pos != 0 {
+				fc.Pos = wl.pos
+			} else if msgType == MsgFlipSummoning && !fc.IsFaceUp() {
+				fc.Pos = PosFaceUpAttack
+			}
+			if code != 0 && s.IsCardVisibleToLocal(con, uint32(wl.loc), int(wl.seq), fc.Pos) {
+				fc.Code = code
+				s.fillStats(fc)
+			}
+		}
+		if con == 1 && code != 0 {
+			s.recordOpponentSeen(code, 1)
 		}
 		name := s.cardName(code)
 		var cardType uint32
@@ -1093,6 +1270,18 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
+		baseChainLoc := uint32(wl.loc) &^ LocOverlay
+		if (baseChainLoc == LocMZone || baseChainLoc == LocSZone) && code != 0 {
+			if fc := s.getCard(con, baseChainLoc, int(wl.seq)); fc != nil {
+				if wl.pos&PosFaceUp != 0 || baseChainLoc == LocSZone {
+					if !fc.IsFaceUp() {
+						fc.Pos = PosFaceUpAttack
+					}
+					fc.Code = code
+					s.fillStats(fc)
+				}
+			}
+		}
 		if con == 1 {
 			s.recordOpponentSeen(code, 1)
 		}
@@ -1157,8 +1346,60 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgChainEnd:
 		s.ChainStack = nil
 		s.TargetedZones = nil
+		s.ConfirmedZones = nil
+		s.RevealedCards = nil
+		s.RevealedTitle = ""
 
-	case MsgShuffleDeck, MsgShuffleHand, MsgShuffleExtra:
+	case MsgShuffleDeck:
+		s.emitAudio("shuffle", "")
+
+	case MsgShuffleHand:
+		p := s.mapPlayer(r.u8())
+		cnt := r.count(compat)
+		s.ConfirmedZones = nil
+		for i := 0; i < cnt; i++ {
+			code := r.u32()
+			if i < len(s.Hand[p]) && s.Hand[p][i] != nil {
+				fc := s.Hand[p][i]
+				fc.Seq = i
+				if p == 1 && !s.RevealAll {
+					fc.Pos = PosFaceDownAttack
+					s.MaskHiddenOpponentCard(fc)
+				} else {
+					fc.Code = code
+					if fc.Pos == 0 {
+						fc.Pos = PosFaceUpAttack
+					}
+					s.fillStats(fc)
+				}
+			}
+		}
+		s.NeedsSync = true
+		s.emitAudio("shuffle", "")
+
+	case MsgShuffleExtra:
+		p := s.mapPlayer(r.u8())
+		cnt := r.count(compat)
+		s.ConfirmedZones = nil
+		readIdx := 0
+		for i := range s.Extra[p] {
+			fc := s.Extra[p][i]
+			if fc == nil || fc.IsFaceUp() {
+				continue
+			}
+			if readIdx >= cnt {
+				break
+			}
+			code := r.u32()
+			readIdx++
+			if p == 1 && !s.RevealAll {
+				s.MaskHiddenOpponentCard(fc)
+			} else {
+				fc.Code = code
+				s.fillStats(fc)
+			}
+		}
+		s.NeedsSync = true
 		s.emitAudio("shuffle", "")
 
 	case MsgShuffleSetCard:
@@ -1252,7 +1493,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			fc := s.getCard(p, loc, seq)
 			name := "face-down card"
 			var code uint32
-			if fc != nil && fc.Code != 0 {
+			if fc != nil && fc.Code != 0 && s.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 				code = fc.Code
 				name = s.cardName(fc.Code)
 			}
@@ -1451,8 +1692,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			toLoc = uint32(def.loc)
 			toSeq = int(def.seq)
 			defCard := s.getCard(pDef, uint32(def.loc), int(def.seq))
-			defName := "Monster"
-			if defCard != nil {
+			defName := "face-down monster"
+			if defCard != nil && defCard.Code != 0 && s.IsCardVisibleToLocal(defCard.Con, defCard.Loc, defCard.Seq, defCard.Pos) {
 				defName = s.cardName(defCard.Code)
 			}
 			s.AddLogEvent(LogAttack, pAtt, attCode, fmt.Sprintf("%s attacks %s!", attName, defName))
@@ -1521,7 +1762,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			wl := r.readLoc(compat)
 			p := s.mapPlayer(wl.con)
 			if uint32(wl.loc)&LocOverlay != 0 {
-				s.detachOverlay(p, int(wl.seq), int(wl.pos), 0)
+				s.detachOverlay(p, uint32(wl.loc)&^LocOverlay, int(wl.seq), int(wl.pos), 0)
 			} else {
 				s.removeFrom(p, uint32(wl.loc), int(wl.seq))
 			}
@@ -1654,7 +1895,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		pr.CanBP = r.u8() != 0
 		pr.CanEP = r.u8() != 0
-		_ = r.u8() // can shuffle
+		pr.CanShuffle = r.u8() != 0
 		s.ActivePrompt = pr
 		s.SelectedIdxs = map[int]bool{}
 		return true, rp
@@ -1736,11 +1977,24 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				if relParam == 0 {
 					relParam = 1
 				}
-				pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Value: relParam})
+				var pos uint32
+				if fc := s.getCard(con, loc, seq); fc != nil {
+					pos = fc.Pos
+				}
+				if !compat && !s.IsCardVisibleToLocal(con, loc, seq, pos) {
+					code = 0
+				}
+				pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: pos, Value: relParam})
 			} else {
 				wl := r.readLoc(compat)
+				con := s.mapPlayer(wl.con)
+				loc := uint32(wl.loc)
+				seq := int(wl.seq)
+				if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
+					code = 0
+				}
 				pr.Cards = append(pr.Cards, CardChoice{
-					Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos,
+					Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos,
 				})
 			}
 		}
@@ -1782,12 +2036,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			SpeCount:   speCount,
 		}
 		for i := 0; i < cnt; i++ {
+			var clientMode uint8
 			if srvProWire {
 				if srvPro1361 {
-					_ = r.u8() // effect description type, introduced in 1.36.1
+					clientMode = r.u8() // effect description type, introduced in 1.36.1
 				}
 			} else if compat {
-				_ = r.u8()
+				clientMode = r.u8()
 				if r.u8() != 0 {
 					pr.Forced = true
 					pr.Cancelable = false
@@ -1797,10 +2052,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			wl := r.readLoc(compat)
 			desc := r.desc(compat)
 			if !compat {
-				_ = r.u8() // client mode
+				clientMode = r.u8() // client mode
 			}
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc, DescText: s.ResolveDesc(desc),
+				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc, DescText: s.ResolveDesc(desc), ClientMode: clientMode,
 			})
 		}
 		s.ActivePrompt = pr
@@ -1908,22 +2163,35 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Player:     rp,
 			Title:      s.consumeSelectHint("Select or Unselect Card"),
 			Cancelable: finishable || cancelable,
+			Finishable: finishable,
 			Min:        minSel,
 			Max:        maxSel,
 		}
 		for i := 0; i < cnt1; i++ {
 			code := r.u32()
 			wl := r.readLoc(compat)
+			con := s.mapPlayer(wl.con)
+			loc := uint32(wl.loc)
+			seq := int(wl.seq)
+			if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
+				code = 0
+			}
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Selected: false,
+				Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: false,
 			})
 		}
 		cnt2 := r.count(compat)
 		for i := 0; i < cnt2; i++ {
 			code := r.u32()
 			wl := r.readLoc(compat)
+			con := s.mapPlayer(wl.con)
+			loc := uint32(wl.loc)
+			seq := int(wl.seq)
+			if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
+				code = 0
+			}
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: cnt1 + i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Selected: true,
+				Index: cnt1 + i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: true,
 			})
 		}
 		s.ActivePrompt = pr
@@ -2120,37 +2388,51 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgConfirmCards, MsgConfirmDeckTop, MsgConfirmExtraTop:
 		p := s.mapPlayer(r.u8())
-		if msgType == MsgConfirmCards && (!compat || (s.IsSrvPro && s.SrvProVersion >= SrvProClientVersion)) {
+		// Native ocgcore v11 (!compat) has NO skip_panel byte.
+		// Compat mode has skip_panel unless talking to pre-0x1361 SrvPro.
+		if msgType == MsgConfirmCards && compat && (!s.IsSrvPro || s.SrvProVersion >= SrvProClientVersion) {
 			_ = r.u8() // skip_panel
 		}
 		cnt := r.count(compat)
+		// MSG_CONFIRM_CARDS targets a specific viewer `p` (0=You, 1=Opponent).
+		// In local solo duels, ocgcore emits opponent-only reveals too; never show them to the human!
+		visibleToLocal := s.RevealAll || msgType != MsgConfirmCards || p == 0
 		var revealed []uint32
 		oppRevealCounts := map[uint32]int{}
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			cardCon := s.mapPlayer(r.u8())
-			_ = r.u8() // loc
-			_ = r.seq(compat)
-			if code != 0 {
-				revealed = append(revealed, code)
-				if cardCon == 1 {
-					oppRevealCounts[code]++
+			cardLoc := uint32(r.u8())
+			cardSeq := r.seq(compat)
+			if !visibleToLocal || code == 0 {
+				continue
+			}
+			revealed = append(revealed, code)
+			if cardCon == 1 {
+				oppRevealCounts[code]++
+				if cardLoc != 0 {
+					if s.ConfirmedZones == nil {
+						s.ConfirmedZones = make(map[string]bool)
+					}
+					s.ConfirmedZones[fmt.Sprintf("%d:%d:%d", cardCon, cardLoc&^LocOverlay, cardSeq)] = true
 				}
 			}
 		}
-		for code, seenCnt := range oppRevealCounts {
-			s.recordOpponentSeen(code, seenCnt)
-		}
-		if len(revealed) > 0 {
-			label := "Revealed Cards"
-			if msgType == MsgConfirmDeckTop {
-				label = fmt.Sprintf("%s Excavated Top of Deck", s.PlayerNames[p])
-			} else if msgType == MsgConfirmExtraTop {
-				label = fmt.Sprintf("%s Revealed Top of Extra Deck", s.PlayerNames[p])
+		if visibleToLocal {
+			for code, seenCnt := range oppRevealCounts {
+				s.recordOpponentSeen(code, seenCnt)
 			}
-			s.RevealedTitle = label
-			s.RevealedCards = revealed
-			s.AddLog(fmt.Sprintf("%s: %s (%d)", label, s.cardName(revealed[0]), len(revealed)))
+			if len(revealed) > 0 {
+				label := "Revealed Cards"
+				if msgType == MsgConfirmDeckTop {
+					label = fmt.Sprintf("%s Excavated Top of Deck", s.PlayerNames[p])
+				} else if msgType == MsgConfirmExtraTop {
+					label = fmt.Sprintf("%s Revealed Top of Extra Deck", s.PlayerNames[p])
+				}
+				s.RevealedTitle = label
+				s.RevealedCards = revealed
+				s.AddLogEvent(LogSystem, p, revealed[0], fmt.Sprintf("%s: %s (%d)", label, s.cardName(revealed[0]), len(revealed)))
+			}
 		}
 
 	case MsgSwap:
@@ -2164,13 +2446,17 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		fc2 := s.getCard(p2, uint32(l2.loc), int(l2.seq))
 		if fc1 != nil {
 			fc1.Con, fc1.Loc, fc1.Seq, fc1.Pos = p2, uint32(l2.loc), int(l2.seq), l2.pos
-			if c1 != 0 {
+			if !s.IsCardVisibleToLocal(fc1.Con, fc1.Loc, fc1.Seq, fc1.Pos) {
+				s.MaskHiddenOpponentCard(fc1)
+			} else if c1 != 0 {
 				fc1.Code = c1
 			}
 		}
 		if fc2 != nil {
 			fc2.Con, fc2.Loc, fc2.Seq, fc2.Pos = p1, uint32(l1.loc), int(l1.seq), l1.pos
-			if c2 != 0 {
+			if !s.IsCardVisibleToLocal(fc2.Con, fc2.Loc, fc2.Seq, fc2.Pos) {
+				s.MaskHiddenOpponentCard(fc2)
+			} else if c2 != 0 {
 				fc2.Code = c2
 			}
 		}
@@ -2325,22 +2611,32 @@ func (s *DuelState) placeAt(con int, loc uint32, seq int, card *FieldCard) {
 	}
 }
 
-func (s *DuelState) attachOverlay(con int, seq int, code uint32) {
-	if con < 0 || con > 1 || seq < 0 || seq >= len(s.MZone[con]) {
-		return
+func (s *DuelState) getOverlayHost(con int, baseLoc uint32, seq int) *FieldCard {
+	if con < 0 || con > 1 || seq < 0 {
+		return nil
 	}
-	host := s.MZone[con][seq]
+	if baseLoc == LocSZone {
+		if seq < len(s.SZone[con]) {
+			return s.SZone[con][seq]
+		}
+		return nil
+	}
+	if seq < len(s.MZone[con]) {
+		return s.MZone[con][seq]
+	}
+	return nil
+}
+
+func (s *DuelState) attachOverlay(con int, baseLoc uint32, seq int, code uint32) {
+	host := s.getOverlayHost(con, baseLoc, seq)
 	if host == nil {
 		return
 	}
 	host.Overlays = append(host.Overlays, code)
 }
 
-func (s *DuelState) detachOverlay(con int, seq int, overlaySeq int, code uint32) *FieldCard {
-	if con < 0 || con > 1 || seq < 0 || seq >= len(s.MZone[con]) {
-		return &FieldCard{Code: code}
-	}
-	host := s.MZone[con][seq]
+func (s *DuelState) detachOverlay(con int, baseLoc uint32, seq int, overlaySeq int, code uint32) *FieldCard {
+	host := s.getOverlayHost(con, baseLoc, seq)
 	if host == nil || len(host.Overlays) == 0 {
 		return &FieldCard{Code: code}
 	}

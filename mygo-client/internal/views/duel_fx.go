@@ -19,12 +19,20 @@ import (
 // Analytical spring and cubic-bezier presets modeled after perceptual spring dynamics
 // (SwiftUI / Shadowverse: Worlds Beyond / Master Duel game-feel curves).
 var (
-	springSlam   = ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.24}
-	springBanner = ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.14}
-	springPop    = ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.34}
+	springSlam   = ui.SpringOptions{Duration: 540 * time.Millisecond, Bounce: 0.22}
+	springBanner = ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.14}
+	springPop    = ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.30}
 	easeSnappy   = ui.CubicBezier(0.16, 1.0, 0.3, 1.0)
 	easeAccel    = ui.CubicBezier(0.65, 0.0, 0.35, 1.0)
 )
+
+// PreviewTargetArrow describes a live targeting arrow shown while selecting/hovering targets.
+type PreviewTargetArrow struct {
+	From    *duel.ZoneRef
+	To      duel.ZoneRef
+	Label   string
+	Primary bool // true for actively hovered / selected target
+}
 
 // DuelFX renders 60fps spring-physics GPU animations over the Duel Arena
 // strictly using the 5-color flat token system (zero gradients) and the 5-step type scale.
@@ -32,7 +40,9 @@ type DuelFX struct {
 	mu            sync.Mutex
 	art           *data.ArtCache
 	langFn        func() string
+	paceScaleFn   func() float64
 	events        []fxEvent
+	lastBurstAt   time.Time
 	dispLP        [2]float64
 	velLP         [2]float64
 	targetLP      [2]int
@@ -62,6 +72,23 @@ func (fx *DuelFX) SetLangProvider(fn func() string) {
 	fx.langFn = fn
 }
 
+// SetPaceProvider sets an optional callback returning the active duel pace scale (1.0 = normal).
+func (fx *DuelFX) SetPaceProvider(fn func() float64) {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	fx.paceScaleFn = fn
+}
+
+func (fx *DuelFX) currentPaceScale() float64 {
+	if fx.paceScaleFn != nil {
+		v := fx.paceScaleFn()
+		if v > 0 {
+			return v
+		}
+	}
+	return 1.0
+}
+
 func (fx *DuelFX) currentLang() string {
 	if fx.langFn != nil {
 		return fx.langFn()
@@ -84,14 +111,33 @@ func (fx *DuelFX) SetFixedNow(t time.Time) {
 }
 
 func (fx *DuelFX) Push(ev duel.VisualEvent) {
-	fx.PushAt(ev, time.Now())
+	now := time.Now()
+	fx.mu.Lock()
+	startAt := now
+	// Stagger burst events emitted in the same millisecond by ocgcore so combo steps play out
+	// in a readable, unhurried sequence instead of flashing on top of each other.
+	if ev.Kind != duel.VisualTurn && ev.Kind != duel.VisualPhase && ev.Kind != duel.VisualWin {
+		if !fx.lastBurstAt.IsZero() && fx.lastBurstAt.After(now.Add(-150*time.Millisecond)) {
+			nextStart := fx.lastBurstAt.Add(180 * time.Millisecond)
+			maxLead := now.Add(900 * time.Millisecond)
+			if nextStart.After(maxLead) {
+				nextStart = maxLead
+			}
+			if nextStart.After(startAt) {
+				startAt = nextStart
+			}
+		}
+		fx.lastBurstAt = startAt
+	}
+	fx.mu.Unlock()
+	fx.PushAt(ev, startAt)
 }
 
 func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 
-	dur := 680 * time.Millisecond
+	dur := 1150 * time.Millisecond
 	accent := theme.ColorAccent
 	tag := ""
 	kindTag := "normal"
@@ -102,50 +148,50 @@ func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 	case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
 		accent, tag, kindTag, isBoss = summonMeta(ev, lang)
 		if isBoss {
-			dur = 1320 * time.Millisecond
+			dur = 2100 * time.Millisecond
 		} else {
-			dur = 900 * time.Millisecond
+			dur = 1450 * time.Millisecond
 		}
 	case duel.VisualAttack:
-		dur = 820 * time.Millisecond
+		dur = 1380 * time.Millisecond
 		if ev.FromCon == 1 {
 			accent = theme.ColorInk
 		}
 	case duel.VisualChain:
-		dur = 980 * time.Millisecond
+		dur = 1550 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualTarget:
-		dur = 1150 * time.Millisecond
+		dur = 1950 * time.Millisecond
 		if ev.FromCon == 1 {
 			accent = theme.DuelCrimson
 		} else {
 			accent = theme.ColorAccent
 		}
 	case duel.VisualDraw:
-		dur = 520 * time.Millisecond
+		dur = 920 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualMove:
-		dur = 680 * time.Millisecond
+		dur = 1150 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualDestroy:
-		dur = 740 * time.Millisecond
+		dur = 1250 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualDamage:
-		dur = 960 * time.Millisecond
+		dur = 1500 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualRecover:
-		dur = 960 * time.Millisecond
+		dur = 1500 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualTurn:
-		dur = 860 * time.Millisecond
+		dur = 1400 * time.Millisecond
 		if ev.ToCon == 1 {
 			accent = theme.ColorInk
 		}
 	case duel.VisualPhase:
-		dur = 660 * time.Millisecond
+		dur = 1050 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualWin:
-		dur = 1650 * time.Millisecond
+		dur = 2400 * time.Millisecond
 		if ev.ToCon != 0 {
 			accent = theme.ColorInk
 		}
@@ -160,6 +206,16 @@ func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
 		}
 		fx.events = out
 	}
+
+	// Scale VFX lifetime gently with the active duel pace so animations stay visible
+	// throughout each paced action step without dragging in Fast mode.
+	pace := fx.currentPaceScale()
+	if pace < 0.65 {
+		pace = 0.65
+	} else if pace > 1.35 {
+		pace = 1.35
+	}
+	dur = time.Duration(float64(dur) * pace)
 
 	fx.events = append(fx.events, fxEvent{
 		ev:       ev,
@@ -232,11 +288,12 @@ func (fx *DuelFX) DisplayLP(target [2]int, now time.Time) ([2]int, bool) {
 }
 
 func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
-	fx.PaintOverlay(p, r, nil, nil, nil)
+	fx.PaintOverlay(p, r, nil, nil, nil, nil)
 }
 
-// PaintOverlay renders active GPU VFX plus persistent live chain-target arrows and drag-aiming arrows.
-func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dragFrom *duel.ZoneRef, dragTo *duel.ZoneRef) {
+// PaintOverlay renders active GPU VFX plus persistent live chain-target arrows, drag-aiming arrows,
+// and live target-selection preview arrows.
+func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dragFrom *duel.ZoneRef, dragTo *duel.ZoneRef, previewTargets []PreviewTargetArrow) {
 	fx.mu.Lock()
 	now := fx.fixedNow
 	if now.IsZero() {
@@ -247,8 +304,15 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 	}
 	active := fx.events[:0]
 	snapshot := make([]fxEvent, 0, len(fx.events))
+	hasScheduled := false
 	for _, it := range fx.events {
-		if now.Sub(it.start) <= it.duration {
+		elapsed := now.Sub(it.start)
+		if elapsed < 0 {
+			active = append(active, it)
+			hasScheduled = true
+			continue
+		}
+		if elapsed <= it.duration {
 			active = append(active, it)
 			snapshot = append(snapshot, it)
 		}
@@ -266,8 +330,12 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 		}
 	}
 	hasDragArrow := dragFrom != nil && dragTo != nil
+	hasPreview := len(previewTargets) > 0
 
-	if len(snapshot) == 0 && !hasChainArrows && !hasDragArrow {
+	if len(snapshot) == 0 && !hasChainArrows && !hasDragArrow && !hasPreview {
+		if hasScheduled && fx.fixedNow.IsZero() {
+			p.AnimationFrame()
+		}
 		return
 	}
 
@@ -299,28 +367,59 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 	}
 
 	drawAll := func() {
-		// Persistent live targeting arrows for active chain links
+		// Persistent live targeting arrows for active chain links (with target reticle & label)
 		if hasChainArrows {
 			for _, cl := range st.ChainStack {
 				if cl.Solved || cl.Loc == 0 || len(cl.Targets) == 0 {
 					continue
 				}
-				col := theme.ColorAccent
+				col := theme.MillenniumGoldBright
 				if cl.Con == 1 {
 					col = theme.DuelCrimson
 				}
-				w := float32(3.2)
-				alpha := float32(0.78)
+				w := float32(3.8)
+				alpha := float32(0.86)
 				if cl.Solving {
-					w = 4.4
-					alpha = 0.96
+					w = 5.0
+					alpha = 0.98
 				}
 				sx, sy := zoneAnchor(r, cl.Con, cl.Loc, cl.Seq)
 				for _, tg := range cl.Targets {
 					tx, ty := zoneAnchor(r, tg.Con, tg.Loc, tg.Seq)
-					mx, my := arrowArcControl(sx, sy, tx, ty, 38)
-					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, w, 13, col, theme.ColorInk, alpha, true)
+					mx, my := arrowArcControl(sx, sy, tx, ty, 44)
+					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, w, 15, col, theme.ColorInk, alpha, true)
+					paintTargetReticleBadge(p, tx, ty, fmt.Sprintf("CL%d TARGET", cl.LinkNo), col, alpha)
 				}
+			}
+		}
+
+		// Live target-selection preview arrows (when hovering or picking a target card in a prompt)
+		if hasPreview {
+			for _, pt := range previewTargets {
+				tx, ty := zoneAnchor(r, pt.To.Con, pt.To.Loc, pt.To.Seq)
+				col := theme.DuelCyan
+				if pt.To.Con == 1 {
+					col = theme.DuelCrimson
+				}
+				if pt.Primary {
+					col = theme.MillenniumGoldBright
+				}
+				alpha := float32(0.86)
+				width := float32(4.2)
+				if pt.Primary {
+					alpha = 0.98
+					width = 5.2
+				}
+				if pt.From != nil && pt.From.Loc != 0 {
+					sx, sy := zoneAnchor(r, pt.From.Con, pt.From.Loc, pt.From.Seq)
+					mx, my := arrowArcControl(sx, sy, tx, ty, 52)
+					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, width, 16, col, theme.ColorInk, alpha, true)
+				}
+				lbl := pt.Label
+				if lbl == "" {
+					lbl = "TARGET"
+				}
+				paintTargetReticleBadge(p, tx, ty, lbl, col, alpha)
 			}
 		}
 
@@ -898,87 +997,139 @@ func (fx *DuelFX) paintSlashBanner(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 }
 
+func paintTargetReticleBadge(p *ui.Painter, tx, ty float32, label string, col s.Color, alpha float32) {
+	p.StrokePath(circlePath(tx, ty, 28), 3.0, col.Alpha(0.92*alpha))
+	p.StrokePath(circlePath(tx, ty, 19), 1.6, theme.ColorInk.Alpha(0.85*alpha))
+	// Crosshair ticks
+	p.Line(tx-34, ty, tx-22, ty, 2.2, col.Alpha(0.95*alpha))
+	p.Line(tx+22, ty, tx+34, ty, 2.2, col.Alpha(0.95*alpha))
+	p.Line(tx, ty-34, tx, ty-22, 2.2, col.Alpha(0.95*alpha))
+	p.Line(tx, ty+22, tx, ty+34, 2.2, col.Alpha(0.95*alpha))
+	if label != "" {
+		l := p.ShapeText(label, s.Of(s.FontSize(10.5), s.FontWeight(s.Bold)), 0)
+		br := ui.Rect{X: tx - l.Width*0.5 - 7, Y: ty - 46 - l.Height*0.5, W: l.Width + 14, H: l.Height + 6}
+		p.Fill(br, s.RGBA(12, 16, 26, 0.94*alpha), 5)
+		p.Border(br, col.Alpha(alpha), 1.5, 5)
+		p.Text(l, tx-l.Width*0.5, br.Y+3, col.Alpha(alpha))
+	}
+}
+
 func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 	cx := r.X + r.W*0.5
-	zoneStep := float32(98)
+	// Project normalized table coordinates (col in [-3..3], row in [-2..2]) with the same
+	// 3D perspective taper used by renderArenaPlaymat so arrows land dead-center on 3D zones!
+	scale := clampFloat(min32(r.W/1140.0, r.H/830.0), 0.72, 1.38)
 	if r.W < 640 {
-		zoneStep = float32(52)
+		scale = clampFloat(r.W/420.0, 0.65, 1.0)
 	}
-	colOffset := func(idx int) float32 {
+	baseStep := float32(114) * scale
+	rowY := func(row int) (float32, float32) {
+		// row: -2=Opp Back, -1=Opp Mon, 0=EMZ/Center, +1=Player Mon, +2=Player Back
+		switch row {
+		case -2:
+			return r.Y + r.H*0.235, 0.82
+		case -1:
+			return r.Y + r.H*0.345, 0.90
+		case 0:
+			return r.Y + r.H*0.465, 0.99
+		case 1:
+			return r.Y + r.H*0.590, 1.08
+		default: // +2
+			return r.Y + r.H*0.725, 1.18
+		}
+	}
+	atCell := func(col float32, row int) (float32, float32) {
+		y, perspX := rowY(row)
+		return cx + col*baseStep*perspX, y
+	}
+
+	loc = loc &^ duel.LocOverlay
+	switch loc {
+	case duel.LocMZone:
+		// Left EMZ = Player M5 / Opponent M6 (col -2); Right EMZ = Player M6 / Opponent M5 (col +2)
+		if seq == 5 {
+			if con == 1 {
+				return atCell(2, 0)
+			}
+			return atCell(-2, 0)
+		}
+		if seq == 6 {
+			if con == 1 {
+				return atCell(-2, 0)
+			}
+			return atCell(2, 0)
+		}
+		idx := seq
 		if idx < 0 {
 			idx = 0
 		}
 		if idx > 4 {
 			idx = 4
 		}
-		return float32(idx-2) * zoneStep
-	}
-
-	loc = loc &^ duel.LocOverlay
-	switch loc {
-	case duel.LocMZone:
-		// Left EMZ = Player M5 / Opponent M6; Right EMZ = Player M6 / Opponent M5.
-		if seq == 5 {
-			if con == 1 {
-				return cx + zoneStep, r.Y + r.H*0.465
-			}
-			return cx - zoneStep, r.Y + r.H*0.465
-		}
-		if seq == 6 {
-			if con == 1 {
-				return cx - zoneStep, r.Y + r.H*0.465
-			}
-			return cx + zoneStep, r.Y + r.H*0.465
-		}
 		if con == 0 {
-			return cx + colOffset(seq), r.Y + r.H*0.585
+			return atCell(float32(idx-2), 1)
 		}
-		return cx + colOffset(4-seq), r.Y + r.H*0.335
+		return atCell(float32((4-idx)-2), -1)
 	case duel.LocSZone:
 		if seq == 5 {
 			if con == 0 {
-				return cx - 3*zoneStep, r.Y + r.H*0.585
+				return atCell(-3, 1) // Player Field (Row 4, Left)
 			}
-			return cx + 3*zoneStep, r.Y + r.H*0.335
+			return atCell(3, -2) // Opp Field (Row 1, Right)
+		}
+		idx := seq
+		if idx < 0 {
+			idx = 0
+		}
+		if idx > 4 {
+			idx = 4
 		}
 		if con == 0 {
-			return cx + colOffset(seq), r.Y + r.H*0.725
+			return atCell(float32(idx-2), 2)
 		}
-		return cx + colOffset(4-seq), r.Y + r.H*0.195
+		return atCell(float32((4-idx)-2), -2)
 	case duel.LocDeck:
 		if con == 0 {
-			return cx + 3*zoneStep, r.Y + r.H*0.725
+			return atCell(3, 2) // Player Deck (Row 5, Right)
 		}
-		return cx - 3*zoneStep, r.Y + r.H*0.195
+		return atCell(-3, -2) // Opp Deck (Row 1, Left)
 	case duel.LocExtra:
 		if con == 0 {
-			return cx - 3*zoneStep, r.Y + r.H*0.725
+			return atCell(-3, 2) // Player Extra (Row 5, Left)
 		}
-		return cx + 3*zoneStep, r.Y + r.H*0.195
+		return atCell(-3, -1) // Opp Extra (Row 2, Left)
 	case duel.LocGrave:
 		if con == 0 {
-			return cx + 3*zoneStep, r.Y + r.H*0.585
+			return atCell(3, 1) // Player GY (Row 4, Right)
 		}
-		return cx - 3*zoneStep, r.Y + r.H*0.335
+		return atCell(3, -1) // Opp GY (Row 2, Right)
 	case duel.LocRemoved:
 		if con == 0 {
-			return cx + 3.4*zoneStep, r.Y + r.H*0.52
+			return atCell(3, 0) // Player Banished (Row 3, Right)
 		}
-		return cx - 3.4*zoneStep, r.Y + r.H*0.40
+		return atCell(-3, 0) // Opp Banished (Row 3, Left)
 	case duel.LocHand:
-		handSpread := float32(seq-2) * 52
-		if handSpread < -180 {
-			handSpread = -180
+		handSpread := float32(seq-2) * 72 * scale
+		maxSpread := 240 * scale
+		if handSpread < -maxSpread {
+			handSpread = -maxSpread
 		}
-		if handSpread > 180 {
-			handSpread = 180
+		if handSpread > maxSpread {
+			handSpread = maxSpread
 		}
 		if con == 0 {
-			return cx + handSpread, r.Y + r.H - 64
+			return cx + handSpread, r.Y + r.H - 68*scale
 		}
-		return cx - handSpread*0.5, r.Y + 42
+		return cx - handSpread*0.5, r.Y + 38
 	}
 	return cx, r.Y + r.H*0.465
+}
+
+func min32(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func summonMeta(ev duel.VisualEvent, lang string) (s.Color, string, string, bool) {

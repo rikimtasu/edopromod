@@ -293,7 +293,9 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	t.Logf("After Bot Turn: Turn=%d Phase=%s LP=%d/%d OppMZonePopulated=%v LogCount=%d",
 		st.Turn, st.PhaseFullName(), st.LP[0], st.LP[1], countOccupied(st.MZone[1]), len(st.Log))
 	dc.MenuCardKey.Set("")
+	dc.RailTab.Set("log")
 	saveShot(t, tr, outDir, "08_duel_after_bot_turn.png")
+	dc.RailTab.Set("info")
 
 	// Render Shadowverse: Worlds Beyond GPU Animation Showcase Frame on the live Duel Arena!
 	baseTime := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -319,6 +321,17 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	dc.FX.PushAt(duel.VisualEvent{
 		Kind: duel.VisualTurn, ToCon: 0, Turn: 3, Title: "TURN 3 · YOUR TURN", SubTitle: "Player",
 	}, baseTime.Add(80*time.Millisecond))
+	dc.Session.State.CurrentAction = duel.LiveAction{
+		Seq:      99,
+		Turn:     3,
+		Phase:    "M1",
+		Kind:     duel.LogSummon,
+		Player:   0,
+		CardCode: 70095154,
+		Text:     "Player Special Summoned Cyber Dragon",
+		At:       baseTime,
+	}
+	dc.Version.Set(dc.Version.Get() + 1)
 	if dc.FX.ActiveCount(baseTime.Add(340*time.Millisecond)) != 5 {
 		t.Fatalf("expected 5 active Shadowverse GPU FX events")
 	}

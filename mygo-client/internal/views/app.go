@@ -291,6 +291,7 @@ type App struct {
 	SetAutoSaveReplay *ui.Signal[bool]
 	SetAutoUpdateBot  *ui.Signal[bool]
 	SetField3D        *ui.Signal[bool]
+	SetDuelPace       *ui.Signal[string]
 	SetCustomBG       *ui.Signal[string]
 	SetCustomCover    *ui.Signal[string]
 	SetCustomPlaymat  *ui.Signal[string]
@@ -590,6 +591,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
 		SetAutoUpdateBot:  ui.NewSignal(cfg.AutoUpdateBot),
 		SetField3D:        ui.NewSignal(cfg.Field3D),
+		SetDuelPace:       ui.NewSignal(cfg.DuelPace),
 		SetCustomBG:       ui.NewSignal(cfg.CustomBG),
 		SetCustomCover:    ui.NewSignal(cfg.CustomCover),
 		SetCustomPlaymat:  ui.NewSignal(cfg.CustomPlaymat),
@@ -712,6 +714,16 @@ func (a *App) LoadSync() {
 }
 
 func (a *App) StartAsync() {
+	// Pre-warm ocgcore64.dll, Lua script index, arena background, and 3D playmat asynchronously
+	// so the very first duel starts in ~10-20ms with zero UI-thread stall.
+	go func() {
+		duel.WarmOCGCore(a.Root)
+		if a.Art != nil {
+			_ = a.Art.Texture("bg.png")
+			_ = a.Art.Playmat3D()
+		}
+	}()
+
 	go func() {
 		a.reloadLocalState(a.Config.Language, false)
 		// Auto-sync card databases, banlists, Lua scripts, puzzles, starter decks, and audio on launch.
@@ -1582,20 +1594,24 @@ func (a *App) renderToast() {
 		if msg == "" {
 			return
 		}
-		ui.Box().Style(
+		ui.Box().PassThrough(true).Style(
 			s.Position(s.Absolute),
+			s.Top(64),
 			s.Right(theme.Sp4),
-			s.Bottom(theme.Sp4),
-			s.Background(theme.ColorSurface),
-			s.BorderWidth(1),
-			s.BorderColor(theme.ColorAccent),
-			s.Radius(6),
-			s.Padding(theme.Sp2, theme.Sp3),
-			s.Enter(s.Opacity(0), s.Y(14), s.Scale(0.96)),
-			s.Exit(s.Opacity(0), s.Y(10), s.Scale(0.96)),
-			ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
 		).Children(func() {
-			ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
+			ui.Box().Style(
+				s.Background(theme.ColorSurface),
+				s.BorderWidth(1),
+				s.BorderColor(theme.ColorAccent),
+				s.Radius(6),
+				s.Padding(theme.Sp2, theme.Sp3),
+				s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.55)}),
+				s.Enter(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
+				s.Exit(s.Opacity(0), s.Y(-6), s.Scale(0.96)),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
+			).Children(func() {
+				ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+			})
 		})
 	})
 }

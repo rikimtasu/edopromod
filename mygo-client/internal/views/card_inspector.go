@@ -644,7 +644,168 @@ func renderPSCTClauseRow(tag string, body string, accent s.Color, fontSz float32
 	})
 }
 
-// renderDuelCardInspector renders the upgraded compact card inspector inside the Duel Board rail.
+// renderDuelCardHero renders the large top-left card artwork preview matching classic EDOPro layout.
+func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
+	if scale <= 0 {
+		scale = 1.0
+	}
+	a := dc.App
+	frameCol := theme.ColorBorder
+	bm := a.Art.CardBack()
+	if card != nil {
+		frameCol = cardFrameAccent(card.Type)
+		bm = a.Art.Get(card.ID)
+	}
+	artW := float32(210) * scale
+	artH := float32(304) * scale
+
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
+		if card != nil {
+			renderCardFrameBar(card)
+		}
+		ui.Box().Style(
+			s.Padding(4),
+			s.Radius(6),
+			s.Background(theme.ColorCanvas),
+			s.BorderWidth(1.5),
+			s.BorderColor(frameCol.Alpha(0.85)),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 14, Color: s.RGBA(0, 0, 0, 0.55)}),
+		).Children(func() {
+			ui.Image(bm).Fit(ui.Contain).Style(s.Width(artW), s.Height(artH), s.Radius(4))
+		})
+	})
+}
+
+// renderDuelCardInfoTab renders the full scrollable Card Info text & stats beneath the left card preview.
+func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldCard) {
+	a := dc.App
+	if card == nil {
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Sp3)).Children(func() {
+			ui.Text("Click any card to inspect").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
+		})
+		return
+	}
+	frameCol := cardFrameAccent(card.Type)
+	analysis := data.AnalyzeCard(card, a.GetDB())
+	psctMode := a.InspectorPSCT.Get()
+
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(6)).Children(func() {
+		// Card Title + Quick Badges + Live Stats
+		ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Shrink(0)).Children(func() {
+			ui.Text(card.Name).Style(s.FontSize(15.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.2))
+
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
+				if card.IsMonster() {
+					if attr := card.AttributeName(); attr != "" {
+						ac := attributeAccent(card.Attribute)
+						renderSmallPill(attr, ac, ac.Alpha(0.14), ac.Alpha(0.55))
+					}
+					if race := card.RaceName(); race != "" {
+						renderSmallPill(race, theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
+					}
+				} else {
+					renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.16), frameCol.Alpha(0.6))
+				}
+				if card.IsPendulum() {
+					renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.6))
+				}
+			})
+
+			if card.IsMonster() {
+				statText := card.StatSummary()
+				if fc != nil && fc.Code == card.ID && fc.Loc == duel.LocMZone && fc.IsFaceUp() {
+					if card.IsLink() {
+						statText = fmt.Sprintf("LINK-%d · ATK %d", card.Level(), fc.ATK)
+					} else {
+						statText = fmt.Sprintf("Lv %d · ATK %d / DEF %d", maxU32(fc.Level, card.Level()), fc.ATK, fc.DEF)
+					}
+				}
+				ui.Row().Style(
+					s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+					s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+					s.Radius(4), s.Padding(3, 7),
+				).Children(func() {
+					ui.Text(statText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Row().Style(s.Gap(2)).Children(func() {
+						renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
+						renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
+					})
+				})
+			} else {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					if !a.SetHidePasscodes.Get() {
+						ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(9.5), s.TextColor(theme.TextDim))
+					} else {
+						ui.Text(card.ScopeLabel()).Style(s.FontSize(9.5), s.TextColor(theme.TextDim))
+					}
+					ui.Row().Style(s.Gap(2)).Children(func() {
+						renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
+						renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
+					})
+				})
+			}
+		})
+
+		// Scrollable effect text (fills all remaining vertical space on the left rail!)
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				if card.IsLink() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 46)
+						if len(analysis.Roles) > 0 {
+							ui.Row().Style(s.Grow(1), s.Wrap(true), s.Gap(4)).Children(func() {
+								for _, role := range analysis.Roles {
+									renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
+								}
+							})
+						}
+					})
+				} else if len(analysis.Roles) > 0 {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+						for _, role := range analysis.Roles {
+							renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
+						}
+					})
+				}
+
+				if psctMode {
+					a.renderPSCTAnalysis(analysis, false)
+				} else {
+					pend, mainEff := card.SplitDescription()
+					if pend != "" {
+						ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(framePendulum))
+						ui.Text(pend).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
+						ui.Divider()
+					}
+					if mainEff != "" {
+						ui.Text(mainEff).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
+					}
+				}
+			})
+		})
+
+		// Xyz Materials button when applicable
+		if fc != nil && len(fc.Overlays) > 0 {
+			ovCodes := append([]uint32(nil), fc.Overlays...)
+			ui.Button(a.Tf("duel.xyz_materials", len(ovCodes))).Style(s.Width(s.Fill), s.Padding(4, 8), s.FontSize(11), s.Shrink(0)).OnClick(func() {
+				var mats []*duel.FieldCard
+				for i, c := range ovCodes {
+					mats = append(mats, &duel.FieldCard{Code: c, Con: fc.Con, Loc: duel.LocOverlay, Seq: i, Pos: duel.PosFaceUpAttack})
+				}
+				dc.openCustomPile(fmt.Sprintf("Xyz Materials · %s", card.Name), mats)
+			})
+		}
+	})
+}
+
+func maxU32(a, b uint32) uint32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// renderDuelCardInspector renders the upgraded compact card inspector inside the compact mobile sheet.
 func (dc *DuelController) renderDuelCardInspector(card *data.Card, fc *duel.FieldCard) {
 	a := dc.App
 	frameCol := cardFrameAccent(card.Type)
