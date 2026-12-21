@@ -21,12 +21,16 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		return
 	}
 	lb := sess.Lobby
-	if !lb.InLobby && !lb.SideDecking && !lb.WaitingSide {
+	if !lb.InLobby && !lb.SideDecking && !lb.WaitingSide && !lb.RematchPending && !lb.WaitingRematch {
 		return
 	}
 
 	if lb.SideDecking {
 		dc.renderSideDeckOverlay()
+		return
+	}
+	if lb.RematchPending || lb.WaitingRematch {
+		dc.renderRematchOverlay(lb)
 		return
 	}
 
@@ -73,6 +77,9 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 							status = dc.App.T("lobby.waiting_side")
 						}
 						ui.Text(status).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+						if lb.RoomID != 0 {
+							ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						}
 					})
 					ui.Box().Style(
 						s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
@@ -82,9 +89,12 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					})
 				})
 
-				slotCount := 2
-				if lb.IsTag {
-					slotCount = 4
+				slotCount := lb.PlayerCount
+				if slotCount <= 0 {
+					slotCount = 2
+				}
+				if slotCount > len(lb.Players) {
+					slotCount = len(lb.Players)
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 					for i := 0; i < slotCount; i++ {
@@ -171,7 +181,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 							if lb.SelfSlot == 7 {
 								ui.Button(dc.App.T("lobby.join_duelist")).OnClick(func() { sess.LobbyToDuelist() })
 							} else {
-								isReady := lb.SelfSlot >= 0 && lb.SelfSlot < 4 && lb.Ready[lb.SelfSlot]
+								isReady := lb.SelfSlot >= 0 && lb.SelfSlot < len(lb.Ready) && lb.Ready[lb.SelfSlot]
 								if isReady {
 									ui.Button(dc.App.T("lobby.btn_not_ready")).OnClick(func() { sess.LobbySetReady(false) })
 								} else {
@@ -233,6 +243,45 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 	})
 }
 
+func (dc *DuelController) renderRematchOverlay(lb duel.LobbyState) {
+	ui.Box().Style(
+		s.Position(s.Absolute),
+		s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+		s.Background(theme.ScrimOverlay),
+		s.Padding(theme.Sp3),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+	).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.MaxWidth(420),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorAccent),
+			s.Radius(8),
+			s.Padding(theme.Sp5),
+			s.Gap(theme.Sp3),
+			s.Align(s.Center),
+		).Children(func() {
+			ui.Text("Match rematch").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			if lb.RematchPending {
+				ui.Text("Your opponent is asking to continue the match.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+				ui.Row().Style(s.Gap(theme.Sp2)).Children(func() {
+					ui.PrimaryButton(dc.App.T("common.yes")).OnClick(func() {
+						dc.Session.LobbyRespondRematch(true)
+					})
+					ui.Button(dc.App.T("common.no")).OnClick(func() {
+						dc.Session.LobbyRespondRematch(false)
+					})
+				})
+			} else {
+				ui.Text(lb.StatusText).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+				ui.Button(dc.App.T("lobby.leave_room")).OnClick(func() { dc.Leave() })
+			}
+		})
+	})
+}
+
 func (dc *DuelController) renderSideDeckOverlay() {
 	sess := dc.Session
 	if sess == nil || sess.ActiveDeck == nil {
@@ -272,6 +321,36 @@ func (dc *DuelController) renderSideDeckOverlay() {
 					dc.bump()
 				})
 			})
+
+			// Quick 1-Click Matchup Side Plans from Deck Notes
+			notes := data.GetDeckNotes(dc.App.Root, deck.Name)
+			if len(notes.Matchups) > 0 {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Wrap(true),
+					s.Align(s.Center),
+					s.Gap(theme.Sp1),
+					s.Padding(theme.Sp2, theme.Sp3),
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(6),
+				).Children(func() {
+					ui.Text("Quick Side Plans:").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					for _, mu := range notes.Matchups {
+						plan := mu
+						ui.Button("vs "+plan.Opponent).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+							res := data.ApplyMatchupSidePlan(deck, plan, db)
+							dc.bump()
+							msg := fmt.Sprintf("Applied vs %s (+%d in / -%d out)", plan.Opponent, res.SwappedIn, res.SwappedOut)
+							if len(res.Warnings) > 0 {
+								msg += " · " + res.Warnings[0]
+							}
+							dc.App.ShowToast(msg)
+						})
+					}
+				})
+			}
 
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(500)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {

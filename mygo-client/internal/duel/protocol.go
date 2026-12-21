@@ -15,23 +15,24 @@ import (
 
 // Wire packet IDs matching gframe/network.h & gframe/srvpro_shim.h.
 const (
-	CTOSResponse     uint8 = 0x01
-	CTOSUpdateDeck   uint8 = 0x02
-	CTOSHandResult   uint8 = 0x03
-	CTOSTPResult     uint8 = 0x04
-	CTOSPlayerInfo   uint8 = 0x10
-	CTOSCreateGame   uint8 = 0x11
-	CTOSJoinGame     uint8 = 0x12
-	CTOSLeaveGame    uint8 = 0x13
-	CTOSSurrender    uint8 = 0x14
-	CTOSTimeConfirm  uint8 = 0x15
-	CTOSChat         uint8 = 0x16
-	CTOSHSToDuelist  uint8 = 0x20
-	CTOSHSToObserver uint8 = 0x21
-	CTOSHSReady      uint8 = 0x22
-	CTOSHSNotReady   uint8 = 0x23
-	CTOSHSKick       uint8 = 0x24
-	CTOSHSStart      uint8 = 0x25
+	CTOSResponse        uint8 = 0x01
+	CTOSUpdateDeck      uint8 = 0x02
+	CTOSHandResult      uint8 = 0x03
+	CTOSTPResult        uint8 = 0x04
+	CTOSPlayerInfo      uint8 = 0x10
+	CTOSCreateGame      uint8 = 0x11
+	CTOSJoinGame        uint8 = 0x12
+	CTOSLeaveGame       uint8 = 0x13
+	CTOSSurrender       uint8 = 0x14
+	CTOSTimeConfirm     uint8 = 0x15
+	CTOSChat            uint8 = 0x16
+	CTOSHSToDuelist     uint8 = 0x20
+	CTOSHSToObserver    uint8 = 0x21
+	CTOSHSReady         uint8 = 0x22
+	CTOSHSNotReady      uint8 = 0x23
+	CTOSHSKick          uint8 = 0x24
+	CTOSHSStart         uint8 = 0x25
+	CTOSRematchResponse uint8 = 0xf0
 
 	STOCGameMsg        uint8 = 0x01
 	STOCErrorMsg       uint8 = 0x02
@@ -41,6 +42,7 @@ const (
 	STOCTPResult       uint8 = 0x06
 	STOCChangeSide     uint8 = 0x07
 	STOCWaitingSide    uint8 = 0x08
+	STOCCreateGame     uint8 = 0x11
 	STOCJoinGame       uint8 = 0x12
 	STOCTypeChange     uint8 = 0x13
 	STOCDuelStart      uint8 = 0x15
@@ -51,7 +53,10 @@ const (
 	STOCHSPlayerEnter  uint8 = 0x20
 	STOCHSPlayerChange uint8 = 0x21
 	STOCHSWatchChange  uint8 = 0x22
+	STOCRematch        uint8 = 0xf1
+	STOCWaitingRematch uint8 = 0xf2
 	STOCChat2          uint8 = 0xf3
+	STOCNewReplay      uint8 = 0x30
 
 	PlayerChangeObserve  uint8 = 0x08
 	PlayerChangeReady    uint8 = 0x09
@@ -61,47 +66,55 @@ const (
 	// EDOPro v41.0.2 core client version (client 41.0, core 11.0 -> 0x000b0029) & PRO_VERSION 0x1354
 	EDOProProVersion    uint16 = 0x1354
 	EDOProClientVersion uint32 = 41 | (0 << 8) | (11 << 16) | (0 << 24)
-	SrvProClientVersion uint16 = 0x1360
+	SrvProClientVersion uint16 = 0x1361
 )
 
 // LobbyState mirrors vanilla EDOPro's Host/Join Waiting Room & Side Decking state.
 type LobbyState struct {
-	InLobby     bool
-	IsHost      bool
-	SelfSlot    int // 0..3 for duelist, 7 for spectator
-	IsTag       bool
-	Players     [4]string
-	Ready       [4]bool
-	Observers   int
-	SideDecking bool
-	WaitingSide bool
-	StatusText  string
+	InLobby        bool
+	IsHost         bool
+	SelfSlot       int // 0..5 for duelist, 7 for spectator
+	IsTag          bool
+	PlayerCount    int
+	RoomID         uint32
+	Players        [6]string
+	Ready          [6]bool
+	Observers      int
+	SideDecking    bool
+	WaitingSide    bool
+	RematchPending bool
+	WaitingRematch bool
+	StatusText     string
 }
 
 // NetClient implements the YGOPro / EDOPro / SrvPro TCP duel protocol in pure Go.
 type NetClient struct {
-	Host     string
-	Port     int
-	GameID   uint32 // EDOPro roomid when joining an existing room on an EDOPro server
-	Pass     string
-	IsSrvPro bool
-	Name     string
-	Deck     *data.Deck
-	DB       *data.CardDB
+	Host          string
+	Port          int
+	GameID        uint32 // EDOPro roomid when joining an existing room on an EDOPro server
+	Pass          string
+	IsSrvPro      bool
+	SrvProVersion uint16
+	Name          string
+	Deck          *data.Deck
+	DB            *data.CardDB
+	CreateRoom    *data.RoomPreset
+	compatMode    bool
 
 	conn   net.Conn
 	sendMu sync.Mutex
 	closed bool
 
-	OnStatus     func(status string)
-	OnChat       func(sender, text string)
-	OnSelectHand func()
-	OnSelectTP   func()
-	OnGameMsg    func(msgType uint8, payload []byte, compat bool)
-	OnError      func(err error)
-	OnLobby      func(fn func(*LobbyState))
-	OnTimeLimit  func(player uint8, leftSec int)
-	OnPlayerJoin func()
+	OnStatus       func(status string)
+	OnChat         func(sender, text string)
+	OnSelectHand   func()
+	OnSelectTP     func()
+	OnGameMsg      func(msgType uint8, payload []byte, compat bool)
+	OnError        func(err error)
+	OnLobby        func(fn func(*LobbyState))
+	OnTimeLimit    func(player uint8, leftSec int) (confirm bool)
+	OnPlayerJoin   func()
+	OnServerReplay func(payload []byte)
 }
 
 func (c *NetClient) Connect() error {
@@ -119,12 +132,26 @@ func (c *NetClient) Connect() error {
 		return err
 	}
 
+	if c.CreateRoom != nil {
+		payload := encodeCreateGamePayload(c.Name, c.Pass, *c.CreateRoom)
+		if err := c.sendPacket(CTOSCreateGame, payload); err != nil {
+			_ = conn.Close()
+			return err
+		}
+		go c.readLoop()
+		return nil
+	}
+
 	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with gameid + ClientVersion for EDOPro)
 	passBuf := encodeUTF16Fixed(c.Pass, 20)
 	var join []byte
 	if c.IsSrvPro {
+		if c.SrvProVersion == 0 {
+			c.SrvProVersion = SrvProClientVersion
+		}
 		join = make([]byte, 48)
-		binary.LittleEndian.PutUint16(join[0:2], SrvProClientVersion)
+		binary.LittleEndian.PutUint16(join[0:2], c.SrvProVersion)
+		binary.LittleEndian.PutUint32(join[4:8], c.GameID)
 		copy(join[8:48], passBuf)
 	} else {
 		join = make([]byte, 52)
@@ -140,6 +167,88 @@ func (c *NetClient) Connect() error {
 
 	go c.readLoop()
 	return nil
+}
+
+func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPreset) []byte {
+	const hostInfoSize = 68
+	const nameOffset = hostInfoSize
+	const passOffset = nameOffset + 40
+	const notesOffset = passOffset + 40
+	buf := make([]byte, notesOffset+200)
+
+	// CTOS_CreateGame begins with the 68-byte EDOPro HostInfo structure.
+	buf[4] = 0       // OCG rule
+	mode := uint8(1) // match
+	teamSize := uint32(1)
+	switch preset.Mode {
+	case "Single (Bo1)":
+		mode = 0
+	case "Tag (2v2)":
+		mode = 2
+		teamSize = 2
+	}
+	buf[5] = mode
+
+	if preset.NoCheck {
+		buf[7] = 1
+	}
+	if preset.NoShuffle {
+		buf[8] = 1
+	}
+
+	startLP := parseRoomInt(preset.LP, 8000, 2_147_483_647)
+	startHand := parseRoomInt(preset.Hand, 5, 255)
+	drawCount := parseRoomInt(preset.Draw, 1, 255)
+	timeLimit := parseRoomInt(preset.Time, 180, 65_535)
+	binary.LittleEndian.PutUint32(buf[12:16], uint32(startLP))
+	buf[16] = byte(startHand)
+	buf[17] = byte(drawCount)
+	binary.LittleEndian.PutUint16(buf[18:20], uint16(timeLimit))
+
+	flags := DUEL_MODE_MR5
+	switch preset.Rule {
+	case "MR4":
+		flags = DUEL_MODE_MR4
+	case "MR3":
+		flags = DUEL_MODE_MR3
+	}
+	if preset.NoShuffle {
+		flags |= DUEL_PSEUDO_SHUFFLE
+	}
+	binary.LittleEndian.PutUint32(buf[24:28], 4043399681) // SERVER_HANDSHAKE
+	copy(buf[28:32], []byte{41, 0, 11, 0})                // client 41.0, core 11.0
+	binary.LittleEndian.PutUint32(buf[32:36], teamSize)
+	binary.LittleEndian.PutUint32(buf[36:40], teamSize)
+	bestOf := uint32(1)
+	if mode == 1 {
+		bestOf = 3
+	}
+	binary.LittleEndian.PutUint32(buf[40:44], bestOf)
+	binary.LittleEndian.PutUint32(buf[44:48], uint32(flags))
+	binary.LittleEndian.PutUint16(buf[54:56], 40)
+	binary.LittleEndian.PutUint16(buf[56:58], 60)
+	binary.LittleEndian.PutUint16(buf[60:62], 15)
+	binary.LittleEndian.PutUint16(buf[64:66], 15)
+
+	roomName := preset.Name
+	if roomName == "" {
+		roomName = playerName
+	}
+	copy(buf[nameOffset:passOffset], encodeUTF16Fixed(roomName, 20))
+	pass := preset.Password
+	if pass == "" {
+		pass = fallbackPass
+	}
+	copy(buf[passOffset:notesOffset], encodeUTF16Fixed(pass, 20))
+	return buf
+}
+
+func parseRoomInt(value string, fallback, max int) int {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 || parsed > max {
+		return fallback
+	}
+	return parsed
 }
 
 func (c *NetClient) SendDeck(d *data.Deck) error {
@@ -178,15 +287,35 @@ func (c *NetClient) SendDeck(d *data.Deck) error {
 	return c.sendPacket(CTOSUpdateDeck, buf)
 }
 
-func (c *NetClient) SendReady() error         { return c.sendPacket(CTOSHSReady, nil) }
-func (c *NetClient) SendNotReady() error      { return c.sendPacket(CTOSHSNotReady, nil) }
-func (c *NetClient) SendStart() error         { return c.sendPacket(CTOSHSStart, nil) }
-func (c *NetClient) SendToDuelist() error     { return c.sendPacket(CTOSHSToDuelist, nil) }
-func (c *NetClient) SendToObserver() error    { return c.sendPacket(CTOSHSToObserver, nil) }
+func (c *NetClient) SendReady() error          { return c.sendPacket(CTOSHSReady, nil) }
+func (c *NetClient) SendNotReady() error       { return c.sendPacket(CTOSHSNotReady, nil) }
+func (c *NetClient) SendStart() error          { return c.sendPacket(CTOSHSStart, nil) }
+func (c *NetClient) SendToDuelist() error      { return c.sendPacket(CTOSHSToDuelist, nil) }
+func (c *NetClient) SendToObserver() error     { return c.sendPacket(CTOSHSToObserver, nil) }
 func (c *NetClient) SendKick(slot uint8) error { return c.sendPacket(CTOSHSKick, []byte{slot}) }
-func (c *NetClient) SendTimeConfirm() error   { return c.sendPacket(CTOSTimeConfirm, nil) }
-func (c *NetClient) SendLeaveGame() error     { return c.sendPacket(CTOSLeaveGame, nil) }
-func (c *NetClient) SendSurrender() error     { return c.sendPacket(CTOSSurrender, nil) }
+func (c *NetClient) SendTimeConfirm() error    { return c.sendPacket(CTOSTimeConfirm, nil) }
+func (c *NetClient) SendLeaveGame() error      { return c.sendPacket(CTOSLeaveGame, nil) }
+func (c *NetClient) SendSurrender() error      { return c.sendPacket(CTOSSurrender, nil) }
+
+func (c *NetClient) SendRematchResponse(accept bool) error {
+	result := byte(0)
+	if accept {
+		result = 1
+	}
+	if err := c.sendPacket(CTOSRematchResponse, []byte{result}); err != nil {
+		return err
+	}
+	c.updateLobby(func(ls *LobbyState) {
+		ls.RematchPending = false
+		ls.WaitingRematch = accept
+		if accept {
+			ls.StatusText = "Waiting for opponent to decide on the rematch..."
+		} else {
+			ls.StatusText = "Rematch declined"
+		}
+	})
+	return nil
+}
 
 func (c *NetClient) SendHandResult(hand uint8) error {
 	return c.sendPacket(CTOSHandResult, []byte{hand})
@@ -228,11 +357,21 @@ func (c *NetClient) Close() {
 	c.sendMu.Unlock()
 }
 
+func (c *NetClient) isClosed() bool {
+	c.sendMu.Lock()
+	closed := c.closed
+	c.sendMu.Unlock()
+	return closed
+}
+
 func (c *NetClient) sendPacket(proto uint8, payload []byte) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.closed || c.conn == nil {
 		return fmt.Errorf("connection closed")
+	}
+	if len(payload) > int(^uint16(0))-1 {
+		return fmt.Errorf("packet payload too large: %d bytes", len(payload))
 	}
 	pktLen := uint16(1 + len(payload))
 	frame := make([]byte, 2+int(pktLen))
@@ -253,7 +392,7 @@ func (c *NetClient) readLoop() {
 	var hdr [2]byte
 	for {
 		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
-			if !c.closed && c.OnError != nil {
+			if !c.isClosed() && c.OnError != nil {
 				c.OnError(err)
 			}
 			return
@@ -264,7 +403,7 @@ func (c *NetClient) readLoop() {
 		}
 		body := make([]byte, sz)
 		if _, err := io.ReadFull(c.conn, body); err != nil {
-			if !c.closed && c.OnError != nil {
+			if !c.isClosed() && c.OnError != nil {
 				c.OnError(err)
 			}
 			return
@@ -273,11 +412,42 @@ func (c *NetClient) readLoop() {
 		payload := body[1:]
 
 		switch proto {
+		case STOCCreateGame:
+			if len(payload) >= 4 {
+				roomID := binary.LittleEndian.Uint32(payload[:4])
+				c.updateLobby(func(ls *LobbyState) {
+					ls.RoomID = roomID
+				})
+			}
+
 		case STOCJoinGame:
-			isTag := len(payload) >= 7 && payload[6] == 2
+			if len(payload) >= 28 {
+				c.compatMode = c.IsSrvPro || binary.LittleEndian.Uint32(payload[24:28]) != 4043399681
+			}
+			isTag := len(payload) >= 6 && payload[5] == 2
+			playerCount := 2
+			if len(payload) >= 6 {
+				switch payload[5] {
+				case 2:
+					playerCount = 4
+				case 3:
+					playerCount = 6
+				}
+			}
+			if len(payload) >= 40 {
+				team1 := int(binary.LittleEndian.Uint32(payload[32:36]))
+				team2 := int(binary.LittleEndian.Uint32(payload[36:40]))
+				if total := team1 + team2; total > 0 {
+					playerCount = total
+				}
+			}
+			if playerCount > 6 {
+				playerCount = 6
+			}
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = true
 				ls.IsTag = isTag
+				ls.PlayerCount = playerCount
 				ls.SideDecking = false
 				ls.WaitingSide = false
 				ls.StatusText = "In Waiting Room — Ready up when prepared"
@@ -302,7 +472,7 @@ func (c *NetClient) readLoop() {
 			if len(payload) >= 41 {
 				name := decodeUTF16Z(payload[0:40])
 				pos := int(payload[40])
-				if pos >= 0 && pos < 4 {
+				if pos < len(LobbyState{}.Players) {
 					c.updateLobby(func(ls *LobbyState) {
 						ls.Players[pos] = name
 						ls.Ready[pos] = false
@@ -318,7 +488,7 @@ func (c *NetClient) readLoop() {
 				st := payload[0]
 				pos := int((st >> 4) & 0x0f)
 				state := st & 0x0f
-				if pos >= 0 && pos < 4 {
+				if pos < len(LobbyState{}.Players) {
 					c.updateLobby(func(ls *LobbyState) {
 						switch state {
 						case PlayerChangeReady:
@@ -333,7 +503,7 @@ func (c *NetClient) readLoop() {
 							ls.Ready[pos] = false
 							ls.Observers++
 						default:
-							if int(state) < 4 {
+							if int(state) < len(ls.Players) {
 								dst := int(state)
 								ls.Players[dst] = ls.Players[pos]
 								ls.Ready[dst] = false
@@ -358,6 +528,8 @@ func (c *NetClient) readLoop() {
 				ls.InLobby = false
 				ls.SideDecking = true
 				ls.WaitingSide = false
+				ls.RematchPending = false
+				ls.WaitingRematch = false
 				ls.StatusText = "Side Decking for Next Game"
 			})
 			if c.OnStatus != nil {
@@ -374,11 +546,30 @@ func (c *NetClient) readLoop() {
 				c.OnStatus("Waiting for opponent to finish Side Decking...")
 			}
 
+		case STOCRematch:
+			c.updateLobby(func(ls *LobbyState) {
+				ls.InLobby = false
+				ls.SideDecking = false
+				ls.WaitingSide = false
+				ls.RematchPending = true
+				ls.WaitingRematch = false
+				ls.StatusText = "Your opponent is asking for a rematch."
+			})
+
+		case STOCWaitingRematch:
+			c.updateLobby(func(ls *LobbyState) {
+				ls.RematchPending = false
+				ls.WaitingRematch = true
+				ls.StatusText = "Waiting for opponent to decide on the rematch..."
+			})
+
 		case STOCSelectHand:
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
 				ls.SideDecking = false
 				ls.WaitingSide = false
+				ls.RematchPending = false
+				ls.WaitingRematch = false
 			})
 			if c.OnSelectHand != nil {
 				c.OnSelectHand()
@@ -405,16 +596,16 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCTimeLimit:
-			if len(payload) >= 3 {
+			// STOC_TimeLimit has one alignment byte between player and left_time.
+			if len(payload) >= 4 {
 				player := payload[0]
-				left := int(binary.LittleEndian.Uint16(payload[1:3]))
-				if c.OnTimeLimit != nil {
-					c.OnTimeLimit(player, left)
+				left := int(binary.LittleEndian.Uint16(payload[2:4]))
+				if c.OnTimeLimit != nil && c.OnTimeLimit(player, left) {
+					_ = c.SendTimeConfirm()
 				}
-				_ = c.SendTimeConfirm()
 			}
 
-		case STOCChat, STOCChat2:
+		case STOCChat:
 			if len(payload) >= 4 {
 				player := binary.LittleEndian.Uint16(payload[0:2])
 				txt := decodeUTF16Z(payload[2:])
@@ -423,12 +614,18 @@ func (c *NetClient) readLoop() {
 					if player >= 0x10 {
 						sender = "System"
 					}
-					if c.OnChat != nil {
-						c.OnChat(sender, txt)
-					} else if c.OnStatus != nil {
-						c.OnStatus("[chat] " + txt)
-					}
+					c.emitChat(sender, txt)
 				}
+			}
+
+		case STOCChat2:
+			if len(payload) >= 42 {
+				sender := decodeUTF16Z(payload[2:42])
+				txt := decodeUTF16Z(payload[42:])
+				if sender == "" {
+					sender = "System"
+				}
+				c.emitChat(sender, txt)
 			}
 
 		case STOCDuelStart:
@@ -436,6 +633,8 @@ func (c *NetClient) readLoop() {
 				ls.InLobby = false
 				ls.SideDecking = false
 				ls.WaitingSide = false
+				ls.RematchPending = false
+				ls.WaitingRematch = false
 				ls.StatusText = "Duel Started!"
 			})
 			if c.OnStatus != nil {
@@ -449,7 +648,7 @@ func (c *NetClient) readLoop() {
 				ls.WaitingSide = false
 			})
 			if len(payload) > 0 && c.OnGameMsg != nil {
-				c.OnGameMsg(payload[0], payload[1:], c.IsSrvPro)
+				c.OnGameMsg(payload[0], payload[1:], c.IsSrvPro || c.compatMode)
 			}
 
 		case STOCErrorMsg:
@@ -458,10 +657,34 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCDuelEnd:
+			c.updateLobby(func(ls *LobbyState) {
+				ls.InLobby = false
+				ls.SideDecking = false
+				ls.WaitingSide = false
+				ls.RematchPending = false
+				ls.WaitingRematch = false
+				ls.StatusText = "Match finished."
+			})
 			if c.OnStatus != nil {
-				c.OnStatus("Duel finished.")
+				c.OnStatus("Match finished.")
+			}
+
+		case STOCNewReplay:
+			if c.OnServerReplay != nil {
+				c.OnServerReplay(append([]byte(nil), payload...))
 			}
 		}
+	}
+}
+
+func (c *NetClient) emitChat(sender, text string) {
+	if text == "" {
+		return
+	}
+	if c.OnChat != nil {
+		c.OnChat(sender, text)
+	} else if c.OnStatus != nil {
+		c.OnStatus("[chat] " + text)
 	}
 }
 
@@ -478,9 +701,15 @@ func decodeUTF16Z(raw []byte) string {
 }
 
 func encodeUTF16Fixed(s string, codeUnits int) []byte {
+	if codeUnits <= 0 {
+		return nil
+	}
 	enc := utf16.Encode([]rune(s))
 	if len(enc) >= codeUnits {
 		enc = enc[:codeUnits-1]
+		if len(enc) > 0 && enc[len(enc)-1] >= 0xd800 && enc[len(enc)-1] <= 0xdbff {
+			enc = enc[:len(enc)-1]
+		}
 	}
 	out := make([]byte, codeUnits*2)
 	for i, u := range enc {
@@ -497,7 +726,6 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 	errType := payload[0]
 	var param uint32
 	if len(payload) >= 8 {
-		// STOC_ErrorMsg struct has 3 bytes padding after uint8 msg before uint32 code
 		param = binary.LittleEndian.Uint32(payload[4:8])
 	} else if len(payload) >= 5 {
 		param = binary.LittleEndian.Uint32(payload[1:5])
@@ -506,21 +734,58 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 	case 1: // ERRMSG_JOINERROR
 		switch param {
 		case 0:
-			return "Join failed: invalid room or password"
+			return "Join failed: room unavailable"
 		case 1:
-			return "Join failed: room is full"
+			return "Join failed: incorrect password"
+		case 2:
+			return "Join failed: server refused the connection"
 		default:
 			return fmt.Sprintf("Join failed (code %d)", param)
 		}
 	case 2: // ERRMSG_DECKERROR
-		reason := param >> 28
-		cardID := param & 0x0fffffff
-		cardLabel := fmt.Sprintf("Card #%d", cardID)
-		if cardID != 0 && c.DB != nil {
-			if card := c.DB.Cards[cardID]; card != nil && card.Name != "" {
-				cardLabel = card.Name
+		if len(payload) >= 24 {
+			if c.IsSrvPro || c.compatMode {
+				param = binary.LittleEndian.Uint32(payload[20:24])
+			} else {
+				reason := binary.LittleEndian.Uint32(payload[4:8])
+				count := binary.LittleEndian.Uint32(payload[8:12])
+				minimum := binary.LittleEndian.Uint32(payload[12:16])
+				maximum := binary.LittleEndian.Uint32(payload[16:20])
+				code := binary.LittleEndian.Uint32(payload[20:24])
+				if reason == 6 || reason == 7 || reason == 8 {
+					zone := map[uint32]string{6: "Main", 7: "Extra", 8: "Side"}[reason]
+					return fmt.Sprintf("Deck rejected: %s Deck has %d cards, expected %d–%d", zone, count, minimum, maximum)
+				}
+				param = code
+				switch reason {
+				case 1:
+					return fmt.Sprintf("Deck rejected: %s violates the room banlist", c.cardLabel(code))
+				case 2:
+					return fmt.Sprintf("Deck rejected: %s is OCG-only", c.cardLabel(code))
+				case 3:
+					return fmt.Sprintf("Deck rejected: %s is TCG-only", c.cardLabel(code))
+				case 4:
+					return fmt.Sprintf("Deck rejected: unknown card %s", c.cardLabel(code))
+				case 5:
+					return fmt.Sprintf("Deck rejected: too many copies of %s", c.cardLabel(code))
+				case 9:
+					return fmt.Sprintf("Deck rejected: %s is a forbidden card type", c.cardLabel(code))
+				case 10:
+					return fmt.Sprintf("Deck rejected: %s is unofficial", c.cardLabel(code))
+				case 11:
+					return "Deck rejected: invalid deck size"
+				case 12:
+					return "Deck rejected: too many Legend cards"
+				case 13:
+					return "Deck rejected: too many Skill cards"
+				default:
+					return fmt.Sprintf("Deck rejected (reason %d)", reason)
+				}
 			}
 		}
+		reason := param >> 28
+		cardID := param & 0x0fffffff
+		cardLabel := c.cardLabel(cardID)
 		switch reason {
 		case 1:
 			return fmt.Sprintf("Deck rejected: %s violates the room banlist", cardLabel)
@@ -548,9 +813,18 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 		}
 	case 3: // ERRMSG_SIDEERROR
 		return "Side Deck rejected: Main/Extra/Side counts must match the original deck"
-	case 4: // ERRMSG_VERERROR
+	case 4, 5: // ERRMSG_VERERROR / ERRMSG_VERERROR2
 		return fmt.Sprintf("Client version mismatch (server expects 0x%x)", param)
 	default:
 		return fmt.Sprintf("Server rejected request (error %d, code 0x%x)", errType, param)
 	}
+}
+
+func (c *NetClient) cardLabel(cardID uint32) string {
+	if cardID != 0 && c.DB != nil {
+		if card := c.DB.Cards[cardID]; card != nil && card.Name != "" {
+			return card.Name
+		}
+	}
+	return fmt.Sprintf("Card #%d", cardID)
 }

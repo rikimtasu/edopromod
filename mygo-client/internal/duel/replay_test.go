@@ -1,6 +1,7 @@
 package duel
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,5 +53,39 @@ func TestReplayLoadVanillaAndRoundTrip(t *testing.T) {
 	}
 	if got.TurnCount != 1 || len(got.Packets) != 3 {
 		t.Fatalf("unexpected replay content: turns=%d packets=%d", got.TurnCount, len(got.Packets))
+	}
+}
+
+func TestSaveReplayPrefersServerReplayPayload(t *testing.T) {
+	root := t.TempDir()
+	serverReplayPath := filepath.Join(root, "server.yrpX")
+	packets := []RawPacket{{Type: MsgNewTurn, Data: []byte{0}}}
+	if err := SaveYRPX(serverReplayPath, "Host", "Guest", packets); err != nil {
+		t.Fatal(err)
+	}
+	serverReplay, err := os.ReadFile(serverReplayPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	session := &Session{
+		Root:         root,
+		State:        NewDuelState(nil, "Match", "Host", "Guest", 8000),
+		Recorded:     []RawPacket{{Type: MsgStart, Data: []byte{1, 2, 3}}},
+		ServerReplay: serverReplay,
+	}
+	dest, err := session.SaveReplay("server_match")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, serverReplay) {
+		t.Fatal("saved online replay lost the server's native replay header or payload")
+	}
+	if _, err := LoadReplay(dest); err != nil {
+		t.Fatalf("saved server replay is not readable: %v", err)
 	}
 }

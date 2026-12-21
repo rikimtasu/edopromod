@@ -274,3 +274,87 @@ func pct(num, den int) float64 {
 	}
 	return float64(num) * 100.0 / float64(den)
 }
+
+// MatchupMatchStats aggregates win-rate and Going 1st/2nd splits against a specific opponent.
+type MatchupMatchStats struct {
+	Opponent      string
+	Total         int
+	Wins          int
+	Losses        int
+	WinRate       float64
+	FirstTotal    int
+	FirstWins     int
+	FirstWinRate  float64
+	SecondTotal   int
+	SecondWins    int
+	SecondWinRate float64
+	AvgTurns      float64
+	LastPlayed    time.Time
+}
+
+// ComputeMatchupStats groups match records by opponent (optionally filtered to a single deckName).
+func ComputeMatchupStats(records []MatchRecord, deckFilter string) []MatchupMatchStats {
+	filter := strings.TrimSpace(deckFilter)
+	type acc struct {
+		stats     MatchupMatchStats
+		turnTotal int
+	}
+	byOpp := map[string]*acc{}
+	for _, r := range records {
+		if filter != "" && !strings.EqualFold(strings.TrimSpace(r.DeckName), filter) {
+			continue
+		}
+		opp := strings.TrimSpace(r.Opponent)
+		if opp == "" {
+			opp = "Opponent"
+		}
+		a, ok := byOpp[opp]
+		if !ok {
+			a = &acc{stats: MatchupMatchStats{Opponent: opp}}
+			byOpp[opp] = a
+		}
+		a.stats.Total++
+		a.turnTotal += r.Turns
+		if r.Won {
+			a.stats.Wins++
+		} else {
+			a.stats.Losses++
+		}
+		if r.WentFirst {
+			a.stats.FirstTotal++
+			if r.Won {
+				a.stats.FirstWins++
+			}
+		} else {
+			a.stats.SecondTotal++
+			if r.Won {
+				a.stats.SecondWins++
+			}
+		}
+		if r.Timestamp.After(a.stats.LastPlayed) {
+			a.stats.LastPlayed = r.Timestamp
+		}
+	}
+
+	out := make([]MatchupMatchStats, 0, len(byOpp))
+	for _, a := range byOpp {
+		st := a.stats
+		st.WinRate = pct(st.Wins, st.Total)
+		st.FirstWinRate = pct(st.FirstWins, st.FirstTotal)
+		st.SecondWinRate = pct(st.SecondWins, st.SecondTotal)
+		if st.Total > 0 {
+			st.AvgTurns = float64(a.turnTotal) / float64(st.Total)
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Total != out[j].Total {
+			return out[i].Total > out[j].Total
+		}
+		if out[i].WinRate != out[j].WinRate {
+			return out[i].WinRate > out[j].WinRate
+		}
+		return out[i].LastPlayed.After(out[j].LastPlayed)
+	})
+	return out
+}

@@ -33,28 +33,30 @@ const (
 
 // DuelLaunchConfig describes a native duel session (Solo Bot, Online/SrvPro, Hand Test, Puzzle, or Replay).
 type DuelLaunchConfig struct {
-	Mode         string // "solo", "online", "handtest", "puzzle", "replay"
-	Title        string
-	Host         string
-	Port         int
-	GameID       uint32 // EDOPro roomid when joining an existing EDOPro room
-	Pass         string
-	IsSrvPro     bool
-	PlayerName   string
-	PlayerDeck   *data.Deck
-	BotMode      string // "deck" or "autobuild"
-	BotDeckPath  string
-	BotArchetype string
-	BotEngine    string // "edopbot" or "builtin"
-	BotThinkMs   int    // 100, 400, 1200
-	Format       string
-	StartLP      int
-	StartHand    int
-	MasterRule   string
-	GoFirstMode  string // "rps", "first", "second"
-	NoShuffle    bool
-	Puzzle       data.PuzzleEntry
-	ReplayPath   string
+	Mode          string // "solo", "online", "handtest", "puzzle", "replay"
+	Title         string
+	Host          string
+	Port          int
+	GameID        uint32 // EDOPro roomid when joining an existing EDOPro room
+	Pass          string
+	IsSrvPro      bool
+	SrvProVersion uint16
+	CreateRoom    *data.RoomPreset
+	PlayerName    string
+	PlayerDeck    *data.Deck
+	BotMode       string // "deck" or "autobuild"
+	BotDeckPath   string
+	BotArchetype  string
+	BotEngine     string // "edopbot" or "builtin"
+	BotThinkMs    int    // 100, 400, 1200
+	Format        string
+	StartLP       int
+	StartHand     int
+	MasterRule    string
+	GoFirstMode   string // "rps", "first", "second"
+	NoShuffle     bool
+	Puzzle        data.PuzzleEntry
+	ReplayPath    string
 }
 
 // App holds all shared reactive state for the EDOProMod MyGo client.
@@ -95,53 +97,57 @@ type App struct {
 	HostOpen       *ui.Signal[bool]
 	HostPresets    *ui.Signal[[]data.RoomPreset]
 	HostPresetName *ui.Signal[string]
-	HostMode      *ui.Signal[string]
-	HostRule      *ui.Signal[string]
-	HostLP        *ui.Signal[string]
-	HostHand      *ui.Signal[string]
-	HostDraw      *ui.Signal[string]
-	HostTime      *ui.Signal[string]
-	HostNoCheck   *ui.Signal[bool]
-	HostNoShuffle *ui.Signal[bool]
-	HostPass      *ui.Signal[string]
+	HostMode       *ui.Signal[string]
+	HostRule       *ui.Signal[string]
+	HostLP         *ui.Signal[string]
+	HostHand       *ui.Signal[string]
+	HostDraw       *ui.Signal[string]
+	HostTime       *ui.Signal[string]
+	HostNoCheck    *ui.Signal[bool]
+	HostNoShuffle  *ui.Signal[bool]
+	HostPass       *ui.Signal[string]
 
 	// Direct IP:Port Connect modal (Vanilla LAN / Custom Server)
-	DirectOpen   *ui.Signal[bool]
+	DirectOpen         *ui.Signal[bool]
 	DirectHost         *ui.Signal[string]
 	DirectStore        *ui.Signal[data.DirectServerStore]
 	DirectBookmarkName *ui.Signal[string]
-	DirectPort   *ui.Signal[string]
-	DirectPass   *ui.Signal[string]
-	DirectCompat *ui.Signal[bool]
+	DirectPort         *ui.Signal[string]
+	DirectPass         *ui.Signal[string]
+	DirectCompat       *ui.Signal[bool]
 
 	// Deck Studio
-	DeckNames       *ui.Signal[[]string]
-	SelectedDeck    *ui.Signal[string]
-	CurrentDeck     *ui.Signal[*data.Deck]
-	DeckVersion     *ui.Signal[int]
-	BanlistNames    *ui.Signal[[]string]
-	SelectedBanlist *ui.Signal[string]
-	InspectedCard    *ui.Signal[*data.Card]
-	InspectorPSCT    *ui.Signal[bool]
-	DeckCanUndo      *ui.Signal[bool]
-	DeckCanRedo      *ui.Signal[bool]
-	deckUndoStack    []deckSnapshot
-	deckRedoStack    []deckSnapshot
-	OddsOpen         *ui.Signal[bool]
-	OddsCustomCopies *ui.Signal[int]
-	OddsCustomMin    *ui.Signal[int]
-	OddsSampleHand   *ui.Signal[[]uint32]
-	oddsSampleDeck   []uint32
-	ShortcutsOpen    *ui.Signal[bool]
-	NotesOpen        *ui.Signal[bool]
-	NotesDeckName    *ui.Signal[string]
-	NotesGeneral     *ui.Signal[string]
-	NotesMatchups    *ui.Signal[[]data.MatchupNote]
-	NoteNewOpp       *ui.Signal[string]
-	NoteNewFirst     *ui.Signal[string]
-	NoteNewSecond    *ui.Signal[string]
-	NoteNewSideIn    *ui.Signal[string]
-	NoteNewSideOut   *ui.Signal[string]
+	DeckNames           *ui.Signal[[]string]
+	SelectedDeck        *ui.Signal[string]
+	CurrentDeck         *ui.Signal[*data.Deck]
+	DeckVersion         *ui.Signal[int]
+	BanlistNames        *ui.Signal[[]string]
+	SelectedBanlist     *ui.Signal[string]
+	InspectedCard       *ui.Signal[*data.Card]
+	InspectorPSCT       *ui.Signal[bool]
+	DeckCanUndo         *ui.Signal[bool]
+	DeckCanRedo         *ui.Signal[bool]
+	deckUndoStack       []deckSnapshot
+	deckRedoStack       []deckSnapshot
+	OddsOpen            *ui.Signal[bool]
+	OddsCustomCopies    *ui.Signal[int]
+	OddsCustomMin       *ui.Signal[int]
+	OddsSampleHand      *ui.Signal[[]uint32]
+	oddsSampleDeck      []uint32
+	DeckRolesVersion    *ui.Signal[int]
+	ShortcutsOpen       *ui.Signal[bool]
+	NotesOpen           *ui.Signal[bool]
+	NotesDeckName       *ui.Signal[string]
+	NotesGeneral        *ui.Signal[string]
+	NotesMatchups       *ui.Signal[[]data.MatchupNote]
+	NoteNewOpp          *ui.Signal[string]
+	NoteNewFirst        *ui.Signal[string]
+	NoteNewSecond       *ui.Signal[string]
+	NoteNewSideIn       *ui.Signal[string]
+	NoteNewSideOut      *ui.Signal[string]
+	NoteNewSideInCards  *ui.Signal[[]uint32]
+	NoteNewSideOutCards *ui.Signal[[]uint32]
+	HistoryDeckFilter   *ui.Signal[string]
 	DiffOpen            *ui.Signal[bool]
 	DiffTargetDeck      *ui.Signal[string]
 	BanlistDiffOpen     *ui.Signal[bool]
@@ -155,41 +161,41 @@ type App struct {
 	KeybindEditShift    *ui.Signal[bool]
 	KeybindEditAlt      *ui.Signal[bool]
 	KeybindEditKey      *ui.Signal[string]
-	SnapshotsOpen     *ui.Signal[bool]
-	DeckSnapshots     *ui.Signal[[]data.DeckSnapshot]
-	SelectedSnapPath  *ui.Signal[string]
-	SnapLabelInput    *ui.Signal[string]
-	DeckOrganizer     *ui.Signal[*data.DeckOrganizer]
-	DeckOrgOpen       *ui.Signal[bool]
-	DeckOrgFolder     *ui.Signal[string]
-	DeckOrgTag        *ui.Signal[string]
-	DeckOrgQuery      *ui.Signal[string]
-	DeckOrgPinnedOnly *ui.Signal[bool]
-	DeckOrgNewFolder  *ui.Signal[string]
-	DeckOrgNewTag     *ui.Signal[string]
-	DeckOrgEditDeck   *ui.Signal[string]
-	FavoriteCards     *ui.Signal[map[uint32]bool]
-	SearchFavOnly      *ui.Signal[bool]
-	ActiveSearchPreset *ui.Signal[string]
-	SearchQuery     *ui.Signal[string]
-	SearchCategory  *ui.Signal[string]
-	SearchSubtype   *ui.Signal[string]
-	SearchAttr      *ui.Signal[string]
-	SearchRace      *ui.Signal[string]
-	SearchLimit     *ui.Signal[string]
-	SearchLevel     *ui.Signal[string]
-	SearchScale     *ui.Signal[string]
-	SearchATKMin    *ui.Signal[string]
-	SearchATKMax    *ui.Signal[string]
-	SearchDEFMin     *ui.Signal[string]
-	SearchDEFMax     *ui.Signal[string]
-	SearchLinkMask   *ui.Signal[uint32]
-	SearchEffectMask *ui.Signal[uint32]
-	EffectFilterOpen *ui.Signal[bool]
-	FiltersOpen      *ui.Signal[bool]
-	SearchSort       *ui.Signal[string]
-	SearchResults    *ui.Signal[[]*data.Card]
-	DeckDirty        *ui.Signal[bool]
+	SnapshotsOpen       *ui.Signal[bool]
+	DeckSnapshots       *ui.Signal[[]data.DeckSnapshot]
+	SelectedSnapPath    *ui.Signal[string]
+	SnapLabelInput      *ui.Signal[string]
+	DeckOrganizer       *ui.Signal[*data.DeckOrganizer]
+	DeckOrgOpen         *ui.Signal[bool]
+	DeckOrgFolder       *ui.Signal[string]
+	DeckOrgTag          *ui.Signal[string]
+	DeckOrgQuery        *ui.Signal[string]
+	DeckOrgPinnedOnly   *ui.Signal[bool]
+	DeckOrgNewFolder    *ui.Signal[string]
+	DeckOrgNewTag       *ui.Signal[string]
+	DeckOrgEditDeck     *ui.Signal[string]
+	FavoriteCards       *ui.Signal[map[uint32]bool]
+	SearchFavOnly       *ui.Signal[bool]
+	ActiveSearchPreset  *ui.Signal[string]
+	SearchQuery         *ui.Signal[string]
+	SearchCategory      *ui.Signal[string]
+	SearchSubtype       *ui.Signal[string]
+	SearchAttr          *ui.Signal[string]
+	SearchRace          *ui.Signal[string]
+	SearchLimit         *ui.Signal[string]
+	SearchLevel         *ui.Signal[string]
+	SearchScale         *ui.Signal[string]
+	SearchATKMin        *ui.Signal[string]
+	SearchATKMax        *ui.Signal[string]
+	SearchDEFMin        *ui.Signal[string]
+	SearchDEFMax        *ui.Signal[string]
+	SearchLinkMask      *ui.Signal[uint32]
+	SearchEffectMask    *ui.Signal[uint32]
+	EffectFilterOpen    *ui.Signal[bool]
+	FiltersOpen         *ui.Signal[bool]
+	SearchSort          *ui.Signal[string]
+	SearchResults       *ui.Signal[[]*data.Card]
+	DeckDirty           *ui.Signal[bool]
 
 	// Hand Test Settings Dialog (Vanilla EDOPro parity)
 	HandTestOpen      *ui.Signal[bool]
@@ -208,9 +214,9 @@ type App struct {
 	// YDKE / Deck Import-Export Dialog
 	YDKEOpen         *ui.Signal[bool]
 	DeckExportFormat *ui.Signal[string]
-	YDKEInput    *ui.Signal[string]
-	YDKESaveName *ui.Signal[string]
-	YDKEError    *ui.Signal[string]
+	YDKEInput        *ui.Signal[string]
+	YDKESaveName     *ui.Signal[string]
+	YDKEError        *ui.Signal[string]
 
 	// Deck AI Dialog
 	DeckAIOpen      *ui.Signal[bool]
@@ -309,7 +315,7 @@ type App struct {
 	// Responsive compact-mode sub-view state (<720px)
 	DeckMobilePane  *ui.Signal[string] // "deck", "search", "inspect"
 	DuelMobileSheet *ui.Signal[bool]
-	ReposStatus       *ui.Signal[string]
+	ReposStatus     *ui.Signal[string]
 
 	// Phase 2 Duel Board hook
 	DuelViewFunc func(a *App)
@@ -401,48 +407,52 @@ func NewApp(root string, dispatch func(func())) *App {
 		HostOpen:       ui.NewSignal(false),
 		HostPresets:    newSliceSignal(data.AllRoomPresets(root)),
 		HostPresetName: ui.NewSignal(""),
-		HostMode:      ui.NewSignal("Match (Bo3)"),
-		HostRule:      ui.NewSignal("MR5"),
-		HostLP:        ui.NewSignal("8000"),
-		HostHand:      ui.NewSignal("5"),
-		HostDraw:      ui.NewSignal("1"),
-		HostTime:      ui.NewSignal("180"),
-		HostNoCheck:   ui.NewSignal(false),
-		HostNoShuffle: ui.NewSignal(false),
-		HostPass:      ui.NewSignal(""),
+		HostMode:       ui.NewSignal("Match (Bo3)"),
+		HostRule:       ui.NewSignal("MR5"),
+		HostLP:         ui.NewSignal("8000"),
+		HostHand:       ui.NewSignal("5"),
+		HostDraw:       ui.NewSignal("1"),
+		HostTime:       ui.NewSignal("180"),
+		HostNoCheck:    ui.NewSignal(false),
+		HostNoShuffle:  ui.NewSignal(false),
+		HostPass:       ui.NewSignal(""),
 
-		DirectOpen:   ui.NewSignal(false),
+		DirectOpen:         ui.NewSignal(false),
 		DirectHost:         ui.NewSignal("127.0.0.1"),
 		DirectStore:        ui.NewSignalFunc(data.LoadDirectServers(root), func(_, _ data.DirectServerStore) bool { return false }),
 		DirectBookmarkName: ui.NewSignal(""),
-		DirectPort:   ui.NewSignal("7911"),
-		DirectPass:   ui.NewSignal(""),
-		DirectCompat: ui.NewSignal(false),
+		DirectPort:         ui.NewSignal("7911"),
+		DirectPass:         ui.NewSignal(""),
+		DirectCompat:       ui.NewSignal(false),
 
-		DeckNames:       newSliceSignal(deckNames),
-		SelectedDeck:    ui.NewSignal(defaultDeck),
-		CurrentDeck:     ui.NewSignal(&data.Deck{Name: defaultDeck}),
-		DeckVersion:     ui.NewSignal(0),
-		BanlistNames:    newSliceSignal([]string{"N/A (Unlimited)"}),
-		SelectedBanlist: ui.NewSignal("N/A (Unlimited)"),
-		InspectedCard:    ui.NewSignal[*data.Card](nil),
-		InspectorPSCT:    ui.NewSignal(true),
-		DeckCanUndo:      ui.NewSignal(false),
-		DeckCanRedo:      ui.NewSignal(false),
-		OddsOpen:         ui.NewSignal(false),
-		OddsCustomCopies: ui.NewSignal(12),
-		OddsCustomMin:    ui.NewSignal(1),
-		OddsSampleHand:   newSliceSignal([]uint32(nil)),
-		ShortcutsOpen:    ui.NewSignal(false),
-		NotesOpen:        ui.NewSignal(false),
-		NotesDeckName:    ui.NewSignal(""),
-		NotesGeneral:     ui.NewSignal(""),
-		NotesMatchups:    newSliceSignal([]data.MatchupNote{}),
-		NoteNewOpp:       ui.NewSignal(""),
-		NoteNewFirst:     ui.NewSignal(""),
-		NoteNewSecond:    ui.NewSignal(""),
-		NoteNewSideIn:    ui.NewSignal(""),
-		NoteNewSideOut:   ui.NewSignal(""),
+		DeckNames:           newSliceSignal(deckNames),
+		SelectedDeck:        ui.NewSignal(defaultDeck),
+		CurrentDeck:         ui.NewSignal(&data.Deck{Name: defaultDeck}),
+		DeckVersion:         ui.NewSignal(0),
+		BanlistNames:        newSliceSignal([]string{"N/A (Unlimited)"}),
+		SelectedBanlist:     ui.NewSignal("N/A (Unlimited)"),
+		InspectedCard:       ui.NewSignal[*data.Card](nil),
+		InspectorPSCT:       ui.NewSignal(true),
+		DeckCanUndo:         ui.NewSignal(false),
+		DeckCanRedo:         ui.NewSignal(false),
+		OddsOpen:            ui.NewSignal(false),
+		OddsCustomCopies:    ui.NewSignal(12),
+		OddsCustomMin:       ui.NewSignal(1),
+		OddsSampleHand:      newSliceSignal([]uint32(nil)),
+		DeckRolesVersion:    ui.NewSignal(0),
+		ShortcutsOpen:       ui.NewSignal(false),
+		NotesOpen:           ui.NewSignal(false),
+		NotesDeckName:       ui.NewSignal(""),
+		NotesGeneral:        ui.NewSignal(""),
+		NotesMatchups:       newSliceSignal([]data.MatchupNote{}),
+		NoteNewOpp:          ui.NewSignal(""),
+		NoteNewFirst:        ui.NewSignal(""),
+		NoteNewSecond:       ui.NewSignal(""),
+		NoteNewSideIn:       ui.NewSignal(""),
+		NoteNewSideOut:      ui.NewSignal(""),
+		NoteNewSideInCards:  newSliceSignal([]uint32{}),
+		NoteNewSideOutCards: newSliceSignal([]uint32{}),
+		HistoryDeckFilter:   ui.NewSignal(""),
 		DiffOpen:            ui.NewSignal(false),
 		DiffTargetDeck:      ui.NewSignal(""),
 		BanlistDiffOpen:     ui.NewSignal(false),
@@ -456,46 +466,46 @@ func NewApp(root string, dispatch func(func())) *App {
 		KeybindEditShift:    ui.NewSignal(false),
 		KeybindEditAlt:      ui.NewSignal(false),
 		KeybindEditKey:      ui.NewSignal("A"),
-		SnapshotsOpen:     ui.NewSignal(false),
-		DeckSnapshots:     newSliceSignal([]data.DeckSnapshot{}),
-		SelectedSnapPath:  ui.NewSignal(""),
-		SnapLabelInput:    ui.NewSignal(""),
-		DeckOrganizer:     ui.NewSignalFunc(data.LoadDeckOrganizer(root), func(_, _ *data.DeckOrganizer) bool { return false }),
-		DeckOrgOpen:       ui.NewSignal(false),
-		DeckOrgFolder:     ui.NewSignal(data.FolderAll),
-		DeckOrgTag:        ui.NewSignal(data.FolderAll),
-		DeckOrgQuery:      ui.NewSignal(""),
-		DeckOrgPinnedOnly: ui.NewSignal(false),
-		DeckOrgNewFolder:  ui.NewSignal(""),
-		DeckOrgNewTag:     ui.NewSignal(""),
-		DeckOrgEditDeck:   ui.NewSignal(""),
-		FavoriteCards:     ui.NewSignalFunc(data.LoadFavorites(root), func(_, _ map[uint32]bool) bool { return false }),
-		SearchFavOnly:      ui.NewSignal(false),
-		ActiveSearchPreset: ui.NewSignal(""),
-		SearchQuery:     ui.NewSignal(""),
-		SearchCategory:  ui.NewSignal("All"),
-		SearchSubtype:   ui.NewSignal("All Type"),
-		SearchAttr:      ui.NewSignal("All Attr"),
-		SearchRace:      ui.NewSignal("All Race"),
-		SearchLimit:     ui.NewSignal("All Limit"),
-		SearchLevel:     ui.NewSignal(""),
-		SearchScale:     ui.NewSignal(""),
-		SearchATKMin:    ui.NewSignal(""),
-		SearchATKMax:    ui.NewSignal(""),
-		SearchDEFMin:      ui.NewSignal(""),
-		SearchDEFMax:      ui.NewSignal(""),
-		SearchLinkMask:    ui.NewSignal[uint32](0),
-		SearchEffectMask:  ui.NewSignal[uint32](0),
-		EffectFilterOpen:  ui.NewSignal(false),
-		FiltersOpen:       ui.NewSignal(false),
-		SearchSort:        ui.NewSignal("Name"),
-		SearchResults:     newSliceSignal([]*data.Card{}),
-		DeckDirty:         ui.NewSignal(false),
-		HandTestOpen:      ui.NewSignal(false),
-		HandTestHand:      ui.NewSignal("5"),
-		HandTestLP:        ui.NewSignal("8000"),
-		HandTestRule:      ui.NewSignal("MR5"),
-		HandTestNoShuffle: ui.NewSignal(cfg.NoShuffleDeck),
+		SnapshotsOpen:       ui.NewSignal(false),
+		DeckSnapshots:       newSliceSignal([]data.DeckSnapshot{}),
+		SelectedSnapPath:    ui.NewSignal(""),
+		SnapLabelInput:      ui.NewSignal(""),
+		DeckOrganizer:       ui.NewSignalFunc(data.LoadDeckOrganizer(root), func(_, _ *data.DeckOrganizer) bool { return false }),
+		DeckOrgOpen:         ui.NewSignal(false),
+		DeckOrgFolder:       ui.NewSignal(data.FolderAll),
+		DeckOrgTag:          ui.NewSignal(data.FolderAll),
+		DeckOrgQuery:        ui.NewSignal(""),
+		DeckOrgPinnedOnly:   ui.NewSignal(false),
+		DeckOrgNewFolder:    ui.NewSignal(""),
+		DeckOrgNewTag:       ui.NewSignal(""),
+		DeckOrgEditDeck:     ui.NewSignal(""),
+		FavoriteCards:       ui.NewSignalFunc(data.LoadFavorites(root), func(_, _ map[uint32]bool) bool { return false }),
+		SearchFavOnly:       ui.NewSignal(false),
+		ActiveSearchPreset:  ui.NewSignal(""),
+		SearchQuery:         ui.NewSignal(""),
+		SearchCategory:      ui.NewSignal("All"),
+		SearchSubtype:       ui.NewSignal("All Type"),
+		SearchAttr:          ui.NewSignal("All Attr"),
+		SearchRace:          ui.NewSignal("All Race"),
+		SearchLimit:         ui.NewSignal("All Limit"),
+		SearchLevel:         ui.NewSignal(""),
+		SearchScale:         ui.NewSignal(""),
+		SearchATKMin:        ui.NewSignal(""),
+		SearchATKMax:        ui.NewSignal(""),
+		SearchDEFMin:        ui.NewSignal(""),
+		SearchDEFMax:        ui.NewSignal(""),
+		SearchLinkMask:      ui.NewSignal[uint32](0),
+		SearchEffectMask:    ui.NewSignal[uint32](0),
+		EffectFilterOpen:    ui.NewSignal(false),
+		FiltersOpen:         ui.NewSignal(false),
+		SearchSort:          ui.NewSignal("Name"),
+		SearchResults:       newSliceSignal([]*data.Card{}),
+		DeckDirty:           ui.NewSignal(false),
+		HandTestOpen:        ui.NewSignal(false),
+		HandTestHand:        ui.NewSignal("5"),
+		HandTestLP:          ui.NewSignal("8000"),
+		HandTestRule:        ui.NewSignal("MR5"),
+		HandTestNoShuffle:   ui.NewSignal(cfg.NoShuffleDeck),
 
 		SaveAsOpen:     ui.NewSignal(false),
 		SaveAsName:     ui.NewSignal(""),
@@ -505,9 +515,9 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		YDKEOpen:         ui.NewSignal(false),
 		DeckExportFormat: ui.NewSignal(data.DeckExportDiscord),
-		YDKEInput:    ui.NewSignal(""),
-		YDKESaveName: ui.NewSignal(""),
-		YDKEError:    ui.NewSignal(""),
+		YDKEInput:        ui.NewSignal(""),
+		YDKESaveName:     ui.NewSignal(""),
+		YDKEError:        ui.NewSignal(""),
 
 		DeckAIOpen:      ui.NewSignal(false),
 		DeckAIQuery:     ui.NewSignal("Blue-Eyes"),
@@ -1104,16 +1114,16 @@ func (a *App) RunSearch() {
 		limOnly = 3
 	}
 	res := db.Filter(data.SearchFilter{
-		Query:     a.SearchQuery.Get(),
-		Category:  cat,
-		Attribute: attr,
-		Race:      race,
-		Level:     parseOptInt(a.SearchLevel.Get()),
-		Scale:     parseOptInt(a.SearchScale.Get()),
-		ATKMin:    parseOptInt(a.SearchATKMin.Get()),
-		ATKMax:    parseOptInt(a.SearchATKMax.Get()),
-		DEFMin:    parseOptInt(a.SearchDEFMin.Get()),
-		DEFMax:    parseOptInt(a.SearchDEFMax.Get()),
+		Query:       a.SearchQuery.Get(),
+		Category:    cat,
+		Attribute:   attr,
+		Race:        race,
+		Level:       parseOptInt(a.SearchLevel.Get()),
+		Scale:       parseOptInt(a.SearchScale.Get()),
+		ATKMin:      parseOptInt(a.SearchATKMin.Get()),
+		ATKMax:      parseOptInt(a.SearchATKMax.Get()),
+		DEFMin:      parseOptInt(a.SearchDEFMin.Get()),
+		DEFMax:      parseOptInt(a.SearchDEFMax.Get()),
 		SortBy:      a.SearchSort.Get(),
 		Banlist:     db.BanlistByName(a.SelectedBanlist.Get()),
 		LimitOnly:   limOnly,

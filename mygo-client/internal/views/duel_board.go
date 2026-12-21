@@ -53,8 +53,9 @@ type DuelController struct {
 	PileQuery      *ui.Signal[string]
 	PileType       *ui.Signal[string]
 
-	// Side rail tab ("log" or "chat"), log filter, + chat input
+	// Side rail tab ("log", "lp", "tracker", or "chat"), log filter, + chat input
 	RailTab         *ui.Signal[string]
+	TrackerTab      *ui.Signal[string] // "my" or "opp"
 	LogFilter       *ui.Signal[string] // "all", "chain", "summon", "lp"
 	ChatInput       *ui.Signal[string]
 	historyRecorded bool
@@ -95,6 +96,7 @@ func AttachDuelController(app *App) *DuelController {
 		PileQuery:        ui.NewSignal(""),
 		PileType:         ui.NewSignal("ALL"),
 		RailTab:          ui.NewSignal("log"),
+		TrackerTab:       ui.NewSignal("my"),
 		LogFilter:        ui.NewSignal("all"),
 		ChatInput:        ui.NewSignal(""),
 		ChainMode:        ui.NewSignal("auto"),
@@ -305,6 +307,8 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 			db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
 			cfg.IsSrvPro, cfg.PlayerName, pDeck,
 			dc.bump,
+			cfg.CreateRoom,
+			cfg.SrvProVersion,
 		)
 		dc.Session = sess
 		dc.wireSessionAudio(sess)
@@ -648,6 +652,12 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					ui.Button(dc.App.T("nav.jukebox")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						dc.App.JukeboxOpen.Set(!dc.App.JukeboxOpen.Get())
 					})
+					if mode == "handtest" {
+						ui.Button("Reset Hand").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+							cfg := dc.LastConfig
+							dc.Start(cfg)
+						})
+					}
 					if mode == "handtest" || mode == "puzzle" || mode == "replay" {
 						ui.PrimaryButton(dc.App.T("duel.exit")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { dc.Leave() })
 					} else if st.Winner < 0 {
@@ -898,12 +908,29 @@ func (dc *DuelController) renderReplayControls() {
 			ui.PrimaryButton(playLbl).Style(s.Padding(4, 10), s.FontSize(11)).OnClick(func() {
 				sess.ReplayTogglePause()
 			}).KeyShortcuts(0, ui.KeySpace)
-			ui.Button(dc.App.T("duel.step") + " ⏭").Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
+			ui.Button(dc.App.T("duel.step")+" ⏭").Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
 				sess.ReplayStep()
 			}).KeyShortcuts(0, ui.KeyRight)
 			ui.Button("⏩").Style(s.Padding(4, 7), s.FontSize(11)).OnClick(func() {
 				sess.ReplayStepTurn()
 			})
+			if sess.ReplayFile != nil && len(sess.ReplayFile.Decks) > 0 && len(sess.ReplayFile.Decks[0].Main) > 0 {
+				ui.Button("Practice Deck").Style(s.Padding(4, 8), s.FontSize(10.5)).OnClick(func() {
+					rd := sess.ReplayFile.Decks[0]
+					pDeck := &data.Deck{
+						Name:  sess.ReplayFile.Name + " (P1)",
+						Main:  append([]uint32(nil), rd.Main...),
+						Extra: append([]uint32(nil), rd.Extra...),
+					}
+					dc.Start(DuelLaunchConfig{
+						Mode:       "handtest",
+						PlayerDeck: pDeck,
+						StartLP:    int(sess.ReplayFile.StartLP),
+						StartHand:  int(sess.ReplayFile.StartHand),
+						MasterRule: "MR5",
+					})
+				})
+			}
 			speeds := []struct {
 				val int
 				lbl string
@@ -1245,6 +1272,20 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						})
 					}
 				})
+			}
+
+			// Live Lethal & Board ATK Pill (shown when player controls Attack-position monsters)
+			if lethal := duel.ComputeBoardLethal(st); lethal.AttackerCount > 0 && st.LP[1] > 0 {
+				lCol := theme.ColorAccent
+				lLabel := fmt.Sprintf("ATK %d (%d) · -%d", lethal.TotalATK, lethal.AttackerCount, lethal.DamageShortage)
+				if lethal.HasOpenLethal {
+					lCol = s.Hex("#3FA982")
+					lLabel = fmt.Sprintf("LETHAL %d ≥ %d", lethal.TotalATK, lethal.OppLP)
+				} else if lethal.HasRawLethal {
+					lCol = s.Hex("#E5BC61")
+					lLabel = fmt.Sprintf("ATK %d ≥ %d (%d Blk)", lethal.TotalATK, lethal.OppLP, lethal.OppMonsters)
+				}
+				renderSmallPill(lLabel, lCol, lCol.Alpha(0.14), lCol.Alpha(0.5))
 			} else if dc.Session.Mode == "puzzle" && st.HintBanner != "" {
 				firstLine := strings.Split(st.HintBanner, "\n")[0]
 				ui.Box().Style(
@@ -1945,6 +1986,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 			}{
 				{"log", dc.App.T("duel.log")},
 				{"lp", dc.App.T("duel.lp_graph")},
+				{"tracker", "Tracker"},
 				{"chat", dc.App.T("duel.chat")},
 			} {
 				tb := tab
@@ -1965,6 +2007,10 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 
 		ui.Dynamic(func() {
 			tab := dc.RailTab.Get()
+			if tab == "tracker" {
+				dc.renderDeckTrackerTab(st)
+				return
+			}
 			if tab == "chat" {
 				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(6), s.MinHeight(0)).Children(func() {
 					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -2575,7 +2621,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			case duel.PromptGameOver:
 				dc.renderPostDuelSummary(st)
 				ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
-					if dc.Session != nil && len(dc.Session.Recorded) > 4 && dc.Session.Mode != "replay" {
+					if dc.Session != nil && (len(dc.Session.Recorded) > 4 || len(dc.Session.ServerReplay) > 0) && dc.Session.Mode != "replay" {
 						ui.Button(dc.App.T("duel.save_replay")).OnClick(func() {
 							dc.SaveReplayName.Set("Duel_" + time.Now().Format("20060102_150405"))
 							dc.SaveReplayOpen.Set(true)

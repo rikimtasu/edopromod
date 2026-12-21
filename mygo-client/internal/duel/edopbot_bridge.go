@@ -168,8 +168,8 @@ func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
 	}
 	// bytes 9..11: struct alignment padding
 	binary.LittleEndian.PutUint32(buf[12:16], startLP)
-	buf[16] = 5                                // start_hand
-	buf[17] = 1                                // draw_count
+	buf[16] = 5                                  // start_hand
+	buf[17] = 1                                  // draw_count
 	binary.LittleEndian.PutUint16(buf[18:20], 0) // time_limit (unlimited in solo)
 	binary.LittleEndian.PutUint32(buf[20:24], 0) // duel_flag_high
 	binary.LittleEndian.PutUint32(buf[24:28], 0) // handshake
@@ -337,7 +337,7 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		return nil, err
 	}
 
-	go b.readLoop()
+	go b.readLoop(conn)
 	return b, nil
 }
 
@@ -354,7 +354,7 @@ func NewBotBridgeFromConn(ctx context.Context, conn net.Conn, cfg BotBridgeConfi
 		b.Close()
 		return nil, err
 	}
-	go b.readLoop()
+	go b.readLoop(conn)
 	return b, nil
 }
 
@@ -540,10 +540,10 @@ func (b *BotBridge) sendPlayerEnter(name string, pos uint8) error {
 	return b.sendFrame(STOCHSPlayerEnter, buf)
 }
 
-func (b *BotBridge) readLoop() {
+func (b *BotBridge) readLoop(conn net.Conn) {
 	defer close(b.doneCh)
 	for {
-		proto, payload, err := readFrame(b.conn)
+		proto, payload, err := readFrame(conn)
 		if err != nil {
 			return
 		}
@@ -648,7 +648,6 @@ func (b *BotBridge) Close() {
 	ln := b.listener
 	job := b.job
 	cmd := b.cmd
-	b.conn = nil
 	b.listener = nil
 	b.job = nil
 	b.mu.Unlock()
@@ -679,6 +678,9 @@ func (b *BotBridge) sendFrame(proto uint8, payload []byte) error {
 }
 
 func writeFrame(w io.Writer, proto uint8, payload []byte) error {
+	if len(payload) > int(^uint16(0))-1 {
+		return fmt.Errorf("packet payload too large: %d bytes", len(payload))
+	}
 	pktLen := uint16(1 + len(payload))
 	frame := make([]byte, 2+int(pktLen))
 	binary.LittleEndian.PutUint16(frame[0:2], pktLen)

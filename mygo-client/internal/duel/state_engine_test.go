@@ -182,8 +182,8 @@ func TestSelectSumDualValueAndAnnounceFilter(t *testing.T) {
 		Min:       1,
 		Max:       3,
 		Cards: []CardChoice{
-			{Index: 0, Value: 3, Selected: true},              // must-select Lv3
-			{Index: 1, Value: 2, Value2: 1, Selected: false},  // Link-2 (counts as 2 or 1)
+			{Index: 0, Value: 3, Selected: true},             // must-select Lv3
+			{Index: 1, Value: 2, Value2: 1, Selected: false}, // Link-2 (counts as 2 or 1)
 		},
 	}
 	if !IsValidSumSelection(pr, map[int]bool{0: true, 1: true}) {
@@ -326,7 +326,7 @@ func TestMsgSelectSumMustSelectAndRitualMinimality(t *testing.T) {
 		t.Fatalf("unexpected native sum response: %x", nat)
 	}
 	cmp := encodeSumResponse(st.ActivePrompt.MustCount, botOpt, true)
-	if len(cmp) != 3 || cmp[0] != 2 || cmp[1] != 0 || cmp[2] != 0 {
+	if len(cmp) != 3 || cmp[0] != 2 || cmp[1] != 0 || cmp[2] != 1 {
 		t.Fatalf("unexpected compat sum response: %x", cmp)
 	}
 
@@ -532,8 +532,8 @@ func TestVisualTargetAndMoveArrowsAndSelectChainSpeCount(t *testing.T) {
 
 	// 3. MSG_SELECT_CHAIN captures SpeCount = 0 so Auto mode auto-declines it
 	var sc []byte
-	sc = append(sc, 0, 0, 0)                // rp=0, specount=0, forced=0
-	sc = append(sc, 0, 0, 0, 0, 0, 0, 0, 0) // hint0, hint1
+	sc = append(sc, 0, 0, 0)                 // rp=0, specount=0, forced=0
+	sc = append(sc, 0, 0, 0, 0, 0, 0, 0, 0)  // hint0, hint1
 	binary.LittleEndian.PutUint32(u32[:], 1) // count=1
 	sc = append(sc, u32[:]...)
 	binary.LittleEndian.PutUint32(u32[:], 14558127)
@@ -544,5 +544,107 @@ func TestVisualTargetAndMoveArrowsAndSelectChainSpeCount(t *testing.T) {
 	st.ApplyMessage(MsgSelectChain, sc, false)
 	if st.ActivePrompt.SpeCount != 0 || !ShouldAutoDeclineChain(ChainModeAuto, st) {
 		t.Fatalf("expected SpeCount=0 SelectChain to auto-decline under ChainModeAuto, got prompt=%+v", st.ActivePrompt)
+	}
+}
+
+func TestSrvPro1361SelectChainWireLayout(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	st.IsSrvPro = true
+	st.SrvProVersion = 0x1361
+	payload := []byte{0, 1, 1}                    // player, special count, forced
+	payload = append(payload, make([]byte, 8)...) // two hints
+	payload = append(payload, 1)                  // one candidate
+	payload = append(payload, 2)                  // effect description type
+	var word [4]byte
+	binary.LittleEndian.PutUint32(word[:], 14558127)
+	payload = append(payload, word[:]...)
+	packedLoc := uint32(0) | uint32(LocHand)<<8 | uint32(3)<<16 | uint32(PosFaceDownAttack)<<24
+	binary.LittleEndian.PutUint32(word[:], packedLoc)
+	payload = append(payload, word[:]...)
+	binary.LittleEndian.PutUint32(word[:], 0x12345678)
+	payload = append(payload, word[:]...)
+
+	needsResponse, player := st.ApplyMessage(MsgSelectChain, payload, true)
+	if !needsResponse || player != 0 {
+		t.Fatalf("select-chain result = (%t, %d), want prompt for player 0", needsResponse, player)
+	}
+	prompt := st.ActivePrompt
+	if prompt.SpeCount != 1 || !prompt.Forced || prompt.Cancelable || len(prompt.Cards) != 1 {
+		t.Fatalf("unexpected SrvPro 1361 chain prompt: %+v", prompt)
+	}
+	if prompt.Cards[0].Code != 14558127 || prompt.Cards[0].Loc != LocHand || prompt.Cards[0].Seq != 3 {
+		t.Fatalf("incorrect SrvPro 1361 chain card: %+v", prompt.Cards[0])
+	}
+}
+
+func TestSrvPro1351SelectChainWireLayout(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	st.IsSrvPro = true
+	st.SrvProVersion = 0x1351
+	payload := []byte{0, 1, 1}                    // player, special count, forced
+	payload = append(payload, make([]byte, 8)...) // two hints
+	payload = append(payload, 1)                  // one candidate
+	var word [4]byte
+	binary.LittleEndian.PutUint32(word[:], 14558127)
+	payload = append(payload, word[:]...)
+	packedLoc := uint32(0) | uint32(LocHand)<<8 | uint32(3)<<16 | uint32(PosFaceDownAttack)<<24
+	binary.LittleEndian.PutUint32(word[:], packedLoc)
+	payload = append(payload, word[:]...)
+	binary.LittleEndian.PutUint32(word[:], 0x12345678)
+	payload = append(payload, word[:]...)
+
+	needsResponse, player := st.ApplyMessage(MsgSelectChain, payload, true)
+	if !needsResponse || player != 0 {
+		t.Fatalf("select-chain result = (%t, %d), want prompt for player 0", needsResponse, player)
+	}
+	prompt := st.ActivePrompt
+	if prompt.SpeCount != 1 || !prompt.Forced || prompt.Cancelable || len(prompt.Cards) != 1 {
+		t.Fatalf("unexpected SrvPro 1351 chain prompt: %+v", prompt)
+	}
+	if prompt.Cards[0].Code != 14558127 || prompt.Cards[0].Loc != LocHand || prompt.Cards[0].Seq != 3 {
+		t.Fatalf("incorrect SrvPro 1351 chain card: %+v", prompt.Cards[0])
+	}
+}
+
+func TestSrvPro1361And1351ConfirmCardsLayouts(t *testing.T) {
+	for _, tc := range []struct {
+		version uint16
+		payload []byte
+	}{
+		{0x1361, []byte{0, 0, 1, 0x33, 0x22, 0x11, 0, 0, 0, 0}},
+		{0x1351, []byte{0, 1, 0x33, 0x22, 0x11, 0, 0, 0, 0}},
+	} {
+		st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+		st.IsSrvPro = true
+		st.SrvProVersion = tc.version
+		st.ApplyMessage(MsgConfirmCards, tc.payload, true)
+		if len(st.RevealedCards) != 1 || st.RevealedCards[0] != 0x00112233 {
+			t.Errorf("SrvPro %#x confirmed cards = %x, want [00112233]", tc.version, st.RevealedCards)
+		}
+	}
+}
+
+func TestSrvPro1351SelectSumWithoutModeByte(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	st.IsSrvPro = true
+	st.SrvProVersion = 0x1351
+	payload := []byte{0} // player, no mode byte in pre-1361 SrvPro
+	var word [4]byte
+	binary.LittleEndian.PutUint32(word[:], 8)
+	payload = append(payload, word[:]...) // target sum
+	payload = append(payload, 1, 1, 1)    // min, max, must count
+	binary.LittleEndian.PutUint32(word[:], 14558127)
+	payload = append(payload, word[:]...)
+	payload = append(payload, 0, byte(LocHand), 0)
+	binary.LittleEndian.PutUint32(word[:], 4)
+	payload = append(payload, word[:]...)
+	payload = append(payload, 0) // no optional cards
+
+	needsResponse, player := st.ApplyMessage(MsgSelectSum, payload, true)
+	if !needsResponse || player != 0 {
+		t.Fatalf("select-sum result = (%t, %d), want prompt for player 0", needsResponse, player)
+	}
+	if got := st.ActivePrompt; got.SumMode != 0 || got.TargetSum != 8 || got.MustCount != 1 || len(got.Cards) != 1 {
+		t.Fatalf("unexpected pre-1361 SrvPro sum prompt: %+v", got)
 	}
 }

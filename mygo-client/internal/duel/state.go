@@ -36,20 +36,20 @@ const (
 	PhaseMain2    uint16 = 0x100
 	PhaseEnd      uint16 = 0x200
 
-	MsgRetry            uint8 = 1
-	MsgHint             uint8 = 2
-	MsgWaiting          uint8 = 3
-	MsgStart            uint8 = 4
-	MsgWin              uint8 = 5
-	MsgUpdateData       uint8 = 6
-	MsgUpdateCard       uint8 = 7
-	MsgSelectBattleCmd  uint8 = 10
-	MsgSelectIdleCmd    uint8 = 11
-	MsgSelectEffectYN   uint8 = 12
-	MsgSelectYesNo      uint8 = 13
-	MsgSelectOption     uint8 = 14
-	MsgSelectCard       uint8 = 15
-	MsgSelectChain      uint8 = 16
+	MsgRetry             uint8 = 1
+	MsgHint              uint8 = 2
+	MsgWaiting           uint8 = 3
+	MsgStart             uint8 = 4
+	MsgWin               uint8 = 5
+	MsgUpdateData        uint8 = 6
+	MsgUpdateCard        uint8 = 7
+	MsgSelectBattleCmd   uint8 = 10
+	MsgSelectIdleCmd     uint8 = 11
+	MsgSelectEffectYN    uint8 = 12
+	MsgSelectYesNo       uint8 = 13
+	MsgSelectOption      uint8 = 14
+	MsgSelectCard        uint8 = 15
+	MsgSelectChain       uint8 = 16
 	MsgSelectPlace       uint8 = 18
 	MsgSelectPosition    uint8 = 19
 	MsgSelectTribute     uint8 = 20
@@ -283,12 +283,14 @@ type Prompt struct {
 
 // DuelState holds the complete, renderable state of an active Yu-Gi-Oh! duel.
 type DuelState struct {
-	DB          *data.CardDB
-	Title       string
-	PlayerNames [2]string
-	LocalPlayer int // which raw team (0 or 1) is the bottom player ("You")
-	IsOnline    bool
-	CompatMode  bool
+	DB            *data.CardDB
+	Title         string
+	PlayerNames   [2]string
+	LocalPlayer   int // which raw team (0 or 1) is the bottom player ("You")
+	IsOnline      bool
+	CompatMode    bool
+	IsSrvPro      bool
+	SrvProVersion uint16
 
 	LP         [2]int
 	StartLP    int
@@ -322,8 +324,11 @@ type DuelState struct {
 	DisabledZones uint32          // bitmask matching MsgFieldDisabled (local player mapped)
 	TargetedZones map[string]bool // active chain target highlights ("con:loc:seq")
 	RevealedTitle string          // non-blocking card confirm/reveal banner
-	RevealedCards []uint32 // card codes shown by MSG_CONFIRM_*
-	TurnTimer     [2]int   // seconds remaining per player from STOC_TIME_LIMIT
+	RevealedCards    []uint32        // card codes shown by MSG_CONFIRM_*
+	OpponentSeen     map[uint32]int  // historical peak/seen opponent card codes for Deck Tracker
+	UsedThisTurn     map[uint32]int  // card activations fired this turn (HOPT aid; reset each turn)
+	MutedPromptCodes map[uint32]bool // card codes auto-passed for optional chains this turn
+	TurnTimer        [2]int          // seconds remaining per player from STOC_TIME_LIMIT
 
 	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
 	OnAudio func(sfx, bgmHint string)
@@ -340,6 +345,22 @@ func (s *DuelState) emitAudio(sfx, bgmHint string) {
 func (s *DuelState) emitVisual(ev VisualEvent) {
 	if s.OnVisual != nil {
 		s.OnVisual(ev)
+	}
+}
+
+// recordOpponentSeen remembers an opponent card code observed via reveal, chain, or zone movement.
+func (s *DuelState) recordOpponentSeen(code uint32, minCount int) {
+	if code == 0 {
+		return
+	}
+	if minCount < 1 {
+		minCount = 1
+	}
+	if s.OpponentSeen == nil {
+		s.OpponentSeen = make(map[uint32]int)
+	}
+	if minCount > s.OpponentSeen[code] {
+		s.OpponentSeen[code] = minCount
 	}
 }
 
@@ -701,10 +722,18 @@ func (r *byteReader) u64() uint64 {
 	return v
 }
 func (r *byteReader) count(compat bool) int {
+	var count uint64
 	if compat {
-		return int(r.u8())
+		count = uint64(r.u8())
+	} else {
+		count = uint64(r.u32())
 	}
-	return int(r.u32())
+	// Every decoded item consumes at least one byte. Bound malformed wire
+	// counts by the remaining packet so a bad server cannot force long loops.
+	if remaining := len(r.b) - r.off; count > uint64(remaining) {
+		return remaining
+	}
+	return int(count)
 }
 func (r *byteReader) seq(compat bool) int {
 	if compat {
@@ -866,6 +895,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.TurnPlayer = s.mapPlayer(p)
 		s.Phase = PhaseDraw
 		s.TargetedZones = nil
+		s.UsedThisTurn = nil
+		s.MutedPromptCodes = nil
 		who := s.PlayerNames[s.TurnPlayer]
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, who)
 		s.RecordLP(fmt.Sprintf("T%d", s.Turn))
@@ -1062,6 +1093,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		code := r.u32()
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
+		if con == 1 {
+			s.recordOpponentSeen(code, 1)
+		}
+		if code != 0 {
+			if s.UsedThisTurn == nil {
+				s.UsedThisTurn = make(map[uint32]int)
+			}
+			s.UsedThisTurn[code]++
+		}
 		name := s.cardName(code)
 		linkNo := len(s.ChainStack) + 1
 		s.ChainStack = append(s.ChainStack, ChainLink{
@@ -1476,7 +1516,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLogEvent(LogSystem, -1, 0, fmt.Sprintf("RPS Result: %s (%s) vs %s (%s)", s.PlayerNames[0], h0, s.PlayerNames[1], h1))
 
 	case MsgRemoveCards:
-		cnt := int(r.u32())
+		cnt := r.count(false)
 		for i := 0; i < cnt; i++ {
 			wl := r.readLoc(compat)
 			p := s.mapPlayer(wl.con)
@@ -1713,7 +1753,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var cnt int
 		var speCount uint8
 		var forced bool
-		if compat {
+		srvProWire := compat && s.IsSrvPro
+		srvPro1361 := srvProWire && s.SrvProVersion >= SrvProClientVersion
+		if srvProWire {
+			speCount = r.u8()
+			forced = r.u8() != 0
+			_ = r.u32()
+			_ = r.u32()
+			cnt = int(r.u8())
+		} else if compat {
 			cnt = int(r.u8())
 			speCount = r.u8()
 			_ = r.u32()
@@ -1734,7 +1782,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			SpeCount:   speCount,
 		}
 		for i := 0; i < cnt; i++ {
-			if compat {
+			if srvProWire {
+				if srvPro1361 {
+					_ = r.u8() // effect description type, introduced in 1.36.1
+				}
+			} else if compat {
 				_ = r.u8()
 				if r.u8() != 0 {
 					pr.Forced = true
@@ -1882,7 +1934,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var rp int
 		var mode uint8
 		if compat {
-			mode = r.u8()
+			if !s.IsSrvPro || s.SrvProVersion >= SrvProClientVersion {
+				mode = r.u8()
+			}
 			rp = int(r.u8())
 		} else {
 			rp = int(r.u8())
@@ -2066,19 +2120,26 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgConfirmCards, MsgConfirmDeckTop, MsgConfirmExtraTop:
 		p := s.mapPlayer(r.u8())
-		if msgType == MsgConfirmCards && !compat {
+		if msgType == MsgConfirmCards && (!compat || (s.IsSrvPro && s.SrvProVersion >= SrvProClientVersion)) {
 			_ = r.u8() // skip_panel
 		}
 		cnt := r.count(compat)
 		var revealed []uint32
+		oppRevealCounts := map[uint32]int{}
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
-			_ = r.u8() // con
+			cardCon := s.mapPlayer(r.u8())
 			_ = r.u8() // loc
 			_ = r.seq(compat)
 			if code != 0 {
 				revealed = append(revealed, code)
+				if cardCon == 1 {
+					oppRevealCounts[code]++
+				}
 			}
+		}
+		for code, seenCnt := range oppRevealCounts {
+			s.recordOpponentSeen(code, seenCnt)
 		}
 		if len(revealed) > 0 {
 			label := "Revealed Cards"

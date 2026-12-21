@@ -329,13 +329,14 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	// Render Online Waiting Room Lobby showcase!
 	dc.Session.Mode = "online"
 	dc.Session.Lobby = duel.LobbyState{
-		InLobby:    true,
-		IsHost:     true,
-		SelfSlot:   0,
-		Players:    [4]string{"Player", "Kaiba", "", ""},
-		Ready:      [4]bool{true, false, false, false},
-		Observers:  3,
-		StatusText: "In Waiting Room — Ready up when prepared",
+		InLobby:     true,
+		IsHost:      true,
+		SelfSlot:    0,
+		PlayerCount: 2,
+		Players:     [6]string{"Player", "Kaiba"},
+		Ready:       [6]bool{true},
+		Observers:   3,
+		StatusText:  "In Waiting Room — Ready up when prepared",
 	}
 	dc.Session.State.Chat = append(dc.Session.State.Chat, duel.ChatMessage{Sender: "Kaiba", Text: "Good luck, have fun!"})
 	dc.Version.Set(dc.Version.Get() + 1)

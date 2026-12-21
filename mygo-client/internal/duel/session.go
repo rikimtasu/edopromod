@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"os"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -33,6 +34,7 @@ type Session struct {
 
 	// Replay recording (all local & online game packets)
 	Recorded            []RawPacket
+	ServerReplay        []byte
 	AutoSaveReplay      bool
 	LastSavedReplayPath string
 
@@ -714,9 +716,10 @@ func (s *Session) SaveReplay(name string) (string, error) {
 	root := s.Root
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
+	serverReplay := append([]byte(nil), s.ServerReplay...)
 	s.mu.Unlock()
 
-	if len(pkts) == 0 {
+	if len(pkts) == 0 && len(serverReplay) == 0 {
 		return "", fmt.Errorf("no duel events recorded")
 	}
 	clean := data.SanitizeDeckName(name)
@@ -724,8 +727,17 @@ func (s *Session) SaveReplay(name string) (string, error) {
 		clean = "Duel_" + time.Now().Format("20060102_150405")
 	}
 	dest := filepath.Join(ReplayDir(root), clean+".yrpX")
-	if err := SaveYRPX(dest, p0, p1, pkts); err != nil {
-		return "", err
+	if len(serverReplay) > 0 {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(dest, serverReplay, 0o644); err != nil {
+			return "", err
+		}
+	} else {
+		if err := SaveYRPX(dest, p0, p1, pkts); err != nil {
+			return "", err
+		}
 	}
 	s.mu.Lock()
 	s.LastSavedReplayPath = dest
@@ -744,10 +756,19 @@ func StartOnline(
 	playerName string,
 	playerDeck *data.Deck,
 	onChange func(),
+	createRoom *data.RoomPreset,
+	srvProVersion uint16,
 ) (*Session, error) {
 	st := NewDuelState(db, title, playerName, "Online Opponent", 8000)
 	st.IsOnline = true
 	st.CompatMode = isSrvPro
+	st.IsSrvPro = isSrvPro
+	if isSrvPro {
+		if srvProVersion == 0 {
+			srvProVersion = SrvProClientVersion
+		}
+		st.SrvProVersion = srvProVersion
+	}
 	st.LastBanner = fmt.Sprintf("Connecting to %s:%d (%s)...", host, port, pass)
 
 	sess := &Session{
@@ -763,14 +784,16 @@ func StartOnline(
 	}
 
 	cli := &NetClient{
-		Host:     host,
-		Port:     port,
-		GameID:   gameID,
-		Pass:     pass,
-		IsSrvPro: isSrvPro,
-		Name:     playerName,
-		Deck:     sess.ActiveDeck,
-		DB:       db,
+		Host:          host,
+		Port:          port,
+		GameID:        gameID,
+		Pass:          pass,
+		IsSrvPro:      isSrvPro,
+		SrvProVersion: srvProVersion,
+		Name:          playerName,
+		Deck:          sess.ActiveDeck,
+		DB:            db,
+		CreateRoom:    createRoom,
 		OnStatus: func(status string) {
 			sess.mu.Lock()
 			st.LastBanner = status
@@ -801,7 +824,7 @@ func StartOnline(
 			st.emitAudio("playerenter", "")
 			sess.mu.Unlock()
 		},
-		OnTimeLimit: func(player uint8, leftSec int) {
+		OnTimeLimit: func(player uint8, leftSec int) bool {
 			sess.mu.Lock()
 			p := st.mapPlayer(player)
 			st.TurnTimer[p] = leftSec
@@ -809,6 +832,7 @@ func StartOnline(
 			if onChange != nil {
 				onChange()
 			}
+			return p == 0
 		},
 		OnChat: func(sender, text string) {
 			sess.mu.Lock()
@@ -848,12 +872,18 @@ func StartOnline(
 				onChange()
 			}
 		},
+		OnServerReplay: func(payload []byte) {
+			sess.mu.Lock()
+			sess.ServerReplay = append([]byte(nil), payload...)
+			sess.mu.Unlock()
+		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
 			sess.mu.Lock()
+			st.CompatMode = compat
 			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 			st.ApplyMessage(msgType, payload, compat)
-			// Auto-decline optional chains under active ChainMode preset (Off / Smart)
-			if ShouldAutoDeclineChain(sess.ChainMode, st) {
+			// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
+			if ShouldAutoDeclineChain(sess.ChainMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
 				st.ActivePrompt = Prompt{Kind: PromptNone}
 				cli := sess.netCli
 				sess.mu.Unlock()
@@ -1024,8 +1054,11 @@ func encodeSumResponse(mustCount int, optIndices []int, compat bool) []byte {
 		}
 		buf := make([]byte, 1+mustCount+len(sorted))
 		buf[0] = uint8(mustCount + len(sorted))
+		for i := 0; i < mustCount; i++ {
+			buf[1+i] = uint8(i)
+		}
 		for i, idx := range sorted {
-			buf[1+mustCount+i] = uint8(idx)
+			buf[1+mustCount+i] = uint8(mustCount + idx)
 		}
 		return buf
 	}
@@ -1180,6 +1213,15 @@ func (s *Session) LobbyStartDuel() {
 	s.mu.Unlock()
 	if cli != nil {
 		_ = cli.SendStart()
+	}
+}
+
+func (s *Session) LobbyRespondRematch(accept bool) {
+	s.mu.Lock()
+	cli := s.netCli
+	s.mu.Unlock()
+	if cli != nil {
+		_ = cli.SendRematchResponse(accept)
 	}
 }
 
@@ -1380,8 +1422,8 @@ func (s *Session) pumpLocal() {
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && pendingPrompt {
 			if promptPlayer == s.State.LocalPlayer {
-				// Auto-decline optional chains under active ChainMode preset (Off / Smart)
-				if ShouldAutoDeclineChain(s.ChainMode, s.State) {
+				// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
+				if ShouldAutoDeclineChain(s.ChainMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes) {
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
 					s.native.SetResponseInt(-1)
 					continue

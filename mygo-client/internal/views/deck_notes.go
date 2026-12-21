@@ -28,7 +28,34 @@ func (a *App) openDeckNotes() {
 	a.NoteNewSecond.Set("")
 	a.NoteNewSideIn.Set("")
 	a.NoteNewSideOut.Set("")
+	a.NoteNewSideInCards.Set(nil)
+	a.NoteNewSideOutCards.Set(nil)
 	a.NotesOpen.Set(true)
+}
+
+func uniqueDeckPool(ids []uint32) ([]uint32, map[uint32]int) {
+	counts := make(map[uint32]int, len(ids))
+	var order []uint32
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if counts[id] == 0 {
+			order = append(order, id)
+		}
+		counts[id]++
+	}
+	return order, counts
+}
+
+func countCardInSlice(ids []uint32, target uint32) int {
+	n := 0
+	for _, id := range ids {
+		if id == target {
+			n++
+		}
+	}
+	return n
 }
 
 func (a *App) renderDeckNotesModal() {
@@ -38,6 +65,8 @@ func (a *App) renderDeckNotesModal() {
 		}
 		deckName := a.NotesDeckName.Get()
 		matchups := a.NotesMatchups.Get()
+		curDeck := a.CurrentDeck.Get()
+		db := a.GetDB()
 
 		ui.Box().Style(
 			s.Position(s.Absolute),
@@ -49,8 +78,8 @@ func (a *App) renderDeckNotesModal() {
 		).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.MaxWidth(640),
-				s.MaxHeight(680),
+				s.MaxWidth(720),
+				s.MaxHeight(720),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
 				s.BorderColor(theme.ColorAccent),
@@ -96,6 +125,16 @@ func (a *App) renderDeckNotesModal() {
 						} else {
 							for _, item := range matchups {
 								mu := item
+								sideInDisp := strings.TrimSpace(mu.SideIn)
+								if sideInDisp == "" && len(mu.SideInCards) > 0 {
+									sideInDisp = data.FormatSideCardSummary(mu.SideInCards, db)
+								}
+								sideOutDisp := strings.TrimSpace(mu.SideOut)
+								if sideOutDisp == "" && len(mu.SideOutCards) > 0 {
+									sideOutDisp = data.FormatSideCardSummary(mu.SideOutCards, db)
+								}
+								hasSwaps := len(mu.SideInCards) > 0 || len(mu.SideOutCards) > 0 || sideInDisp != "" || sideOutDisp != ""
+
 								ui.Column().Style(
 									s.Width(s.Fill),
 									s.Background(theme.ColorCanvas),
@@ -105,14 +144,34 @@ func (a *App) renderDeckNotesModal() {
 									s.Padding(theme.Sp3),
 									s.Gap(4),
 								).Children(func() {
-									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 										ui.Text("vs " + mu.Opponent).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-										muID := mu.ID
-										ui.Button(a.T("common.delete")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
-											updated, err := data.DeleteMatchupNote(a.Root, deckName, muID)
-											if err == nil {
-												a.NotesMatchups.Set(updated.Matchups)
+										ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+											if hasSwaps && curDeck != nil {
+												planCopy := mu
+												ui.PrimaryButton("Apply to Deck").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+													d := a.CurrentDeck.Get()
+													if d == nil {
+														return
+													}
+													a.pushDeckUndo()
+													res := data.ApplyMatchupSidePlan(d, planCopy, a.GetDB())
+													a.DeckDirty.Set(true)
+													a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+													msg := fmt.Sprintf("Sided vs %s (+%d in / -%d out)", planCopy.Opponent, res.SwappedIn, res.SwappedOut)
+													if len(res.Warnings) > 0 {
+														msg += " · " + res.Warnings[0]
+													}
+													a.ShowToast(msg)
+												})
 											}
+											muID := mu.ID
+											ui.Button(a.T("common.delete")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+												updated, err := data.DeleteMatchupNote(a.Root, deckName, muID)
+												if err == nil {
+													a.NotesMatchups.Set(updated.Matchups)
+												}
+											})
 										})
 									})
 									if strings.TrimSpace(mu.Going1st) != "" {
@@ -121,17 +180,17 @@ func (a *App) renderDeckNotesModal() {
 									if strings.TrimSpace(mu.Going2nd) != "" {
 										ui.Text(a.T("notes.going_second")+": "+mu.Going2nd).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorInk))
 									}
-									if strings.TrimSpace(mu.SideIn) != "" {
-										ui.Text("+ "+a.T("notes.side_in")+": "+mu.SideIn).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+									if sideInDisp != "" {
+										ui.Text("+ "+a.T("notes.side_in")+": "+sideInDisp).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
 									}
-									if strings.TrimSpace(mu.SideOut) != "" {
-										ui.Text("- "+a.T("notes.side_out")+": "+mu.SideOut).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#E06666")))
+									if sideOutDisp != "" {
+										ui.Text("- "+a.T("notes.side_out")+": "+sideOutDisp).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#E06666")))
 									}
 								})
 							}
 						}
 
-						// 3. Add New Matchup Entry Form
+						// 3. Add New Matchup Entry Form (with Quick Card-Swap Builder)
 						ui.Column().Style(
 							s.Width(s.Fill),
 							s.Background(theme.ColorCanvas),
@@ -151,6 +210,140 @@ func (a *App) renderDeckNotesModal() {
 								ui.TextInput(a.NoteNewSideIn).Placeholder(a.T("notes.side_in_hint")).Style(s.Grow(1))
 								ui.TextInput(a.NoteNewSideOut).Placeholder(a.T("notes.side_out_hint")).Style(s.Grow(1))
 							})
+
+							// Quick Card-Swap Picker from active deck
+							if curDeck != nil && (len(curDeck.Side) > 0 || len(curDeck.Main) > 0) {
+								ui.Dynamic(func() {
+									inCards := a.NoteNewSideInCards.Get()
+									outCards := a.NoteNewSideOutCards.Get()
+									colIn := s.Hex("#3FA982")
+									colOut := s.Hex("#E06666")
+									balCol := colIn
+									if len(inCards) != len(outCards) {
+										balCol = s.Hex("#E5BC61")
+									}
+
+									ui.Column().Style(
+										s.Width(s.Fill),
+										s.Background(theme.ColorSurface),
+										s.BorderWidth(1),
+										s.BorderColor(theme.ColorBorder),
+										s.Radius(5),
+										s.Padding(8),
+										s.Gap(6),
+									).Children(func() {
+										ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+											ui.Text(fmt.Sprintf("Quick Swap Builder (+%d in / -%d out)", len(inCards), len(outCards))).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(balCol))
+											if len(inCards) > 0 || len(outCards) > 0 {
+												ui.Button("Clear Swaps").Style(s.Padding(2, 7), s.FontSize(9.5)).OnClick(func() {
+													a.NoteNewSideInCards.Set(nil)
+													a.NoteNewSideOutCards.Set(nil)
+													a.NoteNewSideIn.Set("")
+													a.NoteNewSideOut.Set("")
+												})
+											}
+										})
+
+										// Side Deck cards -> click to add to + Side In
+										if len(curDeck.Side) > 0 {
+											sideOrder, sideMax := uniqueDeckPool(curDeck.Side)
+											ui.Text("Click Side Deck card to + Side In:").Style(s.FontSize(9.5), s.TextColor(colIn))
+											ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+												for _, cid := range sideOrder {
+													id := cid
+													maxC := sideMax[id]
+													picked := countCardInSlice(inCards, id)
+													name := fmt.Sprintf("#%d", id)
+													if db != nil {
+														if c := db.Cards[id]; c != nil && c.Name != "" {
+															name = c.Name
+														}
+													}
+													border := theme.ColorBorder
+													if picked > 0 {
+														border = colIn
+													}
+													ui.Box().Style(
+														s.Padding(2, 6),
+														s.Background(theme.ColorCanvas),
+														s.BorderWidth(1),
+														s.BorderColor(border),
+														s.Radius(4),
+														s.Cursor(s.CursorPointer),
+													).OnClick(func() {
+														cur := append([]uint32(nil), a.NoteNewSideInCards.Get()...)
+														if countCardInSlice(cur, id) < maxC {
+															cur = append(cur, id)
+														} else {
+															// cycle back to 0 copies
+															filtered := cur[:0]
+															for _, x := range cur {
+																if x != id {
+																	filtered = append(filtered, x)
+																}
+															}
+															cur = filtered
+														}
+														a.NoteNewSideInCards.Set(cur)
+														a.NoteNewSideIn.Set(data.FormatSideCardSummary(cur, db))
+													}).Children(func() {
+														ui.Text(fmt.Sprintf("+%d/%d %s", picked, maxC, name)).Style(s.FontSize(9.5), s.TextColor(theme.ColorInk), s.MaxWidth(145), s.SingleLine(true))
+													})
+												}
+											})
+										}
+
+										// Main Deck cards -> click to add to - Side Out
+										if len(curDeck.Main) > 0 {
+											mainOrder, mainMax := uniqueDeckPool(curDeck.Main)
+											ui.Text("Click Main Deck card to - Side Out:").Style(s.FontSize(9.5), s.TextColor(colOut))
+											ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+												for _, cid := range mainOrder {
+													id := cid
+													maxC := mainMax[id]
+													picked := countCardInSlice(outCards, id)
+													name := fmt.Sprintf("#%d", id)
+													if db != nil {
+														if c := db.Cards[id]; c != nil && c.Name != "" {
+															name = c.Name
+														}
+													}
+													border := theme.ColorBorder
+													if picked > 0 {
+														border = colOut
+													}
+													ui.Box().Style(
+														s.Padding(2, 6),
+														s.Background(theme.ColorCanvas),
+														s.BorderWidth(1),
+														s.BorderColor(border),
+														s.Radius(4),
+														s.Cursor(s.CursorPointer),
+													).OnClick(func() {
+														cur := append([]uint32(nil), a.NoteNewSideOutCards.Get()...)
+														if countCardInSlice(cur, id) < maxC {
+															cur = append(cur, id)
+														} else {
+															filtered := cur[:0]
+															for _, x := range cur {
+																if x != id {
+																	filtered = append(filtered, x)
+																}
+															}
+															cur = filtered
+														}
+														a.NoteNewSideOutCards.Set(cur)
+														a.NoteNewSideOut.Set(data.FormatSideCardSummary(cur, db))
+													}).Children(func() {
+														ui.Text(fmt.Sprintf("-%d/%d %s", picked, maxC, name)).Style(s.FontSize(9.5), s.TextColor(theme.ColorInk), s.MaxWidth(145), s.SingleLine(true))
+													})
+												}
+											})
+										}
+									})
+								})
+							}
+
 							ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 								ui.PrimaryButton(a.T("notes.add_btn")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 									opp := strings.TrimSpace(a.NoteNewOpp.Get())
@@ -165,11 +358,13 @@ func (a *App) renderDeckNotesModal() {
 										Matchups:     a.NotesMatchups.Get(),
 									})
 									updated, err := data.AddMatchupNote(a.Root, deckName, data.MatchupNote{
-										Opponent: opp,
-										Going1st: strings.TrimSpace(a.NoteNewFirst.Get()),
-										Going2nd: strings.TrimSpace(a.NoteNewSecond.Get()),
-										SideIn:   strings.TrimSpace(a.NoteNewSideIn.Get()),
-										SideOut:  strings.TrimSpace(a.NoteNewSideOut.Get()),
+										Opponent:     opp,
+										Going1st:     strings.TrimSpace(a.NoteNewFirst.Get()),
+										Going2nd:     strings.TrimSpace(a.NoteNewSecond.Get()),
+										SideIn:       strings.TrimSpace(a.NoteNewSideIn.Get()),
+										SideOut:      strings.TrimSpace(a.NoteNewSideOut.Get()),
+										SideInCards:  append([]uint32(nil), a.NoteNewSideInCards.Get()...),
+										SideOutCards: append([]uint32(nil), a.NoteNewSideOutCards.Get()...),
 									})
 									if err != nil {
 										a.ShowToast("Add failed: " + err.Error())
@@ -181,6 +376,8 @@ func (a *App) renderDeckNotesModal() {
 									a.NoteNewSecond.Set("")
 									a.NoteNewSideIn.Set("")
 									a.NoteNewSideOut.Set("")
+									a.NoteNewSideInCards.Set(nil)
+									a.NoteNewSideOutCards.Set(nil)
 									a.ShowToast(a.T("notes.saved"))
 								})
 							})

@@ -255,6 +255,15 @@ func (a *App) renderDeckCanvas(compact bool) {
 					ui.Button(a.T("deck.notes")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.openDeckNotes()
 					}).KeyShortcuts(ui.Cmd, ui.KeyN)
+					ui.Button("Stats").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						deckName := a.SelectedDeck.Get()
+						if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
+							deckName = d.Name
+						}
+						a.HistoryDeckFilter.Set(deckName)
+						a.ReplaysSubTab.Set("history")
+						a.ActiveTab.Set(TabReplays)
+					})
 					ui.Button(a.T("deck.diff")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.openDeckDiff()
 					}).KeyShortcuts(ui.Cmd, ui.KeyD)

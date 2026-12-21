@@ -465,7 +465,9 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 				return
 			}
 
+			deckFilter := strings.TrimSpace(a.HistoryDeckFilter.Get())
 			overall, deckStats := data.ComputeMatchStats(records)
+			matchupStats := data.ComputeMatchupStats(records, deckFilter)
 			colWin := s.Hex("#3FA982")
 			colLoss := s.Hex("#E06666")
 
@@ -484,8 +486,15 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 					renderStatTile(a.T("history.streak"), streakVal, fmt.Sprintf("%d total", overall.Total), streakCol)
 				})
 
-				// 2. Per-Deck Win Rates
-				ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				// 2. Per-Deck Win Rates (click any deck row to filter Matchup Breakdown)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					if deckFilter != "" {
+						ui.Button("Show All Decks").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+							a.HistoryDeckFilter.Set("")
+						})
+					}
+				})
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.Background(theme.ColorSurface),
@@ -495,34 +504,95 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 					s.Gap(0),
 				).Children(func() {
 					for i, ds := range deckStats {
+						item := ds
 						bBot := 1.0
 						if i == len(deckStats)-1 {
 							bBot = 0
 						}
 						wrCol := theme.ColorInk
-						if ds.WinRate >= 55 {
+						if item.WinRate >= 55 {
 							wrCol = colWin
-						} else if ds.WinRate < 45 {
+						} else if item.WinRate < 45 {
 							wrCol = colLoss
+						}
+						rowBg := theme.ColorSurface
+						if strings.EqualFold(deckFilter, item.DeckName) {
+							rowBg = theme.AccentSubtle
 						}
 						ui.Row().Style(
 							s.Width(s.Fill),
 							s.Padding(theme.Sp2, theme.Sp3),
+							s.Background(rowBg),
 							s.BorderWidth(0, 0, float32(bBot), 0),
 							s.BorderColor(theme.ColorBorder),
 							s.Align(s.Center),
 							s.Wrap(compact),
 							s.Gap(theme.Sp3),
-						).Children(func() {
-							ui.Text(ds.DeckName).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-							ui.Text(fmt.Sprintf("%dW-%dL", ds.Wins, ds.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%.1f%%", ds.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), ds.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), ds.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%.1f%s", ds.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							if strings.EqualFold(a.HistoryDeckFilter.Get(), item.DeckName) {
+								a.HistoryDeckFilter.Set("")
+							} else {
+								a.HistoryDeckFilter.Set(item.DeckName)
+							}
+						}).Children(func() {
+							ui.Text(item.DeckName).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+							ui.Text(fmt.Sprintf("%dW-%dL", item.Wins, item.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%.1f%%", item.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), item.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), item.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+							ui.Text(fmt.Sprintf("%.1f%s", item.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
 						})
 					}
 				})
+
+				// 2b. Per-Matchup Win-Rate Breakdown
+				muTitle := "Matchup Breakdown (All Decks)"
+				if deckFilter != "" {
+					muTitle = fmt.Sprintf("Matchup Breakdown · %s", deckFilter)
+				}
+				ui.Text(muTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				if len(matchupStats) == 0 {
+					ui.Text("No matches recorded for this deck filter yet.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+				} else {
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorSurface),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(8),
+						s.Gap(0),
+					).Children(func() {
+						for i, ms := range matchupStats {
+							bBot := 1.0
+							if i == len(matchupStats)-1 {
+								bBot = 0
+							}
+							wrCol := theme.ColorInk
+							if ms.WinRate >= 55 {
+								wrCol = colWin
+							} else if ms.WinRate < 45 {
+								wrCol = colLoss
+							}
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Padding(theme.Sp2, theme.Sp3),
+								s.BorderWidth(0, 0, float32(bBot), 0),
+								s.BorderColor(theme.ColorBorder),
+								s.Align(s.Center),
+								s.Wrap(compact),
+								s.Gap(theme.Sp3),
+							).Children(func() {
+								ui.Text("vs "+ms.Opponent).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+								ui.Text(fmt.Sprintf("%dW-%dL", ms.Wins, ms.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
+								ui.Text(fmt.Sprintf("%.1f%%", ms.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+								ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), ms.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+								ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), ms.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+								ui.Text(fmt.Sprintf("%.1f%s", ms.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+							})
+						}
+					})
+				}
 
 				// 3. Recent Matches
 				ui.Text(a.T("history.recent")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))

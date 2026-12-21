@@ -493,20 +493,26 @@ func (a *App) joinRoomInfo(room data.RoomInfo) {
 }
 
 func (a *App) joinSelectedServerRoom(gameID uint32, pass, label string) {
+	a.launchSelectedServerRoom(gameID, pass, label, nil)
+}
+
+func (a *App) launchSelectedServerRoom(gameID uint32, pass, label string, createRoom *data.RoomPreset) {
 	srv, ok := a.selectedServerConfig()
 	if !ok {
 		return
 	}
 	a.LaunchDuel(DuelLaunchConfig{
-		Mode:       "online",
-		Title:      srv.Name + " · " + label,
-		Host:       srv.Address,
-		Port:       srv.DuelPort,
-		GameID:     gameID,
-		Pass:       pass,
-		IsSrvPro:   srv.IsSrvPro(),
-		PlayerName: a.SetNickname.Get(),
-		PlayerDeck: a.CurrentDeck.Get(),
+		Mode:          "online",
+		Title:         srv.Name + " · " + label,
+		Host:          srv.Address,
+		Port:          srv.DuelPort,
+		GameID:        gameID,
+		Pass:          pass,
+		IsSrvPro:      srv.IsSrvPro(),
+		SrvProVersion: srv.SrvProVersion,
+		CreateRoom:    createRoom,
+		PlayerName:    a.SetNickname.Get(),
+		PlayerDeck:    a.CurrentDeck.Get(),
 	})
 }
 
@@ -538,9 +544,9 @@ func (a *App) renderLockedRoomModal() {
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
 			).Children(func() {
-				ui.Text("🔒 " + a.T("servers.locked_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				ui.Text("🔒 "+a.T("servers.locked_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 				if room.Players != "" {
-					ui.Text(room.Mode + " · " + room.Players).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+					ui.Text(room.Mode+" · "+room.Players).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 				}
 				ui.TextInput(a.LockedRoomPass).Placeholder(a.T("servers.locked_hint")).Style(s.Width(s.Fill))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
@@ -740,10 +746,15 @@ func (a *App) renderHostRoomModal() {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
 					ui.Button(a.T("common.cancel")).OnClick(func() { a.HostOpen.Set(false) })
 					ui.PrimaryButton(a.T("host.create_room")).OnClick(func() {
-						passCode := a.buildHostRoomCode()
-						a.CustomRoomPass.Set(passCode)
+						preset := a.currentHostPreset("")
 						a.HostOpen.Set(false)
-						a.joinSelectedServerRoom(0, passCode, "Host "+a.HostMode.Get())
+						if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+							passCode := data.BuildRoomCode(preset)
+							a.CustomRoomPass.Set(passCode)
+							a.joinSelectedServerRoom(0, passCode, "Host "+a.HostMode.Get())
+							return
+						}
+						a.launchSelectedServerRoom(0, preset.Password, "Host "+a.HostMode.Get(), &preset)
 					})
 				})
 			})
@@ -847,7 +858,7 @@ func (a *App) renderDirectConnectModal() {
 									s.Padding(theme.Sp2),
 									s.Gap(4),
 								).Children(func() {
-									ui.Text("★ " + a.T("direct.bookmarks")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+									ui.Text("★ "+a.T("direct.bookmarks")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 									for _, bm := range store.Bookmarks {
 										item := bm
 										ui.Row().Style(
@@ -950,7 +961,7 @@ func (a *App) renderDirectConnectModal() {
 				// Save Bookmark row
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 					ui.TextInput(a.DirectBookmarkName).Placeholder(a.T("direct.bookmark_hint")).Style(s.Grow(1))
-					ui.Button("★ " + a.T("direct.save_bookmark")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button("★ "+a.T("direct.save_bookmark")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						bmName := strings.TrimSpace(a.DirectBookmarkName.Get())
 						entry := a.currentDirectEntry(bmName)
 						if updated, err := data.SaveDirectBookmark(a.Root, entry); err == nil {

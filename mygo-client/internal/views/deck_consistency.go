@@ -250,10 +250,17 @@ func (a *App) renderConsistencyModal() {
 			_ = a.SetUILang.Get()
 			_ = a.DeckVersion.Get()
 			_ = a.Art.Version.Get()
+			_ = a.DeckRolesVersion.Get()
 
 			d := a.CurrentDeck.Get()
 			db := a.GetDB()
 			rep := data.AnalyzeDeckConsistency(d, db)
+			deckName := ""
+			if d != nil {
+				deckName = d.Name
+			}
+			roleOverrides := data.LoadDeckRoles(a.Root, deckName)
+			mvRep := data.ComputeMultivariateReport(d, db, roleOverrides)
 
 			// Header
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
@@ -276,14 +283,88 @@ func (a *App) renderConsistencyModal() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 				renderSmallPill(fmt.Sprintf("%s %d", a.T("deck.main"), rep.MainCount), theme.ColorAccent, theme.AccentSubtle, theme.AccentBorder)
 				renderSmallPill(fmt.Sprintf("%dM · %dS · %dT", rep.Monsters, rep.Spells, rep.Traps), theme.ColorInk, theme.ColorCanvas, theme.ColorBorder)
-				renderSmallPill(fmt.Sprintf("Starters: %d", rep.Starters), psctEffColor, psctEffColor.Alpha(0.14), psctEffColor.Alpha(0.5))
-				renderSmallPill(fmt.Sprintf("Hand Traps: %d", rep.HandTraps), psctQuickColor, psctQuickColor.Alpha(0.14), psctQuickColor.Alpha(0.5))
-				renderSmallPill(fmt.Sprintf("Disruption: %d", rep.Disruption), psctCondColor, psctCondColor.Alpha(0.14), psctCondColor.Alpha(0.5))
-				renderSmallPill(fmt.Sprintf("1-ofs: %d", rep.OneOfs), theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
+				renderSmallPill(fmt.Sprintf("Starters: %d", mvRep.RoleCounts[data.RoleStarter]), psctEffColor, psctEffColor.Alpha(0.14), psctEffColor.Alpha(0.5))
+				renderSmallPill(fmt.Sprintf("Extenders: %d", mvRep.RoleCounts[data.RoleExtender]), psctCondColor, psctCondColor.Alpha(0.14), psctCondColor.Alpha(0.5))
+				renderSmallPill(fmt.Sprintf("Handtraps: %d", mvRep.RoleCounts[data.RoleHandtrap]), psctQuickColor, psctQuickColor.Alpha(0.14), psctQuickColor.Alpha(0.5))
+				renderSmallPill(fmt.Sprintf("Breakers: %d", mvRep.RoleCounts[data.RoleBoardbreaker]), psctHOPTColor, psctHOPTColor.Alpha(0.14), psctHOPTColor.Alpha(0.5))
+				renderSmallPill(fmt.Sprintf("Garnets: %d", mvRep.RoleCounts[data.RoleGarnet]), s.Hex("#E06666"), s.Hex("#E06666").Alpha(0.14), s.Hex("#E06666").Alpha(0.5))
 			})
 
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					// 0. Exact Multivariate Competitive Combo Odds
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(6),
+						s.Padding(10),
+						s.Gap(6),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 0, 4, 0), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder)).Children(func() {
+							ui.Text("Multivariate Combo Odds (Exact)").Style(s.Grow(1), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Text(a.T("odds.going_first")).Style(s.Width(120), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Text(a.T("odds.going_second")).Style(s.Width(120), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(psctEffColor))
+						})
+						for _, combo := range mvRep.Combos {
+							col := s.Hex(combo.AccentHex)
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(3, 0)).Children(func() {
+								ui.Text(combo.Label).Style(s.Grow(1), s.FontSize(11.5), s.TextColor(theme.ColorInk))
+								renderOddsBarCell(combo.First, col, 120)
+								renderOddsBarCell(combo.Second, col, 120)
+							})
+						}
+					})
+
+					// 0b. Interactive Card Role Tagger (click role pill to cycle & live-recompute)
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(6),
+						s.Padding(10),
+						s.Gap(6),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Text("Card Role Tags (Click Role to Cycle)").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Button("Reset Roles").Style(s.Padding(2, 8), s.FontSize(10)).OnClick(func() {
+								_ = data.SaveDeckRoles(a.Root, deckName, map[uint32]data.CardRole{})
+								a.DeckRolesVersion.Set(a.DeckRolesVersion.Get() + 1)
+							})
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
+							for _, item := range mvRep.Cards {
+								cardItem := item
+								roleCol := s.Hex(data.CardRoleColorHex(cardItem.Role))
+								name := cardItem.Name
+								if name == "" {
+									name = fmt.Sprintf("#%d", cardItem.CardID)
+								}
+								ui.Row().Style(
+									s.Padding(3, 7),
+									s.Background(theme.ColorSurface),
+									s.BorderWidth(1),
+									s.BorderColor(roleCol.Alpha(0.55)),
+									s.Radius(4),
+									s.Align(s.Center),
+									s.Gap(5),
+									s.Cursor(s.CursorPointer),
+								).OnClick(func() {
+									nextRole := data.NextCardRole(cardItem.Role)
+									updated := data.LoadDeckRoles(a.Root, deckName)
+									updated[cardItem.CardID] = nextRole
+									_ = data.SaveDeckRoles(a.Root, deckName, updated)
+									a.DeckRolesVersion.Set(a.DeckRolesVersion.Get() + 1)
+								}).Children(func() {
+									ui.Text(fmt.Sprintf("%dx %s", cardItem.Copies, name)).Style(s.FontSize(10.5), s.TextColor(theme.ColorInk), s.MaxWidth(150), s.SingleLine(true))
+									ui.Text(data.CardRoleLabel(cardItem.Role)).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(roleCol))
+								})
+							}
+						})
+					})
+
 					// 1. Auto-computed Hypergeometric Table
 					ui.Column().Style(
 						s.Width(s.Fill),

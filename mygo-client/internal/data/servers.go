@@ -23,7 +23,8 @@ type ServerConfig struct {
 	RoomAddress      string `json:"roomaddress"`
 	RoomListProtocol string `json:"roomlistprotocol"`
 	RoomListPort     int    `json:"roomlistport"`
-	Protocol         string `json:"protocol"`      // "srvpro" or "edopro"
+	Protocol         string `json:"protocol"` // "srvpro" or "edopro"
+	SrvProVersion    uint16 `json:"srvpro_version"`
 	RoomListType     string `json:"roomlist_type"` // "preset_only", "http_srvpro", or ""
 	PinnedTop        bool   `json:"pinned_top"`
 
@@ -350,33 +351,33 @@ func SrvProPresets() []RoomInfo {
 }
 
 type edoproRoomJSON struct {
-	RoomID       json.RawMessage `json:"roomid"`
-	RoomName     string          `json:"roomname"`
-	RoomNotes    string          `json:"roomnotes"`
-	RoomMode     int             `json:"roommode"`
-	NeedPass     bool            `json:"needpass"`
-	Team1        int             `json:"team1"`
-	Team2        int             `json:"team2"`
-	BestOf       int             `json:"best_of"`
-	DuelFlag     uint64          `json:"duel_flag"`
-	Forbidden    uint32          `json:"forbidden_types"`
-	ExtraRules   int             `json:"extra_rules"`
-	BanlistHash  uint32          `json:"banlist_hash"`
-	BanlistName  string          `json:"banlist_name"`
-	Rule         int             `json:"rule"`
-	StartLP      int             `json:"start_lp"`
-	StartHand    int             `json:"start_hand"`
-	DrawCount    int             `json:"draw_count"`
-	NoCheck      bool            `json:"no_check"`
-	NoShuffle    bool            `json:"no_shuffle"`
-	MainMin      int             `json:"main_min"`
-	MainMax      int             `json:"main_max"`
-	ExtraMin     int             `json:"extra_min"`
-	ExtraMax     int             `json:"extra_max"`
-	SideMin      int             `json:"side_min"`
-	SideMax      int             `json:"side_max"`
-	IsStarted    string          `json:"istart"`
-	Users        []struct {
+	RoomID      json.RawMessage `json:"roomid"`
+	RoomName    string          `json:"roomname"`
+	RoomNotes   string          `json:"roomnotes"`
+	RoomMode    int             `json:"roommode"`
+	NeedPass    bool            `json:"needpass"`
+	Team1       int             `json:"team1"`
+	Team2       int             `json:"team2"`
+	BestOf      int             `json:"best_of"`
+	DuelFlag    uint64          `json:"duel_flag"`
+	Forbidden   uint32          `json:"forbidden_types"`
+	ExtraRules  int             `json:"extra_rules"`
+	BanlistHash uint32          `json:"banlist_hash"`
+	BanlistName string          `json:"banlist_name"`
+	Rule        int             `json:"rule"`
+	StartLP     int             `json:"start_lp"`
+	StartHand   int             `json:"start_hand"`
+	DrawCount   int             `json:"draw_count"`
+	NoCheck     bool            `json:"no_check"`
+	NoShuffle   bool            `json:"no_shuffle"`
+	MainMin     int             `json:"main_min"`
+	MainMax     int             `json:"main_max"`
+	ExtraMin    int             `json:"extra_min"`
+	ExtraMax    int             `json:"extra_max"`
+	SideMin     int             `json:"side_min"`
+	SideMax     int             `json:"side_max"`
+	IsStarted   string          `json:"istart"`
+	Users       []struct {
 		Name string `json:"name"`
 		Pos  int    `json:"pos"`
 	} `json:"users"`

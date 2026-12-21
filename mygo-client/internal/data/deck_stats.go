@@ -347,3 +347,235 @@ func DrawSampleHand(main []uint32, count int) (hand []uint32, remaining []uint32
 	}
 	return pool[:count], pool[count:]
 }
+
+// RoleConstraint specifies an inclusive [Min, Max] count range for a CardRole in a drawn hand.
+// A negative Max means unbounded (up to handSize / group count).
+type RoleConstraint struct {
+	Role CardRole
+	Min  int
+	Max  int
+}
+
+// MultivariateComboProb computes the exact probability of drawing a hand of size `handSize`
+// from a deck of size `deckSize` partitioned by mutually exclusive `groupCounts` that satisfies
+// all `constraints` simultaneously, using exact dynamic programming over log-binomial weights.
+func MultivariateComboProb(deckSize int, groupCounts map[CardRole]int, handSize int, constraints []RoleConstraint) float64 {
+	if deckSize <= 0 || handSize <= 0 {
+		return 0
+	}
+	if handSize > deckSize {
+		handSize = deckSize
+	}
+
+	// Build constraint bounds per role (default [0, handSize]).
+	minReq := make(map[CardRole]int, len(AllCardRoles))
+	maxReq := make(map[CardRole]int, len(AllCardRoles))
+	for _, r := range AllCardRoles {
+		minReq[r] = 0
+		maxReq[r] = handSize
+	}
+	for _, c := range constraints {
+		if c.Min > minReq[c.Role] {
+			minReq[c.Role] = c.Min
+		}
+		if c.Max >= 0 && c.Max < maxReq[c.Role] {
+			maxReq[c.Role] = c.Max
+		}
+	}
+
+	// Partition deckSize across the 5 named roles + RoleNone ("Other").
+	counts := make(map[CardRole]int, len(AllCardRoles))
+	namedTotal := 0
+	for _, r := range AllCardRoles {
+		if r == RoleNone {
+			continue
+		}
+		cnt := groupCounts[r]
+		if cnt < 0 {
+			cnt = 0
+		}
+		counts[r] = cnt
+		namedTotal += cnt
+	}
+	if namedTotal > deckSize {
+		return 0
+	}
+	counts[RoleNone] = deckSize - namedTotal
+
+	// DP over total cards drawn so far: dp[s] = sum of ways C(n_1, k_1)*...*C(n_m, k_m)
+	// computed in scaled float64 normalized by C(deckSize, handSize) at the end (using log-sum-exp).
+	negInf := math.Inf(-1)
+	dp := make([]float64, handSize+1)
+	for i := range dp {
+		dp[i] = negInf
+	}
+	dp[0] = 0 // log(1)
+
+	logAdd := func(a, b float64) float64 {
+		if math.IsInf(a, -1) {
+			return b
+		}
+		if math.IsInf(b, -1) {
+			return a
+		}
+		if a < b {
+			a, b = b, a
+		}
+		return a + math.Log1p(math.Exp(b-a))
+	}
+
+	for _, r := range AllCardRoles {
+		n := counts[r]
+		lo := minReq[r]
+		hi := maxReq[r]
+		if hi > n {
+			hi = n
+		}
+		if hi > handSize {
+			hi = handSize
+		}
+		if lo > hi {
+			return 0
+		}
+		next := make([]float64, handSize+1)
+		for i := range next {
+			next[i] = negInf
+		}
+		for drawn := 0; drawn <= handSize; drawn++ {
+			if math.IsInf(dp[drawn], -1) {
+				continue
+			}
+			for k := lo; k <= hi && drawn+k <= handSize; k++ {
+				w := dp[drawn] + logChoose(n, k)
+				next[drawn+k] = logAdd(next[drawn+k], w)
+			}
+		}
+		dp = next
+	}
+
+	if math.IsInf(dp[handSize], -1) {
+		return 0
+	}
+	p := math.Exp(dp[handSize] - logChoose(deckSize, handSize))
+	if p < 0 {
+		return 0
+	}
+	if p > 1 {
+		return 1
+	}
+	return p
+}
+
+// MultivariateComboRow represents one exact joint-probability competitive opening scenario.
+type MultivariateComboRow struct {
+	Key       string
+	Label     string
+	First     float64
+	Second    float64
+	AccentHex string
+}
+
+// CardRoleSummary holds one unique Main Deck card's copy count and effective competitive role.
+type CardRoleSummary struct {
+	CardID   uint32
+	Name     string
+	Copies   int
+	Role     CardRole
+	IsCustom bool
+}
+
+// MultivariateReport holds per-role counts, exact multivariate combo odds, and card role tags.
+type MultivariateReport struct {
+	MainCount  int
+	RoleCounts map[CardRole]int
+	Combos     []MultivariateComboRow
+	Cards      []CardRoleSummary
+}
+
+// ComputeMultivariateReport evaluates a deck's exact Going 1st (5) and Going 2nd (6) joint
+// opening hand odds across competitive roles (Starter, Extender, Handtrap, Breaker, Garnet).
+func ComputeMultivariateReport(d *Deck, db *CardDB, overrides map[uint32]CardRole) *MultivariateReport {
+	rep := &MultivariateReport{
+		RoleCounts: make(map[CardRole]int, len(AllCardRoles)),
+	}
+	if d == nil || len(d.Main) == 0 {
+		return rep
+	}
+	rep.MainCount = len(d.Main)
+
+	copyMap := make(map[uint32]int, len(d.Main))
+	var uniqueOrder []uint32
+	for _, cid := range d.Main {
+		if copyMap[cid] == 0 {
+			uniqueOrder = append(uniqueOrder, cid)
+		}
+		copyMap[cid]++
+	}
+
+	for _, cid := range uniqueOrder {
+		cnt := copyMap[cid]
+		var card *Card
+		name := ""
+		if db != nil {
+			card = db.Cards[cid]
+			if card != nil {
+				name = card.Name
+			}
+		}
+		role, isCustom := overrides[cid]
+		if !isCustom {
+			role = InferDefaultCardRole(card, db)
+		}
+		rep.RoleCounts[role] += cnt
+		rep.Cards = append(rep.Cards, CardRoleSummary{
+			CardID:   cid,
+			Name:     name,
+			Copies:   cnt,
+			Role:     role,
+			IsCustom: isCustom,
+		})
+	}
+
+	sort.Slice(rep.Cards, func(i, j int) bool {
+		if rep.Cards[i].Copies != rep.Cards[j].Copies {
+			return rep.Cards[i].Copies > rep.Cards[j].Copies
+		}
+		return rep.Cards[i].Name < rep.Cards[j].Name
+	})
+
+	addCombo := func(key, label, hex string, constraints []RoleConstraint) {
+		rep.Combos = append(rep.Combos, MultivariateComboRow{
+			Key:       key,
+			Label:     label,
+			First:     MultivariateComboProb(rep.MainCount, rep.RoleCounts, 5, constraints),
+			Second:    MultivariateComboProb(rep.MainCount, rep.RoleCounts, 6, constraints),
+			AccentHex: hex,
+		})
+	}
+
+	addCombo("clean_combo", "Clean Combo (≥1 Starter & 0 Garnets)", "#3FA982", []RoleConstraint{
+		{Role: RoleStarter, Min: 1, Max: -1},
+		{Role: RoleGarnet, Min: 0, Max: 0},
+	})
+	addCombo("play_through", "Play Through (≥1 Starter & ≥1 Extender)", "#5B9BD5", []RoleConstraint{
+		{Role: RoleStarter, Min: 1, Max: -1},
+		{Role: RoleExtender, Min: 1, Max: -1},
+	})
+	addCombo("combo_interact", "Combo + Handtrap (≥1 Starter & ≥1 Handtrap)", "#E5BC61", []RoleConstraint{
+		{Role: RoleStarter, Min: 1, Max: -1},
+		{Role: RoleHandtrap, Min: 1, Max: -1},
+	})
+	addCombo("going2_crack", "Going-2nd Crack (≥1 Handtrap & ≥1 Breaker)", "#C586C0", []RoleConstraint{
+		{Role: RoleHandtrap, Min: 1, Max: -1},
+		{Role: RoleBoardbreaker, Min: 1, Max: -1},
+	})
+	addCombo("no_garnet", "No Garnets Drawn (0 Garnets)", "#3FA982", []RoleConstraint{
+		{Role: RoleGarnet, Min: 0, Max: 0},
+	})
+	addCombo("brick_rate", "Brick Rate (0 Starters & 0 Extenders)", "#E06666", []RoleConstraint{
+		{Role: RoleStarter, Min: 0, Max: 0},
+		{Role: RoleExtender, Min: 0, Max: 0},
+	})
+
+	return rep
+}
