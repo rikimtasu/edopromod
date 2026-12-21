@@ -139,6 +139,40 @@ func (a *App) renderSettings() {
 								})
 							})
 						})
+						formRow("3D Duel Field", func() {
+							ui.Switch(a.SetField3D, "")
+						})
+						formRow("Custom Playmat", func() {
+							ui.Dynamic(func() {
+								pmPath := a.SetCustomPlaymat.Get()
+								lbl := a.T("common.default")
+								if pmPath != "" {
+									lbl = filepath.Base(pmPath)
+								}
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
+									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										go func() {
+											if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(a.Root, "textures")); ok && p != "" {
+												if a.Art.SetCustomPlaymat(p) {
+													a.uiDo(func() {
+														a.SetCustomPlaymat.Set(p)
+														a.saveSettings()
+													})
+												}
+											}
+										}()
+									})
+									if pmPath != "" {
+										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.Art.SetCustomPlaymat("")
+											a.SetCustomPlaymat.Set("")
+											a.saveSettings()
+										})
+									}
+								})
+							})
+						})
 						// 1-Click Quick Presets discovered from textures/
 						if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
 							formRow(a.T("settings.quick_presets")+" (BG)", func() {
@@ -198,6 +232,40 @@ func (a *App) renderSettings() {
 											).OnClick(func() {
 												if a.Art.SetCustomCardBack(path) {
 													a.SetCustomCover.Set(path)
+													a.saveSettings()
+												}
+											}).Children(func() {
+												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+											})
+										}
+									})
+								})
+							})
+						}
+						if pmPresets := append(discoverTexturePresets(a.Root, "playmat"), discoverTexturePresets(a.Root, "field")...); len(pmPresets) > 0 {
+							formRow(a.T("settings.quick_presets")+" (Playmat)", func() {
+								ui.Dynamic(func() {
+									cur := a.SetCustomPlaymat.Get()
+									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+										for _, p := range pmPresets {
+											path := p
+											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+											active := strings.EqualFold(cur, path)
+											bgCol := theme.ColorCanvas
+											bCol := theme.ColorBorder
+											fgCol := theme.InkMuted
+											if active {
+												bgCol = theme.AccentSubtle
+												bCol = theme.ColorAccent
+												fgCol = theme.ColorAccent
+											}
+											ui.Box().Style(
+												s.Padding(2, 7), s.Radius(4),
+												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												if a.Art.SetCustomPlaymat(path) {
+													a.SetCustomPlaymat.Set(path)
 													a.saveSettings()
 												}
 											}).Children(func() {
@@ -473,8 +541,10 @@ func (a *App) saveSettings() {
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
+	a.Config.Field3D = a.SetField3D.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
+	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()
 	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)

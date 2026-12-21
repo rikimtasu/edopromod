@@ -30,8 +30,10 @@ type SystemConfig struct {
 	AddCardNames   bool
 	AutoSaveReplay bool
 	AutoUpdateBot  bool
+	Field3D        bool
 	CustomBG       string
 	CustomCover    string
+	CustomPlaymat  string
 	rawLines       []string
 	keyToLineIdx   map[string]int
 }
@@ -53,6 +55,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		ShowFPS:        true,
 		AutoSaveReplay: true,
 		AutoUpdateBot:  true,
+		Field3D:        true,
 		keyToLineIdx:   make(map[string]int),
 	}
 
@@ -135,10 +138,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AutoSaveReplay = v != "0"
 		case "auto_update_bot":
 			cfg.AutoUpdateBot = v != "0"
+		case "field_3d":
+			cfg.Field3D = v != "0"
 		case "custom_bg":
 			cfg.CustomBG = v
 		case "custom_cover":
 			cfg.CustomCover = v
+		case "custom_playmat":
+			cfg.CustomPlaymat = v
 		}
 	}
 	return cfg
@@ -183,8 +190,10 @@ func (c *SystemConfig) Save() error {
 	set("add_card_names", b2s(c.AddCardNames))
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
+	set("field_3d", b2s(c.Field3D))
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
+	set("custom_playmat", c.CustomPlaymat)
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err

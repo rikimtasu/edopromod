@@ -290,8 +290,10 @@ type App struct {
 	SetAddCardNames   *ui.Signal[bool]
 	SetAutoSaveReplay *ui.Signal[bool]
 	SetAutoUpdateBot  *ui.Signal[bool]
+	SetField3D        *ui.Signal[bool]
 	SetCustomBG       *ui.Signal[string]
 	SetCustomCover    *ui.Signal[string]
+	SetCustomPlaymat  *ui.Signal[string]
 	BotVersion        *ui.Signal[string]
 	BotLatestVersion  *ui.Signal[string]
 	BotInstalledOK    *ui.Signal[bool]
@@ -587,8 +589,10 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAddCardNames:   ui.NewSignal(cfg.AddCardNames),
 		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
 		SetAutoUpdateBot:  ui.NewSignal(cfg.AutoUpdateBot),
+		SetField3D:        ui.NewSignal(cfg.Field3D),
 		SetCustomBG:       ui.NewSignal(cfg.CustomBG),
 		SetCustomCover:    ui.NewSignal(cfg.CustomCover),
+		SetCustomPlaymat:  ui.NewSignal(cfg.CustomPlaymat),
 		BotVersion:        ui.NewSignal(botVer),
 		BotLatestVersion:  ui.NewSignal(""),
 		BotInstalledOK:    ui.NewSignal(botOK),
@@ -616,6 +620,9 @@ func NewApp(root string, dispatch func(func())) *App {
 	}
 	if cfg.CustomCover != "" {
 		a.Art.SetCustomCardBack(cfg.CustomCover)
+	}
+	if cfg.CustomPlaymat != "" {
+		a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
 	}
 
 	if defaultDeck != "" {

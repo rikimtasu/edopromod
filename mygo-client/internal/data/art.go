@@ -40,9 +40,12 @@ type ArtCache struct {
 	textures    map[string]*ui.Bitmap
 	inflight    map[uint32]bool
 	failed      map[uint32]time.Time
-	cardBack    *ui.Bitmap
-	customBG    *ui.Bitmap
-	bumpPending bool
+	cardBack         *ui.Bitmap
+	customBG         *ui.Bitmap
+	customPlaymat    *ui.Bitmap
+	customPlaymat3D  *ui.Bitmap
+	defaultPlaymat3D *ui.Bitmap
+	bumpPending      bool
 	bumpTimer   *time.Timer
 
 	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
@@ -80,6 +83,17 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 				ac.cardBack = bm
 				break
 			}
+		}
+	}
+	// Auto-load default custom playmat from textures/ if present
+	for _, cand := range []string{
+		filepath.Join(root, "textures", "playmat.png"),
+		filepath.Join(root, "textures", "playmat.jpg"),
+		filepath.Join(root, "textures", "field.png"),
+		filepath.Join(root, "textures", "field2.png"),
+	} {
+		if ac.SetCustomPlaymat(cand) {
+			break
 		}
 	}
 	return ac
@@ -239,6 +253,57 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 	ac.mu.Unlock()
 	ac.bumpVersion()
 	return true
+}
+
+// SetCustomPlaymat loads a custom playmat image (PNG/JPG) and precomputes its 3D perspective projection.
+func (ac *ArtCache) SetCustomPlaymat(path string) bool {
+	if path == "" {
+		ac.mu.Lock()
+		ac.customPlaymat = nil
+		ac.customPlaymat3D = nil
+		ac.mu.Unlock()
+		ac.bumpVersion()
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	flatBM := ui.NewBitmap(img)
+	warped3D := ui.NewBitmap(WarpPlaymat3D(img, 960, 600))
+	ac.mu.Lock()
+	ac.customPlaymat = flatBM
+	ac.customPlaymat3D = warped3D
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
+}
+
+// Playmat returns the flat custom playmat bitmap, or nil when using the default table.
+func (ac *ArtCache) Playmat() *ui.Bitmap {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return ac.customPlaymat
+}
+
+// Playmat3D returns the 3D perspective-warped custom playmat (or the default 3D EDOPro duel mat).
+func (ac *ArtCache) Playmat3D() *ui.Bitmap {
+	ac.mu.Lock()
+	if ac.customPlaymat3D != nil {
+		bm := ac.customPlaymat3D
+		ac.mu.Unlock()
+		return bm
+	}
+	if ac.defaultPlaymat3D == nil {
+		ac.defaultPlaymat3D = ui.NewBitmap(RenderDefaultPlaymat3D(960, 600))
+	}
+	bm := ac.defaultPlaymat3D
+	ac.mu.Unlock()
+	return bm
 }
 
 // Texture lazily loads and caches a named texture from ./textures/ (e.g. "bg_menu.png", "bg.png").
