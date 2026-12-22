@@ -4265,6 +4265,35 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorBorder),
 						s.Padding(10, 0, 0, 0), s.Shrink(0),
 					).Children(func() {
+						isSolo := dc.Session != nil && dc.Session.Mode == "solo"
+						if isSolo {
+							ui.PrimaryButton("Play Again").OnClick(func() {
+								dc.Start(dc.LastConfig)
+							})
+							if dc.Session.LastSavedReplayPath != "" || len(dc.Session.Recorded) > 4 {
+								ui.Button("Watch Replay").OnClick(func() {
+									rpPath := dc.Session.LastSavedReplayPath
+									if rpPath == "" {
+										if saved, err := dc.Session.SaveReplay("_LastReplay"); err == nil {
+											rpPath = saved
+										}
+									}
+									if rpPath == "" {
+										dc.App.ShowToast("Replay unavailable for this duel")
+										return
+									}
+									title := dc.LastConfig.Title
+									if title == "" {
+										title = "Last Solo Duel"
+									}
+									dc.Start(DuelLaunchConfig{
+										Mode:       "replay",
+										Title:      "Replay · " + title,
+										ReplayPath: rpPath,
+									})
+								})
+							}
+						}
 						if dc.Session != nil && (len(dc.Session.Recorded) > 4 || len(dc.Session.ServerReplay) > 0) && dc.Session.Mode != "replay" {
 							ui.Button(dc.App.T("duel.save_replay")).OnClick(func() {
 								dc.SaveReplayName.Set("Duel_" + time.Now().Format("20060102_150405"))
@@ -4274,7 +4303,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						if dc.Session != nil && dc.Session.Mode == "puzzle" {
 							ui.Button("Restart Puzzle").OnClick(func() { dc.Start(dc.LastConfig) })
 						}
-						ui.PrimaryButton("Return to Lobby").OnClick(func() { dc.Leave() })
+						if isSolo {
+							ui.Button("Return to Lobby").OnClick(func() { dc.Leave() })
+						} else {
+							ui.PrimaryButton("Return to Lobby").OnClick(func() { dc.Leave() })
+						}
 						ui.Button("Deck Studio").OnClick(func() {
 							dc.Leave()
 							dc.App.SwitchTab(TabDeck)
