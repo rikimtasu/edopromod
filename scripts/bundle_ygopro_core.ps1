@@ -65,6 +65,29 @@ Get-ChildItem $CoreSrc -Filter "*.cpp" | ForEach-Object {
     $objs.Add($obj)
 }
 
+$compatPath = Join-Path $ObjDir "luaopen_compat.cpp"
+@"
+struct lua_State;
+extern int cpp_luaopen_base(lua_State*) asm("_Z12luaopen_baseP9lua_State");
+extern int cpp_luaopen_io(lua_State*) asm("_Z10luaopen_ioP9lua_State");
+extern int cpp_luaopen_math(lua_State*) asm("_Z12luaopen_mathP9lua_State");
+extern int cpp_luaopen_string(lua_State*) asm("_Z14luaopen_stringP9lua_State");
+extern int cpp_luaopen_table(lua_State*) asm("_Z13luaopen_tableP9lua_State");
+extern int cpp_luaopen_utf8(lua_State*) asm("_Z12luaopen_utf8P9lua_State");
+extern "C" {
+int luaopen_base(lua_State* L) { return cpp_luaopen_base(L); }
+int luaopen_io(lua_State* L) { return cpp_luaopen_io(L); }
+int luaopen_math(lua_State* L) { return cpp_luaopen_math(L); }
+int luaopen_string(lua_State* L) { return cpp_luaopen_string(L); }
+int luaopen_table(lua_State* L) { return cpp_luaopen_table(L); }
+int luaopen_utf8(lua_State* L) { return cpp_luaopen_utf8(L); }
+}
+"@ | Set-Content -Encoding ASCII $compatPath
+$compatObj = Join-Path $ObjDir "luaopen_compat.o"
+& $gpp -std=c++17 -O2 -c $compatPath -o $compatObj
+if ($LASTEXITCODE -ne 0) { throw "Failed compiling luaopen_compat.cpp" }
+$objs.Add($compatObj)
+
 Write-Host "[3/5] Linking $OutDll..."
 & $gpp -shared -O2 -o $OutDll $objs.ToArray() -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
 if ($LASTEXITCODE -ne 0) { throw "Failed linking $OutDll" }
