@@ -143,6 +143,10 @@ func LoadYGOProCore(root string) (*YGOProCore, error) {
 }
 
 func loadYGOProCoreFromPath(dllPath string) (*YGOProCore, error) {
+	if dirPtr, pErr := syscall.UTF16PtrFromString(filepath.Dir(dllPath)); pErr == nil {
+		k32 := syscall.NewLazyDLL("kernel32.dll")
+		_, _, _ = k32.NewProc("SetDllDirectoryW").Call(uintptr(unsafe.Pointer(dirPtr)))
+	}
 	dll := syscall.NewLazyDLL(dllPath)
 	if err := dll.Load(); err != nil {
 		return nil, fmt.Errorf("failed loading %s: %w", dllPath, err)
