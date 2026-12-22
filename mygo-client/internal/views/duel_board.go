@@ -403,10 +403,11 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		return
 
 	case "online":
-		sess, err := duel.StartOnline(
+		sess, err := duel.StartOnlineWithDispatch(
 			db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
 			cfg.IsSrvPro, cfg.PlayerName, pDeck,
 			dc.bump,
+			dc.App.Dispatch,
 			cfg.CreateRoom,
 			cfg.SrvProVersion,
 		)

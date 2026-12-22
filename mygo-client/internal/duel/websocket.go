@@ -68,11 +68,12 @@ func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
 		return nil, err
 	}
 
-	if err := performWSClientHandshake(raw, u, timeout); err != nil {
+	br, err := performWSClientHandshake(raw, u, timeout)
+	if err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
-	return newWSConn(raw, bufio.NewReader(raw)), nil
+	return newWSConn(raw, br), nil
 }
 
 func newWSConn(raw net.Conn, br *bufio.Reader) *wsConn {
@@ -87,14 +88,14 @@ func computeWSAccept(key string) string {
 	return base64.StdEncoding.EncodeToString(h[:])
 }
 
-func performWSClientHandshake(raw net.Conn, u *url.URL, timeout time.Duration) error {
+func performWSClientHandshake(raw net.Conn, u *url.URL, timeout time.Duration) (*bufio.Reader, error) {
 	if timeout > 0 {
 		_ = raw.SetDeadline(time.Now().Add(timeout))
 		defer func() { _ = raw.SetDeadline(time.Time{}) }()
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
+		return nil, err
 	}
 	key := base64.StdEncoding.EncodeToString(nonce[:])
 
@@ -107,23 +108,23 @@ func performWSClientHandshake(raw net.Conn, u *url.URL, timeout time.Duration) e
 		path, u.Host, key,
 	)
 	if _, err := io.WriteString(raw, reqStr); err != nil {
-		return fmt.Errorf("websocket handshake write failed: %w", err)
+		return nil, fmt.Errorf("websocket handshake write failed: %w", err)
 	}
 
 	br := bufio.NewReader(raw)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
 	if err != nil {
-		return fmt.Errorf("websocket handshake response failed: %w", err)
+		return nil, fmt.Errorf("websocket handshake response failed: %w", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		return fmt.Errorf("websocket upgrade rejected: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("websocket upgrade rejected: HTTP %d", resp.StatusCode)
 	}
 	wantAccept := computeWSAccept(key)
 	if got := strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")); got != wantAccept {
-		return fmt.Errorf("websocket invalid Sec-WebSocket-Accept (got %q)", got)
+		return nil, fmt.Errorf("websocket invalid Sec-WebSocket-Accept (got %q)", got)
 	}
-	return nil
+	return br, nil
 }
 
 func (c *wsConn) Read(p []byte) (int, error) {

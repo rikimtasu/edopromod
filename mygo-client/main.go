@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -14,6 +16,10 @@ import (
 
 func main() {
 	root := data.ResolveRuntimeRoot()
+	if f, err := os.OpenFile(filepath.Join(root, "client-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		_ = f.Close()
+	}
 	if handedOff, err := data.StartPendingClientUpdate(root); err != nil {
 		// Keep the current client available if the staged restart helper cannot start.
 	} else if handedOff {

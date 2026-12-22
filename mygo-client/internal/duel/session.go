@@ -991,6 +991,30 @@ func StartOnline(
 	createRoom *data.RoomPreset,
 	srvProVersion uint16,
 ) (*Session, error) {
+	return StartOnlineWithDispatch(
+		db, title, host, port, gameID, pass,
+		isSrvPro, playerName, playerDeck,
+		onChange, nil, createRoom, srvProVersion,
+	)
+}
+
+// StartOnlineWithDispatch connects to a live EDOPro or MyCard/SrvPro server and, when uiDispatch
+// is provided, serializes all DuelState and LobbyState mutations onto the UI thread so live
+// rendering and nested dynamic views never race with incoming network packets.
+func StartOnlineWithDispatch(
+	db *data.CardDB,
+	title, host string,
+	port int,
+	gameID uint32,
+	pass string,
+	isSrvPro bool,
+	playerName string,
+	playerDeck *data.Deck,
+	onChange func(),
+	uiDispatch func(func()),
+	createRoom *data.RoomPreset,
+	srvProVersion uint16,
+) (*Session, error) {
 	st := NewDuelState(db, title, playerName, "Online Opponent", 8000)
 	st.IsOnline = true
 	st.CompatMode = isSrvPro
@@ -1016,6 +1040,22 @@ func StartOnline(
 		},
 	}
 
+	runOnUI := func(fn func()) {
+		if uiDispatch == nil {
+			fn()
+			return
+		}
+		done := make(chan struct{})
+		uiDispatch(func() {
+			defer close(done)
+			fn()
+		})
+		select {
+		case <-done:
+		case <-sess.stopCh:
+		}
+	}
+
 	cli := &NetClient{
 		Host:          host,
 		Port:          port,
@@ -1028,145 +1068,172 @@ func StartOnline(
 		DB:            db,
 		CreateRoom:    createRoom,
 		OnStatus: func(status string) {
-			sess.mu.Lock()
-			st.LastBanner = status
-			sess.Lobby.StatusText = status
-			st.AddLog(status)
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.LastBanner = status
+				sess.Lobby.StatusText = status
+				st.AddLog(status)
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnLobby: func(fn func(*LobbyState)) {
-			sess.mu.Lock()
-			fn(&sess.Lobby)
-			// Mirror lobby player names into DuelState names
-			if sess.Lobby.Players[0] != "" {
-				st.PlayerNames[0] = sess.Lobby.Players[0]
-			}
-			if sess.Lobby.Players[1] != "" {
-				st.PlayerNames[1] = sess.Lobby.Players[1]
-			}
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				fn(&sess.Lobby)
+				// Mirror lobby player names into DuelState names
+				if sess.Lobby.Players[0] != "" {
+					st.PlayerNames[0] = sess.Lobby.Players[0]
+				}
+				if sess.Lobby.Players[1] != "" {
+					st.PlayerNames[1] = sess.Lobby.Players[1]
+				}
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnPlayerJoin: func() {
-			sess.mu.Lock()
-			st.emitAudio("playerenter", "")
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.emitAudio("playerenter", "")
+				sess.mu.Unlock()
+			})
 		},
 		OnTimeLimit: func(player uint8, leftSec int) bool {
-			sess.mu.Lock()
-			p := st.mapPlayer(player)
-			st.TurnTimer[p] = leftSec
-			sess.mu.Unlock()
+			var p int
+			runOnUI(func() {
+				sess.mu.Lock()
+				p = st.mapPlayer(player)
+				st.TurnTimer[p] = leftSec
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 			return p == 0
 		},
 		OnChat: func(sender, text string) {
-			sess.mu.Lock()
-			st.Chat = append(st.Chat, ChatMessage{Sender: sender, Text: text})
-			if len(st.Chat) > 80 {
-				st.Chat = st.Chat[len(st.Chat)-80:]
-			}
-			st.AddLog(fmt.Sprintf("[%s] %s", sender, text))
-			st.emitAudio("chatmessage", "")
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.Chat = append(st.Chat, ChatMessage{Sender: sender, Text: text})
+				if len(st.Chat) > 80 {
+					st.Chat = st.Chat[len(st.Chat)-80:]
+				}
+				st.AddLog(fmt.Sprintf("[%s] %s", sender, text))
+				st.emitAudio("chatmessage", "")
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnSelectHand: func() {
-			sess.mu.Lock()
-			st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnSelectTP: func() {
-			sess.mu.Lock()
-			st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnError: func(err error) {
-			sess.mu.Lock()
-			st.LastBanner = "Disconnected: " + err.Error()
-			st.AddLog("Network: " + err.Error())
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.LastBanner = "Disconnected: " + err.Error()
+				st.AddLog("Network: " + err.Error())
+				sess.mu.Unlock()
+			})
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnServerReplay: func(payload []byte) {
-			sess.mu.Lock()
-			sess.ServerReplay = append([]byte(nil), payload...)
-			sess.mu.Unlock()
+			runOnUI(func() {
+				sess.mu.Lock()
+				sess.ServerReplay = append([]byte(nil), payload...)
+				sess.mu.Unlock()
+			})
 		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
-			sess.mu.Lock()
-			if sess.closed {
-				sess.mu.Unlock()
-				return
-			}
-			st.CompatMode = compat
-			st.LastVisual = 0
-			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
-			needs, _ := st.ApplyMessage(msgType, payload, compat)
-			if msgType == MsgNewTurn && st.Turn >= 1 {
-				sess.openingDone = true
-			}
-			// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
-			if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
-				posVal := uint32(st.ActivePrompt.PosMask)
-				st.ActivePrompt = Prompt{Kind: PromptNone}
-				cli := sess.netCli
-				sess.mu.Unlock()
-				if cli != nil {
+			var (
+				autoResp  []byte
+				autoCli   *NetClient
+				paceDelay time.Duration
+				stopCh    chan struct{}
+				closed    bool
+			)
+			runOnUI(func() {
+				sess.mu.Lock()
+				defer sess.mu.Unlock()
+				if sess.closed {
+					closed = true
+					return
+				}
+				st.CompatMode = compat
+				st.LastVisual = 0
+				sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
+				needs, _ := st.ApplyMessage(msgType, payload, compat)
+				if msgType == MsgNewTurn && st.Turn >= 1 {
+					sess.openingDone = true
+				}
+				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
+				if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
+					posVal := uint32(st.ActivePrompt.PosMask)
+					st.ActivePrompt = Prompt{Kind: PromptNone}
 					var b [4]byte
 					binary.LittleEndian.PutUint32(b[:], posVal)
-					_ = cli.SendResponse(b[:])
+					autoResp = b[:]
+					autoCli = sess.netCli
+					return
 				}
-				if onChange != nil {
-					onChange()
-				}
-				return
-			}
-			// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
-			if ShouldAutoDeclineChain(sess.ChainMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
-				st.ActivePrompt = Prompt{Kind: PromptNone}
-				cli := sess.netCli
-				sess.mu.Unlock()
-				if cli != nil {
+				// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
+				if ShouldAutoDeclineChain(sess.ChainMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
 					var b [4]byte
 					binary.LittleEndian.PutUint32(b[:], ^uint32(0))
-					_ = cli.SendResponse(b[:])
+					autoResp = b[:]
+					autoCli = sess.netCli
+					return
+				}
+				stopCh = sess.stopCh
+				if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
+					base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
+					if base > 0 {
+						// Online duels use slightly brisker pacing (0.72x, capped at 900ms) to stay well ahead of server timers.
+						paceDelay = time.Duration(float64(base) * sess.paceScale * 0.72)
+						if paceDelay > 900*time.Millisecond {
+							paceDelay = 900 * time.Millisecond
+						}
+					}
+				}
+			})
+			if closed {
+				return
+			}
+			if autoResp != nil {
+				if autoCli != nil {
+					_ = autoCli.SendResponse(autoResp)
 				}
 				if onChange != nil {
 					onChange()
 				}
 				return
 			}
-			var paceDelay time.Duration
-			stopCh := sess.stopCh
-			if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
-				base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
-				if base > 0 {
-					// Online duels use slightly brisker pacing (0.72x, capped at 900ms) to stay well ahead of server timers.
-					paceDelay = time.Duration(float64(base) * sess.paceScale * 0.72)
-					if paceDelay > 900*time.Millisecond {
-						paceDelay = 900 * time.Millisecond
-					}
-				}
-			}
-			sess.mu.Unlock()
 			if onChange != nil {
 				onChange()
 			}

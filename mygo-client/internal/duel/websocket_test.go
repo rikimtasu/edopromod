@@ -103,10 +103,11 @@ func TestWebSocketHandshakeAndBinaryFraming(t *testing.T) {
 	}()
 
 	u := &url.URL{Scheme: "ws", Host: "localhost:7211", Path: "/"}
-	if err := performWSClientHandshake(clientRaw, u, 2*time.Second); err != nil {
+	br, err := performWSClientHandshake(clientRaw, u, 2*time.Second)
+	if err != nil {
 		t.Fatalf("performWSClientHandshake: %v", err)
 	}
-	wsc := newWSConn(clientRaw, nil)
+	wsc := newWSConn(clientRaw, br)
 
 	// Write a framed SrvPro packet from client -> server.
 	wantOut := []byte{0x03, 0x00, CTOSPlayerInfo, 'A', 0x00}
