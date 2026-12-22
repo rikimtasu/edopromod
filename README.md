@@ -1,6 +1,6 @@
 # EDOProMod — MyGo GPU Edition
 
-> **Fork Notice:** **EDOProMod** is an independent, heavily modified fork of **[Project Ignis: EDOPro](https://github.com/edo9300/edopro)** (based on v41.0.2 *"Bagooska"*). It introduces a brand-new pure-Go GPU desktop client (`mygo-client` / `edopromod-mygo.exe`), built-in `edopbot` AI & Deck Assistant sidecars, SrvPro/MyCard crossplay, zero-config asset auto-sync, and extensive Deck Studio, Duel Board, Audio, and Replay overhauls while remaining powered by the Project Ignis `ocgcore` v11 duel engine.
+> **Fork Notice:** **EDOProMod** is an independent, heavily modified fork of **[Project Ignis: EDOPro](https://github.com/edo9300/edopro)** (based on v41.0.2 *"Bagooska"*). It introduces a pure-Go GPU desktop client (`mygo-client` / `edopromod-mygo.exe`), built-in `edopbot` AI & Deck Assistant sidecars, dual-core (`ocgcore` v11 & Fluorohydride) support, SrvPro/MyCard/WebSocket crossplay, zero-config asset auto-sync, and major Deck Studio, Duel Board, Audio, and Replay overhauls.
 >
 > This project is **not** affiliated with or endorsed by Project Ignis, Konami, or Shueisha. Please report issues on this repository rather than upstream EDOPro channels.
 
@@ -9,30 +9,35 @@
 ## Major Changes vs. Vanilla EDOPro
 
 ### Pure-Go GPU Client (`edopromod-mygo.exe`)
-- **Modern Responsive UI:** Built from scratch in Go (`mygo-client`) with a clean flat Nordic design system, HiDPI crisp typography (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), and responsive desktop & compact layouts.
-- **Native `ocgcore64.dll` Integration:** Runs official Project Ignis `ocgcore` v11 directly in-process with full support for native EDOPro and SrvPro/YGOPro compatibility wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`, and more).
+- **Modern Responsive UI:** Built from scratch in Go (`mygo-client`) with a flat Nordic design system, HiDPI typography (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock in the top bar and duel HUD, and responsive desktop & compact layouts.
+- **Dual-Core Engine Integration:** Runs official Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`) core support, with full coverage of native EDOPro and SrvPro/YGOPro compatibility wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`, and more).
+- **Hardened Online Stability:** Online duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
 
-### Pre-Bundled Assets & Automatic Startup Sync
-- **Ready Out of the Box:** Official releases ship pre-bundled with `ocgcore64.dll`, `edopbot`/`deckopt`/`indexer`, `BabelCDB` + `DeltaBagooska` card databases, `LFLists` banlists, `CardScripts`, Canon `Puzzles`, Japanese card database overlay, starter decks, official SFX/BGM, textures, and fonts.
-- **Zero-Config Pure-Go Auto-Sync:** On launch (and via **Settings → Repositories → Sync All**), `edopromod-mygo.exe` automatically checks for database, banlist, script, puzzle, and audio updates over HTTPS with ETag caching (`304 Not Modified`) — **no `git` installation required**.
+### Full EDOPro Host Room & Quick Settings Parity
+- **3-Tab Host Room Modal (`Duel` | `Deck Options` | `Custom Rule`):**
+  - **Duel:** Banlist, Allowed Cards, Team1 vs. Team2 / Best of / Relay, Master Rule presets, `TCG SEGOC Rulings`, `Host Port`, Deck Check/Shuffle toggles, LP/Hand/Draw/Time, Notes/Password, and an expandable **`Extra Rules`** picker (`Sealed`, `Booster Draft`, `Concentration`, `Dimension`, `Turbo`, `Command`, `Skill Cards`, `Deck Master`, `Action Duel`).
+  - **Deck Options:** Dedicated Min/Max Main (`40–60`), Extra (`0–15`), and Side (`0–15`) limits plus deck validation toggles.
+  - **Custom Rule:** All **32** EDOPro `==Game rules==` bitmask checkboxes (including `Normal Summon in face-up Defense position`) and all **5** `==Card Type filter==` checkboxes (`No Fusion`, `No Synchro`, `No Xyz`, `No Pendulum`, `No Link`), synced with Master Rule presets and saved room presets.
+- **Quick Settings (Client & Duel Options):** Persisted in `system.conf`, including scope labels, hide archetypes/passcodes, filter WindBots by Master Rule, UI scale (%), skin selector & reload, hide hands in replays, ignore deck edit limitations, disable update checks, clear-deck confirmation dialog, mute opponents/spectators, quick animations, top-down vs. 3D field view, aspect ratio locks, right-aligned phase buttons, hide chain buttons, automatic chain link order, dotted lines, automatic monster/Spell-Trap placement (+ randomize), fake delay, and automatic RPS.
 
-### Duel Board & Gameplay Improvements
-- **Shared Extra Monster Zones (EMZ):** Properly mirrors both player and opponent EMZ occupancy with `OPP` badges and accurate click/lock routing.
-- **Tactical Field Readability:** Displays Link ratings (`ATK / L-N`), emerald/crimson modified ATK/DEF indicators, Pendulum Scale badges (`◇ N`), Xyz material & counter badges, and live chain-target highlights (`TGT`).
-- **Upgraded Duel Prompts:** Scrollable card selection modals (so large Deck/GY/Extra searches never hide Confirm/Cancel), card names and owner/zone tags (`You · GY`, `Opp · Monster`, etc.), click-to-inspect, and full-database opcode-filtered **Announce Card** search.
-- **Duel HUD & Analysis:** Structured filterable Duel Log, live LP history graph, post-duel match summary, GPU duel VFX, and a quick-search Pile Drawer for GY / Banished / Extra Deck.
+### Duel Board, Prompts, Lightbox & Post-Duel Summary
+- **3D Perspective Field & Custom Playmats:** Restored 3D perspective duel board with custom playmat image support, shared Extra Monster Zones (EMZ) with `OPP` badges, Link ratings (`ATK / L-N`), modified ATK/DEF colors, Pendulum Scale badges (`◇ N`), Xyz material & counter badges, and live chain-target highlights (`TGT`).
+- **Clearer Prompts & Action Banners:** Enlarged top-left action spotlight and chain stack overlay; readable effect activation prompts (formatted with exact card names and zone labels instead of raw `%ls` placeholders) with an inline scrollable card text preview right beside the card art.
+- **Global Card Art Lightbox:** Click any card art anywhere (Deck Studio, Duel Inspector, Pile Drawer, Effect Prompts, or Result Screen) to open an enlarged viewer with **`Full Card` / `Full Art`** toggle, **`Zoom +/-`**, and a matching-height scrollable **Card Text & Stats** side panel.
+- **Detailed Scrollable Result Screen:** Shows plain-English match outcome, win reason, played duration (`MM:SS`), Max Chain, side-by-side player resource/LP breakdowns, **Match Highlights** (biggest LP swing, longest chain, negates, deciding play), head-to-head stat bars, MVP spotlight, and clickable 2-column Key Cards.
+- **Duel HUD & Chat:** Structured filterable Duel Log, live LP history graph, quick-search Pile Drawer (GY / Banished / Extra), and `Enter`-to-send in both Duel Chat and Online Lobby Chat.
 
 ### Built-in AI (`edopbot`) & Online Crossplay
-- **Solo Bot Duels & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` sidecars (updated to [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) `v1.9.0` with `card_overrides.json`) for local AI duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
-- **Independent In-App Bot Updater:** Automatically checks [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) GitHub Releases (and can be triggered on demand from **Settings → Built-in Bot (EDOPBot)** or the **Solo** tab) to download, SHA-256 verify, and atomically update the bot sidecars in place **without updating the main EDOProMod application version**.
-- **Incremental Client Updates:** The MyGo client can check for a platform update manifest, download only changed files, verify their SHA-256 hashes, and stage application replacement for restart. After publishing a full release, maintainers can run **Actions → Publish Client Update Assets** with the earliest supported full release and current release tags to attach a cumulative changed-file package and manifest.
-- **Online Lobby & SrvPro Crossplay:** Layered server list supporting both EDOPro and MyCard/SrvPro/KoishiPro servers with non-blocking ping display, room presets, direct-connect bookmarks, and waiting room controls.
+- **Solo Bot Duels & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` sidecars ([`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) `v1.10.0`) for local AI duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
+- **Independent In-App Bot Updater:** Checks [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) GitHub Releases (on startup or via **Settings → Built-in Bot (EDOPBot)**) to download, SHA-256 verify, and atomically update the bot sidecars in place without updating the main client version.
+- **Incremental Client Updates:** Checks for a platform update manifest, downloads only changed files, verifies SHA-256 hashes, and stages replacement on restart. Maintainers can run **Actions → Publish Client Update Assets** to publish cumulative delta packages.
+- **Online Lobby & Crossplay:** Layered server list supporting EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket (`ws://` / `wss://`) servers with non-blocking ping display, auto-refresh on room exit, room presets, and direct-connect bookmarks.
 
 ### Overhauled Deck Studio, Replays & Audio
-- **Deck Studio Power Tools:** Bidirectional English/Japanese card search, PSCT text highlighting, saved search presets, banlist diff viewer, opening-hand consistency calculator, deck validation, deck snapshots, deck diff, folder/tag organizer, deck notes, Test Hand mode, YDKE import/export, and PNG deck export.
-- **Replays & Puzzles:** Full `.yrpX` and legacy `.yrp` (YRP1) replay playback with turn markers, seek/rewind, replay metadata notes, optional AV1/MP4 video export (`ffmpeg` / `SvtAv1EncApp`), and Canon puzzle progress tracking.
-- **Pure-Go Audio Engine & Jukebox:** Supports `.ogg`, `.flac`, `.mp3`, `.wav`, and `.aiff` with custom per-event SFX overrides, per-scene BGM overrides, and an in-app BGM Jukebox.
-- **Localization & Controls:** Multi-language UI (English / 日本語 / 中文) and interactive Keybind Remapper.
+- **Deck Studio Power Tools:** Bidirectional English/Japanese card search, PSCT text highlighting, saved search presets, banlist diff viewer, **`Trim & Fill (40)` / `Fill Deck`** auto-filler when switching banlists, opening-hand consistency calculator, deck validation, snapshots, deck diff, folder/tag organizer, deck notes, Test Hand sandbox, YDKE import/export, and PNG deck export.
+- **Replays & Bottom Replay Dock:** Supports `.yrpX`, legacy `.yrp` (YRP1), and `.yrp3d` replays with a full-width **Bottom Replay Dock** (transport buttons, speed `0.5x–4x`, interactive timeline scrubber, clickable turn markers, heuristic **Replay Coach**, and **Practice Deck**), replay metadata notes, optional AV1/MP4 video export (`ffmpeg` / `SvtAv1EncApp`), and Canon puzzle progress tracking.
+- **Pure-Go Audio Engine & Jukebox:** Streaming `.ogg`, `.flac`, `.mp3`, `.wav`, and `.aiff` playback with ~333ms smoothstep S-curve BGM loop crossfade, persistent **`Stick to BGM`** lock in the Jukebox, custom per-event SFX overrides, and per-scene BGM overrides.
+- **Pre-Bundled Assets & Auto-Sync:** Ships pre-bundled with `ocgcore64.dll`, `edopbot`/`deckopt`/`indexer`, `BabelCDB` + `DeltaBagooska` databases, `LFLists` banlists, `CardScripts`, Canon `Puzzles`, Japanese DB overlay, starter decks, audio, textures, and fonts, with zero-config HTTPS ETag auto-sync (`304 Not Modified`) and multi-language UI (English / 日本語 / 中文).
 
 ---
 
@@ -48,63 +53,41 @@ Everything (card database, banlists, card scripts, puzzles, starter decks, audio
 
 ## Tutorial: Importing Your Existing EDOPro Decks
 
-You can bring all your existing `.ydk` decks from vanilla EDOPro (or YGOPro / Omega / Master Duel YDKE links) in seconds.
-
 ### Option A — Copy `.ydk` Files Directly (Bulk Import)
-1. Locate your existing EDOPro installation folder (commonly `C:\ProjectIgnis\` or wherever you extracted EDOPro).
-2. Open its **`deck`** folder — you will see your `.ydk` deck files (e.g. `Blue-Eyes.ydk`, `Branded.ydk`).
-3. Copy all `.ydk` files you want into EDOProMod's **`deck`** folder next to `edopromod-mygo.exe`:
+1. Open your existing EDOPro installation's **`deck`** folder (e.g., `C:\ProjectIgnis\deck\`).
+2. Copy your `.ydk` files into EDOProMod's **`deck`** folder next to `edopromod-mygo.exe`:
    ```text
    <Your EDOPro Folder>\deck\*.ydk  --->  <EDOProMod Folder>\deck\
    ```
-4. Launch (or restart) `edopromod-mygo.exe` and open **Deck Studio** — all copied decks appear immediately in the deck dropdown and Deck Organizer.
+3. Launch (or restart) `edopromod-mygo.exe` and open **Deck Studio** — all copied decks appear immediately in the deck dropdown and Deck Organizer.
 
 > **Tip:** EDOProMod uses standard `.ydk` files (`#main`, `#extra`, `!side`), so decks remain 100% compatible back and forth with vanilla EDOPro.
 
 ### Option B — Import via YDKE Link (Single Deck)
-1. In vanilla EDOPro (or any deck site like YGOPRODeck), copy the deck's **`ydke://...`** code to your clipboard.
-2. Open **Deck Studio** in EDOProMod and click **YDKE** in the toolbar.
-3. Paste the `ydke://...` string and click **Import** — then save the deck under your chosen name.
+1. Copy any **`ydke://...`** deck link to your clipboard.
+2. Open **Deck Studio** in EDOProMod, click **YDKE**, paste the link, and click **Import**.
 
 ---
 
 ## Tutorial: Importing Your Existing EDOPro Card Art
 
-By default, EDOProMod automatically downloads card artwork on demand as you browse or duel (and caches it locally in `pics/` and `pics/ocg/`). If you already have a full local card art collection from EDOPro or a custom HD/OCG art pack, copying it avoids waiting for downloads and works 100% offline.
-
-### Supported Artwork Paths & Formats
-EDOProMod loads `.jpg` and `.png` files named by each card's numeric passcode (e.g. `89631139.jpg` for *Blue-Eyes White Dragon*):
+EDOProMod downloads card artwork on demand and caches it locally in `pics/` and `pics/ocg/`. To use an existing local art pack offline:
 
 ```text
 <EDOProMod Folder>/
 ├── edopromod-mygo.exe
 ├── deck/                <-- Your .ydk deck files
 ├── pics/                <-- Standard / TCG card artwork (<passcode>.jpg or .png)
+│   ├── art/             <-- Optional cropped / full-art illustrations for Lightbox Full Art mode
 │   └── ocg/             <-- OCG / Japanese card artwork (<passcode>.jpg or .png)
 └── textures/
     ├── cover.png        <-- Custom card sleeve / card back (or cover.jpg)
-    └── bg.png           <-- Custom arena background
+    └── bg.png           <-- Custom arena background / playmat
 ```
 
-### Step-by-Step: Copy Standard (TCG) Card Art
-1. Open your existing EDOPro folder and locate **`pics/`**.
-2. Copy the image files (`*.jpg` and/or `*.png`) into EDOProMod's **`pics/`** folder:
-   ```text
-   <Your EDOPro Folder>\pics\*.jpg  --->  <EDOProMod Folder>\pics\
-   ```
-3. Launch `edopromod-mygo.exe`. EDOProMod automatically reads from `pics/` first and only fetches from the network if a card image is missing locally.
-
-### Step-by-Step: Import OCG / Japanese Artwork
-1. Copy your OCG artwork files (`<passcode>.jpg` or `<passcode>.png`) into:
-   ```text
-   <EDOProMod Folder>\pics\ocg\
-   ```
-2. Open **Settings** in EDOProMod and toggle **Prefer OCG Artwork** **ON**, then click **Save**.
-3. When **Prefer OCG Artwork** is enabled, EDOProMod checks `pics/ocg/` first and falls back to `pics/` for any cards without an OCG image.
-
-### Custom Card Sleeves & Backgrounds
-- **In-App Picker:** Open **Settings** and select any `.png` or `.jpg` via **Custom Card Back** or **Custom Background**.
-- **Manual Drop-In:** Replace `textures/cover.png` (or `textures/cover.jpg`) for the default card back, or `textures/bg.png` for the default background.
+1. Copy your EDOPro `pics\*.jpg` / `*.png` files into `<EDOProMod Folder>\pics\`.
+2. For OCG/Japanese artwork, copy files into `<EDOProMod Folder>\pics\ocg\` and enable **Prefer OCG Artwork** in **Settings**.
+3. Custom card backs, backgrounds, and playmats can also be picked directly inside **Settings**.
 
 ---
 
@@ -117,7 +100,8 @@ EDOProMod loads `.jpg` and `.png` files named by each card's numeric passcode (e
 ### Build the MyGo GPU Client (`edopromod-mygo.exe`)
 ```powershell
 cd mygo-client
-go test ./internal/...
+go vet ./...
+go test ./internal/audio ./internal/data ./internal/i18n
 go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../build/edopromod-mygo.exe .
 ```
 
