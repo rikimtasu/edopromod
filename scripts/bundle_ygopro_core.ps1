@@ -50,7 +50,7 @@ New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
 
 $objs = New-Object System.Collections.Generic.List[string]
 Write-Host "[3/5] Compiling Lua 5.4 (C++ mode)..."
-Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "luac.c", "onelua.c") } | ForEach-Object {
+Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "luac.c", "onelua.c", "ltests.c") } | ForEach-Object {
     $obj = Join-Path $ObjDir ($_.BaseName + ".o")
     & $gpp -x c++ -std=c++17 -O2 -DNDEBUG -DLUA_COMPAT_5_3 -I$LuaSrc -c $_.FullName -o $obj
     if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
@@ -60,34 +60,13 @@ Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "
 Write-Host "[3/5] Compiling Fluorohydride ygopro-core..."
 Get-ChildItem $CoreSrc -Filter "*.cpp" | ForEach-Object {
     $obj = Join-Path $ObjDir ($_.BaseName + ".o")
-    & $gpp -std=c++17 -O2 -DNDEBUG -I$LuaSrc -I$CoreSrc -c $_.FullName -o $obj
+    & $gpp -std=c++17 -O2 -DNDEBUG -DOCGCORE_EXPORT_FUNCTIONS -I$LuaSrc -I$CoreSrc -c $_.FullName -o $obj
     if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
     $objs.Add($obj)
 }
 
-$defPath = Join-Path $ObjDir "ocgcore_ygopro64.def"
-@"
-EXPORTS
-    set_script_reader
-    set_card_reader
-    set_message_handler
-    create_duel
-    create_duel_v2
-    start_duel
-    end_duel
-    set_player_info
-    get_log_message
-    get_message
-    process
-    new_card
-    query_field_card
-    set_responsei
-    set_responseb
-    preload_script
-"@ | Set-Content -Encoding ASCII $defPath
-
 Write-Host "[3/5] Linking $OutDll..."
-& $gpp -shared -O2 -o $OutDll $objs.ToArray() $defPath -static -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
+& $gpp -shared -O2 -o $OutDll $objs.ToArray() -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
 if ($LASTEXITCODE -ne 0) { throw "Failed linking $OutDll" }
 
 # 4. Bundle into live EDOProMod install and v0.1.8 staging folder
