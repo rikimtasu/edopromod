@@ -23,15 +23,18 @@ const (
 	ActionAutoBuild         Action = "autobuild"
 	ActionAutoBuildFromDeck Action = "autobuild_from_deck"
 	ActionBrew              Action = "brew"
+	ActionUpdateMeta        Action = "update_meta"
 )
 
 type Request struct {
 	Action     Action
 	Query      string
-	Format     string // "ocg", "tcg", "md"
+	Format     string // "ocg", "tcg", "md", "none"
 	MainSize   int
 	SideSize   int
 	SimHands   int
+	OppHTRate  float64
+	Gens       int
 	OptimizeGA bool
 	InputDeck  *data.Deck
 }
@@ -230,6 +233,12 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 		"-target-size", strconv.Itoa(mainSz),
 		"-side-size", strconv.Itoa(sideSz),
 	}
+	if req.OppHTRate > 0 {
+		args = append(args, "-opp-ht-rate", fmt.Sprintf("%.2f", req.OppHTRate))
+	}
+	if req.Gens > 0 {
+		args = append(args, "-gens", strconv.Itoa(req.Gens))
+	}
 	if ja := r.jaCdbPath(); ja != "" {
 		args = append(args, "-cdb-ja", ja)
 	}
@@ -251,6 +260,8 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	brewDir := filepath.Join(r.Root, "config", "deckopt_brew")
 
 	switch req.Action {
+	case ActionUpdateMeta:
+		args = append(args, "-update-meta")
 	case ActionAnalyze:
 		args = append(args, "-deck", inPath)
 	case ActionOptimize:

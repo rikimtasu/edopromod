@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -476,7 +477,7 @@ func (a *App) applySearchPreset(p data.SearchPreset) {
 }
 
 func (a *App) renderCardPool(fullWidth bool) {
-	colW := s.Width(300)
+	colW := s.Width(344)
 	borderL := s.BorderWidth(0, 0, 0, 1)
 	if fullWidth {
 		colW = s.Width(s.Fill)
@@ -748,12 +749,12 @@ func (a *App) renderCardPool(fullWidth bool) {
 
 				ui.Row().Style(
 					s.Width(s.Fill),
-					s.Height(56),
+					s.Height(68),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.BorderSubtle),
 					s.Align(s.Center),
 					s.Gap(8),
-					s.Padding(0, 10, 0, 0),
+					s.Padding(4, 10, 4, 0),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(theme.ColorSurfaceHover)),
 				).OnClick(func() {
@@ -764,14 +765,14 @@ func (a *App) renderCardPool(fullWidth bool) {
 					ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(frameC), s.Shrink(0))
 					ui.Dynamic(func() {
 						_ = a.Art.Version.Get()
-						ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(32), s.Height(46), s.Radius(2), s.Shrink(0))
+						ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(36), s.Height(52), s.Radius(2), s.Shrink(0))
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						ui.Text(card.Name).Style(
-							s.FontSize(12.5),
+							s.FontSize(12),
 							s.FontWeight(s.Medium),
+							s.LineHeight(1.2),
 							s.TextColor(theme.TextPrimary),
-							s.SingleLine(true),
 						)
 						ui.Text(card.CompactRowStats()).Style(
 							s.FontSize(10.5),
@@ -813,7 +814,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 						})
 					})
 				})
-			}).RowHeight(56).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}).RowHeight(68).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
 }
@@ -1262,46 +1263,92 @@ func (a *App) renderDeleteDeckModal() {
 func (a *App) renderDeckAIModal() {
 	ui.Dialog(a.DeckAIOpen, func(panel ui.Element) {
 		panel.Style(
-			s.Width(580),
-			s.MaxHeight(600),
+			s.Width(660),
+			s.MaxHeight(680),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1),
-			s.BorderColor(theme.BorderDefault),
+			s.BorderColor(theme.AccentBorder),
 			s.Radius(8),
 			s.Padding(18),
-			s.Gap(12),
+			s.Gap(10),
 		)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("Deck AI").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-			ui.Button("Close").OnClick(func() { a.DeckAIOpen.Set(false) })
+			ui.Text("Deck AI Studio (EDOPBot Engine)").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				ui.Button("Update Meta").Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+					a.runDeckOpt(deckopt.ActionUpdateMeta)
+				})
+				ui.Button("Close").Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(false) })
+			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Dynamic(func() {
 				ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
-					Placeholder("Archetype...").
+					Placeholder("Archetype or hybrid e.g. Blue-Eyes + Primite (blank = build from current deck)").
 					Style(s.Grow(1))
 			})
-			ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md"}).Style(s.Width(84))
+			ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md", "none"}).Style(s.Width(84))
 			ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(68))
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Switch(a.DeckAIGA, "GA Polish")
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				ui.PrimaryButton("Auto-Build").OnClick(func() {
-					q := strings.TrimSpace(a.DeckAIQuery.Get())
-					act := deckopt.ActionAutoBuild
-					if q == "" {
-						act = deckopt.ActionAutoBuildFromDeck
+		// Quick Combine Splash Engines (EDOPBot Multi-Archetype Hybrid Standard)
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
+			ui.Text("Quick Splash:").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+			splashes := []string{"Fiendsmith", "Primite", "Horus", "Kashtira", "Bystial", "Adventure", "Toy Box", "Azamina", "Millennium"}
+			for _, eng := range splashes {
+				engine := eng
+				ui.Box().Style(
+					s.Padding(2, 7), s.Radius(4), s.Background(theme.ColorCanvas),
+					s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(theme.ColorAccent)),
+				).OnClick(func() {
+					cur := strings.TrimSpace(a.DeckAIQuery.Get())
+					if cur == "" {
+						a.DeckAIQuery.Set(engine)
+					} else if !strings.Contains(strings.ToLower(cur), strings.ToLower(engine)) {
+						a.DeckAIQuery.Set(cur + " + " + engine)
 					}
-					a.runDeckOpt(act)
+				}).Children(func() {
+					ui.Text("+ "+engine).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 				})
-				ui.Button("Optimize").OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
-				ui.Button("Analyze").OnClick(func() { a.runDeckOpt(deckopt.ActionAnalyze) })
-				ui.Button("Brew").OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
+			}
+		})
+
+		// Simulation & Stress-Test Controls (Sim Hands, Opp Hand-Trap Rate, Side Size, GA Polish)
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text("Sim Hands").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Select(a.DeckAISimHands, []string{"32", "64", "128"}).Style(s.Width(68))
+				ui.Text("Opp HT").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Select(a.DeckAIOppHTRate, []string{"0%", "35%", "50%", "75%"}).Style(s.Width(72))
+				ui.Text("Side").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Select(a.DeckAISideSize, []string{"15", "0"}).Style(s.Width(58))
 			})
+			ui.Switch(a.DeckAIGA, "GA Polish")
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
+			ui.PrimaryButton("Auto-Build").OnClick(func() {
+				q := strings.TrimSpace(a.DeckAIQuery.Get())
+				act := deckopt.ActionAutoBuild
+				if q == "" {
+					act = deckopt.ActionAutoBuildFromDeck
+				}
+				a.runDeckOpt(act)
+			})
+			ui.Button("Randomize").OnClick(func() {
+				arches := a.DeckAIArchetype.Get()
+				if len(arches) > 0 {
+					pick := arches[rand.Intn(len(arches))]
+					a.DeckAIQuery.Set(pick)
+					a.runDeckOpt(deckopt.ActionAutoBuild)
+				}
+			})
+			ui.Button("Optimize (GA)").OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
+			ui.Button("Analyze").OnClick(func() { a.runDeckOpt(deckopt.ActionAnalyze) })
+			ui.Button("Brew").OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
 		})
 
 		ui.Dynamic(func() {
@@ -1334,14 +1381,18 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 		return
 	}
 	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
+	sideSz, _ := strconv.Atoi(a.DeckAISideSize.Get())
 	simH, _ := strconv.Atoi(a.DeckAISimHands.Get())
+	htStr := strings.TrimSuffix(strings.TrimSpace(a.DeckAIOppHTRate.Get()), "%")
+	htPct, _ := strconv.ParseFloat(htStr, 64)
 	req := deckopt.Request{
 		Action:     act,
 		Query:      strings.TrimSpace(a.DeckAIQuery.Get()),
 		Format:     a.DeckAIFormat.Get(),
 		MainSize:   mainSz,
-		SideSize:   15,
+		SideSize:   sideSz,
 		SimHands:   simH,
+		OppHTRate:  htPct / 100.0,
 		OptimizeGA: a.DeckAIGA.Get(),
 		InputDeck:  a.CurrentDeck.Get().Clone(),
 	}

@@ -395,6 +395,12 @@ func (a *App) renderConsistencyModal() {
 					// 1b. Deck Level Curve & Type/Attribute Breakdown Charts
 					a.renderDeckCurveCharts(rep)
 
+					// 1c. Deck Gameplan Flowchart (EDOPBot Standard: Starters -> Extenders -> Extra Payoffs -> Disruption)
+					a.renderDeckGameplanFlow(d, db, mvRep)
+
+					// 1d. Small World Bridge Finder (EDOPBot Standard: Exact 1-Trait Monster Bridges)
+					a.renderSmallWorldBridges(d, db)
+
 					// 2. Interactive Custom Hypergeometric Calculator
 					ui.Column().Style(
 						s.Width(s.Fill),
@@ -774,6 +780,182 @@ func fillDeckToMinimum(d *data.Deck, db *data.CardDB, bl *data.Banlist, targetSi
 		}
 	}
 	return added
+}
+
+// renderDeckGameplanFlow renders an EDOPBot-style 4-column Deck Gameplan Flowchart
+// (Starters -> Extenders -> Extra Deck Payoffs -> Disruption) with opening-hand odds and clickable cards.
+func (a *App) renderDeckGameplanFlow(d *data.Deck, db *data.CardDB, mvRep *data.MultivariateReport) {
+	if d == nil || db == nil || mvRep == nil {
+		return
+	}
+	type flowItem struct {
+		ID     uint32
+		Name   string
+		Copies int
+	}
+	var starters, extenders, disruption []flowItem
+	for _, item := range mvRep.Cards {
+		fi := flowItem{ID: item.CardID, Name: item.Name, Copies: item.Copies}
+		if fi.Name == "" {
+			fi.Name = fmt.Sprintf("#%d", item.CardID)
+		}
+		switch item.Role {
+		case data.RoleStarter:
+			starters = append(starters, fi)
+		case data.RoleExtender:
+			extenders = append(extenders, fi)
+		case data.RoleHandtrap, data.RoleBoardbreaker:
+			disruption = append(disruption, fi)
+		}
+	}
+	var extras []flowItem
+	extraCounts := make(map[uint32]int, len(d.Extra))
+	var extraOrder []uint32
+	for _, cid := range d.Extra {
+		if extraCounts[cid] == 0 {
+			extraOrder = append(extraOrder, cid)
+		}
+		extraCounts[cid]++
+	}
+	for _, cid := range extraOrder {
+		name := fmt.Sprintf("#%d", cid)
+		if c := db.Cards[cid]; c != nil && c.Name != "" {
+			name = c.Name
+		}
+		extras = append(extras, flowItem{ID: cid, Name: name, Copies: extraCounts[cid]})
+	}
+
+	mainN := len(d.Main)
+	starterCopies := mvRep.RoleCounts[data.RoleStarter]
+	extCopies := mvRep.RoleCounts[data.RoleExtender]
+	disruptCopies := mvRep.RoleCounts[data.RoleHandtrap] + mvRep.RoleCounts[data.RoleBoardbreaker]
+	pStarter := data.HypergeomAtLeast(mainN, starterCopies, 5, 1) * 100
+	pExt := data.HypergeomAtLeast(mainN, extCopies, 5, 1) * 100
+	pDisrupt := data.HypergeomAtLeast(mainN, disruptCopies, 5, 1) * 100
+
+	renderCol := func(title, stat string, accent s.Color, items []flowItem) {
+		ui.Column().Style(
+			s.Grow(1), s.MinWidth(0),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(3, 1, 1, 1),
+			s.BorderColor(accent),
+			s.Radius(6),
+			s.Padding(8),
+			s.Gap(5),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
+				ui.Text(title).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				if stat != "" {
+					ui.Text(stat).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(accent))
+				}
+			})
+			if len(items) == 0 {
+				ui.Text("None tagged").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+				return
+			}
+			maxShow := len(items)
+			if maxShow > 6 {
+				maxShow = 6
+			}
+			for i := 0; i < maxShow; i++ {
+				it := items[i]
+				ui.Row().Style(
+					s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4),
+					s.Padding(3, 6), s.Radius(4), s.Background(theme.ColorCanvas),
+					s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
+					s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover)),
+				).OnClick(func() {
+					if c := db.Cards[it.ID]; c != nil {
+						a.InspectedCard.Set(c)
+					}
+				}).Children(func() {
+					ui.Text(it.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+					ui.Text(fmt.Sprintf("×%d", it.Copies)).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent), s.Shrink(0))
+				})
+			}
+			if len(items) > maxShow {
+				ui.Text(fmt.Sprintf("+%d more", len(items)-maxShow)).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
+			}
+		})
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Background(theme.ColorCanvas),
+		s.BorderWidth(1),
+		s.BorderColor(theme.ColorBorder),
+		s.Radius(6),
+		s.Padding(10),
+		s.Gap(8),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text("Deck Gameplan Flowchart").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Text("Click any card to inspect").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+			renderCol("1. Starters", fmt.Sprintf("%.0f%%", pStarter), theme.CatGreen, starters)
+			renderCol("2. Extenders", fmt.Sprintf("%.0f%%", pExt), theme.CatSky, extenders)
+			renderCol("3. Extra Payoffs", fmt.Sprintf("%d", len(d.Extra)), theme.CatMauve, extras)
+			renderCol("4. Disruption", fmt.Sprintf("%.0f%%", pDisrupt), theme.CatPeach, disruption)
+		})
+	})
+}
+
+// renderSmallWorldBridges renders an EDOPBot-style Small World Bridge Finder showing
+// exact 1-shared-trait Monster -> Bridge -> Target paths in the active Main Deck.
+func (a *App) renderSmallWorldBridges(d *data.Deck, db *data.CardDB) {
+	sum := data.ComputeSmallWorldBridges(d, db)
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Background(theme.ColorCanvas),
+		s.BorderWidth(1),
+		s.BorderColor(theme.ColorBorder),
+		s.Radius(6),
+		s.Padding(10),
+		s.Gap(6),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text("Small World Bridge Finder").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			renderSmallPill(
+				fmt.Sprintf("%d paths · %d monsters", sum.TotalPaths, sum.MonsterCount),
+				theme.CatTeal, theme.CatTeal.Alpha(0.14), theme.CatTeal.Alpha(0.45),
+			)
+		})
+		if sum.TotalPaths == 0 {
+			ui.Text("No valid Small World monster bridges found in Main Deck.").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+			return
+		}
+		maxShow := len(sum.TopBridges)
+		if maxShow > 12 {
+			maxShow = 12
+		}
+		for i := 0; i < maxShow; i++ {
+			b := sum.TopBridges[i]
+			ui.Row().Style(
+				s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(4, 6),
+				s.Radius(4), s.Background(theme.ColorSurface),
+				s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
+			).Children(func() {
+				ui.Text(b.RevealName).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10.5), s.TextColor(theme.ColorInk), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() {
+					if c := db.Cards[b.RevealID]; c != nil {
+						a.InspectedCard.Set(c)
+					}
+				})
+				ui.Text("─ "+b.RevealTrait+" →").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.CatSky), s.Shrink(0))
+				ui.Text(b.BridgeName).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() {
+					if c := db.Cards[b.BridgeID]; c != nil {
+						a.InspectedCard.Set(c)
+					}
+				})
+				ui.Text("─ "+b.TargetTrait+" →").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.CatGreen), s.Shrink(0))
+				ui.Text(b.TargetName).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10.5), s.TextColor(theme.ColorInk), s.SingleLine(true), s.Cursor(s.CursorPointer)).OnClick(func() {
+					if c := db.Cards[b.TargetID]; c != nil {
+						a.InspectedCard.Set(c)
+					}
+				})
+			})
+		}
+	})
 }
 
 // exportCurrentDeckPNG renders the active deck to a shareable PNG in deck/exports/ without blocking the UI.

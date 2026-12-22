@@ -255,7 +255,9 @@ type App struct {
 	DeckAIQuery     *ui.Signal[string]
 	DeckAIFormat    *ui.Signal[string]
 	DeckAIMainSize  *ui.Signal[string]
+	DeckAISideSize  *ui.Signal[string]
 	DeckAISimHands  *ui.Signal[string]
+	DeckAIOppHTRate *ui.Signal[string]
 	DeckAIGA        *ui.Signal[bool]
 	DeckAIRunning   *ui.Signal[bool]
 	DeckAIReport    *ui.Signal[string]
@@ -640,7 +642,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIQuery:     ui.NewSignal("Blue-Eyes"),
 		DeckAIFormat:    ui.NewSignal("ocg"),
 		DeckAIMainSize:  ui.NewSignal("40"),
+		DeckAISideSize:  ui.NewSignal("15"),
 		DeckAISimHands:  ui.NewSignal("32"),
+		DeckAIOppHTRate: ui.NewSignal("0%"),
 		DeckAIGA:        ui.NewSignal(true),
 		DeckAIRunning:   ui.NewSignal(false),
 		DeckAIReport:    ui.NewSignal(""),
