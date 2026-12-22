@@ -272,36 +272,38 @@ type App struct {
 	VideoProgressPct *ui.Signal[float64]
 
 	// Settings & Repositories
-	SetNickname       *ui.Signal[string]
-	SetUILang         *ui.Signal[string]
-	SetLanguage       *ui.Signal[string]
-	Languages         *ui.Signal[[]string]
-	SetPreferOCG      *ui.Signal[bool]
-	SetEnableSound    *ui.Signal[bool]
-	SetEnableMusic    *ui.Signal[bool]
-	SetSoundVol       *ui.Signal[float64]
-	SetMusicVol       *ui.Signal[float64]
-	SetVSync          *ui.Signal[bool]
-	SetShowFPS        *ui.Signal[bool]
-	SetAutoChain      *ui.Signal[bool]
-	SetNoCheckDeck    *ui.Signal[bool]
-	SetNoShuffle      *ui.Signal[bool]
-	SetHidePasscodes  *ui.Signal[bool]
-	SetAddCardNames   *ui.Signal[bool]
-	SetAutoSaveReplay *ui.Signal[bool]
-	SetAutoUpdateBot  *ui.Signal[bool]
-	SetField3D        *ui.Signal[bool]
-	SetDuelPace       *ui.Signal[string]
-	SetCustomBG       *ui.Signal[string]
-	SetCustomCover    *ui.Signal[string]
-	SetCustomPlaymat  *ui.Signal[string]
-	BotVersion        *ui.Signal[string]
-	BotLatestVersion  *ui.Signal[string]
-	BotInstalledOK    *ui.Signal[bool]
-	BotUpdating       *ui.Signal[bool]
-	BotUpdateStatus   *ui.Signal[string]
-	Repos             *ui.Signal[[]data.RepoInfo]
-	ReposSyncing      *ui.Signal[bool]
+	SetNickname           *ui.Signal[string]
+	SetUILang             *ui.Signal[string]
+	SetLanguage           *ui.Signal[string]
+	Languages             *ui.Signal[[]string]
+	SetPreferOCG          *ui.Signal[bool]
+	SetEnableSound        *ui.Signal[bool]
+	SetEnableMusic        *ui.Signal[bool]
+	SetSoundVol           *ui.Signal[float64]
+	SetMusicVol           *ui.Signal[float64]
+	SetVSync              *ui.Signal[bool]
+	SetShowFPS            *ui.Signal[bool]
+	SetAutoChain          *ui.Signal[bool]
+	SetNoCheckDeck        *ui.Signal[bool]
+	SetNoShuffle          *ui.Signal[bool]
+	SetHidePasscodes      *ui.Signal[bool]
+	SetAddCardNames       *ui.Signal[bool]
+	SetAutoSaveReplay     *ui.Signal[bool]
+	SetAutoUpdateBot      *ui.Signal[bool]
+	SetField3D            *ui.Signal[bool]
+	SetFieldSpellBackdrop *ui.Signal[bool]
+	SetDuelPace           *ui.Signal[string]
+	SetCustomBG           *ui.Signal[string]
+	SetCustomCover        *ui.Signal[string]
+	SetCustomPlaymat      *ui.Signal[string]
+	SetPlayerAvatar       *ui.Signal[string]
+	BotVersion            *ui.Signal[string]
+	BotLatestVersion      *ui.Signal[string]
+	BotInstalledOK        *ui.Signal[bool]
+	BotUpdating           *ui.Signal[bool]
+	BotUpdateStatus       *ui.Signal[string]
+	Repos                 *ui.Signal[[]data.RepoInfo]
+	ReposSyncing          *ui.Signal[bool]
 
 	// BGM Jukebox & Audio Customizer state
 	JukeboxOpen   *ui.Signal[bool]
@@ -572,37 +574,39 @@ func NewApp(root string, dispatch func(func())) *App {
 		VideoProgress:    ui.NewSignal(""),
 		VideoProgressPct: ui.NewSignal(0.0),
 
-		SetNickname:       ui.NewSignal(cfg.Nickname),
-		SetUILang:         ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
-		SetLanguage:       ui.NewSignal(cfg.Language),
-		Languages:         newSliceSignal(data.ListLanguages(root)),
-		SetPreferOCG:      ui.NewSignal(cfg.PreferOCGArt),
-		SetEnableSound:    ui.NewSignal(cfg.EnableSound),
-		SetEnableMusic:    ui.NewSignal(cfg.EnableMusic),
-		SetSoundVol:       ui.NewSignal(cfg.SoundVolume),
-		SetMusicVol:       ui.NewSignal(cfg.MusicVolume),
-		SetVSync:          ui.NewSignal(cfg.VSync),
-		SetShowFPS:        ui.NewSignal(cfg.ShowFPS),
-		SetAutoChain:      ui.NewSignal(cfg.AutoChain),
-		SetNoCheckDeck:    ui.NewSignal(cfg.NoCheckDeck),
-		SetNoShuffle:      ui.NewSignal(cfg.NoShuffleDeck),
-		SetHidePasscodes:  ui.NewSignal(cfg.HidePasscodes),
-		SetAddCardNames:   ui.NewSignal(cfg.AddCardNames),
-		SetAutoSaveReplay: ui.NewSignal(cfg.AutoSaveReplay),
-		SetAutoUpdateBot:  ui.NewSignal(cfg.AutoUpdateBot),
-		SetField3D:        ui.NewSignal(cfg.Field3D),
-		SetDuelPace:       ui.NewSignal(cfg.DuelPace),
-		SetCustomBG:       ui.NewSignal(cfg.CustomBG),
-		SetCustomCover:    ui.NewSignal(cfg.CustomCover),
-		SetCustomPlaymat:  ui.NewSignal(cfg.CustomPlaymat),
-		BotVersion:        ui.NewSignal(botVer),
-		BotLatestVersion:  ui.NewSignal(""),
-		BotInstalledOK:    ui.NewSignal(botOK),
-		BotUpdating:       ui.NewSignal(false),
-		BotUpdateStatus:   ui.NewSignal(""),
-		Repos:             newSliceSignal(data.LoadRepos(root)),
-		ReposSyncing:      ui.NewSignal(false),
-		ReposStatus:       ui.NewSignal(""),
+		SetNickname:           ui.NewSignal(cfg.Nickname),
+		SetUILang:             ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
+		SetLanguage:           ui.NewSignal(cfg.Language),
+		Languages:             newSliceSignal(data.ListLanguages(root)),
+		SetPreferOCG:          ui.NewSignal(cfg.PreferOCGArt),
+		SetEnableSound:        ui.NewSignal(cfg.EnableSound),
+		SetEnableMusic:        ui.NewSignal(cfg.EnableMusic),
+		SetSoundVol:           ui.NewSignal(cfg.SoundVolume),
+		SetMusicVol:           ui.NewSignal(cfg.MusicVolume),
+		SetVSync:              ui.NewSignal(cfg.VSync),
+		SetShowFPS:            ui.NewSignal(cfg.ShowFPS),
+		SetAutoChain:          ui.NewSignal(cfg.AutoChain),
+		SetNoCheckDeck:        ui.NewSignal(cfg.NoCheckDeck),
+		SetNoShuffle:          ui.NewSignal(cfg.NoShuffleDeck),
+		SetHidePasscodes:      ui.NewSignal(cfg.HidePasscodes),
+		SetAddCardNames:       ui.NewSignal(cfg.AddCardNames),
+		SetAutoSaveReplay:     ui.NewSignal(cfg.AutoSaveReplay),
+		SetAutoUpdateBot:      ui.NewSignal(cfg.AutoUpdateBot),
+		SetField3D:            ui.NewSignal(cfg.Field3D),
+		SetFieldSpellBackdrop: ui.NewSignal(cfg.FieldSpellBackdrop),
+		SetDuelPace:           ui.NewSignal(cfg.DuelPace),
+		SetCustomBG:           ui.NewSignal(cfg.CustomBG),
+		SetCustomCover:        ui.NewSignal(cfg.CustomCover),
+		SetCustomPlaymat:      ui.NewSignal(cfg.CustomPlaymat),
+		SetPlayerAvatar:       ui.NewSignal(cfg.PlayerAvatar),
+		BotVersion:            ui.NewSignal(botVer),
+		BotLatestVersion:      ui.NewSignal(""),
+		BotInstalledOK:        ui.NewSignal(botOK),
+		BotUpdating:           ui.NewSignal(false),
+		BotUpdateStatus:       ui.NewSignal(""),
+		Repos:                 newSliceSignal(data.LoadRepos(root)),
+		ReposSyncing:          ui.NewSignal(false),
+		ReposStatus:           ui.NewSignal(""),
 
 		JukeboxOpen:   ui.NewSignal(false),
 		JukeboxFilter: ui.NewSignal(""),
@@ -625,6 +629,9 @@ func NewApp(root string, dispatch func(func())) *App {
 	}
 	if cfg.CustomPlaymat != "" {
 		a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
+	}
+	if cfg.PlayerAvatar != "" {
+		a.Art.SetCustomPlayerAvatar(cfg.PlayerAvatar)
 	}
 
 	if defaultDeck != "" {

@@ -32,21 +32,23 @@ type ArtCache struct {
 	allowNetwork bool
 	client       *http.Client
 
-	mu          sync.Mutex
-	maxEntries  int
-	bitmaps     map[uint32]*ui.Bitmap
-	lruOrder    *list.List
-	lruNodes    map[uint32]*list.Element
-	textures    map[string]*ui.Bitmap
-	inflight    map[uint32]bool
-	failed      map[uint32]time.Time
+	mu               sync.Mutex
+	maxEntries       int
+	bitmaps          map[uint32]*ui.Bitmap
+	lruOrder         *list.List
+	lruNodes         map[uint32]*list.Element
+	textures         map[string]*ui.Bitmap
+	fieldArt         map[uint32]*ui.Bitmap
+	inflight         map[uint32]bool
+	failed           map[uint32]time.Time
 	cardBack         *ui.Bitmap
 	customBG         *ui.Bitmap
 	customPlaymat    *ui.Bitmap
 	customPlaymat3D  *ui.Bitmap
 	defaultPlaymat3D *ui.Bitmap
+	playerAvatar     *ui.Bitmap
 	bumpPending      bool
-	bumpTimer   *time.Timer
+	bumpTimer        *time.Timer
 
 	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
 	Version  *ui.Signal[int]
@@ -66,6 +68,7 @@ func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 		lruOrder:     list.New(),
 		lruNodes:     make(map[uint32]*list.Element, defaultArtCacheCap),
 		textures:     make(map[string]*ui.Bitmap, 16),
+		fieldArt:     make(map[uint32]*ui.Bitmap),
 		inflight:     make(map[uint32]bool),
 		failed:       make(map[uint32]time.Time),
 		cardBack:     makeCardBackBitmap(),
@@ -173,6 +176,7 @@ func (ac *ArtCache) SetPreferOCG(prefer bool) {
 	ac.preferOCG = prefer
 	if changed {
 		ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
+		ac.fieldArt = make(map[uint32]*ui.Bitmap)
 		ac.lruOrder.Init()
 		ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
 		ac.failed = make(map[uint32]time.Time)
@@ -181,6 +185,63 @@ func (ac *ArtCache) SetPreferOCG(prefer bool) {
 	if changed {
 		ac.bumpVersion()
 	}
+}
+
+// FieldArt lazily loads and caches local field-spell backdrop art from pics/field/
+// (and pics/ocg/field/ when OCG artwork is preferred). A nil result is cached too,
+// keeping missing assets from causing repeated disk reads during duel redraws.
+func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
+	if code == 0 {
+		return nil
+	}
+
+	ac.mu.Lock()
+	if bm, ok := ac.fieldArt[code]; ok {
+		ac.mu.Unlock()
+		return bm
+	}
+	preferOCG := ac.preferOCG
+	ac.mu.Unlock()
+
+	paths := []string{
+		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
+		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
+		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
+		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
+	}
+	if preferOCG {
+		paths = []string{
+			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
+			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
+			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
+			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
+		}
+	}
+
+	var bm *ui.Bitmap
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if decoded, err := decodeBitmapBytes(raw); err == nil {
+			bm = decoded
+			break
+		}
+	}
+
+	ac.mu.Lock()
+	if ac.preferOCG != preferOCG {
+		ac.mu.Unlock()
+		return ac.FieldArt(code)
+	}
+	if cached, ok := ac.fieldArt[code]; ok {
+		bm = cached
+	} else {
+		ac.fieldArt[code] = bm
+	}
+	ac.mu.Unlock()
+	return bm
 }
 
 func (ac *ArtCache) SetAllowNetwork(allow bool) {
@@ -193,6 +254,38 @@ func (ac *ArtCache) CardBack() *ui.Bitmap {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
 	return ac.cardBack
+}
+
+// SetCustomPlayerAvatar loads a user-selected image for the local player's duel HUD.
+// Passing an empty path clears the custom avatar.
+func (ac *ArtCache) SetCustomPlayerAvatar(path string) bool {
+	if path == "" {
+		ac.mu.Lock()
+		ac.playerAvatar = nil
+		ac.mu.Unlock()
+		ac.bumpVersion()
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	bm, err := decodeBitmapBytes(raw)
+	if err != nil {
+		return false
+	}
+	ac.mu.Lock()
+	ac.playerAvatar = bm
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
+}
+
+// PlayerAvatar returns the custom local player avatar, or nil when none is selected.
+func (ac *ArtCache) PlayerAvatar() *ui.Bitmap {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return ac.playerAvatar
 }
 
 // SetCustomBackground overrides the menu and arena background with a user-selected image (or clears it when path == "").

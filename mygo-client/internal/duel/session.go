@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -117,6 +118,13 @@ type SoloOptions struct {
 	BotThinkMs   int     // 100, 400, 1200
 	AsyncPump    bool    // true when caller has a thread-safe UI dispatcher
 	PaceScale    float64 // 0 = instant (tests); >0 = step-by-step action pacing multiplier
+}
+
+func localSoloTeams(goFirstMode string, rpsBit uint8) (playerTeam, opponentTeam uint8) {
+	if goFirstMode == "second" || (goFirstMode == "rps" && rpsBit&1 != 0) {
+		return 1, 0
+	}
+	return 0, 1
 }
 
 const (
@@ -338,15 +346,15 @@ func StartLocalSoloWithOptions(
 		return nil, err
 	}
 
-	// Assign team 0/1 based on bridge negotiation or GoFirst preference
-	playerTeam := uint8(0)
-	botTeam := uint8(1)
+	// Assign team 0/1 based on bridge negotiation or GoFirst preference.
+	var rpsBit uint8
+	if bridge == nil && opts.GoFirstMode == "rps" {
+		rpsBit = uint8(rand.IntN(2))
+	}
+	playerTeam, botTeam := localSoloTeams(opts.GoFirstMode, rpsBit)
 	if bridge != nil {
 		playerTeam = bridge.PlayerTeam
 		botTeam = bridge.BotTeam
-	} else if opts.GoFirstMode == "second" {
-		playerTeam = 1
-		botTeam = 0
 	}
 	st.LocalPlayer = int(playerTeam)
 	st.DeckCount[0] = len(playerDeck.Main)

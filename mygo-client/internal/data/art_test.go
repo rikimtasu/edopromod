@@ -1,6 +1,11 @@
 package data
 
 import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -43,5 +48,41 @@ func TestArtCacheLRUAndFailedTTL(t *testing.T) {
 	}
 	if !stillFresh {
 		t.Fatalf("expected recent failed entry 43 to stay suppressed")
+	}
+}
+
+func TestCustomPlayerAvatarLoadsResetsAndKeepsLastValidImage(t *testing.T) {
+	root := t.TempDir()
+	avatarPath := filepath.Join(root, "avatar.png")
+	avatar := image.NewRGBA(image.Rect(0, 0, 24, 24))
+	avatar.SetRGBA(12, 12, color.RGBA{R: 40, G: 160, B: 220, A: 255})
+	file, err := os.Create(avatarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, avatar); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ac := NewArtCache(root, false, nil)
+	if !ac.SetCustomPlayerAvatar(avatarPath) {
+		t.Fatal("SetCustomPlayerAvatar rejected a valid PNG")
+	}
+	loaded := ac.PlayerAvatar()
+	if loaded == nil {
+		t.Fatal("PlayerAvatar returned nil after loading a valid PNG")
+	}
+	if ac.SetCustomPlayerAvatar(filepath.Join(root, "missing.png")) {
+		t.Fatal("SetCustomPlayerAvatar accepted a missing file")
+	}
+	if ac.PlayerAvatar() != loaded {
+		t.Fatal("invalid avatar selection replaced the last valid avatar")
+	}
+	if !ac.SetCustomPlayerAvatar("") || ac.PlayerAvatar() != nil {
+		t.Fatal("clearing the avatar did not restore the default state")
 	}
 }

@@ -93,7 +93,8 @@ type DuelController struct {
 	SelectedPlaces []duel.PlaceChoice
 
 	// Shadowverse: Worlds Beyond GPU VFX engine
-	FX *DuelFX
+	FX           *DuelFX
+	zoneElements map[duel.ZoneRef]ui.Element
 
 	// Save Replay modal
 	SaveReplayOpen *ui.Signal[bool]
@@ -228,6 +229,31 @@ func (dc *DuelController) bump() {
 			}
 		}
 	})
+}
+
+func (dc *DuelController) rememberZoneElement(con int, loc uint32, seq int, el ui.Element) {
+	if dc.zoneElements == nil || loc == 0 {
+		return
+	}
+	dc.zoneElements[duel.ZoneRef{Con: con, Loc: loc &^ duel.LocOverlay, Seq: seq}] = el
+}
+
+// windowZoneAnchors resolves the centers of the live field controls through
+// the UI engine's actual ancestor poses, including the table's 3D perspective.
+func (dc *DuelController) windowZoneAnchors() map[duel.ZoneRef]ui.Point {
+	if len(dc.zoneElements) == 0 {
+		return nil
+	}
+	anchors := make(map[duel.ZoneRef]ui.Point, len(dc.zoneElements))
+	for ref, el := range dc.zoneElements {
+		layout := el.LayoutBounds()
+		if layout.W <= 0 || layout.H <= 0 {
+			continue
+		}
+		x, y := el.LocalToWindow(layout.W*0.5, layout.H*0.5)
+		anchors[ref] = ui.Point{X: x, Y: y}
+	}
+	return anchors
 }
 
 func (dc *DuelController) wireSessionAudio(sess *duel.Session) {
@@ -689,13 +715,13 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 		).Children(func() {
 			// Row 1: Player LP | Turn/Phase | Opponent LP
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true)
+				dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true, mode != "replay")
 				turnNum := maxInt(st.Turn, 1)
 				ui.Column().Style(s.Align(s.Center), s.Shrink(0), s.Gap(2)).Children(func() {
 					ui.Text(fmt.Sprintf("T%d", turnNum)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					ui.Text(st.PhaseLabel()).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 				})
-				dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true)
+				dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true, false)
 			})
 			// Row 2: Phase advance + Log + Jukebox + Mute + Surrender/Exit
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp1)).Children(func() {
@@ -802,7 +828,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 		s.Gap(theme.Sp3),
 	).Children(func() {
 		// Player 1 LP Gauge (flat Millennium Gold)
-		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false)
+		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
 
 		// Center Controls: Replay playback bar OR Turn + Phase Rail
 		if mode == "replay" {
@@ -813,7 +839,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 
 		// Right Controls: Opponent LP + Chain Mode + Mute + Mode Action
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false)
+			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false, false)
 
 			// Duel Chain Speed & Auto-Response Presets (Auto | On | Smart | Off)
 			if mode != "replay" {
@@ -1277,7 +1303,9 @@ func (dc *DuelController) renderTurnPhaseRail(st *duel.DuelState) {
 	})
 }
 
-func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Color, alignRight, isActiveTurn, compact bool) {
+func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Color, alignRight, isActiveTurn, compact, isLocalPlayer bool) {
+	_ = dc.App.SetPlayerAvatar.Get()
+	avatar := dc.App.Art.PlayerAvatar()
 	pct := float32(lp) / float32(maxInt(startLP, 1))
 	if pct < 0 {
 		pct = 0
@@ -1297,6 +1325,15 @@ func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Co
 		blockW = s.Grow(1)
 		lpSize = theme.TypeMD
 	}
+	avatarSize := float32(24) * sc
+	if compact {
+		avatarSize = 19
+	}
+	renderAvatar := func() {
+		if isLocalPlayer && avatar != nil {
+			ui.Image(avatar).Fit(ui.Cover).Style(s.Width(avatarSize), s.Height(avatarSize), s.Radius(avatarSize/2), s.BorderWidth(1), s.BorderColor(frameBorder), s.Shrink(0))
+		}
+	}
 	ui.Column().Style(
 		blockW,
 		s.MinWidth(0),
@@ -1310,8 +1347,10 @@ func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Co
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 			if alignRight {
 				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(lpSize), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
+				renderAvatar()
 				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.SingleLine(true), s.TextAlign(s.End))
 			} else {
+				renderAvatar()
 				ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 				ui.Text(fmt.Sprintf("%d", lp)).Style(s.FontSize(lpSize), s.FontWeight(s.Bold), s.TextColor(c1), s.Shrink(0))
 			}
@@ -1353,8 +1392,10 @@ func (dc *DuelController) duelScale() float32 {
 }
 
 func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
+	dc.zoneElements = make(map[duel.ZoneRef]ui.Element, 64)
 	_ = dc.App.Art.Version.Get()
 	field3D := dc.App.SetField3D.Get()
+	showFieldSpellBackdrop := dc.App.SetFieldSpellBackdrop.Get()
 	sc := dc.duelScale()
 	if compact {
 		sc = 1.0
@@ -1442,13 +1483,20 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						showN = 8
 					}
 					for i := 0; i < showN; i++ {
-						ui.Box().Style(
+						handEl := ui.Box().Style(
 							s.Width(oppCardW), s.Height(oppCardH), s.Radius(3), s.Overflow(s.Clip),
 							s.BorderWidth(1), s.BorderColor(s.RGBA(212, 175, 95, 0.55)),
 							s.Shadow(s.BoxShadow{Y: 3, Blur: 6, Color: s.RGBA(0, 0, 0, 0.6)}),
 						).Children(func() {
 							ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 						})
+						seqEnd := i + 1
+						if i == showN-1 {
+							seqEnd = len(st.Hand[1])
+						}
+						for seq := i; seq < seqEnd; seq++ {
+							dc.rememberZoneElement(1, duel.LocHand, seq, handEl)
+						}
 					}
 					if len(st.Hand[1]) > 0 {
 						ui.Box().Style(
@@ -1599,7 +1647,12 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 
 				ui.Box().Style(tableAttrs...).Children(func() {
 					// Table Layer A: Custom Playmat OR Ornate Carved 3D Stone-Gold Arena Surface
-					if flatMat := dc.App.Art.Playmat(); flatMat != nil {
+					flatMat := dc.App.Art.Playmat()
+					backdrop := fieldSpellBackdropArt{}
+					if shouldRenderFieldSpellBackdrop(field3D, showFieldSpellBackdrop, flatMat != nil) {
+						backdrop = dc.fieldSpellBackdrop(st)
+					}
+					if flatMat != nil {
 						ui.Image(flatMat).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 						ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 							// Depth atmosphere + outer carved bevel rim over custom playmat
@@ -1612,7 +1665,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						})
 					} else {
 						ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-							paintDefaultDuelTableSurface(p, r, field3D)
+							paintDefaultDuelTableSurface(p, r, field3D, backdrop)
 						})
 					}
 
@@ -1797,7 +1850,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						}
 					}
 					previewTargets := dc.buildPreviewTargets(st)
-					dc.FX.PaintOverlay(p, r, st, dragFrom, dragTo, previewTargets)
+					dc.FX.PaintOverlayWithAnchors(p, r, st, dragFrom, dragTo, previewTargets, dc.windowZoneAnchors())
 				})
 			})
 		}
@@ -1978,7 +2031,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, compact 
 
 // paintDefaultDuelTableSurface renders an ornate EDOPro-style carved stone-and-gold 3D arena tabletop
 // that is projected by the GPU perspective matrix along with every zone and card on the board.
-func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D bool) {
+func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D bool, backdrop fieldSpellBackdropArt) {
 	// Base stone-slate tabletop gradient (darker far horizon -> warmer lit foreground)
 	p.FillGradient(r, ui.LinearGradient{
 		Stops: []ui.GradientStop{
@@ -1989,6 +2042,7 @@ func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D bool) {
 		},
 		Angle: 180,
 	}, 10)
+	backdrop.draw(p, r)
 
 	// Overhead arena torchlight radial warmth focused on the duel center
 	p.FillRadialGradient(r, ui.RadialGradient{
@@ -2075,7 +2129,9 @@ func (dc *DuelController) renderEMZSlotScaled(st *duel.DuelState, leftSlot bool,
 			con, seq = 1, oppSeq
 		}
 	}
-	dc.renderBoardSlotScaled(st, con, duel.LocMZone, seq, "EMZ", compact, scale, field3D)
+	el := dc.renderBoardSlotScaled(st, con, duel.LocMZone, seq, "EMZ", compact, scale, field3D)
+	dc.rememberZoneElement(0, duel.LocMZone, pSeq, el)
+	dc.rememberZoneElement(1, duel.LocMZone, oppSeq, el)
 }
 
 func (dc *DuelController) placePickIndex(con int, loc uint32, seq int) int {
@@ -2149,7 +2205,7 @@ func (dc *DuelController) renderBoardSlot(st *duel.DuelState, con int, loc uint3
 	dc.renderBoardSlotScaled(st, con, loc, seq, label, compact, 1.0, false)
 }
 
-func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc uint32, seq int, label string, compact bool, scale float32, field3D bool) {
+func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc uint32, seq int, label string, compact bool, scale float32, field3D bool) ui.Element {
 	if scale <= 0 {
 		scale = 1.0
 	}
@@ -2499,6 +2555,8 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 			})
 		}
 	})
+	dc.rememberZoneElement(con, loc, seq, el)
+	return el
 }
 
 func (dc *DuelController) renderPileZone(label string, count int, top *duel.FieldCard, accent s.Color, pile []*duel.FieldCard, player int, zone duel.PileZone, compact bool) {
@@ -2557,7 +2615,7 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 		borderCol = theme.MillenniumGoldBright
 	}
 
-	ui.Box().Style(
+	el := ui.Box().Style(
 		s.Width(pw),
 		s.Height(ph),
 		s.Radius(rad),
@@ -2689,6 +2747,25 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 			})
 		}
 	})
+	loc, n := uint32(0), 0
+	switch label {
+	case "DECK":
+		loc, n = duel.LocDeck, count
+	case "EX", "EXTRA":
+		loc, n = duel.LocExtra, len(pile)
+	case "GY":
+		loc, n = duel.LocGrave, len(pile)
+	case "BAN":
+		loc, n = duel.LocRemoved, len(pile)
+	}
+	if loc != 0 {
+		if n < 1 {
+			n = 1
+		}
+		for seq := 0; seq < n; seq++ {
+			dc.rememberZoneElement(player, loc, seq, el)
+		}
+	}
 }
 
 // renderCenterPhaseBar shows the middle-of-screen Phase Control Bar ONLY when needed:
@@ -3110,8 +3187,72 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
 					})
 				}
 			})
+			dc.rememberZoneElement(0, duel.LocHand, idx, handEl)
 		}
 	})
+}
+
+type fieldSpellBackdropArt struct {
+	full     *ui.Bitmap
+	opponent *ui.Bitmap
+	local    *ui.Bitmap
+}
+
+func (art fieldSpellBackdropArt) draw(p *ui.Painter, r ui.Rect) {
+	if art.full != nil {
+		p.Image(art.full, r, ui.Cover)
+		return
+	}
+	middle := r.Y + r.H*0.5
+	if art.opponent != nil {
+		p.Image(art.opponent, ui.Rect{X: r.X, Y: r.Y, W: r.W, H: middle - r.Y}, ui.Cover)
+	}
+	if art.local != nil {
+		p.Image(art.local, ui.Rect{X: r.X, Y: middle, W: r.W, H: r.Y + r.H - middle}, ui.Cover)
+	}
+}
+
+func fieldSpellBackdropCodes(st *duel.DuelState) (local, opponent uint32) {
+	if st == nil {
+		return 0, 0
+	}
+	for con, card := range []*duel.FieldCard{st.SZone[0][5], st.SZone[1][5]} {
+		if card == nil || !card.IsFaceUp() || card.Code == 0 {
+			continue
+		}
+		if con == 0 {
+			local = card.Code
+		} else {
+			opponent = card.Code
+		}
+	}
+	return local, opponent
+}
+
+func shouldRenderFieldSpellBackdrop(field3D, enabled, customPlaymat bool) bool {
+	return field3D && enabled && !customPlaymat
+}
+
+func (dc *DuelController) fieldSpellBackdrop(st *duel.DuelState) fieldSpellBackdropArt {
+	if st == nil || dc.App == nil || dc.App.Art == nil {
+		return fieldSpellBackdropArt{}
+	}
+	localCode, opponentCode := fieldSpellBackdropCodes(st)
+	if localCode == 0 && opponentCode == 0 {
+		return fieldSpellBackdropArt{}
+	}
+
+	if localCode == 0 || opponentCode == 0 || localCode == opponentCode {
+		code := localCode
+		if code == 0 {
+			code = opponentCode
+		}
+		return fieldSpellBackdropArt{full: dc.App.Art.FieldArt(code)}
+	}
+	return fieldSpellBackdropArt{
+		opponent: dc.App.Art.FieldArt(opponentCode),
+		local:    dc.App.Art.FieldArt(localCode),
+	}
 }
 
 func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool) {

@@ -23,7 +23,7 @@
 - **Duel HUD & Analysis:** Structured filterable Duel Log, live LP history graph, post-duel match summary, GPU duel VFX, and a quick-search Pile Drawer for GY / Banished / Extra Deck.
 
 ### Built-in AI (`edopbot`) & Online Crossplay
-- **Solo Bot Duels & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` sidecars (updated to [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) `v1.8.0` with `card_overrides.json`) for local AI duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
+- **Solo Bot Duels & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` sidecars (updated to [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) `v1.9.0` with `card_overrides.json`) for local AI duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
 - **Independent In-App Bot Updater:** Automatically checks [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) GitHub Releases (and can be triggered on demand from **Settings → Built-in Bot (EDOPBot)** or the **Solo** tab) to download, SHA-256 verify, and atomically update the bot sidecars in place **without updating the main EDOProMod application version**.
 - **Online Lobby & SrvPro Crossplay:** Layered server list supporting both EDOPro and MyCard/SrvPro/KoishiPro servers with non-blocking ping display, room presets, direct-connect bookmarks, and waiting room controls.
 

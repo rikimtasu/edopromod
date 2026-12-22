@@ -1,6 +1,9 @@
 package main
 
 import (
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -33,11 +36,60 @@ func saveShot(t *testing.T, tr *ui.Tester, dir, name string) {
 	t.Logf("saved %s (%dx%d)", out, img.Bounds().Dx(), img.Bounds().Dy())
 }
 
+func writeAvatarFixture(t *testing.T) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(48 + x*4), G: uint8(84 + y*3), B: 196, A: 255})
+		}
+	}
+	path := filepath.Join(t.TempDir(), "player-avatar.png")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create avatar fixture: %v", err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		_ = file.Close()
+		t.Fatalf("encode avatar fixture: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close avatar fixture: %v", err)
+	}
+	return path
+}
+
+func cloneTestImage(src image.Image) *image.RGBA {
+	out := image.NewRGBA(src.Bounds())
+	draw.Draw(out, out.Bounds(), src, src.Bounds().Min, draw.Src)
+	return out
+}
+
+func changedPixelsIn(a, b image.Image, region image.Rectangle) int {
+	region = region.Intersect(a.Bounds()).Intersect(b.Bounds())
+	changed := 0
+	for y := region.Min.Y; y < region.Max.Y; y++ {
+		for x := region.Min.X; x < region.Max.X; x++ {
+			ar, ag, ab, aa := a.At(x, y).RGBA()
+			br, bg, bb, ba := b.At(x, y).RGBA()
+			if ar != br || ag != bg || ab != bb || aa != ba {
+				changed++
+			}
+		}
+	}
+	return changed
+}
+
 func TestVisualPhase1Views(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
 	app := views.NewApp(root, nil)
 	app.Art.SetAllowNetwork(false)
 	app.LoadSync()
+	avatarPath := writeAvatarFixture(t)
+	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
+		t.Fatal("failed to load custom avatar fixture")
+	}
+	app.SetPlayerAvatar.Set(avatarPath)
 
 	// Pick Endymion, the Mighty Master of Magic (3611830) if present
 	if db := app.GetDB(); db != nil {
@@ -111,6 +163,11 @@ func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 	app := views.NewApp(root, nil)
 	app.Art.SetAllowNetwork(false)
 	app.LoadSync()
+	avatarPath := writeAvatarFixture(t)
+	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
+		t.Fatal("failed to load custom avatar fixture")
+	}
+	app.SetPlayerAvatar.Set(avatarPath)
 	dc := views.AttachDuelController(app)
 
 	outDir := filepath.Join("..", "build", "mygo_shots")
@@ -193,6 +250,11 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	app := views.NewApp(root, nil)
 	app.Art.SetAllowNetwork(false)
 	app.LoadSync()
+	avatarPath := writeAvatarFixture(t)
+	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
+		t.Fatal("failed to load custom avatar fixture")
+	}
+	app.SetPlayerAvatar.Set(avatarPath)
 	dc := views.AttachDuelController(app)
 
 	cyberPath := filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk")
@@ -338,6 +400,48 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	saveShot(t, tr, outDir, "12_duel_fx_shadowverse.png")
 	dc.FX.SetFixedNow(time.Time{})
 	dc.FX.Clear()
+
+	// Render a live Field Spell in the field zone while its activation remains on the chain.
+	fieldSpell := st.DB.Cards[4064256] // Zombie World, present in the local card art cache
+	if fieldSpell == nil || fieldSpell.Type&data.TypeField == 0 {
+		t.Fatalf("expected Zombie World field spell in the loaded card database")
+	}
+	dc.Session.Close()
+	if bm := app.Art.GetSync(fieldSpell.ID); bm == app.Art.CardBack() {
+		t.Fatalf("expected local card artwork for %s (%d)", fieldSpell.Name, fieldSpell.ID)
+	}
+	previousFieldCard := st.SZone[0][5]
+	previousChain := append([]duel.ChainLink(nil), st.ChainStack...)
+	previousLocalPlayer := st.LocalPlayer
+	st.LocalPlayer = 0
+	st.SZone[0][5] = nil
+	st.ChainStack = nil
+	dc.Version.Set(dc.Version.Get() + 1)
+	tr.Frame()
+	fieldBefore := cloneTestImage(tr.Image())
+	st.SZone[0][5] = &duel.FieldCard{Code: fieldSpell.ID, Con: 0, Loc: duel.LocSZone, Seq: 5, Pos: duel.PosFaceUpAttack}
+	st.ChainStack = []duel.ChainLink{{
+		LinkNo: 1, Code: fieldSpell.ID, Con: 0, Loc: duel.LocSZone, Seq: 5,
+		Name: fieldSpell.Name, Solving: true,
+	}}
+	st.LocalPlayer = 1 // The local HUD slot remains player 0 after raw-team remapping.
+	if got := st.SZone[0][5]; got == nil || got.Code != fieldSpell.ID || !got.IsFaceUp() {
+		t.Fatalf("field slot did not retain the active Field Spell: %+v", got)
+	}
+	dc.Version.Set(dc.Version.Get() + 1)
+	tr.Frame()
+	fieldAfter := tr.Image()
+	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(460, 590, 590, 720)); changed < 500 {
+		t.Fatalf("Field Spell art did not change the rendered field slot enough: changed pixels=%d", changed)
+	}
+	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(16, 8, 58, 52)); changed > 4 {
+		t.Fatalf("local avatar moved away from the local HUD when raw team changed: changed pixels=%d", changed)
+	}
+	saveShot(t, tr, outDir, "15_field_spell_active_chain.png")
+	st.SZone[0][5] = previousFieldCard
+	st.ChainStack = previousChain
+	st.LocalPlayer = previousLocalPlayer
+	dc.Version.Set(dc.Version.Get() + 1)
 
 	// Render Online Waiting Room Lobby showcase!
 	dc.Session.Mode = "online"

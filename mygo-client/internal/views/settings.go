@@ -60,6 +60,45 @@ func (a *App) renderSettings() {
 						formRow(a.T("settings.nickname"), func() {
 							ui.TextInput(a.SetNickname).Style(ctrlW)
 						})
+						formRow(a.T("settings.player_avatar"), func() {
+							ui.Dynamic(func() {
+								avatarPath := a.SetPlayerAvatar.Get()
+								_ = a.Art.Version.Get()
+								label := a.T("common.default")
+								if avatarPath != "" {
+									label = filepath.Base(avatarPath)
+								}
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									if avatar := a.Art.PlayerAvatar(); avatar != nil {
+										ui.Image(avatar).Fit(ui.Cover).Style(s.Width(30), s.Height(30), s.Radius(15), s.Shrink(0))
+									} else {
+										ui.Box().Style(s.Width(30), s.Height(30), s.Radius(15), s.Background(theme.AccentSubtle), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+											ui.Text("P").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+										})
+									}
+									ui.Text(label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(120), s.SingleLine(true))
+									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										go func() {
+											if path, ok := data.PickImageFile("Select Player Avatar", filepath.Join(a.Root, "textures")); ok && path != "" {
+												if a.Art.SetCustomPlayerAvatar(path) {
+													a.uiDo(func() {
+														a.SetPlayerAvatar.Set(path)
+														a.saveSettings()
+													})
+												}
+											}
+										}()
+									})
+									if avatarPath != "" {
+										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.Art.SetCustomPlayerAvatar("")
+											a.SetPlayerAvatar.Set("")
+											a.saveSettings()
+										})
+									}
+								})
+							})
+						})
 						formRow(a.T("settings.card_language"), func() {
 							ui.Dynamic(func() {
 								langs := a.Languages.Get()
@@ -142,6 +181,9 @@ func (a *App) renderSettings() {
 						})
 						formRow("3D Duel Field", func() {
 							ui.Switch(a.SetField3D, "")
+						})
+						formRow("Field Spell Backdrop", func() {
+							ui.Switch(a.SetFieldSpellBackdrop, "")
 						})
 						formRow("Duel Action Speed", func() {
 							ui.Dynamic(func() {
@@ -567,10 +609,12 @@ func (a *App) saveSettings() {
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	a.Config.Field3D = a.SetField3D.Get()
+	a.Config.FieldSpellBackdrop = a.SetFieldSpellBackdrop.Get()
 	a.Config.DuelPace = a.SetDuelPace.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
 	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()
+	a.Config.PlayerAvatar = a.SetPlayerAvatar.Get()
 	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)

@@ -294,6 +294,12 @@ func (fx *DuelFX) Paint(p *ui.Painter, r ui.Rect) {
 // PaintOverlay renders active GPU VFX plus persistent live chain-target arrows, drag-aiming arrows,
 // and live target-selection preview arrows.
 func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dragFrom *duel.ZoneRef, dragTo *duel.ZoneRef, previewTargets []PreviewTargetArrow) {
+	fx.PaintOverlayWithAnchors(p, r, st, dragFrom, dragTo, previewTargets, nil)
+}
+
+// PaintOverlayWithAnchors draws the usual arena effects, using the supplied
+// window-space zone centers where available and the legacy estimates as fallback.
+func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.DuelState, dragFrom *duel.ZoneRef, dragTo *duel.ZoneRef, previewTargets []PreviewTargetArrow, anchors map[duel.ZoneRef]ui.Point) {
 	fx.mu.Lock()
 	now := fx.fixedNow
 	if now.IsZero() {
@@ -340,6 +346,13 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 	}
 
 	reduce := p.ReduceMotion()
+	anchor := func(con int, loc uint32, seq int) (float32, float32) {
+		ref := duel.ZoneRef{Con: con, Loc: loc &^ duel.LocOverlay, Seq: seq}
+		if point, ok := anchors[ref]; ok {
+			return point.X, point.Y
+		}
+		return zoneAnchor(r, con, loc, seq)
+	}
 
 	// Exponentially damped spring camera impulse (replaces raw sine jitter).
 	var shakeX, shakeY float32
@@ -383,9 +396,9 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 					w = 5.0
 					alpha = 0.98
 				}
-				sx, sy := zoneAnchor(r, cl.Con, cl.Loc, cl.Seq)
+				sx, sy := anchor(cl.Con, cl.Loc, cl.Seq)
 				for _, tg := range cl.Targets {
-					tx, ty := zoneAnchor(r, tg.Con, tg.Loc, tg.Seq)
+					tx, ty := anchor(tg.Con, tg.Loc, tg.Seq)
 					mx, my := arrowArcControl(sx, sy, tx, ty, 44)
 					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, w, 15, col, theme.ColorInk, alpha, true)
 					paintTargetReticleBadge(p, tx, ty, fmt.Sprintf("CL%d TARGET", cl.LinkNo), col, alpha)
@@ -396,7 +409,7 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 		// Live target-selection preview arrows (when hovering or picking a target card in a prompt)
 		if hasPreview {
 			for _, pt := range previewTargets {
-				tx, ty := zoneAnchor(r, pt.To.Con, pt.To.Loc, pt.To.Seq)
+				tx, ty := anchor(pt.To.Con, pt.To.Loc, pt.To.Seq)
 				col := theme.DuelCyan
 				if pt.To.Con == 1 {
 					col = theme.DuelCrimson
@@ -411,7 +424,7 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 					width = 5.2
 				}
 				if pt.From != nil && pt.From.Loc != 0 {
-					sx, sy := zoneAnchor(r, pt.From.Con, pt.From.Loc, pt.From.Seq)
+					sx, sy := anchor(pt.From.Con, pt.From.Loc, pt.From.Seq)
 					mx, my := arrowArcControl(sx, sy, tx, ty, 52)
 					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, width, 16, col, theme.ColorInk, alpha, true)
 				}
@@ -425,8 +438,8 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 
 		// Live drag-to-field aiming arrow
 		if hasDragArrow {
-			sx, sy := zoneAnchor(r, dragFrom.Con, dragFrom.Loc, dragFrom.Seq)
-			tx, ty := zoneAnchor(r, dragTo.Con, dragTo.Loc, dragTo.Seq)
+			sx, sy := anchor(dragFrom.Con, dragFrom.Loc, dragFrom.Seq)
+			tx, ty := anchor(dragTo.Con, dragTo.Loc, dragTo.Seq)
 			col := theme.DuelEmerald
 			if dragTo.Con == 1 {
 				col = theme.DuelCrimson
@@ -440,17 +453,17 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 			t := clamp01(float32(elapsed.Seconds() / it.duration.Seconds()))
 			switch it.ev.Kind {
 			case duel.VisualDraw, duel.VisualMove:
-				fx.paintFlightTrail(p, r, it, t, reduce)
+				fx.paintFlightTrail(p, r, it, t, reduce, anchor)
 			case duel.VisualDestroy:
-				fx.paintDestroyShatter(p, r, it, t, reduce)
+				fx.paintDestroyShatter(p, r, it, t, reduce, anchor)
 			case duel.VisualChain:
-				fx.paintChainVortex(p, r, it, t, elapsed, reduce)
+				fx.paintChainVortex(p, r, it, t, elapsed, reduce, anchor)
 			case duel.VisualTarget:
-				fx.paintTargetArrow(p, r, it, t, reduce)
+				fx.paintTargetArrow(p, r, it, t, reduce, anchor)
 			case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
-				fx.paintSummonImpact(p, r, it, t, elapsed, reduce)
+				fx.paintSummonImpact(p, r, it, t, elapsed, reduce, anchor)
 			case duel.VisualAttack:
-				fx.paintAttackSlash(p, r, it, t, reduce)
+				fx.paintAttackSlash(p, r, it, t, reduce, anchor)
 			case duel.VisualDamage, duel.VisualRecover:
 				fx.paintLPBurst(p, r, it, t, elapsed, reduce)
 			case duel.VisualTurn, duel.VisualPhase, duel.VisualWin:
@@ -473,8 +486,8 @@ func (fx *DuelFX) PaintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 	}
 }
 
-func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
-	cx, cy := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	cx, cy := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	accent := it.accent
 
 	// 1. Pre-impact summon-type choreography (0.00 -> 0.24)
@@ -666,8 +679,8 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 	}
 }
 
-func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
-	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
+func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	sx, sy := anchor(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
 	var tx, ty float32
 	if it.ev.ToLoc == 0 {
 		tx = r.X + r.W*0.5
@@ -677,7 +690,7 @@ func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float
 			ty = r.Y + r.H - 46
 		}
 	} else {
-		tx, ty = zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+		tx, ty = anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	}
 
 	accent := it.accent
@@ -743,8 +756,8 @@ func (fx *DuelFX) paintAttackSlash(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 }
 
-func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
-	cx, cy := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	cx, cy := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	sp := float32(springPop.Progress(elapsed))
 	fade := clamp01(1.0 - max32(0, t-0.66)/0.34)
 	rad := float32(42) + sp*24
@@ -772,9 +785,9 @@ func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, theme.ColorAccent.Alpha(fade))
 }
 
-func (fx *DuelFX) paintTargetArrow(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
-	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
-	tx, ty := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+func (fx *DuelFX) paintTargetArrow(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	sx, sy := anchor(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
+	tx, ty := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	dist := float32(math.Hypot(float64(tx-sx), float64(ty-sy)))
 	fade := clamp01(1.0 - max32(0, t-0.76)/0.24)
 	if dist < 14 {
@@ -804,9 +817,9 @@ func (fx *DuelFX) paintTargetArrow(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 }
 
-func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
-	sx, sy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
-	tx, ty := zoneAnchor(r, it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	sx, sy := anchor(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
+	tx, ty := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 
 	// Cubic Bezier control points creating an organic elevated arc
 	dx := tx - sx
@@ -869,8 +882,8 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	}
 }
 
-func (fx *DuelFX) paintDestroyShatter(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool) {
-	cx, cy := zoneAnchor(r, it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
+func (fx *DuelFX) paintDestroyShatter(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+	cx, cy := anchor(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
 	ease := easeSnappy(t)
 	fade := clamp01(1.0 - t*t)
 
