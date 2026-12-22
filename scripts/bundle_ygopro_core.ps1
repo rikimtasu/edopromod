@@ -87,7 +87,7 @@ EXPORTS
 "@ | Set-Content -Encoding ASCII $defPath
 
 Write-Host "[3/5] Linking $OutDll..."
-& $gpp -shared -O2 -o $OutDll $objs.ToArray() $defPath -static -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+& $gpp -shared -O2 -o $OutDll $objs.ToArray() $defPath -static -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
 if ($LASTEXITCODE -ne 0) { throw "Failed linking $OutDll" }
 
 # 4. Bundle into live EDOProMod install and v0.1.8 staging folder
@@ -103,6 +103,7 @@ foreach ($destBase in @($GameRoot, $StageRoot)) {
 # 5. Repackage EDOProMod-v0.1.8-windows-x64.zip and regenerate SHA256SUMS.txt
 Write-Host "[5/5] Repackaging $ZipPath..."
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($StageRoot, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
 $hash = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
