@@ -182,7 +182,7 @@ func (a *App) renderSettings() {
 						formRow("3D Duel Field", func() {
 							ui.Switch(a.SetField3D, "")
 						})
-						formRow("Field Spell Backdrop", func() {
+						formRow(a.T("settings.field_spell_backdrop"), func() {
 							ui.Switch(a.SetFieldSpellBackdrop, "")
 						})
 						formRow("Duel Action Speed", func() {

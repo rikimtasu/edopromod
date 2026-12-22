@@ -93,8 +93,9 @@ type DuelController struct {
 	SelectedPlaces []duel.PlaceChoice
 
 	// Shadowverse: Worlds Beyond GPU VFX engine
-	FX           *DuelFX
-	zoneElements map[duel.ZoneRef]ui.Element
+	FX                 *DuelFX
+	zoneElements       map[duel.ZoneRef]ui.Element
+	ReplayCoachEnabled *ui.Signal[bool]
 
 	// Save Replay modal
 	SaveReplayOpen *ui.Signal[bool]
@@ -104,33 +105,34 @@ type DuelController struct {
 // AttachDuelController wires the native GPU Duel Board into the App shell.
 func AttachDuelController(app *App) *DuelController {
 	dc := &DuelController{
-		App:               app,
-		Version:           ui.NewSignal(0),
-		SelectedCard:      ui.NewSignal[*duel.FieldCard](nil),
-		MenuCardKey:       ui.NewSignal(""),
-		ConfirmSurrender:  ui.NewSignal(false),
-		DraggingCard:      ui.NewSignal[*duelCardDrag](nil),
-		DragHoverZone:     ui.NewSignal(dragHoverState{}),
-		HoverTargetChoice: ui.NewSignal(hoverTargetState{}),
-		PromptPeekBoard:   ui.NewSignal(false),
-		PhaseBarOpen:      ui.NewSignal(false),
-		PileModalOpen:     ui.NewSignal(false),
-		PileModalTitle:    ui.NewSignal(""),
-		PileModalCards:    newSliceSignal([]*duel.FieldCard{}),
-		PilePlayer:        ui.NewSignal(0),
-		PileZone:          ui.NewSignal(duel.PileZoneGrave),
-		PileQuery:         ui.NewSignal(""),
-		PileType:          ui.NewSignal("ALL"),
-		RailTab:           ui.NewSignal("info"),
-		TrackerTab:        ui.NewSignal("my"),
-		LogFilter:         ui.NewSignal("all"),
-		ChatInput:         ui.NewSignal(""),
-		ChainMode:         ui.NewSignal("auto"),
-		AnnounceQuery:     ui.NewSignal(""),
-		CounterAlloc:      map[int]int{},
-		FX:                NewDuelFX(app.Art),
-		SaveReplayOpen:    ui.NewSignal(false),
-		SaveReplayName:    ui.NewSignal(""),
+		App:                app,
+		Version:            ui.NewSignal(0),
+		SelectedCard:       ui.NewSignal[*duel.FieldCard](nil),
+		MenuCardKey:        ui.NewSignal(""),
+		ConfirmSurrender:   ui.NewSignal(false),
+		DraggingCard:       ui.NewSignal[*duelCardDrag](nil),
+		DragHoverZone:      ui.NewSignal(dragHoverState{}),
+		HoverTargetChoice:  ui.NewSignal(hoverTargetState{}),
+		PromptPeekBoard:    ui.NewSignal(false),
+		PhaseBarOpen:       ui.NewSignal(false),
+		PileModalOpen:      ui.NewSignal(false),
+		PileModalTitle:     ui.NewSignal(""),
+		PileModalCards:     newSliceSignal([]*duel.FieldCard{}),
+		PilePlayer:         ui.NewSignal(0),
+		PileZone:           ui.NewSignal(duel.PileZoneGrave),
+		PileQuery:          ui.NewSignal(""),
+		PileType:           ui.NewSignal("ALL"),
+		RailTab:            ui.NewSignal("info"),
+		TrackerTab:         ui.NewSignal("my"),
+		LogFilter:          ui.NewSignal("all"),
+		ChatInput:          ui.NewSignal(""),
+		ChainMode:          ui.NewSignal("auto"),
+		AnnounceQuery:      ui.NewSignal(""),
+		CounterAlloc:       map[int]int{},
+		FX:                 NewDuelFX(app.Art),
+		ReplayCoachEnabled: ui.NewSignal(true),
+		SaveReplayOpen:     ui.NewSignal(false),
+		SaveReplayName:     ui.NewSignal(""),
 	}
 	dc.FX.SetLangProvider(func() string { return app.SetUILang.Get() })
 	dc.FX.SetPaceProvider(func() float64 { return duel.PaceScaleForMode(app.SetDuelPace.Get()) })
@@ -235,7 +237,16 @@ func (dc *DuelController) rememberZoneElement(con int, loc uint32, seq int, el u
 	if dc.zoneElements == nil || loc == 0 {
 		return
 	}
-	dc.zoneElements[duel.ZoneRef{Con: con, Loc: loc &^ duel.LocOverlay, Seq: seq}] = el
+	dc.zoneElements[zoneAnchorRef(con, loc, seq)] = el
+}
+
+func zoneAnchorRef(con int, loc uint32, seq int) duel.ZoneRef {
+	loc &^= duel.LocOverlay
+	switch loc {
+	case duel.LocDeck, duel.LocGrave, duel.LocRemoved, duel.LocExtra:
+		seq = -1
+	}
+	return duel.ZoneRef{Con: con, Loc: loc, Seq: seq}
 }
 
 // windowZoneAnchors resolves the centers of the live field controls through
@@ -1067,6 +1078,10 @@ func (dc *DuelController) renderReplayControls() {
 	if sess == nil || sess.ReplayFile == nil {
 		return
 	}
+	coachEnabled := true
+	if dc.ReplayCoachEnabled != nil {
+		coachEnabled = dc.ReplayCoachEnabled.Get()
+	}
 	playLbl := "⏸ " + dc.App.T("duel.pause")
 	if sess.ReplayPaused {
 		playLbl = "▶ " + dc.App.T("duel.play")
@@ -1126,6 +1141,33 @@ func (dc *DuelController) renderReplayControls() {
 				sess.ReplayRestart()
 			})
 		})
+		if sess.State != nil && sess.State.Winner < 0 {
+			suggestion := duel.SuggestReplayMove(sess.State)
+			ui.Row().Style(
+				s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 8),
+				s.Background(s.RGBA(229, 188, 97, 0.12)),
+				s.BorderWidth(1), s.BorderColor(theme.MillenniumGold.Alpha(0.45)),
+				s.Radius(5),
+			).Children(func() {
+				if coachEnabled && suggestion.Title != "" {
+					ui.Text("💡 Coach · heuristic only").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright), s.Shrink(0))
+					ui.Text(suggestion.Title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				} else if coachEnabled {
+					ui.Text("No generic suggestion for this position.").Style(s.Grow(1), s.MinWidth(0), s.FontSize(10), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				} else {
+					ui.Text("Replay coach is off.").Style(s.Grow(1), s.MinWidth(0), s.FontSize(10), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+				}
+				label := "Coach on"
+				if coachEnabled {
+					label = "Coach off"
+				}
+				ui.Button(label).Style(s.Padding(2, 6), s.FontSize(9)).OnClick(func() {
+					if dc.ReplayCoachEnabled != nil {
+						dc.ReplayCoachEnabled.Set(!dc.ReplayCoachEnabled.Peek())
+					}
+				})
+			})
+		}
 		// Interactive Timeline Scrubber + Clickable Turn Markers
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			// 20-segment clickable scrubber bar (180px wide)
@@ -2747,24 +2789,19 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 			})
 		}
 	})
-	loc, n := uint32(0), 0
+	loc := uint32(0)
 	switch label {
 	case "DECK":
-		loc, n = duel.LocDeck, count
+		loc = duel.LocDeck
 	case "EX", "EXTRA":
-		loc, n = duel.LocExtra, len(pile)
+		loc = duel.LocExtra
 	case "GY":
-		loc, n = duel.LocGrave, len(pile)
+		loc = duel.LocGrave
 	case "BAN":
-		loc, n = duel.LocRemoved, len(pile)
+		loc = duel.LocRemoved
 	}
 	if loc != 0 {
-		if n < 1 {
-			n = 1
-		}
-		for seq := 0; seq < n; seq++ {
-			dc.rememberZoneElement(player, loc, seq, el)
-		}
+		dc.rememberZoneElement(player, loc, -1, el)
 	}
 }
 

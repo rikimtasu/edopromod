@@ -347,7 +347,7 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 
 	reduce := p.ReduceMotion()
 	anchor := func(con int, loc uint32, seq int) (float32, float32) {
-		ref := duel.ZoneRef{Con: con, Loc: loc &^ duel.LocOverlay, Seq: seq}
+		ref := zoneAnchorRef(con, loc, seq)
 		if point, ok := anchors[ref]; ok {
 			return point.X, point.Y
 		}

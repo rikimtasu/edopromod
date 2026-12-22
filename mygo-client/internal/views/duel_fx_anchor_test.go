@@ -58,6 +58,30 @@ func TestWindowZoneAnchorsIncludeTheTablePerspective(t *testing.T) {
 	}
 }
 
+func TestPileVFXAnchorIgnoresChangingPileSequence(t *testing.T) {
+	dc := &DuelController{}
+	ref := duel.ZoneRef{Con: 0, Loc: duel.LocGrave, Seq: 17}
+	var got, want ui.Point
+	view := func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Stacked)).Children(func() {
+			slot := ui.Box().Style(s.Position(s.Absolute), s.Left(280), s.Top(190), s.Width(40), s.Height(40))
+			dc.zoneElements = make(map[duel.ZoneRef]ui.Element)
+			dc.rememberZoneElement(0, duel.LocGrave, 0, slot)
+			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(_ *ui.Painter, _ ui.Rect) {
+				anchors := dc.windowZoneAnchors()
+				got = anchors[zoneAnchorRef(ref.Con, ref.Loc, ref.Seq)]
+				want = ui.Point{X: 300, Y: 210}
+			})
+		})
+	}
+	tr := ui.NewTester(view, 500, 400)
+	defer tr.Close()
+	tr.Frame()
+	if got != want {
+		t.Fatalf("pile sequence 17 anchor = %v, want shared pile anchor %v", got, want)
+	}
+}
+
 func renderAnchorPreview(t *testing.T, withProjectedAnchor bool) *image.RGBA {
 	t.Helper()
 	fx := NewDuelFX(nil)
