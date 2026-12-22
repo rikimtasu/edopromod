@@ -80,15 +80,15 @@ type Engine struct {
 	closed      bool
 	started     bool
 
-	custom       CustomAudioConfig
-	defaultSFX   map[string]string
-	sfxFiles     map[string]string
-	bgmFiles     map[BGMCategory][]string
-	sfxCache     map[string][]int16
-	bgmCache     map[string][]int16
-	bgmOrder     []string // LRU order (oldest first, capped at maxBGMCacheTracks)
-	sfxLoading   map[string]bool
-	jukeboxList  []BGMTrack
+	custom      CustomAudioConfig
+	defaultSFX  map[string]string
+	sfxFiles    map[string]string
+	bgmFiles    map[BGMCategory][]string
+	sfxCache    map[string][]int16
+	bgmCache    map[string][]int16
+	bgmOrder    []string // LRU order (oldest first, capped at maxBGMCacheTracks)
+	sfxLoading  map[string]bool
+	jukeboxList []BGMTrack
 
 	currentCat   BGMCategory
 	currentTrack string
@@ -528,12 +528,34 @@ func (e *Engine) SetJukeboxMode(mode JukeboxMode) {
 	e.custom.JukeboxMode = mode
 	if mode == JukeboxLoopOne || mode == JukeboxLock {
 		e.bgmLoop = true
-	} else if mode == JukeboxShuffle {
-		e.bgmLoop = false
+		if e.currentTrack != "" {
+			e.custom.LockedTrack = e.currentTrack
+		}
+	} else {
+		e.custom.LockedTrack = ""
+		if mode == JukeboxShuffle {
+			e.bgmLoop = false
+		}
 	}
 	cfg := e.custom
 	e.mu.Unlock()
 	_ = saveCustomConfig(e.root, cfg)
+}
+
+// StickTrack selects a single BGM track and locks playback to it across all screens, duels, and restarts.
+func (e *Engine) StickTrack(path string, cat BGMCategory) {
+	if e == nil || path == "" {
+		return
+	}
+	clean := filepath.Clean(path)
+	e.mu.Lock()
+	e.custom.JukeboxMode = JukeboxLock
+	e.custom.LockedTrack = clean
+	e.bgmLoop = true
+	cfg := e.custom
+	e.mu.Unlock()
+	_ = saveCustomConfig(e.root, cfg)
+	e.PlayTrack(clean, cat)
 }
 
 // TogglePauseBGM pauses or resumes background music playback without losing position.
@@ -601,6 +623,12 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	e.currentCat = cat
 	e.currentTrack = filepath.Clean(path)
 	e.paused = false
+	var saveCfg *CustomAudioConfig
+	if (e.custom.JukeboxMode == JukeboxLock || e.custom.JukeboxMode == JukeboxLoopOne) && !strings.EqualFold(e.custom.LockedTrack, e.currentTrack) {
+		e.custom.LockedTrack = e.currentTrack
+		cp := e.custom
+		saveCfg = &cp
+	}
 
 	if pcm, ok := e.bgmCache[e.currentTrack]; ok {
 		e.touchBGMCacheLocked(e.currentTrack)
@@ -610,6 +638,9 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 		e.bgmStreaming = false
 		e.bgmFadeIn = TargetSampleRate / 12
 		e.mu.Unlock()
+		if saveCfg != nil {
+			_ = saveCustomConfig(e.root, *saveCfg)
+		}
 		return
 	}
 	target := e.currentTrack
@@ -619,6 +650,9 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	e.bgmStreaming = true
 	e.bgmFadeIn = TargetSampleRate / 12
 	e.mu.Unlock()
+	if saveCfg != nil {
+		_ = saveCustomConfig(e.root, *saveCfg)
+	}
 
 	loadBGM := func() {
 		var full []int16
@@ -794,6 +828,15 @@ func (e *Engine) PlayBGM(cat BGMCategory) {
 		e.mu.Unlock()
 		return
 	}
+	// On startup in Lock / Loop One mode, resume the persisted single BGM track automatically
+	if (e.custom.JukeboxMode == JukeboxLock || e.custom.JukeboxMode == JukeboxLoopOne) && e.currentTrack == "" && cat != BGMNone && e.custom.LockedTrack != "" {
+		if _, err := os.Stat(e.custom.LockedTrack); err == nil {
+			locked := e.custom.LockedTrack
+			e.mu.Unlock()
+			e.PlayTrack(locked, cat)
+			return
+		}
+	}
 	if cat == e.currentCat && e.currentTrack != "" {
 		e.mu.Unlock()
 		return
@@ -881,11 +924,25 @@ func (e *Engine) MixPCM(dst []byte) int {
 		var mixL, mixR int32
 
 		if bgmGain > 0 && len(e.bgmSamples) >= 2 {
+			// Compute smooth stereo crossfade window (~350ms) when looping full tracks
+			loopXfade := 0
+			if e.bgmLoop && !e.bgmStreaming && len(e.bgmSamples) >= TargetSampleRate*4 {
+				loopXfade = (TargetSampleRate / 3) * 2 // ~333ms stereo samples
+				maxXfade := (len(e.bgmSamples) / 8) &^ 1
+				if loopXfade > maxXfade {
+					loopXfade = maxXfade
+				}
+			}
 			if e.bgmPos+1 >= len(e.bgmSamples) {
 				if e.bgmStreaming {
 					// Background decoder is still appending PCM chunks; hold position briefly
 				} else if e.bgmLoop {
-					e.bgmPos = 0
+					if loopXfade > 0 {
+						// Head [0..loopXfade) was already crossfaded in during the tail
+						e.bgmPos = loopXfade
+					} else {
+						e.bgmPos = 0
+					}
 				} else {
 					e.bgmSamples = nil
 					if e.custom.JukeboxMode == JukeboxShuffle {
@@ -903,8 +960,22 @@ func (e *Engine) MixPCM(dst []byte) int {
 					g *= progress
 					e.bgmFadeIn--
 				}
-				mixL += int32(float64(e.bgmSamples[e.bgmPos]) * g)
-				mixR += int32(float64(e.bgmSamples[e.bgmPos+1]) * g)
+				sL := float64(e.bgmSamples[e.bgmPos])
+				sR := float64(e.bgmSamples[e.bgmPos+1])
+				if loopXfade > 0 {
+					rem := len(e.bgmSamples) - e.bgmPos
+					if rem <= loopXfade {
+						headPos := loopXfade - rem
+						if headPos >= 0 && headPos+1 < len(e.bgmSamples) {
+							t := float64(headPos) / float64(loopXfade)
+							s := t * t * (3.0 - 2.0*t) // smoothstep S-curve
+							sL = sL*(1.0-s) + float64(e.bgmSamples[headPos])*s
+							sR = sR*(1.0-s) + float64(e.bgmSamples[headPos+1])*s
+						}
+					}
+				}
+				mixL += int32(sL * g)
+				mixR += int32(sR * g)
 				e.bgmPos += 2
 			}
 		}

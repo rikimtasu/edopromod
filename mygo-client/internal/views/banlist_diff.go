@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"strings"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/theme"
@@ -53,7 +54,7 @@ func (a *App) renderBanlistDiffModal() {
 		newName := a.BanlistDiffNew.Get()
 		query := a.BanlistDiffQuery.Get()
 		onlyDeck := a.BanlistDiffOnlyDeck.Get()
-		preferOCG := a.SetPreferOCG.Get()
+		useJA := strings.HasPrefix(strings.ToLower(a.SetLanguage.Get()), "ja")
 
 		db := a.GetDB()
 		var oldBL, newBL *data.Banlist
@@ -61,7 +62,7 @@ func (a *App) renderBanlistDiffModal() {
 			oldBL = db.BanlistByName(oldName)
 			newBL = db.BanlistByName(newName)
 		}
-		fullRep := data.CompareBanlists(oldBL, newBL, db, a.CurrentDeck.Get(), preferOCG)
+		fullRep := data.CompareBanlists(oldBL, newBL, db, a.CurrentDeck.Get(), useJA)
 		rep := data.FilterBanlistDiff(fullRep, query, onlyDeck)
 
 		ui.Box().Style(
@@ -97,7 +98,7 @@ func (a *App) renderBanlistDiffModal() {
 					if len(names) > 0 {
 						ui.Select(a.BanlistDiffOld, names).Style(s.Grow(1), s.MinWidth(180))
 					}
-					ui.Button("⇄ " + a.T("banlist.swap")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button("⇄ "+a.T("banlist.swap")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						o, n := a.BanlistDiffOld.Get(), a.BanlistDiffNew.Get()
 						a.BanlistDiffOld.Set(n)
 						a.BanlistDiffNew.Set(o)

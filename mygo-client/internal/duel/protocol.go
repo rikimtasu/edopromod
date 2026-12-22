@@ -240,7 +240,18 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 	buf[17] = byte(drawCount)
 	binary.LittleEndian.PutUint16(buf[18:20], uint16(timeLimit))
 
-	flags, forbiddenTypes := data.HostMasterRuleFlags(preset.Rule)
+	var flags uint64
+	var forbiddenTypes uint32
+	if preset.UseCustomFlags || strings.EqualFold(strings.TrimSpace(preset.Rule), "Custom") {
+		flags = preset.CustomFlags
+		forbiddenTypes = preset.ForbiddenTypes
+	} else {
+		flags, forbiddenTypes = data.HostMasterRuleFlags(preset.Rule)
+		forbiddenTypes |= preset.ForbiddenTypes
+	}
+	if preset.TCGSegoc {
+		flags |= data.DuelFlagTCGSegoc()
+	}
 	if preset.Relay {
 		flags |= data.DuelFlagRelay()
 	}
@@ -259,6 +270,7 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 	binary.LittleEndian.PutUint32(buf[40:44], uint32(bestOf))
 	binary.LittleEndian.PutUint32(buf[44:48], uint32(flags&0xffffffff))
 	binary.LittleEndian.PutUint32(buf[48:52], forbiddenTypes)
+	binary.LittleEndian.PutUint16(buf[52:54], preset.ExtraRules)
 
 	if preset.NoCheckSize {
 		binary.LittleEndian.PutUint16(buf[54:56], 0)

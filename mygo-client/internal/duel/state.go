@@ -316,6 +316,8 @@ type DuelState struct {
 	Phase      uint16
 	Winner     int // -1=ongoing, 0=You, 1=Opponent, 2=Draw
 	WinReason  int
+	StartTime  time.Time
+	EndTime    time.Time
 
 	MZone      [2][7]*FieldCard // 0..4 MMZ, 5..6 EMZ
 	SZone      [2][8]*FieldCard // 0..4 STZ, 5 Field, 6..7 Pendulum
@@ -973,8 +975,29 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.ExtraCount[s.mapPlayer(0)] = e0
 		s.DeckCount[s.mapPlayer(1)] = d1
 		s.ExtraCount[s.mapPlayer(1)] = e1
+		// Reset field zones and per-duel stats cleanly so rematches and Best-of-3 games start fresh.
+		s.MZone = [2][7]*FieldCard{}
+		s.SZone = [2][8]*FieldCard{}
+		s.Hand = [2][]*FieldCard{}
+		s.Grave = [2][]*FieldCard{}
+		s.Removed = [2][]*FieldCard{}
+		s.Extra = [2][]*FieldCard{}
+		s.ChainStack = nil
+		s.ActivePrompt = Prompt{Kind: PromptNone}
+		s.SelectedIdxs = map[int]bool{}
+		s.TargetedZones = nil
+		s.ConfirmedZones = nil
+		s.RevealedCards = nil
+		s.RevealedTitle = ""
+		s.OpponentSeen = nil
+		s.UsedThisTurn = nil
+		s.MutedPromptCodes = nil
+		s.LogEntries = nil
 		s.Turn = 0
 		s.Winner = -1
+		s.WinReason = 0
+		s.StartTime = time.Now()
+		s.EndTime = time.Time{}
 		s.LastBanner = "Duel Start!"
 		s.LPHistory = nil
 		s.RecordLP("Start")
@@ -984,6 +1007,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		w := r.u8()
 		reason := int(r.u8())
 		s.WinReason = reason
+		s.EndTime = time.Now()
 		if w == 2 {
 			s.Winner = 2
 			s.LastBanner = "Draw!"

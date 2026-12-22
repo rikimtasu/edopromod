@@ -103,33 +103,41 @@ type App struct {
 	LockedRoomTarget  *ui.Signal[*data.RoomInfo]
 
 	// Host Room Modal
-	HostOpen         *ui.Signal[bool]
-	HostPresets      *ui.Signal[[]data.RoomPreset]
-	HostPresetName   *ui.Signal[string]
-	HostBanlist      *ui.Signal[string]
-	HostAllowedCards *ui.Signal[string]
-	HostMode         *ui.Signal[string]
-	lastHostMode     string
-	HostRule         *ui.Signal[string]
-	HostLP           *ui.Signal[string]
-	HostHand         *ui.Signal[string]
-	HostDraw         *ui.Signal[string]
-	HostTime         *ui.Signal[string]
-	HostTeam1        *ui.Signal[string]
-	HostTeam2        *ui.Signal[string]
-	HostBestOf       *ui.Signal[string]
-	HostRelay        *ui.Signal[bool]
-	HostNoCheck      *ui.Signal[bool]
-	HostNoCheckSize  *ui.Signal[bool]
-	HostNoShuffle    *ui.Signal[bool]
-	HostMainMin      *ui.Signal[string]
-	HostMainMax      *ui.Signal[string]
-	HostExtraMin     *ui.Signal[string]
-	HostExtraMax     *ui.Signal[string]
-	HostSideMin      *ui.Signal[string]
-	HostSideMax      *ui.Signal[string]
-	HostNotes        *ui.Signal[string]
-	HostPass         *ui.Signal[string]
+	HostOpen           *ui.Signal[bool]
+	HostTab            *ui.Signal[string]
+	HostPresets        *ui.Signal[[]data.RoomPreset]
+	HostPresetName     *ui.Signal[string]
+	HostBanlist        *ui.Signal[string]
+	HostAllowedCards   *ui.Signal[string]
+	HostMode           *ui.Signal[string]
+	lastHostMode       string
+	HostRule           *ui.Signal[string]
+	lastHostRule       string
+	HostLP             *ui.Signal[string]
+	HostHand           *ui.Signal[string]
+	HostDraw           *ui.Signal[string]
+	HostTime           *ui.Signal[string]
+	HostTeam1          *ui.Signal[string]
+	HostTeam2          *ui.Signal[string]
+	HostBestOf         *ui.Signal[string]
+	HostRelay          *ui.Signal[bool]
+	HostTCGSegoc       *ui.Signal[bool]
+	HostNoCheck        *ui.Signal[bool]
+	HostNoCheckSize    *ui.Signal[bool]
+	HostNoShuffle      *ui.Signal[bool]
+	HostMainMin        *ui.Signal[string]
+	HostMainMax        *ui.Signal[string]
+	HostExtraMin       *ui.Signal[string]
+	HostExtraMax       *ui.Signal[string]
+	HostSideMin        *ui.Signal[string]
+	HostSideMax        *ui.Signal[string]
+	HostNotes          *ui.Signal[string]
+	HostPass           *ui.Signal[string]
+	HostPort           *ui.Signal[string]
+	HostCustomFlags    *ui.Signal[uint64]
+	HostForbiddenTypes *ui.Signal[uint32]
+	HostExtraRules     *ui.Signal[uint16]
+	HostExtraRulesOpen *ui.Signal[bool]
 
 	// Direct IP:Port Connect modal (Vanilla LAN / Custom Server)
 	DirectOpen         *ui.Signal[bool]
@@ -322,6 +330,33 @@ type App struct {
 	SetCustomCover        *ui.Signal[string]
 	SetCustomPlaymat      *ui.Signal[string]
 	SetPlayerAvatar       *ui.Signal[string]
+	// EDOPro Quick Settings: Client
+	SetShowScopeLabels    *ui.Signal[bool]
+	SetHideArchetypes     *ui.Signal[bool]
+	SetFilterBotsByMR     *ui.Signal[bool]
+	SetUIScale            *ui.Signal[string]
+	SetHideHandsInReplays *ui.Signal[bool]
+	SetIgnoreDeckLimits   *ui.Signal[bool]
+	SetNoCheckUpdates     *ui.Signal[bool]
+	SetConfirmClearDeck   *ui.Signal[bool]
+	SetSkin               *ui.Signal[string]
+	DeckClearConfirmOpen  *ui.Signal[bool]
+	// EDOPro Quick Settings: Duel
+	SetMuteOpponents      *ui.Signal[bool]
+	SetMuteSpectators     *ui.Signal[bool]
+	SetQuickAnimations    *ui.Signal[bool]
+	SetTopdownField       *ui.Signal[bool]
+	SetKeepFieldAspect    *ui.Signal[bool]
+	SetKeepCardAspect     *ui.Signal[bool]
+	SetAlignPhaseRight    *ui.Signal[bool]
+	SetHideChainButtons   *ui.Signal[bool]
+	SetAutoChainOrder     *ui.Signal[bool]
+	SetDrawDottedLines    *ui.Signal[bool]
+	SetAutoMonsterPlace   *ui.Signal[bool]
+	SetRandomizePlace     *ui.Signal[bool]
+	SetAutoSTPlace        *ui.Signal[bool]
+	SetFakeDelay          *ui.Signal[bool]
+	SetAutoRPS            *ui.Signal[bool]
 	BotVersion            *ui.Signal[string]
 	BotLatestVersion      *ui.Signal[string]
 	BotInstalledOK        *ui.Signal[bool]
@@ -340,6 +375,12 @@ type App struct {
 	JukeboxQuery  *ui.Signal[string]
 	AudioCustTab  *ui.Signal[string]
 	AudioRev      *ui.Signal[int]
+
+	// Live local clock & global Card Art Lightbox state
+	ClockText          *ui.Signal[string]
+	ArtLightboxCode    *ui.Signal[uint32]
+	ArtLightboxFullArt *ui.Signal[bool]
+	ArtLightboxZoom    *ui.Signal[bool]
 
 	// Live FPS tracker (for ShowFPS overlay)
 	fpsFrames int
@@ -457,33 +498,41 @@ func NewApp(root string, dispatch func(func())) *App {
 		LockedRoomPass:    ui.NewSignal(""),
 		LockedRoomTarget:  ui.NewSignal[*data.RoomInfo](nil),
 
-		HostOpen:         ui.NewSignal(false),
-		HostPresets:      newSliceSignal(data.AllRoomPresets(root)),
-		HostPresetName:   ui.NewSignal(""),
-		HostBanlist:      ui.NewSignal("N/A (Unlimited)"),
-		HostAllowedCards: ui.NewSignal("OCG/TCG"),
-		HostMode:         ui.NewSignal("Match (Bo3)"),
-		lastHostMode:     "Match (Bo3)",
-		HostRule:         ui.NewSignal("MR5"),
-		HostLP:           ui.NewSignal("8000"),
-		HostHand:         ui.NewSignal("5"),
-		HostDraw:         ui.NewSignal("1"),
-		HostTime:         ui.NewSignal("180"),
-		HostTeam1:        ui.NewSignal("1"),
-		HostTeam2:        ui.NewSignal("1"),
-		HostBestOf:       ui.NewSignal("3"),
-		HostRelay:        ui.NewSignal(false),
-		HostNoCheck:      ui.NewSignal(false),
-		HostNoCheckSize:  ui.NewSignal(false),
-		HostNoShuffle:    ui.NewSignal(false),
-		HostMainMin:      ui.NewSignal("40"),
-		HostMainMax:      ui.NewSignal("60"),
-		HostExtraMin:     ui.NewSignal("0"),
-		HostExtraMax:     ui.NewSignal("15"),
-		HostSideMin:      ui.NewSignal("0"),
-		HostSideMax:      ui.NewSignal("15"),
-		HostNotes:        ui.NewSignal(""),
-		HostPass:         ui.NewSignal(""),
+		HostOpen:           ui.NewSignal(false),
+		HostTab:            ui.NewSignal("duel"),
+		HostPresets:        newSliceSignal(data.AllRoomPresets(root)),
+		HostPresetName:     ui.NewSignal(""),
+		HostBanlist:        ui.NewSignal("N/A (Unlimited)"),
+		HostAllowedCards:   ui.NewSignal("OCG/TCG"),
+		HostMode:           ui.NewSignal("Match (Bo3)"),
+		lastHostMode:       "Match (Bo3)",
+		HostRule:           ui.NewSignal("MR5"),
+		lastHostRule:       "MR5",
+		HostLP:             ui.NewSignal("8000"),
+		HostHand:           ui.NewSignal("5"),
+		HostDraw:           ui.NewSignal("1"),
+		HostTime:           ui.NewSignal("180"),
+		HostTeam1:          ui.NewSignal("1"),
+		HostTeam2:          ui.NewSignal("1"),
+		HostBestOf:         ui.NewSignal("3"),
+		HostRelay:          ui.NewSignal(false),
+		HostTCGSegoc:       ui.NewSignal(false),
+		HostNoCheck:        ui.NewSignal(false),
+		HostNoCheckSize:    ui.NewSignal(false),
+		HostNoShuffle:      ui.NewSignal(false),
+		HostMainMin:        ui.NewSignal("40"),
+		HostMainMax:        ui.NewSignal("60"),
+		HostExtraMin:       ui.NewSignal("0"),
+		HostExtraMax:       ui.NewSignal("15"),
+		HostSideMin:        ui.NewSignal("0"),
+		HostSideMax:        ui.NewSignal("15"),
+		HostNotes:          ui.NewSignal(""),
+		HostPass:           ui.NewSignal(""),
+		HostPort:           ui.NewSignal("7911"),
+		HostCustomFlags:    ui.NewSignal[uint64](0x2E800),
+		HostForbiddenTypes: ui.NewSignal[uint32](0),
+		HostExtraRules:     ui.NewSignal[uint16](0),
+		HostExtraRulesOpen: ui.NewSignal(false),
 
 		DirectOpen:         ui.NewSignal(false),
 		DirectHost:         ui.NewSignal("127.0.0.1"),
@@ -663,6 +712,31 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetCustomCover:        ui.NewSignal(cfg.CustomCover),
 		SetCustomPlaymat:      ui.NewSignal(cfg.CustomPlaymat),
 		SetPlayerAvatar:       ui.NewSignal(cfg.PlayerAvatar),
+		SetShowScopeLabels:    ui.NewSignal(cfg.ShowScopeLabels),
+		SetHideArchetypes:     ui.NewSignal(cfg.HideArchetypes),
+		SetFilterBotsByMR:     ui.NewSignal(cfg.FilterBotsByMR),
+		SetUIScale:            ui.NewSignal(fmt.Sprintf("%d", cfg.UIScale)),
+		SetHideHandsInReplays: ui.NewSignal(cfg.HideHandsInReplays),
+		SetIgnoreDeckLimits:   ui.NewSignal(cfg.IgnoreDeckLimits),
+		SetNoCheckUpdates:     ui.NewSignal(cfg.NoCheckUpdates),
+		SetConfirmClearDeck:   ui.NewSignal(cfg.ConfirmClearDeck),
+		SetSkin:               ui.NewSignal(cfg.Skin),
+		DeckClearConfirmOpen:  ui.NewSignal(false),
+		SetMuteOpponents:      ui.NewSignal(cfg.MuteOpponents),
+		SetMuteSpectators:     ui.NewSignal(cfg.MuteSpectators),
+		SetQuickAnimations:    ui.NewSignal(cfg.QuickAnimations),
+		SetTopdownField:       ui.NewSignal(!cfg.Field3D),
+		SetKeepFieldAspect:    ui.NewSignal(cfg.KeepFieldAspect),
+		SetKeepCardAspect:     ui.NewSignal(cfg.KeepCardAspect),
+		SetAlignPhaseRight:    ui.NewSignal(cfg.AlignPhaseRight),
+		SetHideChainButtons:   ui.NewSignal(cfg.HideChainButtons),
+		SetAutoChainOrder:     ui.NewSignal(cfg.AutoChainOrder),
+		SetDrawDottedLines:    ui.NewSignal(cfg.DrawDottedLines),
+		SetAutoMonsterPlace:   ui.NewSignal(cfg.AutoMonsterPlace),
+		SetRandomizePlace:     ui.NewSignal(cfg.RandomizePlace),
+		SetAutoSTPlace:        ui.NewSignal(cfg.AutoSTPlace),
+		SetFakeDelay:          ui.NewSignal(cfg.FakeDelay),
+		SetAutoRPS:            ui.NewSignal(cfg.AutoRPS),
 		BotVersion:            ui.NewSignal(botVer),
 		BotLatestVersion:      ui.NewSignal(""),
 		BotInstalledOK:        ui.NewSignal(botOK),
@@ -675,12 +749,16 @@ func NewApp(root string, dispatch func(func())) *App {
 		ReposSyncing:          ui.NewSignal(false),
 		ReposStatus:           ui.NewSignal(""),
 
-		JukeboxOpen:   ui.NewSignal(false),
-		JukeboxFilter: ui.NewSignal(""),
-		JukeboxQuery:  ui.NewSignal(""),
-		AudioCustTab:  ui.NewSignal("bgm"),
-		AudioRev:      ui.NewSignal(0),
-		fpsLast:       time.Now(),
+		JukeboxOpen:        ui.NewSignal(false),
+		JukeboxFilter:      ui.NewSignal(""),
+		JukeboxQuery:       ui.NewSignal(""),
+		AudioCustTab:       ui.NewSignal("bgm"),
+		AudioRev:           ui.NewSignal(0),
+		ClockText:          ui.NewSignal(time.Now().Format("15:04")),
+		ArtLightboxCode:    ui.NewSignal[uint32](0),
+		ArtLightboxFullArt: ui.NewSignal(false),
+		ArtLightboxZoom:    ui.NewSignal(false),
+		fpsLast:            time.Now(),
 
 		DeckMobilePane:  ui.NewSignal("deck"),
 		DuelMobileSheet: ui.NewSignal(false),
@@ -706,6 +784,22 @@ func NewApp(root string, dispatch func(func())) *App {
 	}
 	if dispatch != nil && a.Audio != nil {
 		a.Audio.PlayBGM(audio.BGMMenu)
+	}
+	if dispatch != nil {
+		go func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			last := time.Now().Format("15:04")
+			for range ticker.C {
+				cur := time.Now().Format("15:04")
+				if cur != last {
+					last = cur
+					a.uiDo(func() {
+						a.ClockText.Set(cur)
+					})
+				}
+			}
+		}()
 	}
 	return a
 }
@@ -1545,6 +1639,7 @@ func (a *App) View() {
 		a.renderSaveAsModal()
 		a.renderRenameDeckModal()
 		a.renderDeleteDeckModal()
+		a.renderClearDeckConfirmModal()
 		a.renderHandTestSettingsModal()
 		a.renderConsistencyModal()
 		a.renderShortcutsModal()
@@ -1560,6 +1655,7 @@ func (a *App) View() {
 		a.renderDeckOrganizerModal()
 		a.renderDeckSnapshotsModal()
 		a.renderJukeboxModal()
+		a.renderCardArtLightbox()
 		a.renderSyncBanner()
 		a.renderToast()
 		a.renderFPSOverlay()
@@ -1595,6 +1691,7 @@ func (a *App) renderTopBar() {
 						ui.Text("EDOPROMOD").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+						a.renderClockPill()
 						a.renderUtilityIcon(theme.IconMusic, theme.ColorAccent, func() {
 							a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
 						})
@@ -1674,6 +1771,7 @@ func (a *App) renderTopBar() {
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Height(s.Fill)).Children(func() {
+				a.renderClockPill()
 				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(116))
 				ui.Box().Style(
 					s.Height(34),

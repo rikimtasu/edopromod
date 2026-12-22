@@ -35,7 +35,7 @@ func makeTestZip(t *testing.T, topDir string, files map[string]string) []byte {
 
 func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 	deltaZip := makeTestZip(t, "DeltaBagooska-master", map[string]string{
-		"strings.conf": "!system 500 Select card\n",
+		"strings.conf":  "!system 500 Select card\n",
 		"script/c1.lua": "-- delta script\n",
 	})
 	lflistZip := makeTestZip(t, "LFLists-master", map[string]string{

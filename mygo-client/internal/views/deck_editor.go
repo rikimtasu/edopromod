@@ -209,10 +209,10 @@ func (a *App) renderDeckCanvas(compact bool) {
 					ui.Dynamic(func() {
 						canUndo := a.DeckCanUndo.Get()
 						canRedo := a.DeckCanRedo.Get()
-						ui.Button("↶ " + a.T("deck.undo")).Disabled(!canUndo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.Button("↶ "+a.T("deck.undo")).Disabled(!canUndo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 							a.undoDeck()
 						}).KeyShortcuts(ui.Cmd, ui.KeyZ)
-						ui.Button("↷ " + a.T("deck.redo")).Disabled(!canRedo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.Button("↷ "+a.T("deck.redo")).Disabled(!canRedo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 							a.redoDeck()
 						}).KeyShortcuts(ui.Cmd, ui.KeyY)
 					})
@@ -234,14 +234,14 @@ func (a *App) renderDeckCanvas(compact bool) {
 						}
 					})
 					ui.Button(a.T("deck.clear_deck")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						if d := a.CurrentDeck.Get(); d != nil {
-							a.pushDeckUndo()
-							d.Main = nil
-							d.Extra = nil
-							d.Side = nil
-							a.DeckDirty.Set(true)
-							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+						if a.CurrentDeck.Get() == nil {
+							return
 						}
+						if a.SetConfirmClearDeck.Get() {
+							a.DeckClearConfirmOpen.Set(true)
+							return
+						}
+						a.clearCurrentDeckNow()
 					})
 					ui.Button(a.T("deck.ydke")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.YDKEError.Set("")
@@ -560,7 +560,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 					).OnClick(func() {
 						a.SearchFavOnly.Set(!favOnly)
 					}).Children(func() {
-						ui.Text("★ " + a.T("deck.staples")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg))
+						ui.Text("★ "+a.T("deck.staples")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg))
 					})
 				})
 			})
@@ -818,6 +818,45 @@ func (a *App) renderCardPool(fullWidth bool) {
 	})
 }
 
+func (a *App) clearCurrentDeckNow() {
+	if d := a.CurrentDeck.Get(); d != nil {
+		a.pushDeckUndo()
+		d.Main = nil
+		d.Extra = nil
+		d.Side = nil
+		a.DeckDirty.Set(true)
+		a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	}
+}
+
+func (a *App) renderClearDeckConfirmModal() {
+	ui.Dynamic(func() {
+		if !a.DeckClearConfirmOpen.Get() {
+			return
+		}
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Background(theme.ScrimOverlay), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Sp3),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill), s.MaxWidth(360), s.Background(theme.ColorSurface),
+				s.BorderWidth(1), s.BorderColor(theme.AccentBorder), s.Radius(10),
+				s.Padding(theme.Sp5), s.Gap(theme.Sp3),
+			).Children(func() {
+				ui.Text("Clear Deck?").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.Text("Remove all cards from Main, Extra, and Side Deck?").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+					ui.Button(a.T("common.cancel")).OnClick(func() { a.DeckClearConfirmOpen.Set(false) })
+					ui.PrimaryButton(a.T("deck.clear_deck")).OnClick(func() {
+						a.DeckClearConfirmOpen.Set(false)
+						a.clearCurrentDeckNow()
+					})
+				})
+			})
+		})
+	})
+}
+
 func (a *App) addCardToDeck(id uint32, toSide bool) {
 	d := a.CurrentDeck.Get()
 	if d == nil {
@@ -825,10 +864,20 @@ func (a *App) addCardToDeck(id uint32, toSide bool) {
 		a.CurrentDeck.Set(d)
 	}
 	before := snapshotDeck(d)
-	msg, ok := d.AddCard(a.GetDB(), id, toSide)
-	if !ok {
-		a.ShowToast(msg)
-		return
+	if a.SetIgnoreDeckLimits.Get() {
+		if toSide {
+			d.Side = append(d.Side, id)
+		} else if db := a.GetDB(); db != nil && db.Cards[id] != nil && db.Cards[id].IsExtra() {
+			d.Extra = append(d.Extra, id)
+		} else {
+			d.Main = append(d.Main, id)
+		}
+	} else {
+		msg, ok := d.AddCard(a.GetDB(), id, toSide)
+		if !ok {
+			a.ShowToast(msg)
+			return
+		}
 	}
 	a.deckUndoStack = append(a.deckUndoStack, before)
 	if len(a.deckUndoStack) > maxDeckUndoHistory {

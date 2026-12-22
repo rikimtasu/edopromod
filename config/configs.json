@@ -65,17 +65,6 @@
 			"roomlist_type": "preset_only"
 		},
 		{
-			"name": "KoishiPro / SrvPro 23333",
-			"address": "s1.ygo233.com",
-			"duelport": 23333,
-			"roomaddress": "s1.ygo233.com",
-			"roomlistprotocol": "http",
-			"roomlistport": 23333,
-			"protocol": "srvpro",
-			"pinned_top": true,
-			"roomlist_type": "preset_only"
-		},
-		{
 			"name": "KoishiPro OCG / AI (7210)",
 			"address": "koishi.momobako.com",
 			"duelport": 7210,

@@ -288,6 +288,33 @@ func (a *App) renderJukeboxNowPlaying(eng *audio.Engine, st audio.JukeboxStatus)
 					a.ToggleMute()
 					a.bumpAudioUI()
 				})
+				stickActive := st.Mode == audio.JukeboxLock || st.Mode == audio.JukeboxLoopOne
+				stickLbl := "Stick to BGM"
+				stickBg := theme.ColorSurface
+				stickFg := theme.InkSecondary
+				stickBc := theme.ColorBorder
+				if stickActive {
+					stickLbl = "✓ Sticking to BGM"
+					stickBg = theme.AccentSubtle
+					stickFg = theme.ColorAccent
+					stickBc = theme.ColorAccent
+				}
+				ui.Box().Style(
+					s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
+					s.Background(stickBg), s.BorderWidth(1), s.BorderColor(stickBc),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					if stickActive {
+						eng.SetJukeboxMode(audio.JukeboxAuto)
+					} else if st.Path != "" {
+						eng.StickTrack(st.Path, st.Category)
+					} else {
+						eng.SetJukeboxMode(audio.JukeboxLock)
+					}
+					a.bumpAudioUI()
+				}).Children(func() {
+					ui.Text(stickLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(stickFg))
+				})
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {

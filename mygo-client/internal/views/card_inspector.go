@@ -237,7 +237,11 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 								s.Radius(6),
 								s.Padding(3),
 								s.Background(theme.ColorCanvas),
-							).Children(func() {
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.BorderColor(theme.ColorAccent)),
+							).OnClick(func() {
+								a.OpenCardArtLightbox(card.ID)
+							}).Children(func() {
 								ui.Image(bm).Fit(ui.Contain).Style(s.Width(96), s.Height(140), s.Radius(4))
 							})
 							if lim < 3 {
@@ -690,7 +694,7 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 			renderCardFrameBar(card)
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Sp3)).Children(func() {
-			ui.Box().Style(
+			artBox := ui.Box().Style(
 				s.Padding(3),
 				s.Radius(6),
 				s.Background(theme.ColorCanvas),
@@ -698,7 +702,13 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 				s.BorderColor(frameCol.Alpha(0.85)),
 				s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Color: s.RGBA(0, 0, 0, 0.45)}),
 				s.Shrink(0),
-			).Children(func() {
+			)
+			if card != nil {
+				artBox = artBox.Style(s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.ColorAccent))).OnClick(func() {
+					a.OpenCardArtLightbox(card.ID)
+				})
+			}
+			artBox.Children(func() {
 				ui.Image(bm).Fit(ui.Contain).Style(s.Width(artW), s.Height(artH), s.Radius(4))
 			})
 

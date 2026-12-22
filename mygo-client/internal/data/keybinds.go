@@ -128,8 +128,8 @@ func ValidKeyNames() []string {
 
 // KeybindStore persists user-customized keyboard shortcuts in config/keybinds.json.
 type KeybindStore struct {
-	Path      string                        `json:"-"`
-	Overrides map[KeybindAction]KeyBinding  `json:"overrides"`
+	Path      string                       `json:"-"`
+	Overrides map[KeybindAction]KeyBinding `json:"overrides"`
 }
 
 func KeybindStorePath(root string) string {

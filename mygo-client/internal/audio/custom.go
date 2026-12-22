@@ -23,6 +23,7 @@ type CustomAudioConfig struct {
 	BGMOverrides  map[BGMCategory]string `json:"bgm_overrides"`
 	JukeboxTracks []string               `json:"jukebox_tracks"`
 	JukeboxMode   JukeboxMode            `json:"jukebox_mode"`
+	LockedTrack   string                 `json:"locked_track,omitempty"`
 }
 
 // SFXInfo describes one configurable sound effect event for the Settings UI.

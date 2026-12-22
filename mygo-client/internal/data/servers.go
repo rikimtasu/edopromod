@@ -161,6 +161,7 @@ const (
 	duelTCGSegocFirstTrigger   uint64 = 0x200000000
 	duelTCGFastEffectIgnition  uint64 = 0x400000000
 	duelExtraDeckRitual        uint64 = 0x800000000
+	duelNormalSummonFaceUpDef  uint64 = 0x1000000000
 
 	duelModeSpeed = duel3ColumnsField | duelNoMainPhase2 | duelTrapMonstersNotUseZone | duelTriggerOnlyInLoc
 	duelModeRush  = duel3ColumnsField | duelNoMainPhase2 | duelNoStandbyPhase | duel1stTurnDraw |
@@ -285,7 +286,89 @@ func AllowedCardsToRule(allowed string) uint8 {
 
 // MasterRuleOptions returns all selectable Master Rule & alternate format presets for room creation.
 func MasterRuleOptions() []string {
-	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "GOAT", "Speed", "Rush"}
+	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "GOAT", "Speed", "Rush", "Custom"}
+}
+
+// CustomDuelRule describes a single EDOPro Custom Rule bitmask checkbox.
+type CustomDuelRule struct {
+	Mask  uint64
+	Label string
+}
+
+// CustomDuelRules returns all 32 EDOPro custom game rule checkboxes in vanilla order.
+func CustomDuelRules() []CustomDuelRule {
+	return []CustomDuelRule{
+		{duelOCGObsoleteIgnition, "OCG Ignition Priority"},
+		{duel1stTurnDraw, "First turn draw"},
+		{duel1FaceUpField, "1 Field Spell"},
+		{duelPZone, "Pendulum Zones"},
+		{duelSeparatePZone, "Separate Pendulum Zones"},
+		{duelEMZone, "Extra Monster Zones"},
+		{duelFSXMMZone, "Fusion Synchro Xyz summonable anywhere"},
+		{duelTrapMonstersNotUseZone, "Trap Monsters don't occupy Spell/Trap Zone"},
+		{duelReturnToDeckTriggers, "Effects activate face-down in the Main and Extra Decks"},
+		{duelTriggerOnlyInLoc, "Trigger Effects only activate in the correct location"},
+		{duelSpSummonOnceOldNegate, "Negated summons count for OPT restrictions"},
+		{duelCannotSummonOathOld, "Negated summons count for activation restrictions"},
+		{duelNoStandbyPhase, "No Standby Phase"},
+		{duelNoMainPhase2, "No Main Phase 2"},
+		{duel3ColumnsField, "Three-column field"},
+		{duelDrawUntil5, "Normal draw until 5 in hand"},
+		{duelNoHandLimit, "Unlimited hand size"},
+		{duelUnlimitedSummons, "Unlimited Normal Summons"},
+		{duelInvertedQuickPriority, "Inverted Quick Priority"},
+		{duelUseTrapsInNewChain, "Traps must wait resolving"},
+		{duel6StepBattleStep, "6 substeps Battle Step"},
+		{duelTriggerPrivateKnow, "Trigger even if private knowledge"},
+		{duelEquipNotSentMissingTgt, "To-be equip cards not destroyed on target miss"},
+		{duel0ATKDestroyed, "0 ATK vs 0 ATK destroys both monsters"},
+		{duelStoreAttackReplays, "Store attack replays"},
+		{duelSingleChainDamageSub, "Only 1 Chain in damage substep"},
+		{duelCanReposNonSumPlayer, "Can change position if summoned by your opponent"},
+		{duelTCGSegocNonPublic, "TCG SEGOC"},
+		{duelTCGSegocFirstTrigger, "SEGOC: First triggered effect first in chain"},
+		{duelTCGFastEffectIgnition, "GOAT Ignition Priority"},
+		{duelExtraDeckRitual, "Rituals placed in the Extra Deck"},
+		{duelNormalSummonFaceUpDef, "Normal Summon in face-up Defense position"},
+	}
+}
+
+// CardTypeFilter describes a single EDOPro Card Type filter checkbox.
+type CardTypeFilter struct {
+	Mask  uint32
+	Label string
+}
+
+// CardTypeFilters returns all 5 EDOPro forbidden Extra Deck card type filters.
+func CardTypeFilters() []CardTypeFilter {
+	return []CardTypeFilter{
+		{TypeFusion, "No Fusion"},
+		{TypeSynchro, "No Synchro"},
+		{TypeXyz, "No Xyz"},
+		{TypePendulum, "No Pendulum"},
+		{TypeLink, "No Link"},
+	}
+}
+
+// ExtraRuleOption describes an EDOPro HostInfo extra_rules bitmask toggle.
+type ExtraRuleOption struct {
+	Mask  uint16
+	Label string
+}
+
+// ExtraRuleOptions returns EDOPro Extra Rules toggles.
+func ExtraRuleOptions() []ExtraRuleOption {
+	return []ExtraRuleOption{
+		{0x0001, "Sealed Duel"},
+		{0x0002, "Booster Draft"},
+		{0x0004, "Concentration Duel"},
+		{0x0008, "Dimension Duel"},
+		{0x0010, "Turbo Duel (Speed World)"},
+		{0x0020, "Command Duel"},
+		{0x0040, "Skill Cards"},
+		{0x0080, "Deck Master"},
+		{0x0100, "Action Duel"},
+	}
 }
 
 // HostMasterRuleFlags maps a Host Room Master Rule / format selection to (duelFlags, forbiddenTypes).
@@ -319,6 +402,9 @@ func HostMasterRuleFlags(rule string) (uint64, uint32) {
 
 // DuelFlagRelay returns the EDOPro DUEL_RELAY bitmask.
 func DuelFlagRelay() uint64 { return duelRelay }
+
+// DuelFlagTCGSegoc returns the EDOPro DUEL_TCG_SEGOC_NONPUBLIC bitmask.
+func DuelFlagTCGSegoc() uint64 { return duelTCGSegocNonPublic }
 
 type configsFile struct {
 	Servers []ServerConfig `json:"servers"`

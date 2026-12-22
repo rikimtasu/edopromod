@@ -640,6 +640,19 @@ func (a *App) applyHostPreset(p data.RoomPreset) {
 	a.HostSideMax.Set(defaultStr(p.SideMax, "15"))
 	a.HostNotes.Set(p.Notes)
 	a.HostPass.Set(p.Password)
+	a.HostPort.Set(defaultStr(p.HostPort, "7911"))
+	flags, forb := data.HostMasterRuleFlags(p.Rule)
+	if p.UseCustomFlags || p.CustomFlags != 0 {
+		flags = p.CustomFlags
+		forb = p.ForbiddenTypes
+	} else if p.ForbiddenTypes != 0 {
+		forb |= p.ForbiddenTypes
+	}
+	a.lastHostRule = a.HostRule.Get()
+	a.HostCustomFlags.Set(flags)
+	a.HostForbiddenTypes.Set(forb)
+	a.HostTCGSegoc.Set(p.TCGSegoc || (flags&data.DuelFlagTCGSegoc() != 0))
+	a.HostExtraRules.Set(p.ExtraRules)
 }
 
 func defaultStr(val, fallback string) string {
@@ -657,32 +670,43 @@ func (a *App) currentHostPreset(name string) data.RoomPreset {
 			banlistHash = bl.Hash
 		}
 	}
+	rule := a.HostRule.Get()
+	customFlags := a.HostCustomFlags.Get()
+	forbTypes := a.HostForbiddenTypes.Get()
+	dfltFlags, dfltForb := data.HostMasterRuleFlags(rule)
+	useCustom := rule == "Custom" || customFlags != dfltFlags || forbTypes != dfltForb
 	return data.RoomPreset{
-		Name:         strings.TrimSpace(name),
-		Banlist:      banlistName,
-		BanlistHash:  banlistHash,
-		AllowedCards: a.HostAllowedCards.Get(),
-		Mode:         a.HostMode.Get(),
-		Rule:         a.HostRule.Get(),
-		LP:           a.HostLP.Get(),
-		Hand:         a.HostHand.Get(),
-		Draw:         a.HostDraw.Get(),
-		Time:         a.HostTime.Get(),
-		Team1:        a.HostTeam1.Get(),
-		Team2:        a.HostTeam2.Get(),
-		BestOf:       a.HostBestOf.Get(),
-		Relay:        a.HostRelay.Get(),
-		NoCheck:      a.HostNoCheck.Get(),
-		NoCheckSize:  a.HostNoCheckSize.Get(),
-		NoShuffle:    a.HostNoShuffle.Get(),
-		MainMin:      a.HostMainMin.Get(),
-		MainMax:      a.HostMainMax.Get(),
-		ExtraMin:     a.HostExtraMin.Get(),
-		ExtraMax:     a.HostExtraMax.Get(),
-		SideMin:      a.HostSideMin.Get(),
-		SideMax:      a.HostSideMax.Get(),
-		Notes:        a.HostNotes.Get(),
-		Password:     a.HostPass.Get(),
+		Name:           strings.TrimSpace(name),
+		Banlist:        banlistName,
+		BanlistHash:    banlistHash,
+		AllowedCards:   a.HostAllowedCards.Get(),
+		Mode:           a.HostMode.Get(),
+		Rule:           rule,
+		LP:             a.HostLP.Get(),
+		Hand:           a.HostHand.Get(),
+		Draw:           a.HostDraw.Get(),
+		Time:           a.HostTime.Get(),
+		Team1:          a.HostTeam1.Get(),
+		Team2:          a.HostTeam2.Get(),
+		BestOf:         a.HostBestOf.Get(),
+		Relay:          a.HostRelay.Get(),
+		TCGSegoc:       a.HostTCGSegoc.Get(),
+		NoCheck:        a.HostNoCheck.Get(),
+		NoCheckSize:    a.HostNoCheckSize.Get(),
+		NoShuffle:      a.HostNoShuffle.Get(),
+		MainMin:        a.HostMainMin.Get(),
+		MainMax:        a.HostMainMax.Get(),
+		ExtraMin:       a.HostExtraMin.Get(),
+		ExtraMax:       a.HostExtraMax.Get(),
+		SideMin:        a.HostSideMin.Get(),
+		SideMax:        a.HostSideMax.Get(),
+		Notes:          a.HostNotes.Get(),
+		Password:       a.HostPass.Get(),
+		HostPort:       a.HostPort.Get(),
+		UseCustomFlags: useCustom,
+		CustomFlags:    customFlags,
+		ForbiddenTypes: forbTypes,
+		ExtraRules:     a.HostExtraRules.Get(),
 	}
 }
 
@@ -723,6 +747,16 @@ func (a *App) renderHostRoomModal() {
 				a.HostTeam2.Set("2")
 				a.HostBestOf.Set("1")
 				a.HostRelay.Set(true)
+			}
+		}
+		// Sync Custom Rule flags when user switches the Master Rule dropdown
+		if rule := a.HostRule.Get(); rule != a.lastHostRule {
+			a.lastHostRule = rule
+			if rule != "Custom" {
+				f, forb := data.HostMasterRuleFlags(rule)
+				a.HostCustomFlags.Set(f)
+				a.HostForbiddenTypes.Set(forb)
+				a.HostTCGSegoc.Set(f&data.DuelFlagTCGSegoc() != 0)
 			}
 		}
 
@@ -824,84 +858,254 @@ func (a *App) renderHostRoomModal() {
 					})
 				})
 
-				// Scrollable Room Configuration Form
-				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3), s.Padding(0, theme.Sp1, 0, 0)).Children(func() {
-						formRow(a.T("host.banlist"), func() {
-							ui.Dynamic(func() {
-								lists := a.BanlistNames.Get()
-								if len(lists) == 0 {
-									lists = []string{"N/A (Unlimited)"}
-								}
-								ui.Select(a.HostBanlist, lists).Style(ctrlW)
-							})
-						})
-						formRow(a.T("host.allowed_cards"), func() {
-							ui.Select(a.HostAllowedCards, data.AllowedCardsOptions()).Style(ctrlW)
-						})
-						formRow(a.T("host.duel_mode"), func() {
-							ui.Select(a.HostMode, []string{"Match (Bo3)", "Single (Bo1)", "Tag (2v2)", "Relay"}).Style(ctrlW)
-						})
-						formRow(a.T("host.master_rule"), func() {
-							ui.Select(a.HostRule, data.MasterRuleOptions()).Style(ctrlW)
-						})
-						formRow(a.T("host.starting_lp"), func() {
-							ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(ctrlW)
-						})
-						formRow(a.T("host.hand_draw_time"), func() {
-							ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
-								ui.TextInput(a.HostHand).Placeholder("5").Style(s.Grow(1), s.MinWidth(0))
-								ui.TextInput(a.HostDraw).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
-								ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
-							})
-						})
-						formRow(a.T("host.teams_bestof"), func() {
-							ui.Row().Style(ctrlW, s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
-								ui.TextInput(a.HostTeam1).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
-								ui.TextInput(a.HostTeam2).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
-								ui.TextInput(a.HostBestOf).Placeholder("3").Style(s.Grow(1), s.MinWidth(0))
-								ui.Checkbox(a.HostRelay, a.T("host.relay"))
-							})
-						})
-						formRow(a.T("host.deck_rules"), func() {
-							ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
-								ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
-								ui.Checkbox(a.HostNoCheckSize, a.T("host.no_check_size"))
-								ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
-							})
-						})
-						ui.Dynamic(func() {
-							if a.HostNoCheckSize.Get() {
-								return
+				// Vanilla EDOPro 3-Tab Switcher: Duel | Deck Options | Custom Rule
+				ui.Dynamic(func() {
+					curTab := a.HostTab.Get()
+					tabs := []struct{ id, label string }{
+						{"duel", "Duel"},
+						{"deck", "Deck Options"},
+						{"custom", "Custom Rule"},
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Shrink(0)).Children(func() {
+						for _, t := range tabs {
+							id, lbl := t.id, t.label
+							active := curTab == id
+							bg := theme.ColorCanvas
+							fg := theme.InkMuted
+							bc := theme.ColorBorder
+							if active {
+								bg = theme.AccentSubtle
+								fg = theme.ColorAccent
+								bc = theme.ColorAccent
 							}
-							formRow(a.T("host.deck_sizes"), func() {
-								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
-									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-										ui.Text("Main").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.TextInput(a.HostMainMin).Placeholder("40").Style(s.Grow(1), s.MinWidth(0))
-										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-										ui.TextInput(a.HostMainMax).Placeholder("60").Style(s.Grow(1), s.MinWidth(0))
+							ui.Box().Style(
+								s.Grow(1), s.Padding(6, 10), s.Radius(6),
+								s.Background(bg), s.BorderWidth(1), s.BorderColor(bc),
+								s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+							).OnClick(func() { a.HostTab.Set(id) }).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+							})
+						}
+					})
+				})
+
+				// Scrollable Room Configuration Form (switches by active tab)
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					ui.Dynamic(func() {
+						tab := a.HostTab.Get()
+						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3), s.Padding(0, theme.Sp1, 0, 0)).Children(func() {
+							switch tab {
+							case "deck":
+								// EDOPro Deck Options tab
+								ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+									ui.Checkbox(a.HostNoShuffle, "Don't shuffle Deck")
+									ui.Checkbox(a.HostNoCheck, "Don't check Deck contents")
+									ui.Checkbox(a.HostNoCheckSize, "Don't check Deck size")
+								})
+								ui.Dynamic(func() {
+									if a.HostNoCheckSize.Get() {
+										ui.Text("Deck size limits disabled (0–999)").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										return
+									}
+									formRow("Minimum Main Deck size", func() {
+										ui.TextInput(a.HostMainMin).Placeholder("40").Style(s.Width(96))
 									})
-									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-										ui.Text("Extra").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.TextInput(a.HostExtraMin).Placeholder("0").Style(s.Grow(1), s.MinWidth(0))
-										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-										ui.TextInput(a.HostExtraMax).Placeholder("15").Style(s.Grow(1), s.MinWidth(0))
+									formRow("Maximum Main Deck size", func() {
+										ui.TextInput(a.HostMainMax).Placeholder("60").Style(s.Width(96))
 									})
-									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-										ui.Text("Side").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.TextInput(a.HostSideMin).Placeholder("0").Style(s.Grow(1), s.MinWidth(0))
-										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-										ui.TextInput(a.HostSideMax).Placeholder("15").Style(s.Grow(1), s.MinWidth(0))
+									formRow("Minimum Extra Deck size", func() {
+										ui.TextInput(a.HostExtraMin).Placeholder("0").Style(s.Width(96))
+									})
+									formRow("Maximum Extra Deck size", func() {
+										ui.TextInput(a.HostExtraMax).Placeholder("15").Style(s.Width(96))
+									})
+									formRow("Minimum Side Deck size", func() {
+										ui.TextInput(a.HostSideMin).Placeholder("0").Style(s.Width(96))
+									})
+									formRow("Maximum Side Deck size", func() {
+										ui.TextInput(a.HostSideMax).Placeholder("15").Style(s.Width(96))
 									})
 								})
-							})
-						})
-						formRow(a.T("host.notes"), func() {
-							ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(ctrlW)
-						})
-						formRow(a.T("host.password"), func() {
-							ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(ctrlW)
+
+							case "custom":
+								// EDOPro Custom Rule tab: ==Game rules== (32 flags) & ==Card Type filter== (5 flags)
+								curFlags := a.HostCustomFlags.Get()
+								curForb := a.HostForbiddenTypes.Get()
+								ui.Text("==Game rules==").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									for _, r := range data.CustomDuelRules() {
+										rule := r
+										checked := (curFlags & rule.Mask) != 0
+										boxBg := theme.ColorCanvas
+										boxBorder := theme.ColorBorder
+										mark := ""
+										if checked {
+											boxBg = theme.AccentSubtle
+											boxBorder = theme.ColorAccent
+											mark = "✓"
+										}
+										ui.Row().Style(
+											s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+											s.Padding(3, 6), s.Radius(4),
+											s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover)),
+										).OnClick(func() {
+											next := a.HostCustomFlags.Get() ^ rule.Mask
+											a.HostCustomFlags.Set(next)
+											if rule.Mask == data.DuelFlagTCGSegoc() {
+												a.HostTCGSegoc.Set((next & rule.Mask) != 0)
+											}
+											a.lastHostRule = "Custom"
+											a.HostRule.Set("Custom")
+										}).Children(func() {
+											ui.Box().Style(
+												s.Width(16), s.Height(16), s.Radius(3),
+												s.Background(boxBg), s.BorderWidth(1), s.BorderColor(boxBorder),
+												s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+											).Children(func() {
+												ui.Text(mark).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											})
+											ui.Text(rule.Label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk))
+										})
+									}
+								})
+								ui.Text("==Card Type filter==").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent), s.Padding(theme.Sp2, 0, 0, 0))
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									for _, cf := range data.CardTypeFilters() {
+										filter := cf
+										checked := (curForb & filter.Mask) != 0
+										boxBg := theme.ColorCanvas
+										boxBorder := theme.ColorBorder
+										mark := ""
+										if checked {
+											boxBg = theme.AccentSubtle
+											boxBorder = theme.ColorAccent
+											mark = "✓"
+										}
+										ui.Row().Style(
+											s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+											s.Padding(3, 6), s.Radius(4),
+											s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover)),
+										).OnClick(func() {
+											a.HostForbiddenTypes.Set(a.HostForbiddenTypes.Get() ^ filter.Mask)
+											a.lastHostRule = "Custom"
+											a.HostRule.Set("Custom")
+										}).Children(func() {
+											ui.Box().Style(
+												s.Width(16), s.Height(16), s.Radius(3),
+												s.Background(boxBg), s.BorderWidth(1), s.BorderColor(boxBorder),
+												s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+											).Children(func() {
+												ui.Text(mark).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											})
+											ui.Text(filter.Label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk))
+										})
+									}
+								})
+
+							default:
+								// EDOPro Duel tab
+								formRow(a.T("host.banlist"), func() {
+									ui.Dynamic(func() {
+										lists := a.BanlistNames.Get()
+										if len(lists) == 0 {
+											lists = []string{"N/A (Unlimited)"}
+										}
+										ui.Select(a.HostBanlist, lists).Style(ctrlW)
+									})
+								})
+								formRow(a.T("host.allowed_cards"), func() {
+									ui.Select(a.HostAllowedCards, data.AllowedCardsOptions()).Style(ctrlW)
+								})
+								formRow(a.T("host.duel_mode"), func() {
+									ui.Select(a.HostMode, []string{"Match (Bo3)", "Single (Bo1)", "Tag (2v2)", "Relay"}).Style(ctrlW)
+								})
+								formRow(a.T("host.teams_bestof"), func() {
+									ui.Row().Style(ctrlW, s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+										ui.TextInput(a.HostTeam1).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+										ui.Text("vs.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.TextInput(a.HostTeam2).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+										ui.Text("Bo").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.TextInput(a.HostBestOf).Placeholder("3").Style(s.Grow(1), s.MinWidth(0))
+										ui.Checkbox(a.HostRelay, a.T("host.relay"))
+									})
+								})
+								formRow(a.T("host.master_rule"), func() {
+									ui.Select(a.HostRule, data.MasterRuleOptions()).Style(ctrlW)
+								})
+								formRow(a.T("host.deck_rules"), func() {
+									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+										ui.Checkbox(a.HostNoShuffle, "Don't shuffle Deck")
+										ui.Checkbox(a.HostTCGSegoc, "TCG SEGOC Rulings")
+										ui.Checkbox(a.HostNoCheck, "Don't check Deck contents")
+										ui.Checkbox(a.HostNoCheckSize, "Don't check Deck size")
+									})
+								})
+								formRow(a.T("host.starting_lp"), func() {
+									ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(ctrlW)
+								})
+								formRow(a.T("host.hand_draw_time"), func() {
+									ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+										ui.TextInput(a.HostHand).Placeholder("5").Style(s.Grow(1), s.MinWidth(0))
+										ui.TextInput(a.HostDraw).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+										ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
+									})
+								})
+								formRow(a.T("host.notes"), func() {
+									ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(ctrlW)
+								})
+								formRow(a.T("host.password"), func() {
+									ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(ctrlW)
+								})
+								formRow("Host Port & Extra Rules", func() {
+									ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
+										ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(96))
+										extraLabel := "Extra Rules"
+										if er := a.HostExtraRules.Get(); er != 0 {
+											extraLabel = fmt.Sprintf("Extra Rules (0x%X)", er)
+										}
+										ui.Button(extraLabel).Style(s.Grow(1), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.HostExtraRulesOpen.Set(!a.HostExtraRulesOpen.Get())
+										})
+									})
+								})
+								// Inline Extra Rules picker when expanded
+								ui.Dynamic(func() {
+									if !a.HostExtraRulesOpen.Get() {
+										return
+									}
+									curExtra := a.HostExtraRules.Get()
+									ui.Column().Style(
+										s.Width(s.Fill), s.Background(theme.ColorCanvas),
+										s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+										s.Radius(6), s.Padding(theme.Sp2), s.Gap(4),
+									).Children(func() {
+										ui.Text("Extra Rules").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+										ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+											for _, opt := range data.ExtraRuleOptions() {
+												o := opt
+												on := (curExtra & o.Mask) != 0
+												bg := theme.ColorSurface
+												fg := theme.InkSecondary
+												bc := theme.ColorBorder
+												if on {
+													bg = theme.AccentSubtle
+													fg = theme.ColorAccent
+													bc = theme.ColorAccent
+												}
+												ui.Box().Style(
+													s.Padding(3, 8), s.Radius(4),
+													s.Background(bg), s.BorderWidth(1), s.BorderColor(bc),
+													s.Cursor(s.CursorPointer),
+												).OnClick(func() {
+													a.HostExtraRules.Set(a.HostExtraRules.Get() ^ o.Mask)
+												}).Children(func() {
+													ui.Text(o.Label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+												})
+											}
+										})
+									})
+								})
+							}
 						})
 					})
 				})

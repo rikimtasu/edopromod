@@ -215,7 +215,7 @@ func (a *App) renderReplays() {
 					).OnClick(func() {
 						a.ReplayStarOnly.Set(!starOnly)
 					}).Children(func() {
-						ui.Text("★ " + a.T("replays.starred")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(starFG))
+						ui.Text("★ "+a.T("replays.starred")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(starFG))
 					})
 					if rm != nil {
 						tags := rm.AllTags()
@@ -374,7 +374,7 @@ func (a *App) renderReplays() {
 													s.BorderWidth(1),
 													s.BorderColor(s.Hex("#3FA982")),
 												).Children(func() {
-													ui.Text("#" + t).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+													ui.Text("#"+t).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
 												})
 											}
 										})
@@ -440,7 +440,7 @@ func (a *App) renderReplays() {
 					s.Align(s.Center),
 					s.Gap(6),
 				).Children(func() {
-					ui.Text(a.T("replays.tag_label") + ":").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("replays.tag_label")+":").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 					for _, pt := range data.DefaultReplayTags {
 						tag := pt
 						active := hasTag(tag)
@@ -464,11 +464,11 @@ func (a *App) renderReplays() {
 							_ = data.SaveReplayMeta(a.Root, rm)
 							a.ReplayMeta.Set(rm)
 						}).Children(func() {
-							ui.Text("#" + tag).Style(s.FontSize(theme.TypeXS), s.TextColor(fg))
+							ui.Text("#"+tag).Style(s.FontSize(theme.TypeXS), s.TextColor(fg))
 						})
 					}
 					ui.TextInput(a.ReplayNewTag).Placeholder(a.T("replays.new_tag_hint")).Style(s.Width(140))
-					ui.Button("+ " + a.T("replays.add_tag")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button("+ "+a.T("replays.add_tag")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						nt := strings.TrimSpace(a.ReplayNewTag.Get())
 						if nt == "" {
 							return

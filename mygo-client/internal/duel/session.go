@@ -1083,13 +1083,7 @@ func StartOnlineWithDispatch(
 			runOnUI(func() {
 				sess.mu.Lock()
 				fn(&sess.Lobby)
-				// Mirror lobby player names into DuelState names
-				if sess.Lobby.Players[0] != "" {
-					st.PlayerNames[0] = sess.Lobby.Players[0]
-				}
-				if sess.Lobby.Players[1] != "" {
-					st.PlayerNames[1] = sess.Lobby.Players[1]
-				}
+				syncOnlinePlayerNames(st, &sess.Lobby, playerName)
 				sess.mu.Unlock()
 			})
 			if onChange != nil {
@@ -1546,12 +1540,71 @@ func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	}
 }
 
+// syncOnlinePlayerNames maps raw lobby seats (Players[0..3]) into perspective-relative
+// DuelState.PlayerNames ([0]=bottom/local player, [1]=top/opponent) accounting for SelfSlot and Tag mode.
+func syncOnlinePlayerNames(st *DuelState, lobby *LobbyState, selfName string) {
+	if st == nil || lobby == nil {
+		return
+	}
+	joinTeam := func(a, b string) string {
+		a = strings.TrimSpace(a)
+		b = strings.TrimSpace(b)
+		switch {
+		case a != "" && b != "":
+			return a + " & " + b
+		case a != "":
+			return a
+		default:
+			return b
+		}
+	}
+	var team0, team1 string
+	if lobby.IsTag {
+		team0 = joinTeam(lobby.Players[0], lobby.Players[1])
+		team1 = joinTeam(lobby.Players[2], lobby.Players[3])
+	} else {
+		team0 = strings.TrimSpace(lobby.Players[0])
+		team1 = strings.TrimSpace(lobby.Players[1])
+	}
+	localIsTeam1 := false
+	if lobby.SelfSlot < 4 {
+		if lobby.IsTag {
+			localIsTeam1 = lobby.SelfSlot >= 2
+		} else {
+			localIsTeam1 = lobby.SelfSlot == 1
+		}
+	}
+	if localIsTeam1 {
+		if team1 != "" {
+			st.PlayerNames[0] = team1
+		} else if selfName != "" {
+			st.PlayerNames[0] = selfName
+		}
+		if team0 != "" {
+			st.PlayerNames[1] = team0
+		} else {
+			st.PlayerNames[1] = "Opponent"
+		}
+	} else {
+		if team0 != "" {
+			st.PlayerNames[0] = team0
+		} else if lobby.SelfSlot < 4 && selfName != "" {
+			st.PlayerNames[0] = selfName
+		}
+		if team1 != "" {
+			st.PlayerNames[1] = team1
+		} else {
+			st.PlayerNames[1] = "Opponent"
+		}
+	}
+}
+
 func (s *Session) LobbyStartDuel() {
 	s.mu.Lock()
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendStart()
+		go func() { _ = cli.SendStart() }()
 	}
 }
 
@@ -1560,7 +1613,8 @@ func (s *Session) LobbyRespondRematch(accept bool) {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendRematchResponse(accept)
+		// Must run off the UI thread because SendRematchResponse calls updateLobby -> runOnUI.
+		go func() { _ = cli.SendRematchResponse(accept) }()
 	}
 }
 
@@ -1569,7 +1623,7 @@ func (s *Session) LobbyToDuelist() {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendToDuelist()
+		go func() { _ = cli.SendToDuelist() }()
 	}
 }
 
@@ -1578,7 +1632,7 @@ func (s *Session) LobbyToObserver() {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendToObserver()
+		go func() { _ = cli.SendToObserver() }()
 	}
 }
 
@@ -1587,7 +1641,7 @@ func (s *Session) LobbyKick(slot uint8) {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendKick(slot)
+		go func() { _ = cli.SendKick(slot) }()
 	}
 }
 
@@ -1604,7 +1658,7 @@ func (s *Session) SendChat(msg string) {
 	}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendChat(msg)
+		go func() { _ = cli.SendChat(msg) }()
 	}
 	if s.onChange != nil {
 		s.onChange()

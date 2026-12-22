@@ -200,7 +200,7 @@ func (a *App) renderDeckCurveCharts(rep *data.DeckConsistencyReport) {
 							barCol = theme.ColorAccent
 						}
 						ui.Box().Style(s.Width(s.Fill), s.Height(barH), s.Radius(3), s.Background(barCol))
-						ui.Text("L" + bucket.Label).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
+						ui.Text("L"+bucket.Label).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
 					})
 				}
 			})
@@ -211,7 +211,7 @@ func (a *App) renderDeckCurveCharts(rep *data.DeckConsistencyReport) {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 				if len(rep.AttrBreakdown) > 0 {
 					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Text(a.T("odds.attributes") + ":").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("odds.attributes")+":").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 						for _, ab := range rep.AttrBreakdown {
 							col := s.Hex(ab.ColorHex)
 							renderSmallPill(fmt.Sprintf("%s %d", ab.Label, ab.Count), col, col.Alpha(0.14), col.Alpha(0.45))
@@ -220,7 +220,7 @@ func (a *App) renderDeckCurveCharts(rep *data.DeckConsistencyReport) {
 				}
 				if len(rep.ExtraBreakdown) > 0 {
 					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Text(a.T("odds.extra_mix") + ":").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("odds.extra_mix")+":").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 						for _, eb := range rep.ExtraBreakdown {
 							col := s.Hex(eb.ColorHex)
 							renderSmallPill(fmt.Sprintf("%s %d", eb.Label, eb.Count), col, col.Alpha(0.14), col.Alpha(0.45))
@@ -597,19 +597,183 @@ func (a *App) renderLegalityBanner(d *data.Deck, db *data.CardDB, bl *data.Banli
 				})
 			}
 		})
-		if len(val.CardViolations) > 0 {
-			ui.Button(a.T("deck.fix_banlist")).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
-				a.pushDeckUndo()
-				removed := data.TrimBanlistViolations(d, db, bl)
-				if removed > 0 {
-					a.DeckDirty.Set(true)
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					a.Audio.PlaySFX(audio.SFXSet)
-					a.ShowToast(a.Tf("deck.trimmed_fmt", removed))
-				}
-			})
-		}
+		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+			if len(val.CardViolations) > 0 {
+				ui.Button(a.T("deck.fix_banlist")).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
+					a.pushDeckUndo()
+					removed := data.TrimBanlistViolations(d, db, bl)
+					if removed > 0 {
+						a.DeckDirty.Set(true)
+						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+						a.Audio.PlaySFX(audio.SFXSet)
+						a.ShowToast(a.Tf("deck.trimmed_fmt", removed))
+					}
+				})
+				ui.PrimaryButton("Trim & Fill (40)").Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
+					a.pushDeckUndo()
+					removed := data.TrimBanlistViolations(d, db, bl)
+					added := fillDeckToMinimum(d, db, bl, 40)
+					if removed > 0 || added > 0 {
+						a.DeckDirty.Set(true)
+						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+						a.Audio.PlaySFX(audio.SFXSet)
+						a.ShowToast(fmt.Sprintf("Trimmed %d illegal · Filled %d legal card(s)", removed, added))
+					}
+				})
+			}
+			if len(d.Main) < 40 {
+				ui.PrimaryButton(fmt.Sprintf("Fill Deck (%d→40)", len(d.Main))).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
+					a.pushDeckUndo()
+					added := fillDeckToMinimum(d, db, bl, 40)
+					if added > 0 {
+						a.DeckDirty.Set(true)
+						a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+						a.Audio.PlaySFX(audio.SFXSet)
+						a.ShowToast(fmt.Sprintf("Filled deck with %d banlist-legal card(s)", added))
+					} else {
+						a.ShowToast("No additional legal cards found to fill deck")
+					}
+				})
+			}
+		})
 	})
+}
+
+// fillDeckToMinimum tops up a Main Deck to targetSize using banlist-legal cards:
+// (1) additional copies of existing Main Deck cards below their limit,
+// (2) legal cards sharing the deck's dominant archetype setcode, and
+// (3) legal universal competitive staples.
+func fillDeckToMinimum(d *data.Deck, db *data.CardDB, bl *data.Banlist, targetSize int) int {
+	if d == nil || db == nil || len(d.Main) >= targetSize {
+		return 0
+	}
+	counts := make(map[uint32]int)
+	countCard := func(id uint32) uint32 {
+		if c := db.Cards[id]; c != nil && c.Alias != 0 {
+			return c.Alias
+		}
+		return id
+	}
+	for _, id := range d.Main {
+		counts[countCard(id)]++
+	}
+	for _, id := range d.Extra {
+		counts[countCard(id)]++
+	}
+	for _, id := range d.Side {
+		counts[countCard(id)]++
+	}
+
+	canAdd := func(c *data.Card) bool {
+		if c == nil || c.IsExtra() || (c.Type&0x4000) != 0 {
+			return false
+		}
+		lim := 3
+		if bl != nil {
+			lim = bl.LimitOf(c)
+		}
+		if lim <= 0 {
+			return false
+		}
+		return counts[countCard(c.ID)] < lim
+	}
+
+	added := 0
+	addOne := func(c *data.Card) bool {
+		if len(d.Main) >= targetSize || !canAdd(c) {
+			return false
+		}
+		d.Main = append(d.Main, c.ID)
+		counts[countCard(c.ID)]++
+		added++
+		return true
+	}
+
+	// Pass 1: Top up existing Main Deck cards that are below their banlist limit.
+	seen := make(map[uint32]bool)
+	existing := append([]uint32(nil), d.Main...)
+	for _, id := range existing {
+		if len(d.Main) >= targetSize {
+			return added
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		c := db.Cards[id]
+		for addOne(c) {
+		}
+	}
+
+	// Pass 2: Legal cards from the deck's dominant archetype setcode.
+	setFreq := make(map[uint16]int)
+	for _, id := range existing {
+		if c := db.Cards[id]; c != nil && c.Setcode != 0 {
+			for sc := c.Setcode; sc != 0; sc >>= 16 {
+				code := uint16(sc & 0xFFFF)
+				if code != 0 {
+					setFreq[code]++
+				}
+			}
+		}
+	}
+	var topSet uint16
+	topFreq := 0
+	for sc, f := range setFreq {
+		if f > topFreq {
+			topFreq = f
+			topSet = sc
+		}
+	}
+	if topSet != 0 {
+		for _, c := range db.Cards {
+			if len(d.Main) >= targetSize {
+				return added
+			}
+			if c == nil || c.Setcode == 0 {
+				continue
+			}
+			matches := false
+			for sc := c.Setcode; sc != 0; sc >>= 16 {
+				if uint16(sc&0xFFFF) == topSet {
+					matches = true
+					break
+				}
+			}
+			if matches {
+				addOne(c)
+			}
+		}
+	}
+
+	// Pass 3: Universal banlist-legal staples.
+	staples := []uint32{
+		14558127, // Ash Blossom & Joyous Spring
+		10045474, // Infinite Impermanence
+		97268402, // Effect Veiler
+		24224830, // Called by the Grave
+		65681983, // Crossout Designator
+		24299458, // Forbidden Droplet
+		25311006, // Triple Tactics Talent
+		27204311, // Nibiru, the Primal Being
+		94145021, // Droll & Lock Bird
+		59438930, // Ghost Ogre & Snow Rabbit
+		54693926, // Dark Ruler No More
+		18144506, // Harpie's Feather Duster
+		14532163, // Lightning Storm
+		70368879, // Upstart Goblin
+		83764718, // Monster Reborn
+	}
+	for _, sid := range staples {
+		if len(d.Main) >= targetSize {
+			return added
+		}
+		if c := db.Cards[sid]; c != nil {
+			for addOne(c) {
+			}
+		}
+	}
+	return added
 }
 
 // exportCurrentDeckPNG renders the active deck to a shareable PNG in deck/exports/ without blocking the UI.

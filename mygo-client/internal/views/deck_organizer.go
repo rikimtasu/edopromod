@@ -88,7 +88,7 @@ func (a *App) renderDeckMetaStrip() {
 			).OnClick(func() {
 				a.openDeckOrganizer()
 			}).Children(func() {
-				ui.Text(a.T("org.folder_prefix") + " " + folderLabel).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(folderFG))
+				ui.Text(a.T("org.folder_prefix")+" "+folderLabel).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(folderFG))
 			})
 
 			// Tag pills
@@ -104,7 +104,7 @@ func (a *App) renderDeckMetaStrip() {
 				).OnClick(func() {
 					a.openDeckOrganizer()
 				}).Children(func() {
-					ui.Text("#" + tag).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+					ui.Text("#"+tag).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
 				})
 			}
 
@@ -131,7 +131,7 @@ func (a *App) renderDeckMetaStrip() {
 						}
 					}
 				}).Children(func() {
-					ui.Text("◆ " + keyName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.MaxWidth(180), s.SingleLine(true))
+					ui.Text("◆ "+keyName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.MaxWidth(180), s.SingleLine(true))
 				})
 			}
 
@@ -146,7 +146,7 @@ func (a *App) renderDeckMetaStrip() {
 			).OnClick(func() {
 				a.openDeckOrganizer()
 			}).Children(func() {
-				ui.Text("+ " + a.T("org.edit_tags")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+				ui.Text("+ "+a.T("org.edit_tags")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 			})
 		})
 	})
@@ -219,7 +219,7 @@ func (a *App) renderDeckOrganizerModal() {
 						).OnClick(func() {
 							a.DeckOrgPinnedOnly.Set(!pinnedOnly)
 						}).Children(func() {
-							ui.Text("★ " + a.T("org.pinned")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(pinFG))
+							ui.Text("★ "+a.T("org.pinned")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(pinFG))
 						})
 						ui.Button(a.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 							a.DeckOrgOpen.Set(false)
@@ -438,7 +438,7 @@ func (a *App) renderDeckOrganizerModal() {
 													s.BorderWidth(1),
 													s.BorderColor(s.Hex("#3FA982")),
 												).Children(func() {
-													ui.Text("#" + t).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+													ui.Text("#"+t).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
 												})
 											}
 										})
@@ -467,7 +467,7 @@ func (a *App) renderDeckOrganizerModal() {
 								s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-									ui.Text(a.T("org.editing") + ": " + editDeck).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+									ui.Text(a.T("org.editing")+": "+editDeck).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 									ui.PrimaryButton(a.T("org.load")).Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 										a.SelectedDeck.Set(editDeck)
 										a.loadDeckByName(editDeck)
@@ -553,7 +553,7 @@ func (a *App) renderDeckOrganizerModal() {
 											org.ToggleTag(editDeck, tag)
 											a.saveDeckOrganizer(org)
 										}).Children(func() {
-											ui.Text("#" + tag).Style(s.FontSize(theme.TypeXS), s.TextColor(fg))
+											ui.Text("#"+tag).Style(s.FontSize(theme.TypeXS), s.TextColor(fg))
 										})
 									}
 								})
@@ -561,7 +561,7 @@ func (a *App) renderDeckOrganizerModal() {
 								// Custom tag input
 								ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 									ui.TextInput(a.DeckOrgNewTag).Placeholder(a.T("org.new_tag_hint")).Style(s.Grow(1))
-									ui.Button("+ " + a.T("org.add_tag")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button("+ "+a.T("org.add_tag")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										nt := strings.TrimSpace(a.DeckOrgNewTag.Get())
 										if nt == "" {
 											return

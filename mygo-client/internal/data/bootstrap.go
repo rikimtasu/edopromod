@@ -17,14 +17,14 @@ import (
 // BootstrapSources configures the upstream URLs used by auto-sync on launch.
 // Defaults point to official Project Ignis & MyCard repositories; override in tests.
 type BootstrapSources struct {
-	IgnisDistBase     string
-	BabelCDBBase      string
-	DeltaBagooskaZip  string
-	LFListsZip        string
-	CardScriptsZip    string
-	PuzzlesZip        string
-	JapaneseCDBURL    string
-	DeltaRawBase      string
+	IgnisDistBase    string
+	BabelCDBBase     string
+	DeltaBagooskaZip string
+	LFListsZip       string
+	CardScriptsZip   string
+	PuzzlesZip       string
+	JapaneseCDBURL   string
+	DeltaRawBase     string
 }
 
 // DefaultBootstrapSources returns the official upstream asset URLs.
@@ -186,10 +186,10 @@ func BootstrapRuntimeAssets(ctx context.Context, root string, opts BootstrapOpti
 	progress("Syncing card databases & banlists...")
 
 	type dlTask struct {
-		label    string
-		urls     []string
-		dest     string
-		etagPath string
+		label         string
+		urls          []string
+		dest          string
+		etagPath      string
 		onlyIfMissing bool
 	}
 

@@ -39,8 +39,33 @@ type SystemConfig struct {
 	CustomCover        string
 	CustomPlaymat      string
 	PlayerAvatar       string
-	rawLines           []string
-	keyToLineIdx       map[string]int
+	// EDOPro Client Quick Settings
+	ShowScopeLabels    bool
+	HideArchetypes     bool
+	FilterBotsByMR     bool
+	UIScale            int
+	HideHandsInReplays bool
+	IgnoreDeckLimits   bool
+	NoCheckUpdates     bool
+	ConfirmClearDeck   bool
+	Skin               string
+	// EDOPro Duel Quick Settings
+	MuteOpponents    bool
+	MuteSpectators   bool
+	QuickAnimations  bool
+	KeepFieldAspect  bool
+	KeepCardAspect   bool
+	AlignPhaseRight  bool
+	HideChainButtons bool
+	AutoChainOrder   bool
+	DrawDottedLines  bool
+	AutoMonsterPlace bool
+	RandomizePlace   bool
+	AutoSTPlace      bool
+	FakeDelay        bool
+	AutoRPS          bool
+	rawLines         []string
+	keyToLineIdx     map[string]int
 }
 
 func LoadSystemConfig(root string) *SystemConfig {
@@ -65,6 +90,11 @@ func LoadSystemConfig(root string) *SystemConfig {
 		DisplayResolution:  DefaultDisplayMode(),
 		FieldSpellBackdrop: false,
 		DuelPace:           "normal",
+		ShowScopeLabels:    true,
+		FilterBotsByMR:     true,
+		UIScale:            100,
+		ConfirmClearDeck:   true,
+		Skin:               "Default",
 		keyToLineIdx:       make(map[string]int),
 	}
 
@@ -168,6 +198,56 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.CustomPlaymat = v
 		case "player_avatar":
 			cfg.PlayerAvatar = v
+		case "show_scope_labels":
+			cfg.ShowScopeLabels = v != "0"
+		case "hide_archetypes":
+			cfg.HideArchetypes = v != "0"
+		case "filter_bots_by_mr":
+			cfg.FilterBotsByMR = v != "0"
+		case "ui_scale":
+			if n, err := strconv.Atoi(v); err == nil && n >= 75 && n <= 150 {
+				cfg.UIScale = n
+			}
+		case "hide_hands_in_replays":
+			cfg.HideHandsInReplays = v != "0"
+		case "ignore_deck_limits":
+			cfg.IgnoreDeckLimits = v != "0"
+		case "no_check_updates":
+			cfg.NoCheckUpdates = v != "0"
+		case "confirm_clear_deck":
+			cfg.ConfirmClearDeck = v != "0"
+		case "skin":
+			if v != "" {
+				cfg.Skin = v
+			}
+		case "mute_opponents":
+			cfg.MuteOpponents = v != "0"
+		case "mute_spectators":
+			cfg.MuteSpectators = v != "0"
+		case "quick_animations":
+			cfg.QuickAnimations = v != "0"
+		case "keep_field_aspect":
+			cfg.KeepFieldAspect = v != "0"
+		case "keep_card_aspect":
+			cfg.KeepCardAspect = v != "0"
+		case "align_phase_right":
+			cfg.AlignPhaseRight = v != "0"
+		case "hide_chain_buttons":
+			cfg.HideChainButtons = v != "0"
+		case "auto_chain_order":
+			cfg.AutoChainOrder = v != "0"
+		case "draw_dotted_lines":
+			cfg.DrawDottedLines = v != "0"
+		case "auto_monster_place":
+			cfg.AutoMonsterPlace = v != "0"
+		case "randomize_place":
+			cfg.RandomizePlace = v != "0"
+		case "auto_st_place":
+			cfg.AutoSTPlace = v != "0"
+		case "fake_delay":
+			cfg.FakeDelay = v != "0"
+		case "auto_rps":
+			cfg.AutoRPS = v != "0"
 		}
 	}
 	return cfg
@@ -221,6 +301,29 @@ func (c *SystemConfig) Save() error {
 	set("custom_cover", c.CustomCover)
 	set("custom_playmat", c.CustomPlaymat)
 	set("player_avatar", c.PlayerAvatar)
+	set("show_scope_labels", b2s(c.ShowScopeLabels))
+	set("hide_archetypes", b2s(c.HideArchetypes))
+	set("filter_bots_by_mr", b2s(c.FilterBotsByMR))
+	set("ui_scale", strconv.Itoa(c.UIScale))
+	set("hide_hands_in_replays", b2s(c.HideHandsInReplays))
+	set("ignore_deck_limits", b2s(c.IgnoreDeckLimits))
+	set("no_check_updates", b2s(c.NoCheckUpdates))
+	set("confirm_clear_deck", b2s(c.ConfirmClearDeck))
+	set("skin", c.Skin)
+	set("mute_opponents", b2s(c.MuteOpponents))
+	set("mute_spectators", b2s(c.MuteSpectators))
+	set("quick_animations", b2s(c.QuickAnimations))
+	set("keep_field_aspect", b2s(c.KeepFieldAspect))
+	set("keep_card_aspect", b2s(c.KeepCardAspect))
+	set("align_phase_right", b2s(c.AlignPhaseRight))
+	set("hide_chain_buttons", b2s(c.HideChainButtons))
+	set("auto_chain_order", b2s(c.AutoChainOrder))
+	set("draw_dotted_lines", b2s(c.DrawDottedLines))
+	set("auto_monster_place", b2s(c.AutoMonsterPlace))
+	set("randomize_place", b2s(c.RandomizePlace))
+	set("auto_st_place", b2s(c.AutoSTPlace))
+	set("fake_delay", b2s(c.FakeDelay))
+	set("auto_rps", b2s(c.AutoRPS))
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err

@@ -145,7 +145,7 @@ func (a *App) renderDeckNotesModal() {
 									s.Gap(4),
 								).Children(func() {
 									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-										ui.Text("vs " + mu.Opponent).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+										ui.Text("vs "+mu.Opponent).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 										ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 											if hasSwaps && curDeck != nil {
 												planCopy := mu

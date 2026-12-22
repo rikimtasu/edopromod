@@ -125,7 +125,7 @@ func (a *App) renderDeckSnapshotsModal() {
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 						ui.TextInput(a.SnapLabelInput).Placeholder(a.T("snap.label_hint")).Style(s.Width(180))
-						ui.PrimaryButton("+ " + a.T("snap.create")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.PrimaryButton("+ "+a.T("snap.create")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							if cur == nil {
 								return
 							}
@@ -241,7 +241,7 @@ func (a *App) renderDeckSnapshotsModal() {
 						}
 						snapDeck, err := data.LoadDeck(selSnap.Path)
 						if err != nil {
-							ui.Text("Failed to load snapshot: " + err.Error()).Style(s.FontSize(theme.TypeSM), s.TextColor(s.Hex("#E06666")))
+							ui.Text("Failed to load snapshot: "+err.Error()).Style(s.FontSize(theme.TypeSM), s.TextColor(s.Hex("#E06666")))
 							return
 						}
 						diff := data.CompareDecks(cur, snapDeck, a.GetDB())

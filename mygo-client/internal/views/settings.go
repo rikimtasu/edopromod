@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
@@ -417,12 +418,6 @@ func (a *App) renderSettings() {
 						formRow(a.T("settings.no_shuffle"), func() {
 							ui.Switch(a.SetNoShuffle, "")
 						})
-						formRow(a.T("settings.hide_passcodes"), func() {
-							ui.Switch(a.SetHidePasscodes, "")
-						})
-						formRow(a.T("settings.save_card_names"), func() {
-							ui.Switch(a.SetAddCardNames, "")
-						})
 						formRow(a.T("settings.auto_save_replay"), func() {
 							ui.Switch(a.SetAutoSaveReplay, "")
 						})
@@ -430,6 +425,136 @@ func (a *App) renderSettings() {
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
 							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
+						})
+					})
+
+					// Section 2B: EDOPro Client Quick Settings
+					ui.Column().Style(
+						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+					).Children(func() {
+						ui.Row().Style(
+							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text("Client Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
+							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+						})
+
+						formRow("Show scope labels on card art", func() {
+							ui.Switch(a.SetShowScopeLabels, "")
+						})
+						formRow("Hide archetypes in card display", func() {
+							ui.Switch(a.SetHideArchetypes, "")
+						})
+						formRow("Hide passcodes and scopes in card display", func() {
+							ui.Switch(a.SetHidePasscodes, "")
+						})
+						formRow("Filter available WindBots by Master Rule", func() {
+							ui.Switch(a.SetFilterBotsByMR, "")
+						})
+						formRow("UI Scale (%)", func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.TextInput(a.SetUIScale).Placeholder("100").Style(s.Width(72))
+								ui.Text("%").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+								ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+							})
+						})
+						formRow("Skin", func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Select(a.SetSkin, []string{"Default", "Obsidian Gold", "Purple - Obsessed", "Midnight Blue", "Crimson Duel"}).Style(s.Width(170))
+								ui.Button("Reload skin").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									a.saveSettings()
+									a.ShowToast("Skin reloaded: " + a.SetSkin.Get())
+								})
+							})
+						})
+						formRow("Hide hands in replays", func() {
+							ui.Switch(a.SetHideHandsInReplays, "")
+						})
+						formRow("Ignore Deck edit limitations", func() {
+							ui.Switch(a.SetIgnoreDeckLimits, "")
+						})
+						formRow("Don't check for client updates", func() {
+							ui.Switch(a.SetNoCheckUpdates, "")
+						})
+						formRow("Ask for confirmation when clearing Deck", func() {
+							ui.Switch(a.SetConfirmClearDeck, "")
+						})
+						formRow("Save card names in deck files", func() {
+							ui.Switch(a.SetAddCardNames, "")
+						})
+					})
+
+					// Section 2C: EDOPro Duel Quick Settings
+					ui.Column().Style(
+						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+					).Children(func() {
+						ui.Row().Style(
+							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text("Duel Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
+							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+						})
+
+						formRow("Mute opponents", func() {
+							ui.Switch(a.SetMuteOpponents, "")
+						})
+						formRow("Mute spectators", func() {
+							ui.Switch(a.SetMuteSpectators, "")
+						})
+						formRow("Quick animations", func() {
+							ui.Switch(a.SetQuickAnimations, "")
+						})
+						formRow("Topdown field view", func() {
+							ui.Switch(a.SetTopdownField, "")
+						})
+						formRow("Keep game field aspect ratio", func() {
+							ui.Switch(a.SetKeepFieldAspect, "")
+						})
+						formRow("Keep card picture aspect ratio", func() {
+							ui.Switch(a.SetKeepCardAspect, "")
+						})
+						formRow("Align phase buttons to the right", func() {
+							ui.Switch(a.SetAlignPhaseRight, "")
+						})
+						formRow("Hide Chain buttons", func() {
+							ui.Switch(a.SetHideChainButtons, "")
+						})
+						formRow("Automatic Chain Link order", func() {
+							ui.Switch(a.SetAutoChainOrder, "")
+						})
+						formRow("Draw dotted lines", func() {
+							ui.Switch(a.SetDrawDottedLines, "")
+						})
+						formRow("Automatic Monster Card placement", func() {
+							ui.Switch(a.SetAutoMonsterPlace, "")
+						})
+						ui.Dynamic(func() {
+							if a.SetAutoMonsterPlace.Get() || a.SetAutoSTPlace.Get() {
+								formRow("  ↳ Randomize card placement", func() {
+									ui.Switch(a.SetRandomizePlace, "")
+								})
+							}
+						})
+						formRow("Automatic Spell/Trap Card placement", func() {
+							ui.Switch(a.SetAutoSTPlace, "")
+						})
+						formRow("Add a delay even when no response", func() {
+							ui.Switch(a.SetFakeDelay, "")
+						})
+						formRow("Automatically choose RPS at duel start", func() {
+							ui.Switch(a.SetAutoRPS, "")
 						})
 					})
 
@@ -697,13 +822,52 @@ func (a *App) saveSettings() {
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
+	// Sync Topdown field view <-> Field3D
+	if a.SetTopdownField.Get() == a.Config.Field3D {
+		a.SetField3D.Set(!a.SetTopdownField.Get())
+	} else {
+		a.SetTopdownField.Set(!a.SetField3D.Get())
+	}
 	a.Config.Field3D = a.SetField3D.Get()
 	a.Config.FieldSpellBackdrop = a.SetFieldSpellBackdrop.Get()
+	if a.SetQuickAnimations.Get() && !a.Config.QuickAnimations {
+		a.SetDuelPace.Set("fast")
+	}
 	a.Config.DuelPace = a.SetDuelPace.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
 	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()
 	a.Config.PlayerAvatar = a.SetPlayerAvatar.Get()
+	// EDOPro Client Quick Settings
+	a.Config.ShowScopeLabels = a.SetShowScopeLabels.Get()
+	a.Config.HideArchetypes = a.SetHideArchetypes.Get()
+	a.Config.FilterBotsByMR = a.SetFilterBotsByMR.Get()
+	if sc, err := strconv.Atoi(strings.TrimSpace(a.SetUIScale.Get())); err == nil && sc >= 75 && sc <= 150 {
+		a.Config.UIScale = sc
+	} else {
+		a.Config.UIScale = 100
+		a.SetUIScale.Set("100")
+	}
+	a.Config.HideHandsInReplays = a.SetHideHandsInReplays.Get()
+	a.Config.IgnoreDeckLimits = a.SetIgnoreDeckLimits.Get()
+	a.Config.NoCheckUpdates = a.SetNoCheckUpdates.Get()
+	a.Config.ConfirmClearDeck = a.SetConfirmClearDeck.Get()
+	a.Config.Skin = a.SetSkin.Get()
+	// EDOPro Duel Quick Settings
+	a.Config.MuteOpponents = a.SetMuteOpponents.Get()
+	a.Config.MuteSpectators = a.SetMuteSpectators.Get()
+	a.Config.QuickAnimations = a.SetQuickAnimations.Get()
+	a.Config.KeepFieldAspect = a.SetKeepFieldAspect.Get()
+	a.Config.KeepCardAspect = a.SetKeepCardAspect.Get()
+	a.Config.AlignPhaseRight = a.SetAlignPhaseRight.Get()
+	a.Config.HideChainButtons = a.SetHideChainButtons.Get()
+	a.Config.AutoChainOrder = a.SetAutoChainOrder.Get()
+	a.Config.DrawDottedLines = a.SetDrawDottedLines.Get()
+	a.Config.AutoMonsterPlace = a.SetAutoMonsterPlace.Get()
+	a.Config.RandomizePlace = a.SetRandomizePlace.Get()
+	a.Config.AutoSTPlace = a.SetAutoSTPlace.Get()
+	a.Config.FakeDelay = a.SetFakeDelay.Get()
+	a.Config.AutoRPS = a.SetAutoRPS.Get()
 	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)

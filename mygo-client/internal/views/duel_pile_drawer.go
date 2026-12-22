@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"strings"
 
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
@@ -49,7 +50,7 @@ func (dc *DuelController) renderPileModal() {
 			player := dc.PilePlayer.Get()
 			query := dc.PileQuery.Get()
 			typeFilter := dc.PileType.Get()
-			preferOCG := dc.App.SetPreferOCG.Get()
+			useJA := strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja")
 			db := dc.App.GetDB()
 
 			var st *duel.DuelState
@@ -131,10 +132,10 @@ func (dc *DuelController) renderPileModal() {
 			// Search + Type Filter Bar
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.TextInput(dc.PileQuery).Placeholder(dc.App.T("pile.search_hint")).Style(s.Grow(1), s.MinWidth(180))
-				dc.renderPileTypeBtn(dc.App.T("deck.all"), "ALL", typeFilter)
-				dc.renderPileTypeBtn(dc.App.T("deck.monsters"), "MONSTER", typeFilter)
-				dc.renderPileTypeBtn(dc.App.T("deck.spells"), "SPELL", typeFilter)
-				dc.renderPileTypeBtn(dc.App.T("deck.traps"), "TRAP", typeFilter)
+				dc.renderPileTypeBtn("All", "ALL", typeFilter)
+				dc.renderPileTypeBtn("Monsters", "MONSTER", typeFilter)
+				dc.renderPileTypeBtn("Spells", "SPELL", typeFilter)
+				dc.renderPileTypeBtn("Traps", "TRAP", typeFilter)
 				ui.Text(fmt.Sprintf("%d / %d", len(ordered), len(rawCards))).Style(s.FontSize(12), s.TextColor(theme.InkMuted))
 			})
 
@@ -168,7 +169,7 @@ func (dc *DuelController) renderPileModal() {
 							cardName = fmt.Sprintf("#%d", card.Code)
 							if db != nil {
 								if c := db.Cards[card.Code]; c != nil {
-									if preferOCG && c.NameJA != "" {
+									if useJA && c.NameJA != "" {
 										cardName = c.NameJA
 									} else if c.Name != "" {
 										cardName = c.Name
@@ -210,7 +211,7 @@ func (dc *DuelController) renderPileModal() {
 								return
 							}
 							if len(actions) == 0 && !isHidden {
-								dc.PileModalOpen.Set(false)
+								dc.App.OpenCardArtLightbox(card.Code)
 							}
 						}).Children(func() {
 							ui.Box().Style(

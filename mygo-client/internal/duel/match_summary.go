@@ -3,18 +3,26 @@ package duel
 import (
 	"fmt"
 	"sort"
+	"time"
 )
 
 // PlayerMatchStats summarizes one player's activity across a duel.
 type PlayerMatchStats struct {
-	Name         string
-	FinalLP      int
-	Summons      int
-	Chains       int
-	Negates      int
-	Attacks      int
-	DamageDealt  int
-	TotalActions int
+	Name          string
+	FinalLP       int
+	LowestLP      int
+	HighestLP     int
+	Summons       int
+	Chains        int
+	Negates       int
+	Attacks       int
+	Draws         int
+	DamageDealt   int
+	GraveCount    int
+	BanishedCount int
+	DeckLeft      int
+	HandLeft      int
+	TotalActions  int
 }
 
 // MVPCardStat tracks per-card activity and impact score during a duel.
@@ -29,17 +37,88 @@ type MVPCardStat struct {
 	Score   int
 }
 
-// MatchSummary holds post-duel metrics, head-to-head stats, and MVP card breakdown.
+// MatchSummary holds post-duel metrics, head-to-head stats, played duration, and MVP card breakdown.
 type MatchSummary struct {
-	Winner     int // -1=ongoing, 0=You, 1=Opponent, 2=Draw
-	TotalTurns int
-	Players    [2]PlayerMatchStats
-	MVP        *MVPCardStat
-	TopCards   []MVPCardStat
+	Winner        int // -1=ongoing, 0=You, 1=Opponent, 2=Draw
+	WinReason     int
+	WinReasonText string
+	TotalTurns    int
+	Duration      time.Duration
+	StartLP       int
+	MaxChain      int
+	Players       [2]PlayerMatchStats
+	MVP           *MVPCardStat
+	TopCards      []MVPCardStat
+}
+
+// WinReasonLabel converts a YGOPro/EDOPro MSG_WIN reason code into a readable label.
+func WinReasonLabel(reason int) string {
+	switch reason {
+	case 0x00:
+		return "Surrender"
+	case 0x01:
+		return "LP Reduced to 0"
+	case 0x02:
+		return "Deck Out"
+	case 0x03:
+		return "Time Limit"
+	case 0x04:
+		return "Connection Lost"
+	case 0x10:
+		return "Exodia Victory"
+	case 0x11:
+		return "Final Countdown"
+	case 0x12:
+		return "Vennominaga"
+	case 0x13:
+		return "Horakhty"
+	case 0x14:
+		return "Exodius"
+	case 0x15:
+		return "Destiny Board"
+	case 0x16:
+		return "Last Turn"
+	case 0x17:
+		return "Number 88: Gimmick Puppet"
+	case 0x18:
+		return "Number C88: Disaster Leo"
+	case 0x19:
+		return "Jackpot 7"
+	case 0x1a:
+		return "Relay Soul"
+	case 0x1b:
+		return "Ghostrick Angel of Mischief"
+	case 0x1c:
+		return "Phantasm Spiral"
+	case 0x1d:
+		return "Flying Elephant"
+	case 0x1e:
+		return "Exodia (Special)"
+	default:
+		if reason >= 0x10 {
+			return "Special Victory"
+		}
+		return "Duel Complete"
+	}
+}
+
+// FormatMatchDuration formats a duel duration as MM:SS (or H:MM:SS for long duels).
+func FormatMatchDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	total := int(d.Seconds())
+	h := total / 3600
+	m := (total % 3600) / 60
+	s := total % 60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%02d:%02d", m, s)
 }
 
 // ComputeMatchSummary aggregates DuelState logs and LP history into a post-duel summary and MVP ranking.
-func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
+func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 	sum := &MatchSummary{
 		Winner: -1,
 	}
@@ -47,10 +126,27 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 		return sum
 	}
 	sum.Winner = st.Winner
+	sum.WinReason = st.WinReason
+	sum.WinReasonText = WinReasonLabel(st.WinReason)
 	sum.TotalTurns = st.Turn
 	if sum.TotalTurns < 1 {
 		sum.TotalTurns = 1
 	}
+	if !st.StartTime.IsZero() {
+		end := st.EndTime
+		if end.IsZero() {
+			end = time.Now()
+		}
+		if d := end.Sub(st.StartTime); d > 0 {
+			sum.Duration = d
+		}
+	}
+	startLP := st.StartLP
+	if startLP <= 0 {
+		startLP = 8000
+	}
+	sum.StartLP = startLP
+
 	for p := 0; p < 2; p++ {
 		name := st.PlayerNames[p]
 		if name == "" {
@@ -61,16 +157,24 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 			}
 		}
 		sum.Players[p] = PlayerMatchStats{
-			Name:    name,
-			FinalLP: st.LP[p],
+			Name:          name,
+			FinalLP:       st.LP[p],
+			LowestLP:      startLP,
+			HighestLP:     startLP,
+			GraveCount:    len(st.Grave[p]),
+			BanishedCount: len(st.Removed[p]),
+			DeckLeft:      st.DeckCount[p],
+			HandLeft:      len(st.Hand[p]),
+		}
+		if st.LP[p] < sum.Players[p].LowestLP {
+			sum.Players[p].LowestLP = st.LP[p]
+		}
+		if st.LP[p] > sum.Players[p].HighestLP {
+			sum.Players[p].HighestLP = st.LP[p]
 		}
 	}
 
-	// Compute damage dealt from LP history drops.
-	startLP := st.StartLP
-	if startLP <= 0 {
-		startLP = 8000
-	}
+	// Compute damage dealt and LP extremes from LP history.
 	prev0, prev1 := startLP, startLP
 	for _, snap := range st.LPHistory {
 		if snap.LP1 < prev1 {
@@ -78,6 +182,18 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 		}
 		if snap.LP0 < prev0 {
 			sum.Players[1].DamageDealt += prev0 - snap.LP0
+		}
+		if snap.LP0 < sum.Players[0].LowestLP {
+			sum.Players[0].LowestLP = snap.LP0
+		}
+		if snap.LP0 > sum.Players[0].HighestLP {
+			sum.Players[0].HighestLP = snap.LP0
+		}
+		if snap.LP1 < sum.Players[1].LowestLP {
+			sum.Players[1].LowestLP = snap.LP1
+		}
+		if snap.LP1 > sum.Players[1].HighestLP {
+			sum.Players[1].HighestLP = snap.LP1
 		}
 		prev0, prev1 = snap.LP0, snap.LP1
 	}
@@ -104,7 +220,7 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 		name := fmt.Sprintf("#%d", code)
 		if st.DB != nil {
 			if c := st.DB.Cards[code]; c != nil {
-				if preferOCG && c.NameJA != "" {
+				if useJA && c.NameJA != "" {
 					name = c.NameJA
 				} else if c.Name != "" {
 					name = c.Name
@@ -119,6 +235,12 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 	}
 
 	for _, e := range st.LogEntries {
+		if e.Kind == LogChain && e.Text != "" {
+			var cl int
+			if n, _ := fmt.Sscanf(e.Text, "CL%d", &cl); n == 1 && cl > sum.MaxChain {
+				sum.MaxChain = cl
+			}
+		}
 		p := e.Player
 		if p < 0 || p > 1 {
 			continue
@@ -156,6 +278,8 @@ func ComputeMatchSummary(st *DuelState, preferOCG bool) *MatchSummary {
 				cs.Attacks++
 				cs.Score += 3
 			}
+		case LogDraw:
+			sum.Players[p].Draws++
 		}
 	}
 

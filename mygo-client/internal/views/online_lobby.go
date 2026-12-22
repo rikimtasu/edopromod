@@ -230,14 +230,15 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-					ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("lobby.chat_hint")).Style(s.Grow(1), s.MinWidth(0))
-					ui.PrimaryButton(dc.App.T("common.send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+					sendLobbyChat := func() {
 						msg := strings.TrimSpace(dc.ChatInput.Get())
 						if msg != "" && dc.Session != nil {
 							dc.ChatInput.Set("")
 							dc.Session.SendChat(msg)
 						}
-					})
+					}
+					ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("lobby.chat_hint")).OnSubmit(sendLobbyChat).Style(s.Grow(1), s.MinWidth(0))
+					ui.PrimaryButton(dc.App.T("common.send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(sendLobbyChat)
 				})
 			})
 		})

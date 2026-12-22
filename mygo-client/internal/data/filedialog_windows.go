@@ -8,8 +8,8 @@ import (
 )
 
 var (
-	modComdlg32        = syscall.NewLazyDLL("comdlg32.dll")
-	procGetOpenFileW   = modComdlg32.NewProc("GetOpenFileNameW")
+	modComdlg32      = syscall.NewLazyDLL("comdlg32.dll")
+	procGetOpenFileW = modComdlg32.NewProc("GetOpenFileNameW")
 )
 
 type openFileNameW struct {

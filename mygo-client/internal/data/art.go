@@ -40,6 +40,8 @@ type ArtCache struct {
 	lruNodes         map[uint32]*list.Element
 	textures         map[string]*ui.Bitmap
 	fieldArt         map[uint32]*ui.Bitmap
+	fullArt          map[uint32]*ui.Bitmap
+	fullArtInflight  map[uint32]bool
 	inflight         map[uint32]bool
 	failed           map[uint32]time.Time
 	cardBack         *ui.Bitmap
@@ -60,22 +62,24 @@ type ArtCache struct {
 // NewArtCache initializes a card art cache rooted at the EDOProMod asset root.
 func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
 	ac := &ArtCache{
-		root:         root,
-		preferOCG:    preferOCG,
-		allowNetwork: true,
-		client:       &http.Client{Timeout: 8 * time.Second},
-		maxEntries:   defaultArtCacheCap,
-		bitmaps:      make(map[uint32]*ui.Bitmap, defaultArtCacheCap),
-		lruOrder:     list.New(),
-		lruNodes:     make(map[uint32]*list.Element, defaultArtCacheCap),
-		textures:     make(map[string]*ui.Bitmap, 16),
-		fieldArt:     make(map[uint32]*ui.Bitmap),
-		inflight:     make(map[uint32]bool),
-		failed:       make(map[uint32]time.Time),
-		cardBack:     makeCardBackBitmap(),
-		Version:      ui.NewSignal(0),
-		dispatch:     dispatch,
-		sem:          make(chan struct{}, 6),
+		root:            root,
+		preferOCG:       preferOCG,
+		allowNetwork:    true,
+		client:          &http.Client{Timeout: 8 * time.Second},
+		maxEntries:      defaultArtCacheCap,
+		bitmaps:         make(map[uint32]*ui.Bitmap, defaultArtCacheCap),
+		lruOrder:        list.New(),
+		lruNodes:        make(map[uint32]*list.Element, defaultArtCacheCap),
+		textures:        make(map[string]*ui.Bitmap, 16),
+		fieldArt:        make(map[uint32]*ui.Bitmap),
+		fullArt:         make(map[uint32]*ui.Bitmap),
+		fullArtInflight: make(map[uint32]bool),
+		inflight:        make(map[uint32]bool),
+		failed:          make(map[uint32]time.Time),
+		cardBack:        makeCardBackBitmap(),
+		Version:         ui.NewSignal(0),
+		dispatch:        dispatch,
+		sem:             make(chan struct{}, 6),
 	}
 	// Load custom cover if present
 	for _, cand := range []string{
@@ -256,6 +260,105 @@ func (ac *ArtCache) SetAllowNetwork(allow bool) {
 	ac.mu.Lock()
 	ac.allowNetwork = allow
 	ac.mu.Unlock()
+}
+
+// GetFullArt returns full/cropped card illustration artwork for the lightbox.
+// It checks local pics/art/, pics/cropped/, pics/field/, and neos-assets/art/ first,
+// and falls back to cropping the illustration box directly from the local card image.
+func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
+	if id == 0 {
+		return ac.CardBack()
+	}
+	ac.mu.Lock()
+	if bm, ok := ac.fullArt[id]; ok && bm != nil {
+		ac.mu.Unlock()
+		return bm
+	}
+	preferOCG := ac.preferOCG
+	alreadyInflight := ac.fullArtInflight[id]
+	if !alreadyInflight {
+		ac.fullArtInflight[id] = true
+	}
+	ac.mu.Unlock()
+
+	if !alreadyInflight {
+		go func() {
+			ac.sem <- struct{}{}
+			defer func() { <-ac.sem }()
+
+			bm := ac.loadLocalFullArt(id)
+			if bm == nil {
+				bm = ac.cropLocalCardArt(id, preferOCG)
+			}
+
+			ac.mu.Lock()
+			delete(ac.fullArtInflight, id)
+			if bm != nil {
+				ac.fullArt[id] = bm
+			}
+			ac.mu.Unlock()
+
+			if bm != nil {
+				ac.scheduleBumpVersion()
+			}
+		}()
+	}
+
+	return ac.Get(id)
+}
+
+func (ac *ArtCache) loadLocalFullArt(id uint32) *ui.Bitmap {
+	paths := []string{
+		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.jpg", id)),
+		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.png", id)),
+		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.webp", id)),
+		filepath.Join(ac.root, "pics", "cropped", fmt.Sprintf("%d.jpg", id)),
+		filepath.Join(ac.root, "pics", "cropped", fmt.Sprintf("%d.png", id)),
+		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", id)),
+		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", id)),
+		filepath.Join(ac.root, "neos-assets", "art", fmt.Sprintf("%d.webp", id)),
+	}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) < 64 {
+			continue
+		}
+		if bm, err := decodeBitmapBytes(raw); err == nil {
+			return bm
+		}
+	}
+	return nil
+}
+
+func (ac *ArtCache) cropLocalCardArt(id uint32, preferOCG bool) *ui.Bitmap {
+	for _, p := range ac.localPaths(id, preferOCG) {
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) < 64 {
+			continue
+		}
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			continue
+		}
+		b := img.Bounds()
+		w, h := b.Dx(), b.Dy()
+		if w < 64 || h < 64 {
+			continue
+		}
+		x0 := b.Min.X + int(float64(w)*0.115)
+		x1 := b.Min.X + int(float64(w)*0.885)
+		y0 := b.Min.Y + int(float64(h)*0.180)
+		y1 := b.Min.Y + int(float64(h)*0.705)
+		rect := image.Rect(x0, y0, x1, y1)
+		dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+		for y := rect.Min.Y; y < rect.Max.Y; y++ {
+			for x := rect.Min.X; x < rect.Max.X; x++ {
+				dst.Set(x-rect.Min.X, y-rect.Min.Y, img.At(x, y))
+			}
+		}
+		return ui.NewBitmap(dst)
+	}
+	return nil
 }
 
 func (ac *ArtCache) CardBack() *ui.Bitmap {
