@@ -33,6 +33,8 @@ type SystemConfig struct {
 	Field3D            bool
 	FieldSpellBackdrop bool
 	DuelPace           string // "slow", "normal", "fast"
+	DisplayFullscreen  bool
+	DisplayResolution  string
 	CustomBG           string
 	CustomCover        string
 	CustomPlaymat      string
@@ -59,6 +61,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoSaveReplay:     true,
 		AutoUpdateBot:      true,
 		Field3D:            true,
+		DisplayFullscreen:  true,
+		DisplayResolution:  DefaultDisplayMode(),
 		FieldSpellBackdrop: false,
 		DuelPace:           "normal",
 		keyToLineIdx:       make(map[string]int),
@@ -152,6 +156,10 @@ func LoadSystemConfig(root string) *SystemConfig {
 			case "slow", "normal", "fast":
 				cfg.DuelPace = strings.ToLower(strings.TrimSpace(v))
 			}
+		case "display_fullscreen":
+			cfg.DisplayFullscreen = v != "0"
+		case "display_resolution":
+			cfg.DisplayResolution = strings.TrimSpace(v)
 		case "custom_bg":
 			cfg.CustomBG = v
 		case "custom_cover":
@@ -207,6 +215,8 @@ func (c *SystemConfig) Save() error {
 	set("field_3d", b2s(c.Field3D))
 	set("field_spell_backdrop", b2s(c.FieldSpellBackdrop))
 	set("duel_pace", c.DuelPace)
+	set("display_fullscreen", b2s(c.DisplayFullscreen))
+	set("display_resolution", c.DisplayResolution)
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
 	set("custom_playmat", c.CustomPlaymat)

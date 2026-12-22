@@ -18,11 +18,12 @@ var DefaultPresetTags = []string{
 	"OCG", "TCG", "Combo", "Control", "Midrange", "Going 2nd", "Casual", "Testing",
 }
 
-// DeckMeta stores virtual folder, tags, and pin status for a single deck.
+// DeckMeta stores virtual folder, tags, pin status, and optional key card for a single deck.
 type DeckMeta struct {
-	Folder string   `json:"folder,omitempty"`
-	Tags   []string `json:"tags,omitempty"`
-	Pinned bool     `json:"pinned,omitempty"`
+	Folder  string   `json:"folder,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Pinned  bool     `json:"pinned,omitempty"`
+	KeyCard uint32   `json:"key_card,omitempty"`
 }
 
 // DeckOrganizer persists virtual folders and tags for decks without moving .ydk files.
@@ -105,7 +106,7 @@ func (o *DeckOrganizer) normalize() {
 			}
 		}
 		meta.Tags = dedupeSortTags(meta.Tags)
-		if meta.Folder == "" && len(meta.Tags) == 0 && !meta.Pinned {
+		if meta.Folder == "" && len(meta.Tags) == 0 && !meta.Pinned && meta.KeyCard == 0 {
 			delete(o.Decks, name)
 		} else {
 			o.Decks[name] = meta
@@ -242,6 +243,34 @@ func (o *DeckOrganizer) TogglePin(deckName string) bool {
 	o.Decks[deckName] = meta
 	o.normalize()
 	return meta.Pinned
+}
+
+// SetKeyCard assigns or clears (when cardID == 0) the featured key card for a deck.
+func (o *DeckOrganizer) SetKeyCard(deckName string, cardID uint32) {
+	if o == nil || strings.TrimSpace(deckName) == "" {
+		return
+	}
+	meta := o.GetMeta(deckName)
+	meta.KeyCard = cardID
+	o.Decks[deckName] = meta
+	o.normalize()
+}
+
+// ToggleKeyCard sets cardID as the deck's key card, or clears it if it is already set.
+// Returns true if cardID is now the deck's key card.
+func (o *DeckOrganizer) ToggleKeyCard(deckName string, cardID uint32) bool {
+	if o == nil || strings.TrimSpace(deckName) == "" || cardID == 0 {
+		return false
+	}
+	meta := o.GetMeta(deckName)
+	if meta.KeyCard == cardID {
+		meta.KeyCard = 0
+	} else {
+		meta.KeyCard = cardID
+	}
+	o.Decks[deckName] = meta
+	o.normalize()
+	return meta.KeyCard == cardID
 }
 
 // RenameDeck transfers folder/tag/pin metadata when a deck is renamed.

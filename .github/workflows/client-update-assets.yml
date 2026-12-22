@@ -1,0 +1,57 @@
+name: Publish Client Update Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: Earliest full release to support, so clean installs can use this cumulative update
+        required: true
+        type: string
+      release_tag:
+        description: Published release to attach update assets to
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-windows-client-delta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Download full packages for comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_TAG: ${{ inputs.base_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p base current output
+          gh release download "$BASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'EDOProMod-*-windows-x64.zip' --dir base
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'EDOProMod-*-windows-x64.zip' --dir current
+          test "$(find base -maxdepth 1 -name '*.zip' | wc -l)" -eq 1
+          test "$(find current -maxdepth 1 -name '*.zip' | wc -l)" -eq 1
+
+      - name: Build checksummed incremental package
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python tools/package_client_update.py \
+            --base "$(find base -maxdepth 1 -name '*.zip' -print -quit)" \
+            --current "$(find current -maxdepth 1 -name '*.zip' -print -quit)" \
+            --version "$RELEASE_TAG" \
+            --platform windows-amd64 \
+            --output-dir output
+
+      - name: Attach update package and manifest to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$RELEASE_TAG" output/client-update-windows-amd64-*.zip output/client-update-windows-amd64.json --repo "$GITHUB_REPOSITORY" --clobber

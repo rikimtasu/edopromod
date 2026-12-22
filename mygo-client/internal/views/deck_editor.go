@@ -177,7 +177,13 @@ func (a *App) renderDeckCanvas(compact bool) {
 				ui.Button(a.T("banlist.diff_btn")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 					a.openBanlistDiff()
 				}).KeyShortcuts(ui.Cmd, ui.KeyL)
-				ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.saveCurrentDeck() }).KeyShortcuts(ui.Cmd, ui.KeyS)
+				ui.Dynamic(func() {
+					saveLbl := a.T("common.save")
+					if a.DeckDirty.Get() {
+						saveLbl = "● " + saveLbl
+					}
+					ui.PrimaryButton(saveLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.saveCurrentDeck() }).KeyShortcuts(ui.Cmd, ui.KeyS)
+				})
 				if !compact {
 					ui.Button(a.T("deck.save_as")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 						if cur := a.CurrentDeck.Get(); cur != nil {
@@ -367,10 +373,15 @@ func (a *App) renderDeckSection(
 			ui.Box().Style(
 				s.Width(s.Fill),
 				s.Height(56),
+				s.Background(theme.ColorCanvas),
 				s.BorderWidth(1),
 				s.BorderColor(theme.ColorBorder),
-				s.Radius(4),
-			)
+				s.Radius(6),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).Children(func() {
+				ui.Text("Right-click cards in the pool to add").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+			})
 			return
 		}
 
@@ -503,41 +514,53 @@ func (a *App) renderCardPool(fullWidth bool) {
 					})
 				})
 			})
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(2)).Children(func() {
 				cats := []string{"All", "Monster", "Extra", "Spell", "Trap"}
 				for _, cat := range cats {
 					c := cat
 					ui.Dynamic(func() {
 						active := a.SearchCategory.Get() == c
-						fg := theme.TextMuted
+						fg := theme.InkMuted
+						bg := theme.ColorSurface
+						borderB := theme.ColorSurface
 						if active {
-							fg = theme.MillenniumGoldBright
+							fg = theme.ColorAccent
+							bg = theme.AccentSubtle
+							borderB = theme.ColorAccent
 						}
-						ui.Text(c).Style(
-							s.FontSize(11.5),
-							s.FontWeight(s.Semibold),
-							s.TextColor(fg),
-							s.Padding(2, 4),
+						ui.Box().Style(
+							s.Padding(3, 6),
+							s.Radius(4),
+							s.Background(bg),
+							s.BorderWidth(0, 0, 2, 0),
+							s.BorderColor(borderB),
 							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.ColorSurfaceHover)),
 						).OnClick(func() {
 							a.SearchCategory.Set(c)
+						}).Children(func() {
+							ui.Text(c).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(fg))
 						})
 					})
 				}
 				ui.Dynamic(func() {
 					favOnly := a.SearchFavOnly.Get()
-					fg := theme.TextMuted
+					fg := theme.InkMuted
+					bg := theme.ColorSurface
 					if favOnly {
 						fg = theme.ColorAccent
+						bg = theme.AccentSubtle
 					}
-					ui.Text("★ " + a.T("deck.staples")).Style(
-						s.FontSize(11.5),
-						s.FontWeight(s.Bold),
-						s.TextColor(fg),
-						s.Padding(2, 5),
+					ui.Box().Style(
+						s.Padding(3, 6),
+						s.Radius(4),
+						s.Background(bg),
 						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorSurfaceHover)),
 					).OnClick(func() {
 						a.SearchFavOnly.Set(!favOnly)
+					}).Children(func() {
+						ui.Text("★ " + a.T("deck.staples")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg))
 					})
 				})
 			})
@@ -595,9 +618,9 @@ func (a *App) renderCardPool(fullWidth bool) {
 				}
 				ui.Column().Style(
 					s.Width(s.Fill),
-					s.Background(s.RGBA(10, 14, 24, 0.85)),
+					s.Background(theme.ColorCanvas),
 					s.BorderWidth(1),
-					s.BorderColor(s.RGBA(229, 188, 97, 0.24)),
+					s.BorderColor(theme.ColorBorder),
 					s.Radius(6),
 					s.Padding(8),
 					s.Gap(6),
@@ -661,15 +684,17 @@ func (a *App) renderCardPool(fullWidth bool) {
 										for _, btn := range r {
 											b := btn
 											active := b.mask != 0 && (lm&b.mask) != 0
-											bg := theme.BgSurface
-											fg := theme.TextDim
+											bg := theme.ColorSurface
+											fg := theme.InkMuted
+											bc := theme.ColorBorder
 											if active {
-												bg = s.RGBA(88, 199, 234, 0.25)
-												fg = theme.DuelCyan
+												bg = theme.AccentSubtle
+												fg = theme.ColorAccent
+												bc = theme.ColorAccent
 											}
 											ui.Box().Style(
 												s.Width(22), s.Height(18), s.Radius(3),
-												s.Background(bg), s.Align(s.Center), s.Justify(s.Center),
+												s.Background(bg), s.BorderWidth(1), s.BorderColor(bc), s.Align(s.Center), s.Justify(s.Center),
 												s.Cursor(s.CursorPointer),
 											).OnClick(func() {
 												if b.mask == 0 {
@@ -730,7 +755,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 					s.Gap(8),
 					s.Padding(0, 10, 0, 0),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.BgSurface)),
+					s.Hover(s.Background(theme.ColorSurfaceHover)),
 				).OnClick(func() {
 					a.InspectedCard.Set(card)
 				}).OnMenuPress(func(_ ui.Point) {

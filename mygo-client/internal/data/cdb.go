@@ -440,9 +440,45 @@ func (b *Banlist) LimitOf(c *Card) int {
 	return 3
 }
 
+// DBProfile selects which simulator ecosystem's card databases and banlists to load.
+type DBProfile string
+
+const (
+	DBProfileEDOPro DBProfile = "edopro"
+	DBProfileYGOPro DBProfile = "ygopro"
+)
+
+// NormalizeDBProfile canonicalizes a DBProfile string, defaulting to DBProfileEDOPro.
+func NormalizeDBProfile(p DBProfile) DBProfile {
+	switch strings.ToLower(strings.TrimSpace(string(p))) {
+	case "ygopro", "srvpro", "fluorohydride":
+		return DBProfileYGOPro
+	default:
+		return DBProfileEDOPro
+	}
+}
+
+// HasYGOProProfileDB reports whether profiles/ygopro contains any .cdb or lflist.conf files.
+func HasYGOProProfileDB(root string) bool {
+	ygoDir := filepath.Join(root, "profiles", "ygopro")
+	for _, pat := range []string{
+		filepath.Join(ygoDir, "*.cdb"),
+		filepath.Join(ygoDir, "expansions", "*.cdb"),
+		filepath.Join(ygoDir, "lflist.conf"),
+		filepath.Join(ygoDir, "expansions", "lflist.conf"),
+		filepath.Join(ygoDir, "lflists", "*.conf"),
+	} {
+		if matches, err := filepath.Glob(pat); err == nil && len(matches) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // CardDB holds all loaded cards, archetype setnames, and banlists.
 type CardDB struct {
 	Root           string
+	Profile        DBProfile
 	Cards          map[uint32]*Card
 	Sorted         []*Card
 	Setnames       map[uint16]string
@@ -479,16 +515,16 @@ func (db *CardDB) ResolveDesc(desc uint64) string {
 
 // SearchFilter controls full vanilla EDOPro deck editor card filtering.
 type SearchFilter struct {
-	Query     string
-	Category  string // "All", "Monster", "Extra", "Spell", "Trap", "Normal", "Effect", "Fusion", "Ritual", "Synchro", "Xyz", "Pendulum", "Link", "Tuner"
-	Attribute string // "All", "DARK", "LIGHT", "FIRE", "WATER", "WIND", "EARTH", "DIVINE"
-	Race      string // "All", "Dragon", "Spellcaster", ...
-	Level     int    // -1=Any, >=0 exact Level/Rank/Link
-	Scale     int    // -1=Any, >=0 exact Pendulum Scale
-	ATKMin    int    // -1=Any
-	ATKMax    int    // -1=Any
-	DEFMin    int    // -1=Any
-	DEFMax    int    // -1=Any
+	Query       string
+	Category    string // "All", "Monster", "Extra", "Spell", "Trap", "Normal", "Effect", "Fusion", "Ritual", "Synchro", "Xyz", "Pendulum", "Link", "Tuner"
+	Attribute   string // "All", "DARK", "LIGHT", "FIRE", "WATER", "WIND", "EARTH", "DIVINE"
+	Race        string // "All", "Dragon", "Spellcaster", ...
+	Level       int    // -1=Any, >=0 exact Level/Rank/Link
+	Scale       int    // -1=Any, >=0 exact Pendulum Scale
+	ATKMin      int    // -1=Any
+	ATKMax      int    // -1=Any
+	DEFMin      int    // -1=Any
+	DEFMax      int    // -1=Any
 	SortBy      string // "Name", "ATK", "DEF", "Level", "ID"
 	Banlist     *Banlist
 	LimitOnly   int    // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
@@ -574,10 +610,18 @@ func LoadCardDB(root string) (*CardDB, error) {
 	return LoadCardDBWithLang(root, "English")
 }
 
-// LoadCardDBWithLang loads the card database and optionally applies a localized language overlay.
+// LoadCardDBWithLang loads the default EDOPro card database and optionally applies a localized language overlay.
 func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
+	return LoadCardDBWithProfile(root, lang, DBProfileEDOPro)
+}
+
+// LoadCardDBWithProfile loads either the EDOPro (delta-bagooska) or YGOPro/SrvPro (profiles/ygopro)
+// card databases, strings, and banlists.
+func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error) {
+	profile = NormalizeDBProfile(profile)
 	db := &CardDB{
 		Root:           root,
+		Profile:        profile,
 		Cards:          make(map[uint32]*Card, 16000),
 		Setnames:       make(map[uint16]string, 800),
 		SystemStrs:     make(map[int]string, 1024),
@@ -586,26 +630,60 @@ func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 
 	// 1. Parse strings.conf (!setname and !system)
 	db.loadStrings(filepath.Join(root, "config", "strings.conf"))
-	if matches, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "strings.conf")); err == nil {
-		for _, m := range matches {
-			db.loadStrings(m)
+	if profile == DBProfileYGOPro {
+		ygoDir := filepath.Join(root, "profiles", "ygopro")
+		db.loadStrings(filepath.Join(ygoDir, "strings.conf"))
+		db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
+	} else {
+		if matches, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "strings.conf")); err == nil {
+			for _, m := range matches {
+				db.loadStrings(m)
+			}
 		}
 	}
 
-	// 2. Load base cards.cdb then delta overlays (order matters: later overlays update earlier)
+	// 2. Load profile-specific .cdb files (order matters: later overlays update earlier)
 	var cdbFiles []string
-	baseCDB := filepath.Join(root, "expansions", "cards.cdb")
-	if fileExists(baseCDB) {
-		cdbFiles = append(cdbFiles, baseCDB)
-	}
-	if delta, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "*.cdb")); err == nil {
-		sort.Strings(delta)
-		for _, p := range delta {
-			low := strings.ToLower(filepath.Base(p))
-			if strings.Contains(low, "rush") || strings.Contains(low, "skill") || strings.Contains(low, "unofficial") {
-				continue
+	if profile == DBProfileYGOPro {
+		ygoDir := filepath.Join(root, "profiles", "ygopro")
+		seen := map[string]bool{}
+		addIfNew := func(p string) {
+			abs, _ := filepath.Abs(p)
+			if !seen[abs] && fileExists(p) {
+				seen[abs] = true
+				cdbFiles = append(cdbFiles, p)
 			}
-			cdbFiles = append(cdbFiles, p)
+		}
+		addIfNew(filepath.Join(ygoDir, "cards.cdb"))
+		for _, pat := range []string{
+			filepath.Join(ygoDir, "*.cdb"),
+			filepath.Join(ygoDir, "expansions", "*.cdb"),
+		} {
+			if matches, err := filepath.Glob(pat); err == nil {
+				sort.Strings(matches)
+				for _, m := range matches {
+					addIfNew(m)
+				}
+			}
+		}
+		// Graceful fallback to base cards.cdb when profiles/ygopro has no .cdb yet.
+		if len(cdbFiles) == 0 {
+			addIfNew(filepath.Join(root, "expansions", "cards.cdb"))
+		}
+	} else {
+		baseCDB := filepath.Join(root, "expansions", "cards.cdb")
+		if fileExists(baseCDB) {
+			cdbFiles = append(cdbFiles, baseCDB)
+		}
+		if delta, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "*.cdb")); err == nil {
+			sort.Strings(delta)
+			for _, p := range delta {
+				low := strings.ToLower(filepath.Base(p))
+				if strings.Contains(low, "rush") || strings.Contains(low, "skill") || strings.Contains(low, "unofficial") {
+					continue
+				}
+				cdbFiles = append(cdbFiles, p)
+			}
 		}
 	}
 	for _, p := range cdbFiles {
@@ -688,11 +766,22 @@ func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
 		return strings.ToLower(db.AllSetnames[i]) < strings.ToLower(db.AllSetnames[j])
 	})
 
-	// 6. Parse Banlists from expansions/lflist.conf, lflist.conf, repositories/lflists/, and lflists/
-	db.loadBanlistFile(filepath.Join(root, "expansions", "lflist.conf"))
-	db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
-	db.loadBanlists(filepath.Join(root, "repositories", "lflists"))
-	db.loadBanlists(filepath.Join(root, "lflists"))
+	// 6. Parse Banlists for the active profile
+	if profile == DBProfileYGOPro {
+		ygoDir := filepath.Join(root, "profiles", "ygopro")
+		db.loadBanlistFile(filepath.Join(ygoDir, "expansions", "lflist.conf"))
+		db.loadBanlistFile(filepath.Join(ygoDir, "lflist.conf"))
+		db.loadBanlists(filepath.Join(ygoDir, "lflists"))
+		if len(db.Banlists) == 0 {
+			db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
+			db.loadBanlists(filepath.Join(root, "lflists"))
+		}
+	} else {
+		db.loadBanlistFile(filepath.Join(root, "expansions", "lflist.conf"))
+		db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
+		db.loadBanlists(filepath.Join(root, "repositories", "lflists"))
+		db.loadBanlists(filepath.Join(root, "lflists"))
+	}
 	// Append "N/A (Unlimited)" option at the end with hash 0 (matching vanilla EDOPro N/A banlist)
 	naList := &Banlist{Name: "N/A (Unlimited)", Hash: 0, Limits: map[uint32]int{}}
 	db.Banlists = append(db.Banlists, naList)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,9 +24,10 @@ type ServerConfig struct {
 	RoomAddress      string `json:"roomaddress"`
 	RoomListProtocol string `json:"roomlistprotocol"`
 	RoomListPort     int    `json:"roomlistport"`
-	Protocol         string `json:"protocol"` // "srvpro" or "edopro"
+	Protocol         string `json:"protocol"`            // "srvpro" or "edopro"
+	Transport        string `json:"transport,omitempty"` // "tcp" (default), "ws", or "wss"
 	SrvProVersion    uint16 `json:"srvpro_version"`
-	RoomListType     string `json:"roomlist_type"` // "preset_only", "http_srvpro", or ""
+	RoomListType     string `json:"roomlist_type"` // "preset_only", "http_srvpro", "mycard_watch", or ""
 	PinnedTop        bool   `json:"pinned_top"`
 
 	// Runtime status (populated by ProbeAll)
@@ -36,13 +38,67 @@ type ServerConfig struct {
 func (s ServerConfig) DisplayName() string {
 	tag := "[EDOPRO]"
 	if strings.EqualFold(s.Protocol, "srvpro") {
-		tag = "[SRVPRO]"
+		if s.IsWebSocket() {
+			tag = "[SRVPRO WS]"
+		} else {
+			tag = "[SRVPRO]"
+		}
 	}
 	return tag + " " + s.Name
 }
 
 func (s ServerConfig) IsSrvPro() bool {
 	return strings.EqualFold(s.Protocol, "srvpro")
+}
+
+// IsWebSocket reports whether this server uses ws:// or wss:// transport.
+func (s ServerConfig) IsWebSocket() bool {
+	t := strings.ToLower(strings.TrimSpace(s.Transport))
+	if t == "ws" || t == "wss" {
+		return true
+	}
+	a := strings.ToLower(strings.TrimSpace(s.Address))
+	return strings.HasPrefix(a, "ws://") || strings.HasPrefix(a, "wss://")
+}
+
+// ConnectHost returns the host or ws(s):// URL to pass into duel.StartOnline.
+func (s ServerConfig) ConnectHost() string {
+	addr := strings.TrimSpace(s.Address)
+	lower := strings.ToLower(addr)
+	if strings.HasPrefix(lower, "ws://") || strings.HasPrefix(lower, "wss://") {
+		return addr
+	}
+	t := strings.ToLower(strings.TrimSpace(s.Transport))
+	if t == "ws" || t == "wss" {
+		if s.DuelPort > 0 {
+			return fmt.Sprintf("%s://%s:%d", t, addr, s.DuelPort)
+		}
+		return fmt.Sprintf("%s://%s", t, addr)
+	}
+	return addr
+}
+
+// ProbeAddress returns a host:port string suitable for TCP latency probing.
+func (s ServerConfig) ProbeAddress() string {
+	addr := strings.TrimSpace(s.Address)
+	lower := strings.ToLower(addr)
+	if strings.HasPrefix(lower, "ws://") || strings.HasPrefix(lower, "wss://") {
+		if u, err := url.Parse(addr); err == nil && u.Host != "" {
+			if _, _, splitErr := net.SplitHostPort(u.Host); splitErr == nil {
+				return u.Host
+			}
+			port := s.DuelPort
+			if port <= 0 {
+				if strings.HasPrefix(lower, "wss://") {
+					port = 443
+				} else {
+					port = 80
+				}
+			}
+			return net.JoinHostPort(u.Host, fmt.Sprintf("%d", port))
+		}
+	}
+	return net.JoinHostPort(addr, fmt.Sprintf("%d", s.DuelPort))
 }
 
 // RoomInfo represents a live lobby room or SrvPro quick-join room.
@@ -200,6 +256,70 @@ func FormatAllowedCards(rule int) string {
 	}
 }
 
+// AllowedCardsOptions returns the vanilla EDOPro Allowed Cards options for room creation.
+func AllowedCardsOptions() []string {
+	return []string{"OCG/TCG", "OCG", "TCG", "Prerelease", "Anything goes", "Speed", "Rush", "Legend"}
+}
+
+// AllowedCardsToRule converts a human-readable Allowed Cards label to EDOPro's HostInfo.rule byte.
+func AllowedCardsToRule(allowed string) uint8 {
+	switch strings.TrimSpace(allowed) {
+	case "OCG":
+		return 0
+	case "TCG":
+		return 1
+	case "Prerelease":
+		return 3
+	case "Anything goes":
+		return 4
+	case "Speed":
+		return 10
+	case "Rush":
+		return 11
+	case "Legend":
+		return 12
+	default:
+		return 5 // OCG/TCG
+	}
+}
+
+// MasterRuleOptions returns all selectable Master Rule & alternate format presets for room creation.
+func MasterRuleOptions() []string {
+	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "GOAT", "Speed", "Rush"}
+}
+
+// HostMasterRuleFlags maps a Host Room Master Rule / format selection to (duelFlags, forbiddenTypes).
+func HostMasterRuleFlags(rule string) (uint64, uint32) {
+	const (
+		compatMR5 uint64 = 0x2E800
+		compatMR4 uint64 = 0x26800
+		compatMR3 uint64 = 0x20800
+	)
+	switch strings.TrimSpace(rule) {
+	case "TCG MR5":
+		return compatMR5 | duelTCGSegocNonPublic, 0
+	case "MR4":
+		return compatMR4, 0
+	case "MR3":
+		return compatMR3, duelModeMR3Forb
+	case "MR2":
+		return duelModeMR2, duelModeMR2Forb
+	case "MR1":
+		return duelModeMR1, duelModeMR1Forb
+	case "GOAT":
+		return duelModeGOAT, duelModeMR1Forb
+	case "Speed":
+		return duelModeSpeed, 0
+	case "Rush":
+		return duelModeRush, 0
+	default:
+		return compatMR5, 0
+	}
+}
+
+// DuelFlagRelay returns the EDOPro DUEL_RELAY bitmask.
+func DuelFlagRelay() uint64 { return duelRelay }
+
 type configsFile struct {
 	Servers []ServerConfig `json:"servers"`
 }
@@ -238,6 +358,23 @@ func defaultServers() []ServerConfig {
 			PinnedTop:        true,
 		},
 		{
+			Name:         "KoishiPro OCG / AI (7210)",
+			Address:      "koishi.momobako.com",
+			DuelPort:     7210,
+			Protocol:     "srvpro",
+			RoomListType: "preset_only",
+			PinnedTop:    true,
+		},
+		{
+			Name:         "KoishiPro Neos WS (7211)",
+			Address:      "koishi.momobako.com",
+			DuelPort:     7211,
+			Protocol:     "srvpro",
+			Transport:    "wss",
+			RoomListType: "preset_only",
+			PinnedTop:    true,
+		},
+		{
 			Name:             "EU Central (Casual)",
 			Address:          "eu.projectignis.org",
 			DuelPort:         7912,
@@ -258,7 +395,7 @@ func ProbeServers(ctx context.Context, servers []ServerConfig) []ServerConfig {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			addr := net.JoinHostPort(out[idx].Address, fmt.Sprintf("%d", out[idx].DuelPort))
+			addr := out[idx].ProbeAddress()
 			start := time.Now()
 			d := net.Dialer{Timeout: 2500 * time.Millisecond}
 			conn, err := d.DialContext(ctx, "tcp", addr)
@@ -387,10 +524,141 @@ type edoproRoomListResp struct {
 	Rooms []edoproRoomJSON `json:"rooms"`
 }
 
-// FetchRooms queries live EDOPro JSON rooms or returns SrvPro quick-join rooms (with automatic 403 fallback).
+type mycardWatchRoomJSON struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Users []struct {
+		Username string `json:"username"`
+		Name     string `json:"name"`
+		Position int    `json:"position"`
+	} `json:"users"`
+	Options struct {
+		Mode    int `json:"mode"`
+		Rule    int `json:"rule"`
+		StartLP int `json:"start_lp"`
+	} `json:"options"`
+}
+
+// ParseMyCardWatchJSON parses a MyCard live-watch room list (either a raw JSON array or
+// a {"rooms":[...]} envelope) into RoomInfo rows suitable for spectating.
+func ParseMyCardWatchJSON(raw []byte) ([]RoomInfo, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, nil
+	}
+	var items []mycardWatchRoomJSON
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			return nil, err
+		}
+	} else {
+		var env struct {
+			Rooms []mycardWatchRoomJSON `json:"rooms"`
+			Data  []mycardWatchRoomJSON `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+			return nil, err
+		}
+		items = env.Rooms
+		if len(items) == 0 {
+			items = env.Data
+		}
+	}
+	out := make([]RoomInfo, 0, len(items))
+	for _, it := range items {
+		id := strings.TrimSpace(it.ID)
+		title := strings.TrimSpace(it.Title)
+		if title == "" {
+			title = id
+		}
+		if title == "" {
+			continue
+		}
+		var names []string
+		for _, u := range it.Users {
+			nm := strings.TrimSpace(u.Username)
+			if nm == "" {
+				nm = strings.TrimSpace(u.Name)
+			}
+			if nm != "" {
+				names = append(names, nm)
+			}
+		}
+		mode := "[1vs1]"
+		bestOf := 1
+		switch it.Options.Mode {
+		case 1:
+			mode = "[1vs1] (best of 3)"
+			bestOf = 3
+		case 2:
+			mode = "[2vs2]"
+		}
+		rule := "MR 5"
+		if it.Options.Rule >= 1 && it.Options.Rule <= 5 {
+			rule = fmt.Sprintf("MR %d", it.Options.Rule)
+		}
+		notes := "MyCard Live Duel (Watch)"
+		if it.Options.StartLP > 0 && it.Options.StartLP != 8000 {
+			notes = fmt.Sprintf("MyCard Live Duel (%d LP)", it.Options.StartLP)
+		}
+		out = append(out, RoomInfo{
+			ID:           id,
+			Name:         title,
+			Pass:         id,
+			AllowedCards: "OCG/TCG",
+			AllowedRule:  2,
+			Mode:         mode,
+			Team1:        1,
+			Team2:        1,
+			BestOf:       bestOf,
+			Rule:         rule,
+			Players:      strings.Join(names, " vs "),
+			Notes:        notes,
+			Status:       "Started (Watch)",
+			Started:      true,
+		})
+	}
+	return out, nil
+}
+
+// FetchRooms queries live EDOPro JSON rooms, MyCard watch rooms, or returns SrvPro quick-join presets.
 func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, string, error) {
 	if srv.IsSrvPro() && strings.EqualFold(srv.RoomListType, "preset_only") {
-		return SrvProPresets(), "SrvPro Quick-Join Rooms (TCP Verified)", nil
+		label := "SrvPro Quick-Join Rooms (TCP Verified)"
+		if srv.IsWebSocket() {
+			label = "SrvPro Quick-Join Rooms (WebSocket)"
+		}
+		return SrvProPresets(), label, nil
+	}
+	if strings.EqualFold(srv.RoomListType, "mycard_watch") {
+		proto := srv.RoomListProtocol
+		if proto == "" {
+			proto = "https"
+		}
+		host := srv.RoomAddress
+		if host == "" {
+			host = srv.Address
+		}
+		endpoint := fmt.Sprintf("%s://%s/rooms", proto, host)
+		if srv.RoomListPort > 0 && !((proto == "https" && srv.RoomListPort == 443) || (proto == "http" && srv.RoomListPort == 80)) {
+			endpoint = fmt.Sprintf("%s://%s:%d/rooms", proto, host, srv.RoomListPort)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err == nil {
+			req.Header.Set("User-Agent", "EDOProMod-MyGo/1.0")
+			client := &http.Client{Timeout: 5 * time.Second}
+			if resp, rerr := client.Do(req); rerr == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					if body, berr := io.ReadAll(io.LimitReader(resp.Body, 4<<20)); berr == nil {
+						if watchRooms, perr := ParseMyCardWatchJSON(body); perr == nil && len(watchRooms) > 0 {
+							return watchRooms, fmt.Sprintf("MyCard Watch List (%d live duels)", len(watchRooms)), nil
+						}
+					}
+				}
+			}
+		}
+		return SrvProPresets(), "MyCard Watch List unreachable (SrvPro Quick-Join fallback)", nil
 	}
 
 	proto := srv.RoomListProtocol

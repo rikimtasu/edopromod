@@ -43,14 +43,37 @@ func (a *App) renderSettings() {
 						s.Background(theme.ColorSurface),
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
+						s.Radius(10),
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-							ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0),
+							s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0),
+							s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
 							ui.Button("⌨ "+a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.ShortcutsOpen.Set(true)
+							})
+						})
+						formRow(a.T("settings.display_fullscreen"), func() {
+							ui.Switch(a.DisplayFullscreen, "")
+						})
+						formRow(a.T("settings.display_resolution"), func() {
+							ui.Dynamic(func() {
+								modes := a.DisplayModes
+								if len(modes) == 0 {
+									modes = []string{a.DisplayResolution.Peek()}
+								}
+								ui.Select(a.DisplayResolution, modes).Style(ctrlW)
 							})
 						})
 
@@ -351,11 +374,21 @@ func (a *App) renderSettings() {
 						s.Background(theme.ColorSurface),
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
+						s.Radius(10),
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Align(s.Center),
+							s.BorderWidth(0, 0, 1, 0),
+							s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0),
+							s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+							ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						})
 
 						formRow(a.T("settings.sound_effects"), func() {
 							ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -403,18 +436,67 @@ func (a *App) renderSettings() {
 					// Section 3: BGM Jukebox & SE/BGM Customization
 					a.renderAudioCustomizerPanel()
 
-					// Section 4: Built-in Bot (EDOPBot) Independent Updater
+					// Section 4: Client Updater
+					ui.Column().Style(
+						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+					).Children(func() {
+						ui.Row().Style(
+							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text(a.T("settings.client_update")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
+							ui.Dynamic(func() {
+								busy := a.ClientUpdating.Get()
+								available := a.ClientUpdateAvailable.Get()
+								label := a.T("settings.client_check")
+								if busy {
+									label = a.T("settings.client_checking")
+								} else if available {
+									label = a.T("settings.client_install")
+								}
+								ui.PrimaryButton(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+									if busy {
+										return
+									}
+									if available {
+										a.InstallClientUpdateNow()
+									} else {
+										a.CheckClientUpdateNow()
+									}
+								})
+							})
+						})
+						ui.Text(a.T("settings.client_update_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						ui.Dynamic(func() {
+							if status := a.ClientUpdateStatus.Get(); status != "" {
+								ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+							}
+						})
+					})
+
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Background(theme.ColorSurface),
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
+						s.Radius(10),
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-							ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Row().Style(
+							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
 							ui.Dynamic(func() {
 								updating := a.BotUpdating.Get()
 								lbl := a.T("settings.bot_update")
@@ -474,12 +556,19 @@ func (a *App) renderSettings() {
 						s.Background(theme.ColorSurface),
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
+						s.Radius(10),
 						s.Padding(cardPad),
 						s.Gap(theme.Sp3),
 					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Row().Style(
+							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+							s.Padding(0, 0, theme.Sp3, 0),
+						).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
 							ui.Dynamic(func() {
 								syncing := a.ReposSyncing.Get()
 								lbl := a.T("settings.sync_all")

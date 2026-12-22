@@ -85,7 +85,7 @@ func TestBanlistHashAndParseEDOProRoomsJSON(t *testing.T) {
 			SideMax:     15,
 			IsStarted:   "waiting",
 			RoomNotes:   "Bolt",
-			Users:       []struct {
+			Users: []struct {
 				Name string `json:"name"`
 				Pos  int    `json:"pos"`
 			}{{Name: "Whate"}},
@@ -141,5 +141,44 @@ func TestBanlistHashAndParseEDOProRoomsJSON(t *testing.T) {
 	if rooms[2].NumericID != 19 || rooms[2].Rule != "GOAT" || rooms[2].Banlist != "2005.4 GOAT" ||
 		!rooms[2].Started || !rooms[2].IsCustom || rooms[2].Status != "Started" {
 		t.Fatalf("unexpected room[2]: %+v", rooms[2])
+	}
+}
+
+func TestWebSocketServerConfigAndMyCardWatchParser(t *testing.T) {
+	wsSrv := ServerConfig{
+		Name:      "KoishiPro Neos WS (7211)",
+		Address:   "localhost",
+		DuelPort:  7211,
+		Protocol:  "srvpro",
+		Transport: "wss",
+	}
+	if !wsSrv.IsWebSocket() {
+		t.Fatal("expected IsWebSocket() == true")
+	}
+	if got := wsSrv.DisplayName(); got != "[SRVPRO WS] KoishiPro Neos WS (7211)" {
+		t.Fatalf("DisplayName = %q", got)
+	}
+	wantHost := "wss" + "://localhost:7211"
+	if got := wsSrv.ConnectHost(); got != wantHost {
+		t.Fatalf("ConnectHost = %q, want %q", got, wantHost)
+	}
+	if got := wsSrv.ProbeAddress(); got != "localhost:7211" {
+		t.Fatalf("ProbeAddress = %q, want localhost:7211", got)
+	}
+
+	raw := []byte(`[
+		{
+			"id": "M#1234",
+			"title": "Ladder Match",
+			"users": [{"username": "Yugi"}, {"username": "Kaiba"}],
+			"options": {"mode": 1, "rule": 5, "start_lp": 8000}
+		}
+	]`)
+	rooms, err := ParseMyCardWatchJSON(raw)
+	if err != nil {
+		t.Fatalf("ParseMyCardWatchJSON: %v", err)
+	}
+	if len(rooms) != 1 || rooms[0].Pass != "M#1234" || rooms[0].Players != "Yugi vs Kaiba" || rooms[0].BestOf != 3 || !rooms[0].Started {
+		t.Fatalf("unexpected watch room: %+v", rooms)
 	}
 }

@@ -66,9 +66,10 @@ func writeTempBotDeck(key string, deck *data.Deck) string {
 type Session struct {
 	mu          sync.Mutex
 	Root        string
-	Mode        string // "solo", "online", "handtest", "puzzle", "replay"
+	Mode        string   // "solo", "online", "handtest", "puzzle", "replay"
+	CoreKind    CoreKind // CoreEDOPro (default) or CoreYGOPro for local duels
 	State       *DuelState
-	native      *NativeDuel
+	native      DuelEngine
 	botBridge   *BotBridge
 	botReadyCh  chan struct{}
 	botPending  bool
@@ -114,10 +115,11 @@ type SoloOptions struct {
 	StartLP      int
 	GoFirstMode  string // "first", "second", "rps"
 	NoShuffle    bool
-	BotEngine    string  // "edopbot" (default) or "builtin"
-	BotThinkMs   int     // 100, 400, 1200
-	AsyncPump    bool    // true when caller has a thread-safe UI dispatcher
-	PaceScale    float64 // 0 = instant (tests); >0 = step-by-step action pacing multiplier
+	Core         CoreKind // CoreEDOPro (default) or CoreYGOPro (Fluorohydride)
+	BotEngine    string   // "edopbot" (default) or "builtin"
+	BotThinkMs   int      // 100, 400, 1200
+	AsyncPump    bool     // true when caller has a thread-safe UI dispatcher
+	PaceScale    float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
 }
 
 func localSoloTeams(goFirstMode string, rpsBit uint8) (playerTeam, opponentTeam uint8) {
@@ -225,9 +227,15 @@ func StartLocalSoloWithOptions(
 	opts SoloOptions,
 	onChange func(),
 ) (*Session, error) {
-	core, err := LoadOCGCore(root)
-	if err != nil {
-		return nil, err
+	coreKind := NormalizeCoreKind(opts.Core)
+	if coreKind == CoreYGOPro {
+		if _, err := LoadYGOProCore(root); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := LoadOCGCore(root); err != nil {
+			return nil, err
+		}
 	}
 	if opts.StartLP <= 0 {
 		opts.StartLP = 8000
@@ -261,17 +269,23 @@ func StartLocalSoloWithOptions(
 		}
 	}
 
-	st := NewDuelState(db, opts.Title, opts.PlayerName, "EDOPBot", opts.StartLP)
+	botDisplayName := "EDOPBot"
+	// edopbot.exe speaks EDOPro's native TLV wire format; use built-in AI for Fluorohydride core.
+	useEDOPBot := opts.BotEngine != "builtin" && coreKind != CoreYGOPro
+	if !useEDOPBot {
+		botDisplayName = "CPU"
+	}
+	st := NewDuelState(db, opts.Title, opts.PlayerName, botDisplayName, opts.StartLP)
 
 	// Fast path: when human goes first and we already have both decks, boot ocgcore immediately (~15ms)
 	// and connect EDOPBot concurrently in the background while Turn 1 renders!
-	canInstantAsyncBot := opts.BotEngine != "builtin" &&
+	canInstantAsyncBot := useEDOPBot &&
 		opts.AsyncPump &&
 		(opts.GoFirstMode == "" || opts.GoFirstMode == "first") &&
 		botDeck != nil && len(botDeck.Main) > 0
 
 	var bridge *BotBridge
-	if opts.BotEngine != "builtin" && !canInstantAsyncBot {
+	if useEDOPBot && !canInstantAsyncBot {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		b, bErr := StartBotBridge(ctx, BotBridgeConfig{
 			Root:         root,
@@ -336,7 +350,7 @@ func StartLocalSoloWithOptions(
 	if opts.NoShuffle {
 		flags |= DUEL_PSEUDO_SHUFFLE
 	}
-	nd, err := core.NewDuelWithOptions(root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
+	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
 	if err != nil {
@@ -345,6 +359,7 @@ func StartLocalSoloWithOptions(
 		}
 		return nil, err
 	}
+	st.CompatMode = nd.CompatMode()
 
 	// Assign team 0/1 based on bridge negotiation or GoFirst preference.
 	var rpsBit uint8
@@ -390,6 +405,7 @@ func StartLocalSoloWithOptions(
 	sess := &Session{
 		Root:           root,
 		Mode:           "solo",
+		CoreKind:       coreKind,
 		State:          st,
 		native:         nd,
 		botBridge:      bridge,
@@ -447,13 +463,25 @@ func StartHandTestWithOptions(
 	noShuffle bool,
 	onChange func(),
 ) (*Session, error) {
+	return StartHandTestWithCore(CoreEDOPro, root, db, playerName, deck, startLP, startHand, rule, noShuffle, onChange)
+}
+
+// StartHandTestWithCore launches a solitaire hand test on either EDOPro or Fluorohydride core.
+func StartHandTestWithCore(
+	coreKind CoreKind,
+	root string,
+	db *data.CardDB,
+	playerName string,
+	deck *data.Deck,
+	startLP, startHand int,
+	rule string,
+	noShuffle bool,
+	onChange func(),
+) (*Session, error) {
 	if deck == nil || len(deck.Main) == 0 {
 		return nil, fmt.Errorf("deck is empty")
 	}
-	core, err := LoadOCGCore(root)
-	if err != nil {
-		return nil, err
-	}
+	coreKind = NormalizeCoreKind(coreKind)
 	flags := DUEL_MODE_MR5
 	switch rule {
 	case "MR4":
@@ -471,12 +499,13 @@ func StartHandTestWithOptions(
 		startHand = 5
 	}
 	st := NewDuelState(db, "Test Hand · "+deck.Name, playerName, "Training Dummy", startLP)
-	nd, err := core.NewDuelWithOptions(root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
+	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
 	if err != nil {
 		return nil, err
 	}
+	st.CompatMode = nd.CompatMode()
 	st.LocalPlayer = 0
 	st.DeckCount[0] = len(deck.Main)
 	st.ExtraCount[0] = len(deck.Extra)
@@ -495,6 +524,7 @@ func StartHandTestWithOptions(
 	sess := &Session{
 		Root:       root,
 		Mode:       "handtest",
+		CoreKind:   coreKind,
 		State:      st,
 		native:     nd,
 		stopCh:     make(chan struct{}),
@@ -590,6 +620,7 @@ func StartReplay(
 	}
 	st := NewDuelState(db, "Replay · "+rf.Name, p0, p1, startLP)
 	st.RevealAll = true
+	st.CompatMode = rf.IsCompatStream
 	sess := &Session{
 		Root:         root,
 		Mode:         "replay",
@@ -1862,13 +1893,15 @@ func (s *Session) pumpLocal() {
 		var sawRetry bool
 		var lastPromptPkt RawPacket
 		var hasPromptPkt bool
+		compat := s.native.CompatMode()
+		s.State.CompatMode = compat
 		for i, pkt := range pkts {
 			s.Recorded = append(s.Recorded, RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)})
 			if pkt.Type == MsgRetry {
 				sawRetry = true
 			}
 			s.State.LastVisual = 0
-			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, false)
+			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, compat)
 			s.forwardToBotLocked(pkt, needs, rp)
 			if needs {
 				pendingPrompt = true

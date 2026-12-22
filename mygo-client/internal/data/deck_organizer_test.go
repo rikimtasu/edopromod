@@ -58,6 +58,26 @@ func TestDeckOrganizerPersistenceAndFiltering(t *testing.T) {
 		t.Fatalf("expected query 'control' to match Labrynth, got %v", byTagQuery)
 	}
 
+	// Key card set, persist, rename, and toggle
+	reloaded.SetKeyCard("Blue-Eyes", 89631139)
+	if err := SaveDeckOrganizer(root, reloaded); err != nil {
+		t.Fatalf("SaveDeckOrganizer after SetKeyCard failed: %v", err)
+	}
+	reloaded2 := LoadDeckOrganizer(root)
+	if got := reloaded2.GetMeta("Blue-Eyes").KeyCard; got != 89631139 {
+		t.Fatalf("expected persisted key card 89631139, got %d", got)
+	}
+	reloaded2.RenameDeck("Blue-Eyes", "Blue-Eyes Primite")
+	if got := reloaded2.GetMeta("Blue-Eyes Primite").KeyCard; got != 89631139 {
+		t.Fatalf("expected RenameDeck to preserve key card, got %d", got)
+	}
+	if reloaded2.ToggleKeyCard("Blue-Eyes Primite", 89631139) {
+		t.Fatalf("expected ToggleKeyCard on existing key card to clear it")
+	}
+	if got := reloaded2.GetMeta("Blue-Eyes Primite").KeyCard; got != 0 {
+		t.Fatalf("expected cleared key card 0, got %d", got)
+	}
+
 	// Rename & Delete folder
 	reloaded.RenameDeck("Snake-Eye", "Snake-Eye Fiendsmith")
 	if reloaded.GetMeta("Snake-Eye Fiendsmith").Folder != "Regionals" || !reloaded.GetMeta("Snake-Eye Fiendsmith").Pinned {

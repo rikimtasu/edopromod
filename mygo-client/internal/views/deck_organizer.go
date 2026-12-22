@@ -108,6 +108,33 @@ func (a *App) renderDeckMetaStrip() {
 				})
 			}
 
+			// Key card chip (when set for this deck)
+			if meta.KeyCard != 0 {
+				keyID := meta.KeyCard
+				keyName := fmt.Sprintf("#%d", keyID)
+				if db := a.GetDB(); db != nil {
+					if c := db.Cards[keyID]; c != nil && c.Name != "" {
+						keyName = c.Name
+					}
+				}
+				ui.Box().Style(
+					s.Padding(2, 7),
+					s.Radius(4),
+					s.Background(theme.AccentSubtle),
+					s.BorderWidth(1),
+					s.BorderColor(theme.AccentBorder),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					if db := a.GetDB(); db != nil {
+						if c := db.Cards[keyID]; c != nil {
+							a.InspectedCard.Set(c)
+						}
+					}
+				}).Children(func() {
+					ui.Text("◆ " + keyName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.MaxWidth(180), s.SingleLine(true))
+				})
+			}
+
 			// Quick "+ Organize" chip
 			ui.Box().Style(
 				s.Padding(2, 7),

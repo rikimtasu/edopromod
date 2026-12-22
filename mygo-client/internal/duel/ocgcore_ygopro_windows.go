@@ -1,0 +1,665 @@
+//go:build windows
+
+package duel
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"edopromod/mygo-client/internal/data"
+)
+
+const (
+	ygoSizeSetcode = 16
+	ygoSeedCount   = 8
+
+	ygoProcessorWaiting uint32 = 0x10000000
+	ygoProcessorEnd     uint32 = 0x20000000
+
+	// Default YGOPro Master Rule 5 duel options bitmask (MASTER_RULE5 = 5 << 16).
+	ygoDefaultDuelOptions uint32 = 5 << 16
+)
+
+// ygoCardData matches Fluorohydride/ygopro-core card_data.h (64-bit Windows C ABI).
+type ygoCardData struct {
+	Code       uint32
+	Alias      uint32
+	Setcode    [ygoSizeSetcode]uint16
+	Type       uint32
+	Level      uint32
+	Attribute  uint32
+	Race       uint32
+	Attack     int32
+	Defense    int32
+	LScale     uint32
+	RScale     uint32
+	LinkMarker uint32
+	RuleCode   uint32
+}
+
+var _ DuelEngine = (*YGOProDuel)(nil)
+
+// YGOProCore dynamically loads Fluorohydride's ygopro-core DLL via pure-Go syscall
+// (zero CGO, fully isolated from EDOPro's ocgcore64.dll).
+type YGOProCore struct {
+	dll              *syscall.LazyDLL
+	pSetScriptReader *syscall.LazyProc
+	pSetCardReader   *syscall.LazyProc
+	pSetMsgHandler   *syscall.LazyProc
+	pCreateDuelV2    *syscall.LazyProc
+	pCreateDuel      *syscall.LazyProc
+	pStartDuel       *syscall.LazyProc
+	pEndDuel         *syscall.LazyProc
+	pSetPlayerInfo   *syscall.LazyProc
+	pGetLogMessage   *syscall.LazyProc
+	pGetMessage      *syscall.LazyProc
+	pProcess         *syscall.LazyProc
+	pNewCard         *syscall.LazyProc
+	pQueryFieldCard  *syscall.LazyProc
+	pSetResponseI    *syscall.LazyProc
+	pSetResponseB    *syscall.LazyProc
+	pPreloadScript   *syscall.LazyProc
+	callbacksWired   bool
+	callbacksMu      sync.Mutex
+}
+
+type ygoCoreContext struct {
+	core           *YGOProCore
+	db             *data.CardDB
+	scriptDirs     []string
+	virtualScripts map[string][]byte
+	onLog          func(string)
+}
+
+var (
+	ygoCoreMu   sync.Mutex
+	ygoCoreInst *YGOProCore
+
+	ygoActiveMu  sync.RWMutex
+	ygoActiveCtx *ygoCoreContext
+
+	ygoCBOnce         sync.Once
+	ygoCBCardReader   uintptr
+	ygoCBScriptReader uintptr
+	ygoCBMsgHandler   uintptr
+
+	ygoScriptBufMu  sync.Mutex
+	ygoScriptBufPtr uintptr
+	ygoScriptBufCap uintptr
+)
+
+// FindYGOProCoreDLL searches for a Fluorohydride ygopro-core DLL without colliding
+// with EDOPro's ocgcore64.dll.
+func FindYGOProCoreDLL(root string) string {
+	candidates := []string{
+		filepath.Join(root, "profiles", "ygopro", "ocgcore_ygopro64.dll"),
+		filepath.Join(root, "profiles", "ygopro", "ocgcore64.dll"),
+		filepath.Join(root, "profiles", "ygopro", "ocgcore.dll"),
+		filepath.Join(root, "ocgcore_ygopro64.dll"),
+		filepath.Join(root, "ocgcore_ygopro.dll"),
+		filepath.Join(root, "ygopro-core.dll"),
+	}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append([]string{
+			filepath.Join(exeDir, "profiles", "ygopro", "ocgcore_ygopro64.dll"),
+			filepath.Join(exeDir, "profiles", "ygopro", "ocgcore64.dll"),
+			filepath.Join(exeDir, "ocgcore_ygopro64.dll"),
+		}, candidates...)
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			abs, _ := filepath.Abs(p)
+			return abs
+		}
+	}
+	return ""
+}
+
+// LoadYGOProCore dynamically loads Fluorohydride's ygopro-core DLL from root.
+func LoadYGOProCore(root string) (*YGOProCore, error) {
+	ygoCoreMu.Lock()
+	defer ygoCoreMu.Unlock()
+	if ygoCoreInst != nil {
+		return ygoCoreInst, nil
+	}
+	dllPath := FindYGOProCoreDLL(root)
+	if dllPath == "" {
+		return nil, fmt.Errorf("Fluorohydride ygopro-core DLL not found under %s (expected ocgcore_ygopro64.dll or profiles/ygopro/ocgcore64.dll)", root)
+	}
+	core, err := loadYGOProCoreFromPath(dllPath)
+	if err != nil {
+		return nil, err
+	}
+	ygoCoreInst = core
+	return core, nil
+}
+
+func loadYGOProCoreFromPath(dllPath string) (*YGOProCore, error) {
+	dll := syscall.NewLazyDLL(dllPath)
+	if err := dll.Load(); err != nil {
+		return nil, fmt.Errorf("failed loading %s: %w", dllPath, err)
+	}
+	return &YGOProCore{
+		dll:              dll,
+		pSetScriptReader: dll.NewProc("set_script_reader"),
+		pSetCardReader:   dll.NewProc("set_card_reader"),
+		pSetMsgHandler:   dll.NewProc("set_message_handler"),
+		pCreateDuelV2:    dll.NewProc("create_duel_v2"),
+		pCreateDuel:      dll.NewProc("create_duel"),
+		pStartDuel:       dll.NewProc("start_duel"),
+		pEndDuel:         dll.NewProc("end_duel"),
+		pSetPlayerInfo:   dll.NewProc("set_player_info"),
+		pGetLogMessage:   dll.NewProc("get_log_message"),
+		pGetMessage:      dll.NewProc("get_message"),
+		pProcess:         dll.NewProc("process"),
+		pNewCard:         dll.NewProc("new_card"),
+		pQueryFieldCard:  dll.NewProc("query_field_card"),
+		pSetResponseI:    dll.NewProc("set_responsei"),
+		pSetResponseB:    dll.NewProc("set_responseb"),
+		pPreloadScript:   dll.NewProc("preload_script"),
+	}, nil
+}
+
+func resolveYGOProScriptDirs(root string) []string {
+	var dirs []string
+	for _, cand := range []string{
+		filepath.Join(root, "profiles", "ygopro", "script"),
+		filepath.Join(root, "ygopro-scripts"),
+		filepath.Join(root, "script-ygopro"),
+	} {
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			dirs = append(dirs, cand)
+		}
+	}
+	return dirs
+}
+
+func populateYGOCardData(out *ygoCardData, c *data.Card) {
+	if out == nil {
+		return
+	}
+	*out = ygoCardData{}
+	if c == nil {
+		return
+	}
+	out.Code = c.ID
+	out.Alias = c.Alias
+	out.Type = c.Type
+	out.Level = c.Level()
+	out.Attribute = c.Attribute
+	out.Race = uint32(c.Race)
+	out.Attack = c.ATK
+	out.Defense = c.DEF
+	out.LScale = c.LScale()
+	out.RScale = c.RScale()
+	if c.IsLink() {
+		out.LinkMarker = uint32(c.DEF)
+		out.Defense = 0
+	}
+	for i, sc := range c.SetcodeList() {
+		if i >= ygoSizeSetcode {
+			break
+		}
+		out.Setcode[i] = sc
+	}
+}
+
+func copyToYGOScriptHeap(raw []byte) uintptr {
+	if len(raw) == 0 {
+		return 0
+	}
+	ygoScriptBufMu.Lock()
+	defer ygoScriptBufMu.Unlock()
+	need := uintptr(len(raw))
+	if ygoScriptBufCap < need {
+		if ygoScriptBufPtr != 0 {
+			pHeapFree.Call(getProcessHeap(), 0, ygoScriptBufPtr)
+			ygoScriptBufPtr = 0
+			ygoScriptBufCap = 0
+		}
+		allocSize := need
+		if allocSize < 64*1024 {
+			allocSize = 64 * 1024
+		}
+		ptr, _, _ := pHeapAlloc.Call(getProcessHeap(), 0, allocSize)
+		if ptr == 0 {
+			return 0
+		}
+		ygoScriptBufPtr = ptr
+		ygoScriptBufCap = allocSize
+	}
+	dst := unsafe.Slice((*byte)(cNativePtr(ygoScriptBufPtr)), len(raw))
+	copy(dst, raw)
+	return ygoScriptBufPtr
+}
+
+func (c *ygoCoreContext) readScript(name string) []byte {
+	if name == "" {
+		return nil
+	}
+	baseName := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if c.virtualScripts != nil {
+		if raw, ok := c.virtualScripts[name]; ok {
+			return raw
+		}
+		if raw, ok := c.virtualScripts[baseName]; ok {
+			return raw
+		}
+	}
+	cleanName := strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "./")
+	cleanName = strings.TrimPrefix(cleanName, "script/")
+	for _, dir := range c.scriptDirs {
+		for _, rel := range []string{cleanName, baseName} {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if raw := readCachedScriptFile(p); len(raw) > 0 {
+				return raw
+			}
+		}
+	}
+	return nil
+}
+
+func initYGOProCallbacks() {
+	ygoCBOnce.Do(func() {
+		ygoCBCardReader = syscall.NewCallback(func(code uint32, outPtr uintptr) uintptr {
+			ygoActiveMu.RLock()
+			ctx := ygoActiveCtx
+			ygoActiveMu.RUnlock()
+			if outPtr == 0 {
+				return 0
+			}
+			out := (*ygoCardData)(cNativePtr(outPtr))
+			if ctx == nil || ctx.db == nil {
+				*out = ygoCardData{}
+				return 0
+			}
+			populateYGOCardData(out, ctx.db.Cards[code])
+			return 0
+		})
+
+		ygoCBScriptReader = syscall.NewCallback(func(namePtr uintptr, lenPtr uintptr) uintptr {
+			if lenPtr != 0 {
+				*(*int32)(cNativePtr(lenPtr)) = 0
+			}
+			ygoActiveMu.RLock()
+			ctx := ygoActiveCtx
+			ygoActiveMu.RUnlock()
+			if ctx == nil || namePtr == 0 {
+				return 0
+			}
+			name := cStringToGo(namePtr)
+			raw := ctx.readScript(name)
+			if len(raw) == 0 {
+				return 0
+			}
+			bufPtr := copyToYGOScriptHeap(raw)
+			if bufPtr == 0 {
+				return 0
+			}
+			if lenPtr != 0 {
+				*(*int32)(cNativePtr(lenPtr)) = int32(len(raw))
+			}
+			return bufPtr
+		})
+
+		ygoCBMsgHandler = syscall.NewCallback(func(pduel uintptr, msgType uint32) uintptr {
+			ygoActiveMu.RLock()
+			ctx := ygoActiveCtx
+			ygoActiveMu.RUnlock()
+			if ctx == nil || ctx.onLog == nil || ctx.core == nil || pduel == 0 {
+				return 0
+			}
+			var logBuf [256]byte
+			ctx.core.pGetLogMessage.Call(pduel, uintptr(unsafe.Pointer(&logBuf[0])))
+			msg := strings.TrimSpace(cStringToGo(uintptr(unsafe.Pointer(&logBuf[0]))))
+			if msg != "" {
+				ctx.onLog(msg)
+			}
+			return 0
+		})
+	})
+}
+
+func (y *YGOProCore) ensureCallbacks() {
+	y.callbacksMu.Lock()
+	defer y.callbacksMu.Unlock()
+	if y.callbacksWired {
+		return
+	}
+	initYGOProCallbacks()
+	y.pSetCardReader.Call(ygoCBCardReader)
+	y.pSetScriptReader.Call(ygoCBScriptReader)
+	y.pSetMsgHandler.Call(ygoCBMsgHandler)
+	y.callbacksWired = true
+}
+
+// YGOProDuel wraps an active Fluorohydride ygopro-core duel handle and implements DuelEngine.
+type YGOProDuel struct {
+	core    *YGOProCore
+	handle  uintptr
+	options uint32
+	ctx     *ygoCoreContext
+}
+
+// NewDuel creates a Fluorohydride ygopro-core duel with default Master Rule 5 options.
+func (y *YGOProCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog func(string)) (*YGOProDuel, error) {
+	return y.NewDuelWithOptions(root, db, ygoDefaultDuelOptions, startLP, 5, 1, onLog)
+}
+
+// NewDuelWithOptions creates a Fluorohydride ygopro-core duel with custom options and player parameters.
+func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options uint32, startLP, startHand, drawCount uint32, onLog func(string)) (*YGOProDuel, error) {
+	y.ensureCallbacks()
+
+	if startLP == 0 {
+		startLP = 8000
+	}
+	if options == 0 {
+		options = ygoDefaultDuelOptions
+	}
+
+	ctx := &ygoCoreContext{
+		core:           y,
+		db:             db,
+		scriptDirs:     resolveYGOProScriptDirs(root),
+		virtualScripts: map[string][]byte{},
+		onLog:          onLog,
+	}
+	ygoActiveMu.Lock()
+	ygoActiveCtx = ctx
+	ygoActiveMu.Unlock()
+
+	var seeds [ygoSeedCount]uint32
+	var rb [ygoSeedCount * 4]byte
+	_, _ = rand.Read(rb[:])
+	for i := 0; i < ygoSeedCount; i++ {
+		seeds[i] = binary.LittleEndian.Uint32(rb[i*4:])
+		if seeds[i] == 0 {
+			seeds[i] = uint32(i + 1337)
+		}
+	}
+
+	var handle uintptr
+	if err := y.pCreateDuelV2.Find(); err == nil {
+		handle, _, _ = y.pCreateDuelV2.Call(uintptr(unsafe.Pointer(&seeds[0])))
+	} else {
+		handle, _, _ = y.pCreateDuel.Call(uintptr(seeds[0]))
+	}
+	if handle == 0 {
+		return nil, fmt.Errorf("Fluorohydride create_duel failed")
+	}
+
+	y.pSetPlayerInfo.Call(handle, 0, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
+	y.pSetPlayerInfo.Call(handle, 1, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
+
+	return &YGOProDuel{
+		core:    y,
+		handle:  handle,
+		options: options,
+		ctx:     ctx,
+	}, nil
+}
+
+// CompatMode reports true because Fluorohydride ygopro-core emits classic YGOPro/SrvPro wire format.
+func (yd *YGOProDuel) CompatMode() bool { return true }
+
+func (yd *YGOProDuel) AddDeck(team uint8, deck *data.Deck) {
+	if yd == nil || yd.handle == 0 || deck == nil {
+		return
+	}
+	for i := len(deck.Main) - 1; i >= 0; i-- {
+		yd.core.pNewCard.Call(
+			yd.handle,
+			uintptr(deck.Main[i]),
+			uintptr(team),
+			uintptr(team),
+			uintptr(LocDeck),
+			0,
+			uintptr(PosFaceDownDefense),
+		)
+	}
+	for i := len(deck.Extra) - 1; i >= 0; i-- {
+		yd.core.pNewCard.Call(
+			yd.handle,
+			uintptr(deck.Extra[i]),
+			uintptr(team),
+			uintptr(team),
+			uintptr(LocExtra),
+			0,
+			uintptr(PosFaceDownDefense),
+		)
+	}
+}
+
+func (yd *YGOProDuel) Start() {
+	if yd == nil || yd.handle == 0 {
+		return
+	}
+	yd.core.pStartDuel.Call(yd.handle, uintptr(yd.options))
+}
+
+func translateYGOProProcessStatus(raw uint32) int {
+	if raw&ygoProcessorEnd != 0 {
+		return OCG_DUEL_STATUS_END
+	}
+	if raw&ygoProcessorWaiting != 0 {
+		return OCG_DUEL_STATUS_AWAITING
+	}
+	return OCG_DUEL_STATUS_CONTINUE
+}
+
+func (yd *YGOProDuel) Process() int {
+	if yd == nil || yd.handle == 0 {
+		return OCG_DUEL_STATUS_END
+	}
+	r, _, _ := yd.core.pProcess.Call(yd.handle)
+	return translateYGOProProcessStatus(uint32(r))
+}
+
+func (yd *YGOProDuel) PopMessages() []RawPacket {
+	if yd == nil || yd.handle == 0 {
+		return nil
+	}
+	var buf [0x10000]byte
+	r, _, _ := yd.core.pGetMessage.Call(yd.handle, uintptr(unsafe.Pointer(&buf[0])))
+	n := int(int32(r))
+	if n <= 0 || n > len(buf) {
+		return nil
+	}
+	payload := make([]byte, n-1)
+	copy(payload, buf[1:n])
+	return []RawPacket{{Type: buf[0], Data: payload}}
+}
+
+func (yd *YGOProDuel) SetResponse(resp []byte) {
+	if yd == nil || yd.handle == 0 {
+		return
+	}
+	var buf [64]byte
+	copy(buf[:], resp)
+	yd.core.pSetResponseB.Call(yd.handle, uintptr(unsafe.Pointer(&buf[0])))
+}
+
+func (yd *YGOProDuel) SetResponseInt(v int32) {
+	if yd == nil || yd.handle == 0 {
+		return
+	}
+	yd.core.pSetResponseI.Call(yd.handle, uintptr(v))
+}
+
+func (yd *YGOProDuel) LoadScriptBytes(raw []byte, name string) bool {
+	if yd == nil || yd.handle == 0 || len(raw) == 0 || name == "" {
+		return false
+	}
+	ygoActiveMu.Lock()
+	if yd.ctx.virtualScripts == nil {
+		yd.ctx.virtualScripts = map[string][]byte{}
+	}
+	cp := append([]byte(nil), raw...)
+	yd.ctx.virtualScripts[name] = cp
+	ygoActiveCtx = yd.ctx
+	ygoActiveMu.Unlock()
+
+	nb := append([]byte(name), 0)
+	r, _, _ := yd.core.pPreloadScript.Call(yd.handle, uintptr(unsafe.Pointer(&nb[0])))
+	return r != 0
+}
+
+func (yd *YGOProDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) []byte {
+	if yd == nil || yd.handle == 0 || yd.core == nil || yd.core.pQueryFieldCard == nil {
+		return nil
+	}
+	if flags == 0 {
+		flags = DefaultBotQueryFlags
+	}
+	var buf [0x10000]byte
+	r, _, _ := yd.core.pQueryFieldCard.Call(
+		yd.handle,
+		uintptr(rawTeam),
+		uintptr(uint8(loc)),
+		uintptr(flags),
+		uintptr(unsafe.Pointer(&buf[0])),
+		0, // use_cache = 0
+	)
+	n := int(int32(r))
+	if n <= 0 || n > len(buf) {
+		return nil
+	}
+	out := make([]byte, n)
+	copy(out, buf[:n])
+	return out
+}
+
+func (yd *YGOProDuel) SyncFromCore(st *DuelState) {
+	if yd == nil || yd.handle == 0 || st == nil {
+		return
+	}
+	const qFlags uint32 = 0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x200 | 0x10000 | 0x20000
+
+	queryLoc := func(rawTeam uint8, loc uint32) []*FieldCard {
+		raw := yd.QueryLocationRaw(rawTeam, loc, qFlags)
+		if len(raw) == 0 {
+			return nil
+		}
+		mapped := st.mapPlayer(rawTeam)
+		cards := st.parseCompatQueryList(mapped, loc, raw)
+		for _, fc := range cards {
+			if fc == nil {
+				continue
+			}
+			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
+				st.MaskHiddenOpponentCard(fc)
+			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
+				st.fillStats(fc)
+			}
+		}
+		return cards
+	}
+
+	for rawTeam := uint8(0); rawTeam < 2; rawTeam++ {
+		p := st.mapPlayer(rawTeam)
+		mCards := queryLoc(rawTeam, LocMZone)
+		for i := range st.MZone[p] {
+			st.MZone[p][i] = nil
+		}
+		for i, fc := range mCards {
+			if i < len(st.MZone[p]) && fc != nil && (fc.Code != 0 || fc.Pos != 0) {
+				st.MZone[p][i] = fc
+			}
+		}
+		sCards := queryLoc(rawTeam, LocSZone)
+		for i := range st.SZone[p] {
+			st.SZone[p][i] = nil
+		}
+		for i, fc := range sCards {
+			if i < len(st.SZone[p]) && fc != nil && (fc.Code != 0 || fc.Pos != 0) {
+				st.SZone[p][i] = fc
+			}
+		}
+		st.Hand[p] = compactCards(queryLoc(rawTeam, LocHand))
+		st.Grave[p] = compactCards(queryLoc(rawTeam, LocGrave))
+		st.Removed[p] = compactCards(queryLoc(rawTeam, LocRemoved))
+		st.Extra[p] = compactCards(queryLoc(rawTeam, LocExtra))
+		st.ExtraCount[p] = len(st.Extra[p])
+		st.DeckCount[p] = len(compactCards(queryLoc(rawTeam, LocDeck)))
+	}
+}
+
+func (yd *YGOProDuel) Close() {
+	if yd == nil {
+		return
+	}
+	if yd.handle != 0 {
+		yd.core.pEndDuel.Call(yd.handle)
+		yd.handle = 0
+	}
+	ygoActiveMu.Lock()
+	if ygoActiveCtx == yd.ctx {
+		ygoActiveCtx = nil
+	}
+	ygoActiveMu.Unlock()
+}
+
+// ygoDuelOptionsFromFlags translates EDOPro duel flags into Fluorohydride ygopro-core uint32 options.
+func ygoDuelOptionsFromFlags(flags uint64) uint32 {
+	var opts uint32
+	switch flags &^ (DUEL_PSEUDO_SHUFFLE | DUEL_ATTACK_FIRST_TRN) {
+	case DUEL_MODE_MR4:
+		opts = 4 << 16
+	case DUEL_MODE_MR3:
+		opts = 3 << 16
+	default:
+		opts = ygoDefaultDuelOptions
+	}
+	if flags&DUEL_PSEUDO_SHUFFLE != 0 {
+		opts |= uint32(DUEL_PSEUDO_SHUFFLE)
+	}
+	if flags&DUEL_ATTACK_FIRST_TRN != 0 {
+		opts |= uint32(DUEL_ATTACK_FIRST_TRN)
+	}
+	return opts
+}
+
+// AvailableLocalCores returns which local ocgcore DLLs are installed under root.
+func AvailableLocalCores(root string) []CoreKind {
+	var out []CoreKind
+	if FindOCGCoreDLL(root) != "" {
+		out = append(out, CoreEDOPro)
+	}
+	if FindYGOProCoreDLL(root) != "" {
+		out = append(out, CoreYGOPro)
+	}
+	return out
+}
+
+// NewLocalDuelEngine creates a local DuelEngine backed by either EDOPro or Fluorohydride's DLL.
+func NewLocalDuelEngine(
+	kind CoreKind,
+	root string,
+	db *data.CardDB,
+	flags uint64,
+	startLP, startHand, drawCount uint32,
+	onLog func(string),
+) (DuelEngine, error) {
+	switch NormalizeCoreKind(kind) {
+	case CoreYGOPro:
+		core, err := LoadYGOProCore(root)
+		if err != nil {
+			return nil, err
+		}
+		return core.NewDuelWithOptions(root, db, ygoDuelOptionsFromFlags(flags), startLP, startHand, drawCount, onLog)
+	default:
+		core, err := LoadOCGCore(root)
+		if err != nil {
+			return nil, err
+		}
+		return core.NewDuelWithOptions(root, db, flags, startLP, startHand, drawCount, onLog)
+	}
+}

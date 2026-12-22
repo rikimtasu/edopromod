@@ -44,22 +44,23 @@ type ReplayDeck struct {
 	Extra []uint32
 }
 
-// ReplayFile holds a parsed vanilla EDOPro .yrpX or .yrp (YRP1) replay ready for playback or deck export.
+// ReplayFile holds a parsed EDOPro (.yrpX, .yrp) or Neos/MDPro3 (.yrp3d) replay ready for playback or deck export.
 type ReplayFile struct {
-	Path      string
-	Name      string
-	IsYRP1    bool
-	Players   []string
-	Decks     []ReplayDeck
-	StartLP   uint32
-	StartHand uint32
-	DrawCount uint32
-	DuelFlags uint64
-	Seed      [4]uint64
-	Responses [][]byte
-	Timestamp time.Time
-	TurnCount int
-	Packets   []RawPacket
+	Path           string
+	Name           string
+	IsYRP1         bool
+	IsCompatStream bool // true for classic YGOPro/Neos .yrp3d streams
+	Players        []string
+	Decks          []ReplayDeck
+	StartLP        uint32
+	StartHand      uint32
+	DrawCount      uint32
+	DuelFlags      uint64
+	Seed           [4]uint64
+	Responses      [][]byte
+	Timestamp      time.Time
+	TurnCount      int
+	Packets        []RawPacket
 }
 
 // ReplayDir returns the replay directory under root.
@@ -80,7 +81,7 @@ func ListReplays(root string) []ReplayEntry {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
-		if ext != ".yrpx" && ext != ".yrp" {
+		if ext != ".yrpx" && ext != ".yrp" && ext != ".yrp3d" {
 			continue
 		}
 		info, err := e.Info()
@@ -88,8 +89,11 @@ func ListReplays(root string) []ReplayEntry {
 			continue
 		}
 		fmtTag := "yrpX"
-		if ext == ".yrp" {
+		switch ext {
+		case ".yrp":
 			fmtTag = "yrp"
+		case ".yrp3d":
+			fmtTag = "yrp3d"
 		}
 		out = append(out, ReplayEntry{
 			Name:    strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())),
@@ -144,7 +148,45 @@ func LoadYRPX(path string) (*ReplayFile, error) {
 	return LoadReplay(path)
 }
 
+func parseYRP3DBytes(path string, raw []byte) (*ReplayFile, error) {
+	if len(raw) < 5 {
+		return nil, fmt.Errorf("yrp3d replay too small (%d bytes)", len(raw))
+	}
+	rf := &ReplayFile{
+		Path:           path,
+		Name:           strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+		IsCompatStream: true,
+		StartLP:        8000,
+		StartHand:      5,
+		DrawCount:      1,
+		DuelFlags:      DUEL_MODE_MR5,
+	}
+	pos := 0
+	for pos+5 <= len(raw) {
+		msg := raw[pos]
+		pos++
+		pktLen := int(binary.LittleEndian.Uint32(raw[pos : pos+4]))
+		pos += 4
+		if pktLen < 0 || pos+pktLen > len(raw) {
+			break
+		}
+		data := append([]byte(nil), raw[pos:pos+pktLen]...)
+		pos += pktLen
+		if msg == MsgNewTurn {
+			rf.TurnCount++
+		}
+		rf.Packets = append(rf.Packets, RawPacket{Type: msg, Data: data})
+	}
+	if len(rf.Packets) == 0 {
+		return nil, fmt.Errorf("yrp3d replay contains no duel packets")
+	}
+	return rf, nil
+}
+
 func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
+	if strings.EqualFold(filepath.Ext(path), ".yrp3d") {
+		return parseYRP3DBytes(path, raw)
+	}
 	if len(raw) < 32 {
 		return nil, fmt.Errorf("replay file too small (%d bytes)", len(raw))
 	}

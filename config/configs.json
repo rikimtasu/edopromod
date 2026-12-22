@@ -76,6 +76,23 @@
 			"roomlist_type": "preset_only"
 		},
 		{
+			"name": "KoishiPro OCG / AI (7210)",
+			"address": "koishi.momobako.com",
+			"duelport": 7210,
+			"protocol": "srvpro",
+			"pinned_top": true,
+			"roomlist_type": "preset_only"
+		},
+		{
+			"name": "KoishiPro Neos WS (7211)",
+			"address": "koishi.momobako.com",
+			"duelport": 7211,
+			"protocol": "srvpro",
+			"transport": "wss",
+			"pinned_top": true,
+			"roomlist_type": "preset_only"
+		},
+		{
 			"name": "EU Central (Casual)",
 			"address": "eu.projectignis.org",
 			"duelport": 7912,

@@ -20,108 +20,128 @@ const (
 	Sp6 float32 = 32
 )
 
-// Type scale (5 crisp hierarchy steps)
+// Type scale (5 crisp hierarchy steps — enlarged for effortless desktop readability)
 const (
-	TypeXS float32 = 11 // micro counters, tags, metadata
-	TypeSM float32 = 12 // compact labels, secondary row text
-	TypeMD float32 = 14 // body, inputs, buttons, table rows
-	TypeLG float32 = 18 // page/section headers, modal titles, card titles
-	TypeXL float32 = 24 // display LP counters, turn/result banners
+	TypeXS float32 = 12.5 // micro counters, tags, metadata
+	TypeSM float32 = 14   // compact labels, secondary row text
+	TypeMD float32 = 16   // body, inputs, buttons, table rows
+	TypeLG float32 = 20   // page/section headers, modal titles, card titles
+	TypeXL float32 = 28   // display LP counters, turn/result banners
 )
 
-// Max 5 Color Tokens (Obsidian + Millennium Gold flat system)
+// Catppuccin Mocha Color System (soothing pastels on low-glare deep slate)
+// Ref: https://github.com/catppuccin/catppuccin
 var (
-	ColorCanvas  = s.Hex("#0B0E14") // 1. Ground canvas
-	ColorSurface = s.Hex("#151A24") // 2. Panels, rows, inputs, controls
-	ColorBorder  = s.Hex("#2A3242") // 3. 1px structural hairlines & tracks
-	ColorInk     = s.Hex("#EDF1F7") // 4. Primary typography & icons
-	ColorAccent  = s.Hex("#E5BC61") // 5. Millennium Gold focal accent
+	ColorCanvas  = s.Hex("#181825") // Mantle — cozy low-glare ground canvas
+	ColorSurface = s.Hex("#1E1E2E") // Base — panels, rows, inputs, cards
+	ColorBorder  = s.Hex("#45475A") // Surface1 — crisp structural hairlines
+	ColorInk     = s.Hex("#CDD6F4") // Text — soft high-legibility foreground
+	ColorAccent  = s.Hex("#CBA6F7") // Mauve — primary signature accent
 )
 
-// Derived opacity roles strictly from the 5 tokens above (zero extra hues)
+// Extended Catppuccin Mocha pastel accents (easy on the eyes, colorful & distinct)
 var (
-	InkSecondary = ColorInk.Alpha(0.72)
-	InkMuted     = ColorInk.Alpha(0.48)
-	AccentSubtle = ColorAccent.Alpha(0.14)
-	AccentBorder = ColorAccent.Alpha(0.55)
-	ScrimOverlay = ColorCanvas.Alpha(0.84)
+	CatMauve    = s.Hex("#CBA6F7")
+	CatBlue     = s.Hex("#89B4FA")
+	CatSapphire = s.Hex("#74C7EC")
+	CatSky      = s.Hex("#89DCEB")
+	CatTeal     = s.Hex("#94E2D5")
+	CatGreen    = s.Hex("#A6E3A1")
+	CatYellow   = s.Hex("#F9E2AF")
+	CatPeach    = s.Hex("#FAB387")
+	CatRed      = s.Hex("#F38BA8")
+	CatPink     = s.Hex("#F5C2E7")
+	CatLavender = s.Hex("#B4BEFE")
 )
 
-// Semantic aliases mapped exclusively to the 5 tokens (preserving clean symbol names)
+// Derived opacity & elevation roles from Catppuccin Mocha
+var (
+	InkSecondary       = s.Hex("#BAC2DE") // Subtext1 — crisp secondary copy
+	InkMuted           = s.Hex("#9399B2") // Overlay2 — readable muted labels
+	AccentSubtle       = ColorAccent.Alpha(0.16)
+	AccentBorder       = ColorAccent.Alpha(0.55)
+	ScrimOverlay       = s.Hex("#11111B").Alpha(0.82) // Crust scrim
+	ColorSurfaceHover  = s.Hex("#313244")             // Surface0 — hover elevation
+	ColorSurfaceRaised = s.Hex("#262637")             // subtle raised card/pill surface
+	StatusEmerald      = CatGreen                     // online / ready / solved / victory
+	StatusCrimson      = CatRed                       // offline / error / defeat
+)
+
+// Semantic aliases mapped across Catppuccin Mocha pastels
 var (
 	BgCanvas     = ColorCanvas
 	BgInput      = ColorCanvas
 	BgPanel      = ColorSurface
 	BgSurface    = ColorSurface
-	BgElevated   = ColorSurface
-	BgHover      = ColorBorder
+	BgElevated   = ColorSurfaceRaised
+	BgHover      = ColorSurfaceHover
 	BgGlass      = ColorCanvas
 	BgGlassDeep  = ColorSurface
-	CardPendulum = ColorAccent
+	CardPendulum = CatTeal
 
-	BorderSubtle  = ColorBorder
+	BorderSubtle  = s.Hex("#313244") // Surface0
 	BorderDefault = ColorBorder
-	BorderStrong  = ColorBorder
-	BorderGold    = AccentBorder
+	BorderStrong  = s.Hex("#585B70") // Surface2
+	BorderGold    = CatYellow.Alpha(0.55)
 
-	AccentMint  = ColorAccent
-	AccentFrost = ColorInk
+	AccentMint  = CatGreen
+	AccentFrost = CatSky
 
 	TextPrimary   = ColorInk
 	TextSecondary = InkSecondary
 	TextMuted     = InkMuted
 	TextDim       = InkMuted
 
-	MillenniumGold       = ColorAccent
-	MillenniumGoldBright = ColorAccent
-	MillenniumAmber      = ColorAccent
+	MillenniumGold       = CatYellow
+	MillenniumGoldBright = CatYellow
+	MillenniumAmber      = CatPeach
 
-	DuelCyan    = ColorInk
-	DuelCrimson = ColorInk
-	DuelViolet  = ColorAccent
-	DuelEmerald = ColorAccent
+	DuelCyan    = CatSky
+	DuelCrimson = CatRed
+	DuelViolet  = CatMauve
+	DuelEmerald = CatGreen
 
-	FrostTeal  = ColorAccent
-	FrostBlue  = ColorAccent
-	FrostDeep  = ColorAccent
+	FrostTeal  = CatTeal
+	FrostBlue  = CatBlue
+	FrostDeep  = CatSapphire
 	FrostSlate = ColorBorder
 
-	Red    = ColorAccent
-	Orange = ColorAccent
-	Yellow = ColorAccent
-	Green  = ColorAccent
-	Purple = ColorAccent
+	Red    = CatRed
+	Orange = CatPeach
+	Yellow = CatYellow
+	Green  = CatGreen
+	Purple = CatMauve
 )
 
-// NordicTheme returns the flat 5-token mygo UI theme.
+// NordicTheme returns the active mygo UI theme (now using Catppuccin Mocha).
 func NordicTheme() *ui.Theme {
 	t := ui.DarkTheme()
 	t.Dark = true
 	t.Background = ColorCanvas
 	t.Surface = ColorSurface
-	t.SurfaceHover = ColorBorder
+	t.SurfaceHover = ColorSurfaceHover
 	t.SurfacePressed = ColorBorder
 	t.Border = ColorBorder
 	t.Text = ColorInk
 	t.TextMuted = InkMuted
 	t.Accent = ColorAccent
-	t.AccentHover = ColorAccent
-	t.AccentPressed = ColorAccent
-	t.AccentText = ColorCanvas
+	t.AccentHover = CatLavender
+	t.AccentPressed = s.Hex("#B48CE8")
+	t.AccentText = s.Hex("#11111B")
 	t.InactiveAccent = ColorBorder
-	t.Danger = ColorAccent
-	t.Warning = ColorAccent
-	t.Success = ColorAccent
+	t.Danger = StatusCrimson
+	t.Warning = CatPeach
+	t.Success = StatusEmerald
 	t.Selection = AccentSubtle
-	t.Focus = AccentBorder
-	t.Scrollbar = ColorBorder
+	t.Focus = CatLavender.Alpha(0.65)
+	t.Scrollbar = s.Hex("#585B70")
 	t.Radius = 6
 	t.FontSize = TypeMD
 	t.Spacing = Sp1
 	return t
 }
 
-// CardFrameColor maps card categories strictly within the 5-token palette (Accent vs Ink/Border).
+// CardFrameColor maps card categories to Catppuccin Mocha accents.
 func CardFrameColor(cardType uint32) s.Color {
 	const (
 		typeFusion  = 0x40
@@ -130,10 +150,20 @@ func CardFrameColor(cardType uint32) s.Color {
 		typeXyz     = 0x800000
 		typeLink    = 0x4000000
 	)
-	if cardType&(typeFusion|typeSynchro|typeXyz|typeLink|typeRitual) != 0 {
-		return ColorAccent
+	switch {
+	case cardType&typeFusion != 0:
+		return CatMauve
+	case cardType&typeSynchro != 0:
+		return ColorInk
+	case cardType&typeXyz != 0:
+		return CatLavender
+	case cardType&typeLink != 0:
+		return CatBlue
+	case cardType&typeRitual != 0:
+		return CatSapphire
+	default:
+		return ColorBorder
 	}
-	return ColorBorder
 }
 
 // PaintMillenniumEmblem paints the flat geometric Millennium Pyramid mark (zero gradients).

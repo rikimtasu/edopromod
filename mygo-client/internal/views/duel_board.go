@@ -328,7 +328,11 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.SortOrder = nil
 	dc.ChainMode.Set("auto")
 
-	db := dc.App.GetDB()
+	dbProfile := data.DBProfileEDOPro
+	if (cfg.Mode == "online" && cfg.IsSrvPro) || (cfg.Mode == "solo" && cfg.Core == duel.CoreYGOPro) {
+		dbProfile = data.DBProfileYGOPro
+	}
+	db := dc.App.GetDBForProfile(dbProfile)
 	pDeck := cfg.PlayerDeck
 	if pDeck == nil || len(pDeck.Main) == 0 {
 		if names := data.ListDecks(dc.App.Root); len(names) > 0 {
@@ -432,6 +436,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		StartLP:      cfg.StartLP,
 		GoFirstMode:  cfg.GoFirstMode,
 		NoShuffle:    cfg.NoShuffle,
+		Core:         cfg.Core,
 		BotEngine:    cfg.BotEngine,
 		BotThinkMs:   cfg.BotThinkMs,
 		AsyncPump:    dc.App.Dispatch != nil,
@@ -477,7 +482,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	// boot ocgcore immediately on the first click while EDOPBot attaches asynchronously in the background.
 	canInstantStart := (cfg.GoFirstMode == "" || cfg.GoFirstMode == "first") &&
 		(botDeck != nil || duel.HasCachedBotDeck(cfg.BotArchetype, cfg.Format))
-	if cfg.BotEngine != "builtin" && dc.App.Dispatch != nil && !canInstantStart {
+	if cfg.BotEngine != "builtin" && cfg.Core != duel.CoreYGOPro && dc.App.Dispatch != nil && !canInstantStart {
 		dc.App.SoloStatus.Set("Starting EDOPBot...")
 		go func() {
 			sess, err := duel.StartLocalSoloWithOptions(dc.App.Root, db, dc.App.DeckOpt, soloOpts, dc.bump)
@@ -828,12 +833,12 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(62),
+		s.Height(74),
 		s.Shrink(0),
 		s.Background(theme.ColorSurface),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp1, theme.Sp4),
+		s.Padding(theme.Sp2, theme.Sp4),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Gap(theme.Sp3),
@@ -1647,7 +1652,13 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 			// Every zone, card, engraved tile, 3D deck stack, and GY socket lives on the SAME
 			// GPU-projected 3D plane (Perspective + RotateX) so vertical lines converge naturally,
 			// far zones foreshorten with depth, and pointer clicks/drags map 1:1 accurately!
+			// Center it against the arena so changes to either hand strip cannot move the table.
 			ui.Box().Style(
+				s.Position(s.Absolute),
+				s.Top(0),
+				s.Bottom(0),
+				s.Left(0),
+				s.Right(0),
 				s.Grow(1),
 				s.Width(s.Fill),
 				s.MinHeight(0),
@@ -3297,7 +3308,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 	if fullWidth {
 		sc = 1.0
 	}
-	railW := s.Width(310 * sc)
+	railW := s.Width(370 * sc)
 	borderEdge := s.BorderWidth(0, 1, 0, 0) // Right border: panel sits cleanly on the LEFT side (classic EDOPro!)
 	if fullWidth {
 		railW = s.Width(s.Fill)

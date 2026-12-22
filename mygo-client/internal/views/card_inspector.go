@@ -12,25 +12,25 @@ import (
 	"edopromod/mygo-client/internal/theme"
 )
 
-// Semantic flat accents inspired by YGOCardCompiler (Series-10 frames + PSCT clause colors).
+// Semantic flat accents tuned to Catppuccin Mocha (soft pastel contrast, easy on the eyes).
 var (
-	psctCondColor  = s.Hex("#5B9BD5") // Condition (:)
-	psctCostColor  = s.Hex("#E5BC61") // Cost / Target (;)
-	psctEffColor   = s.Hex("#3FA982") // Effect / Resolution
-	psctQuickColor = s.Hex("#E07A5F") // Quick Effect badge
-	psctHOPTColor  = s.Hex("#C586C0") // HOPT / Restriction badge
-	psctMatColor   = s.Hex("#9AA3B2") // Summoning Materials badge
+	psctCondColor  = theme.CatBlue     // Condition (:)
+	psctCostColor  = theme.CatYellow   // Cost / Target (;)
+	psctEffColor   = theme.CatGreen    // Effect / Resolution
+	psctQuickColor = theme.CatPeach    // Quick Effect badge
+	psctHOPTColor  = theme.CatMauve    // HOPT / Restriction badge
+	psctMatColor   = theme.CatLavender // Summoning Materials badge
 
-	frameNormal   = s.Hex("#D5B56E")
-	frameEffect   = s.Hex("#C87543")
-	frameRitual   = s.Hex("#5B84B8")
-	frameFusion   = s.Hex("#7D5296")
-	frameSynchro  = s.Hex("#E6E8EB")
-	frameXyz      = s.Hex("#8E97A8")
-	frameLink     = s.Hex("#2F6BB8")
-	framePendulum = s.Hex("#2E8B78")
-	frameSpell    = s.Hex("#1D8274")
-	frameTrap     = s.Hex("#9E336E")
+	frameNormal   = s.Hex("#F9E2AF") // Yellow
+	frameEffect   = s.Hex("#FAB387") // Peach
+	frameRitual   = s.Hex("#89B4FA") // Blue
+	frameFusion   = s.Hex("#CBA6F7") // Mauve
+	frameSynchro  = s.Hex("#CDD6F4") // Text
+	frameXyz      = s.Hex("#9399B2") // Overlay2
+	frameLink     = s.Hex("#74C7EC") // Sapphire
+	framePendulum = s.Hex("#94E2D5") // Teal
+	frameSpell    = s.Hex("#94E2D5") // Teal
+	frameTrap     = s.Hex("#F5C2E7") // Pink
 )
 
 func cardFrameAccent(cardType uint32) s.Color {
@@ -177,13 +177,13 @@ func renderSmallPill(text string, fg s.Color, bg s.Color, border s.Color) {
 		s.Padding(2, 6),
 		s.Shrink(0),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(fg), s.MaxLines(1))
+		ui.Text(text).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg), s.MaxLines(1))
 	})
 }
 
 // renderUpgradedCardInspector renders the full YGOCardCompiler-inspired Deck Studio card inspector.
 func (a *App) renderUpgradedCardInspector(fullWidth bool) {
-	colW := s.Width(316)
+	colW := s.Width(430)
 	borderR := s.BorderWidth(0, 1, 0, 0)
 	if fullWidth {
 		colW = s.Width(s.Fill)
@@ -222,134 +222,201 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 			// 1. Frame-colored top bar (dual-split for Pendulum)
 			renderCardFrameBar(card)
 
-			// 2. Scrollable inspector body so art, dossier, and PSCT analyzer all breathe cleanly
+			// 2. Scrollable inspector body sized so even Endymion's full text fits on one screen
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp3), s.Gap(theme.Sp3)).Children(func() {
-					// Art Hero + Side Anatomy (Link grid / Pendulum scales / Ban badge)
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Sp3)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp3), s.Gap(theme.Sp2)).Children(func() {
+					// Side-by-side Art + Title/Stats Header (reclaims vertical space for long card text)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Sp3)).Children(func() {
 						ui.Box().Style(
 							s.Direction(s.Stacked),
 							s.Shrink(0),
 						).Children(func() {
 							ui.Box().Style(
 								s.BorderWidth(1),
-								s.BorderColor(frameCol.Alpha(0.75)),
+								s.BorderColor(frameCol.Alpha(0.8)),
 								s.Radius(6),
-								s.Padding(theme.Sp1),
+								s.Padding(3),
 								s.Background(theme.ColorCanvas),
 							).Children(func() {
-								ui.Image(bm).Fit(ui.Contain).Style(s.Width(148), s.Height(216), s.Radius(4))
+								ui.Image(bm).Fit(ui.Contain).Style(s.Width(96), s.Height(140), s.Radius(4))
 							})
 							if lim < 3 {
-								ui.Box().Style(s.Position(s.Absolute), s.Left(6), s.Top(6)).Children(func() {
+								ui.Box().Style(s.Position(s.Absolute), s.Left(5), s.Top(5)).Children(func() {
 									renderBanBadge(lim, 22)
 								})
 							}
 						})
 
-						// Side telemetry column for Link arrows or Pendulum scales
-						if card.IsLink() || card.IsPendulum() {
-							ui.Column().Style(s.Gap(theme.Sp2), s.Align(s.Center), s.Shrink(0)).Children(func() {
-								if card.IsLink() {
-									renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 64)
-									renderSmallPill(fmt.Sprintf("LINK-%d", card.Level()), theme.ColorInk, frameLink.Alpha(0.24), frameLink.Alpha(0.8))
+						// Right column: Title, Badges, Stats, Actions
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+							ui.Text(card.Name).Style(
+								s.FontSize(17.5),
+								s.FontWeight(s.Bold),
+								s.TextColor(theme.ColorInk),
+								s.MaxLines(2),
+								s.LineHeight(1.15),
+							)
+
+							// Attribute + Kind/Race + Scale + Banlist status pills
+							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+								if card.IsMonster() {
+									if attr := card.AttributeName(); attr != "" {
+										ac := attributeAccent(card.Attribute)
+										renderSmallPill(attr, ac, ac.Alpha(0.14), ac.Alpha(0.55))
+									}
+									if race := card.RaceName(); race != "" {
+										renderSmallPill(race, theme.ColorInk, theme.ColorCanvas, theme.ColorBorder)
+									}
+									for _, b := range card.TypeBadges() {
+										renderSmallPill(b, theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
+									}
+								} else {
+									renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.16), frameCol.Alpha(0.6))
 								}
 								if card.IsPendulum() {
 									renderSmallPill(fmt.Sprintf("%s %d/%d", a.T("card.scale"), card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.7))
 								}
-							})
-						}
-					})
-
-					// Card Title + Anatomy Badges
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						ui.Text(card.Name).Style(
-							s.FontSize(theme.TypeLG),
-							s.FontWeight(s.Bold),
-							s.TextColor(theme.ColorInk),
-							s.MaxLines(2),
-							s.LineHeight(1.2),
-						)
-
-						// Attribute + Kind/Race + Banlist status pills
-						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
-							if card.IsMonster() {
-								if attr := card.AttributeName(); attr != "" {
-									ac := attributeAccent(card.Attribute)
-									renderSmallPill(attr, ac, ac.Alpha(0.14), ac.Alpha(0.55))
-								}
-								if race := card.RaceName(); race != "" {
-									renderSmallPill(race, theme.ColorInk, theme.ColorCanvas, theme.ColorBorder)
-								}
-								for _, b := range card.TypeBadges() {
-									renderSmallPill(b, theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
-								}
-							} else {
-								renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.16), frameCol.Alpha(0.6))
-							}
-							if lim < 3 {
-								banLabel := a.T("card.ban_semi")
-								if lim == 0 {
-									banLabel = a.T("card.ban_forbidden")
-								} else if lim == 1 {
-									banLabel = a.T("card.ban_limited")
-								}
-								renderSmallPill(banLabel, psctQuickColor, psctQuickColor.Alpha(0.16), psctQuickColor.Alpha(0.6))
-							}
-						})
-
-						// Stat strip (Level/Rank/Link + ATK/DEF)
-						if card.IsMonster() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(5), s.Padding(5, 8)).Children(func() {
-								if card.IsLink() {
-									ui.Text(fmt.Sprintf("LINK-%d", card.Level())).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(frameLink))
-									ui.Text(fmt.Sprintf("ATK %s", formatCardStat(card.ATK))).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-								} else {
-									star := "★"
-									if card.IsXyz() {
-										star = "☆"
+								if lim < 3 {
+									banLabel := a.T("card.ban_semi")
+									if lim == 0 {
+										banLabel = a.T("card.ban_forbidden")
+									} else if lim == 1 {
+										banLabel = a.T("card.ban_limited")
 									}
-									ui.Text(fmt.Sprintf("%s %d", star, card.Level())).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-									ui.Text(fmt.Sprintf("ATK %s  /  DEF %s", formatCardStat(card.ATK), formatCardStat(card.DEF))).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									renderSmallPill(banLabel, psctQuickColor, psctQuickColor.Alpha(0.16), psctQuickColor.Alpha(0.6))
 								}
 							})
-						}
 
-						// Passcode, Scope & Favorite/Staple Star Toggle
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							if !a.SetHidePasscodes.Get() {
-								ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-							} else {
-								ui.Text(card.ScopeLabel()).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							// Stat strip (Level/Rank/Link + ATK/DEF) + optional compact Link arrow diagram
+							if card.IsMonster() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+									if card.IsLink() {
+										renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 42)
+									}
+									ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(5), s.Padding(4, 8)).Children(func() {
+										if card.IsLink() {
+											ui.Text(fmt.Sprintf("LINK-%d", card.Level())).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(frameLink))
+											ui.Text(fmt.Sprintf("ATK %s", formatCardStat(card.ATK))).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+										} else {
+											star := "★"
+											if card.IsXyz() {
+												star = "☆"
+											}
+											ui.Text(fmt.Sprintf("%s %d", star, card.Level())).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											ui.Text(fmt.Sprintf("ATK %s / DEF %s", formatCardStat(card.ATK), formatCardStat(card.DEF))).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+										}
+									})
+								})
 							}
-							favs := a.FavoriteCards.Get()
-							isFav := favs[card.ID]
-							starLbl := "☆ " + a.T("deck.staple_add")
-							starCol := theme.InkMuted
-							if isFav {
-								starLbl = "★ " + a.T("deck.staples")
-								starCol = theme.ColorAccent
-							}
-							cardID := card.ID
-							ui.Text(starLbl).Style(
-								s.FontSize(theme.TypeXS), s.FontWeight(s.Bold),
-								s.TextColor(starCol), s.Cursor(s.CursorPointer),
-							).OnClick(func() {
-								_, updated, err := data.ToggleFavorite(a.Root, cardID)
-								if err == nil {
-									a.FavoriteCards.Set(updated)
+
+							// Key Card & Favorite/Staple Star Toggles
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+								if !a.SetHidePasscodes.Get() {
+									ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
+								} else {
+									ui.Text(card.ScopeLabel()).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
 								}
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									cardID := card.ID
+									cardName := card.Name
+									deckName := a.SelectedDeck.Get()
+									if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
+										deckName = d.Name
+									}
+									if deckName != "" {
+										org := a.DeckOrganizer.Get()
+										isKey := org != nil && org.GetMeta(deckName).KeyCard == cardID
+										keyLbl := "◇ " + a.T("deck.key_card")
+										keyCol := theme.InkMuted
+										if isKey {
+											keyLbl = "◆ " + a.T("deck.key_card")
+											keyCol = theme.ColorAccent
+										}
+										ui.Text(keyLbl).Style(
+											s.FontSize(12), s.FontWeight(s.Bold),
+											s.TextColor(keyCol), s.Cursor(s.CursorPointer),
+										).OnClick(func() {
+											o := a.DeckOrganizer.Get()
+											if o == nil {
+												o = data.NewDeckOrganizer()
+											}
+											if o.ToggleKeyCard(deckName, cardID) {
+												a.ShowToast(a.Tf("deck.key_card_set", cardName))
+											} else {
+												a.ShowToast(a.T("deck.key_card_cleared"))
+											}
+											a.saveDeckOrganizer(o)
+										})
+									}
+
+									favs := a.FavoriteCards.Get()
+									isFav := favs[cardID]
+									starLbl := "☆ " + a.T("deck.staple_add")
+									starCol := theme.InkMuted
+									if isFav {
+										starLbl = "★ " + a.T("deck.staples")
+										starCol = theme.ColorAccent
+									}
+									ui.Text(starLbl).Style(
+										s.FontSize(12), s.FontWeight(s.Bold),
+										s.TextColor(starCol), s.Cursor(s.CursorPointer),
+									).OnClick(func() {
+										_, updated, err := data.ToggleFavorite(a.Root, cardID)
+										if err == nil {
+											a.FavoriteCards.Set(updated)
+										}
+									})
+								})
 							})
 						})
 					})
 
-					// Tactical Dossier: Roles + Archetypes with corpus count
+					ui.Divider()
+
+					// PSCT / Raw Header + Clause Legend
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+						if psctMode {
+							ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+								renderLegendDot(a.T("card.condition"), psctCondColor)
+								renderLegendDot(a.T("card.cost"), psctCostColor)
+								renderLegendDot(a.T("card.effect"), psctEffColor)
+							})
+						} else {
+							ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+						}
+
+						ui.Row().Style(s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(2), s.Gap(2), s.Shrink(0)).Children(func() {
+							renderModeChip(a.T("card.psct"), psctMode, func() { a.InspectorPSCT.Set(true) })
+							renderModeChip(a.T("card.raw"), !psctMode, func() { a.InspectorPSCT.Set(false) })
+						})
+					})
+
+					// Effect Body (Structured PSCT Analyzer or Raw text) — placed immediately below header so Endymion fits on one screen
+					if psctMode {
+						a.renderPSCTAnalysis(analysis, false)
+					} else {
+						pend, mainEff := card.SplitDescription()
+						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							if pend != "" {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+									ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(framePendulum))
+									ui.Text(pend).Style(s.FontSize(14), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
+								})
+								ui.Divider()
+							}
+							if mainEff != "" {
+								ui.Text(mainEff).Style(s.FontSize(14), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
+							}
+						})
+					}
+
+					// Tactical Dossier: Roles + Archetypes with corpus count (below effect body)
 					var arches []string
 					if db != nil {
 						arches = db.ArchetypesOf(card)
 					}
 					if len(analysis.Roles) > 0 || len(arches) > 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
 							if len(analysis.Roles) > 0 {
 								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 									for _, role := range analysis.Roles {
@@ -377,51 +444,10 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 										).OnClick(func() {
 											a.SearchQuery.Set(archName)
 										}).Children(func() {
-											ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+											ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 										})
 									}
 								})
-							}
-						})
-					}
-
-					ui.Divider()
-
-					// PSCT / Raw Header + Clause Legend
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-						// Clause Legend chips when in PSCT mode
-						if psctMode {
-							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-								renderLegendDot(a.T("card.condition"), psctCondColor)
-								renderLegendDot(a.T("card.cost"), psctCostColor)
-								renderLegendDot(a.T("card.effect"), psctEffColor)
-							})
-						} else {
-							ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-						}
-
-						// Compact PSCT | Raw toggle
-						ui.Row().Style(s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(2), s.Gap(2), s.Shrink(0)).Children(func() {
-							renderModeChip(a.T("card.psct"), psctMode, func() { a.InspectorPSCT.Set(true) })
-							renderModeChip(a.T("card.raw"), !psctMode, func() { a.InspectorPSCT.Set(false) })
-						})
-					})
-
-					// Effect Body (Structured PSCT Analyzer or Raw text)
-					if psctMode {
-						a.renderPSCTAnalysis(analysis, false)
-					} else {
-						pend, mainEff := card.SplitDescription()
-						ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							if pend != "" {
-								ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-									ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(framePendulum))
-									ui.Text(pend).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
-								})
-								ui.Divider()
-							}
-							if mainEff != "" {
-								ui.Text(mainEff).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
 							}
 						})
 					}
@@ -474,7 +500,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 										}
 										a.SearchQuery.Set(mention.Name)
 									}).Children(func() {
-										ui.Text(mention.Name).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+										ui.Text(mention.Name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(fg))
 									})
 								}
 							})
@@ -487,9 +513,9 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 }
 
 func renderLegendDot(label string, col s.Color) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Shrink(0)).Children(func() {
-		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col), s.Shrink(0))
-		ui.Text(label).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
+		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(col), s.Shrink(0))
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 	})
 }
 
@@ -503,20 +529,20 @@ func renderModeChip(label string, active bool, onClick func()) {
 	ui.Box().Style(
 		s.Background(bg),
 		s.Radius(3),
-		s.Padding(2, 6),
+		s.Padding(2, 7),
 		s.Cursor(s.CursorPointer),
 	).OnClick(onClick).Children(func() {
-		ui.Text(label).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(fg))
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fg))
 	})
 }
 
 func (a *App) renderPSCTAnalysis(analysis *data.CardAnalysis, compact bool) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 		if len(analysis.PendulumBlocks) > 0 {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Box().Style(s.Width(3), s.Height(11), s.Radius(2), s.Background(framePendulum))
-					ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(framePendulum))
+					ui.Box().Style(s.Width(3), s.Height(12), s.Radius(2), s.Background(framePendulum))
+					ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(framePendulum))
 				})
 				for _, blk := range analysis.PendulumBlocks {
 					a.renderPSCTBlockCard(blk, compact)
@@ -524,11 +550,11 @@ func (a *App) renderPSCTAnalysis(analysis *data.CardAnalysis, compact bool) {
 			})
 		}
 		if len(analysis.MainBlocks) > 0 {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				if len(analysis.PendulumBlocks) > 0 {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Box().Style(s.Width(3), s.Height(11), s.Radius(2), s.Background(theme.ColorAccent))
-						ui.Text(a.T("card.monster_effect")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Box().Style(s.Width(3), s.Height(12), s.Radius(2), s.Background(theme.ColorAccent))
+						ui.Text(a.T("card.monster_effect")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					})
 				}
 				for _, blk := range analysis.MainBlocks {
@@ -540,11 +566,11 @@ func (a *App) renderPSCTAnalysis(analysis *data.CardAnalysis, compact bool) {
 }
 
 func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
-	fontSz := float32(11.5)
-	pad := float32(7)
+	fontSz := float32(13)
+	pad := float32(5)
 	if compact {
-		fontSz = 11
-		pad = 5
+		fontSz = 12.5
+		pad = 4
 	}
 
 	cardBg := theme.ColorCanvas
@@ -562,13 +588,13 @@ func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 		s.BorderColor(cardBorder),
 		s.Radius(5),
 		s.Padding(pad),
-		s.Gap(5),
+		s.Gap(3),
 	).Children(func() {
 		// Header row: OCG circled numeral + badges (Quick / HOPT / SOPT / Materials / Summon Cond. / Restriction)
 		if blk.Number != "" || len(blk.Badges) > 0 || blk.Kind == data.BlockFlavor {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
 				if blk.Number != "" {
-					ui.Text(blk.Number).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Text(blk.Number).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 				}
 				if blk.Kind == data.BlockFlavor {
 					renderSmallPill(a.T("card.flavor"), frameNormal, frameNormal.Alpha(0.14), frameNormal.Alpha(0.5))
@@ -614,7 +640,7 @@ func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 			if blk.Kind == data.BlockFlavor || blk.Kind == data.BlockRestriction {
 				txtCol = theme.InkSecondary
 			}
-			ui.Text(blk.Resolution).Style(s.FontSize(fontSz), s.LineHeight(1.4), s.TextColor(txtCol))
+			ui.Text(blk.Resolution).Style(s.FontSize(fontSz), s.LineHeight(1.32), s.TextColor(txtCol))
 		}
 
 		// Modal bullet options (●)
@@ -622,8 +648,8 @@ func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 8), s.Gap(3)).Children(func() {
 				for _, b := range blk.Bullets {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(5)).Children(func() {
-						ui.Text("●").Style(s.FontSize(9), s.TextColor(theme.ColorAccent), s.Shrink(0))
-						ui.Text(b).Style(s.Grow(1), s.FontSize(fontSz-0.5), s.LineHeight(1.35), s.TextColor(theme.ColorInk))
+						ui.Text("●").Style(s.FontSize(11), s.TextColor(theme.ColorAccent), s.Shrink(0))
+						ui.Text(b).Style(s.Grow(1), s.FontSize(fontSz-0.5), s.LineHeight(1.3), s.TextColor(theme.ColorInk))
 					})
 				}
 			})
@@ -631,52 +657,103 @@ func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 	})
 }
 
-func renderPSCTClauseRow(tag string, body string, accent s.Color, fontSz float32) {
-	ui.Column().Style(
+func renderPSCTClauseRow(_ string, body string, accent s.Color, fontSz float32) {
+	ui.Box().Style(
 		s.Width(s.Fill),
-		s.BorderWidth(0, 0, 0, 2),
+		s.BorderWidth(0, 0, 0, 2.5),
 		s.BorderColor(accent),
 		s.Padding(1, 0, 1, 7),
-		s.Gap(1),
 	).Children(func() {
-		ui.Text(tag).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent))
-		ui.Text(body).Style(s.FontSize(fontSz), s.LineHeight(1.38), s.TextColor(theme.ColorInk))
+		ui.Text(body).Style(s.FontSize(fontSz), s.LineHeight(1.26), s.TextColor(theme.ColorInk))
 	})
 }
 
-// renderDuelCardHero renders the large top-left card artwork preview matching classic EDOPro layout.
+// renderDuelCardHero renders a compact side-by-side card hero (art + title/badges/live stats)
+// so even the longest cards like Endymion fit completely on screen in the Duel left rail.
 func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	if scale <= 0 {
 		scale = 1.0
 	}
 	a := dc.App
+	fc := dc.SelectedCard.Get()
 	frameCol := theme.ColorBorder
 	bm := a.Art.CardBack()
 	if card != nil {
 		frameCol = cardFrameAccent(card.Type)
 		bm = a.Art.Get(card.ID)
 	}
-	artW := float32(210) * scale
-	artH := float32(304) * scale
+	artW := float32(102) * scale
+	artH := float32(148) * scale
 
-	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Shrink(0)).Children(func() {
 		if card != nil {
 			renderCardFrameBar(card)
 		}
-		ui.Box().Style(
-			s.Padding(4),
-			s.Radius(6),
-			s.Background(theme.ColorCanvas),
-			s.BorderWidth(1.5),
-			s.BorderColor(frameCol.Alpha(0.85)),
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 14, Color: s.RGBA(0, 0, 0, 0.55)}),
-		).Children(func() {
-			ui.Image(bm).Fit(ui.Contain).Style(s.Width(artW), s.Height(artH), s.Radius(4))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Sp3)).Children(func() {
+			ui.Box().Style(
+				s.Padding(3),
+				s.Radius(6),
+				s.Background(theme.ColorCanvas),
+				s.BorderWidth(1.5),
+				s.BorderColor(frameCol.Alpha(0.85)),
+				s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Color: s.RGBA(0, 0, 0, 0.45)}),
+				s.Shrink(0),
+			).Children(func() {
+				ui.Image(bm).Fit(ui.Contain).Style(s.Width(artW), s.Height(artH), s.Radius(4))
+			})
+
+			if card == nil {
+				ui.Box().Style(s.Grow(1), s.Height(artH), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text("Click any card to inspect").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
+				})
+				return
+			}
+
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+				ui.Text(card.Name).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.15))
+
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
+					if card.IsMonster() {
+						if attr := card.AttributeName(); attr != "" {
+							ac := attributeAccent(card.Attribute)
+							renderSmallPill(attr, ac, ac.Alpha(0.14), ac.Alpha(0.55))
+						}
+						if race := card.RaceName(); race != "" {
+							renderSmallPill(race, theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
+						}
+					} else {
+						renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.16), frameCol.Alpha(0.6))
+					}
+					if card.IsPendulum() {
+						renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.6))
+					}
+				})
+
+				if card.IsMonster() {
+					statText := card.StatSummary()
+					if fc != nil && fc.Code == card.ID && fc.Loc == duel.LocMZone && fc.IsFaceUp() {
+						if card.IsLink() {
+							statText = fmt.Sprintf("LINK-%d · ATK %d", card.Level(), fc.ATK)
+						} else {
+							statText = fmt.Sprintf("Lv %d · ATK %d / DEF %d", maxU32(fc.Level, card.Level()), fc.ATK, fc.DEF)
+						}
+					}
+					ui.Box().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+						s.Radius(4), s.Padding(4, 7),
+					).Children(func() {
+						ui.Text(statText).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					})
+				} else if !a.SetHidePasscodes.Get() {
+					ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
+				}
+			})
 		})
 	})
 }
 
-// renderDuelCardInfoTab renders the full scrollable Card Info text & stats beneath the left card preview.
+// renderDuelCardInfoTab renders the full scrollable Card Info text beneath the duel tab bar.
 func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldCard) {
 	a := dc.App
 	if card == nil {
@@ -685,101 +762,53 @@ func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldC
 		})
 		return
 	}
-	frameCol := cardFrameAccent(card.Type)
 	analysis := data.AnalyzeCard(card, a.GetDB())
 	psctMode := a.InspectorPSCT.Get()
 
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(6)).Children(func() {
-		// Card Title + Quick Badges + Live Stats
-		ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Shrink(0)).Children(func() {
-			ui.Text(card.Name).Style(s.FontSize(15.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.2))
-
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
-				if card.IsMonster() {
-					if attr := card.AttributeName(); attr != "" {
-						ac := attributeAccent(card.Attribute)
-						renderSmallPill(attr, ac, ac.Alpha(0.14), ac.Alpha(0.55))
-					}
-					if race := card.RaceName(); race != "" {
-						renderSmallPill(race, theme.InkSecondary, theme.ColorCanvas, theme.ColorBorder)
-					}
-				} else {
-					renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.16), frameCol.Alpha(0.6))
-				}
-				if card.IsPendulum() {
-					renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.6))
-				}
-			})
-
-			if card.IsMonster() {
-				statText := card.StatSummary()
-				if fc != nil && fc.Code == card.ID && fc.Loc == duel.LocMZone && fc.IsFaceUp() {
-					if card.IsLink() {
-						statText = fmt.Sprintf("LINK-%d · ATK %d", card.Level(), fc.ATK)
-					} else {
-						statText = fmt.Sprintf("Lv %d · ATK %d / DEF %d", maxU32(fc.Level, card.Level()), fc.ATK, fc.DEF)
-					}
-				}
-				ui.Row().Style(
-					s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-					s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-					s.Radius(4), s.Padding(3, 7),
-				).Children(func() {
-					ui.Text(statText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-					ui.Row().Style(s.Gap(2)).Children(func() {
-						renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
-						renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
-					})
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(5)).Children(func() {
+		// Compact PSCT | Raw bar
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
+			if psctMode {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					renderLegendDot(a.T("card.condition"), psctCondColor)
+					renderLegendDot(a.T("card.cost"), psctCostColor)
+					renderLegendDot(a.T("card.effect"), psctEffColor)
 				})
 			} else {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					if !a.SetHidePasscodes.Get() {
-						ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(9.5), s.TextColor(theme.TextDim))
-					} else {
-						ui.Text(card.ScopeLabel()).Style(s.FontSize(9.5), s.TextColor(theme.TextDim))
-					}
-					ui.Row().Style(s.Gap(2)).Children(func() {
-						renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
-						renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
-					})
-				})
+				ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 			}
+			ui.Row().Style(s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(2), s.Gap(2), s.Shrink(0)).Children(func() {
+				renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
+				renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
+			})
 		})
 
 		// Scrollable effect text (fills all remaining vertical space on the left rail!)
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				if card.IsLink() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 46)
-						if len(analysis.Roles) > 0 {
-							ui.Row().Style(s.Grow(1), s.Wrap(true), s.Gap(4)).Children(func() {
-								for _, role := range analysis.Roles {
-									renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
-								}
-							})
-						}
-					})
-				} else if len(analysis.Roles) > 0 {
-					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
-						for _, role := range analysis.Roles {
-							renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
-						}
-					})
-				}
-
+			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 				if psctMode {
 					a.renderPSCTAnalysis(analysis, false)
 				} else {
 					pend, mainEff := card.SplitDescription()
 					if pend != "" {
-						ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(framePendulum))
-						ui.Text(pend).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("deck.pendulum_effect")).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(framePendulum))
+						ui.Text(pend).Style(s.FontSize(13.5), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
 						ui.Divider()
 					}
 					if mainEff != "" {
-						ui.Text(mainEff).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorInk))
+						ui.Text(mainEff).Style(s.FontSize(13.5), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
 					}
+				}
+
+				if card.IsLink() || len(analysis.Roles) > 0 {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(5), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
+						if card.IsLink() {
+							renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 44)
+						}
+						for _, role := range analysis.Roles {
+							renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
+						}
+					})
 				}
 			})
 		})
@@ -787,7 +816,7 @@ func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldC
 		// Xyz Materials button when applicable
 		if fc != nil && len(fc.Overlays) > 0 {
 			ovCodes := append([]uint32(nil), fc.Overlays...)
-			ui.Button(a.Tf("duel.xyz_materials", len(ovCodes))).Style(s.Width(s.Fill), s.Padding(4, 8), s.FontSize(11), s.Shrink(0)).OnClick(func() {
+			ui.Button(a.Tf("duel.xyz_materials", len(ovCodes))).Style(s.Width(s.Fill), s.Padding(4, 8), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(func() {
 				var mats []*duel.FieldCard
 				for i, c := range ovCodes {
 					mats = append(mats, &duel.FieldCard{Code: c, Con: fc.Con, Loc: duel.LocOverlay, Seq: i, Pos: duel.PosFaceUpAttack})

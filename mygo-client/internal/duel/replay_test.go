@@ -89,3 +89,43 @@ func TestSaveReplayPrefersServerReplayPayload(t *testing.T) {
 		t.Fatalf("saved server replay is not readable: %v", err)
 	}
 }
+
+func TestLoadAndListYRP3DReplay(t *testing.T) {
+	root := t.TempDir()
+	replayDir := ReplayDir(root)
+	if err := os.MkdirAll(replayDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	writeRec := func(msg byte, payload []byte) {
+		raw.WriteByte(msg)
+		var lenBuf [4]byte
+		lenBuf[0] = byte(len(payload))
+		lenBuf[1] = byte(len(payload) >> 8)
+		lenBuf[2] = byte(len(payload) >> 16)
+		lenBuf[3] = byte(len(payload) >> 24)
+		raw.Write(lenBuf[:])
+		raw.Write(payload)
+	}
+	writeRec(MsgNewTurn, []byte{0})
+	writeRec(MsgNewPhase, []byte{0x04, 0x00})
+	writeRec(MsgNewTurn, []byte{1})
+
+	p := filepath.Join(replayDir, "neos_match.yrp3d")
+	if err := os.WriteFile(p, raw.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := ListReplays(root)
+	if len(entries) != 1 || entries[0].Format != "yrp3d" || entries[0].Name != "neos_match" {
+		t.Fatalf("ListReplays = %+v, want single yrp3d entry", entries)
+	}
+
+	rf, err := LoadReplay(p)
+	if err != nil {
+		t.Fatalf("LoadReplay(.yrp3d) failed: %v", err)
+	}
+	if !rf.IsCompatStream || rf.TurnCount != 2 || len(rf.Packets) != 3 {
+		t.Fatalf("unexpected yrp3d parsed state: compat=%v turns=%d packets=%d", rf.IsCompatStream, rf.TurnCount, len(rf.Packets))
+	}
+}

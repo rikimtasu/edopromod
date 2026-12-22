@@ -81,3 +81,30 @@ func TestFieldArtPreferenceChangeReloadsThePreferredAsset(t *testing.T) {
 		t.Fatalf("standard art size after preference change = %dx%d, want 12x18", w, h)
 	}
 }
+
+func TestFieldArtLoadsNeosWebPFallback(t *testing.T) {
+	root := t.TempDir()
+	// Minimal valid 1x1 lossless WebP (VP8L).
+	minimalWebP := []byte{
+		'R', 'I', 'F', 'F', 0x1a, 0x00, 0x00, 0x00,
+		'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
+		0x0e, 0x00, 0x00, 0x00,
+		0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11,
+		0x11, 0x88, 0x88, 0xfe, 0x07, 0x00,
+	}
+	neosDir := filepath.Join(root, "neos-assets", "fields")
+	if err := os.MkdirAll(neosDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(neosDir, "777.webp"), minimalWebP, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ac := NewArtCache(root, true, nil)
+	bm := ac.FieldArt(777)
+	if bm == nil {
+		t.Fatal("FieldArt returned nil for neos-assets/fields/777.webp")
+	}
+	if w, h := bm.Size(); w != 1 || h != 1 {
+		t.Fatalf("WebP FieldArt size = %dx%d, want 1x1", w, h)
+	}
+}

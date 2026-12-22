@@ -58,10 +58,11 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 			boxH,
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(8),
+			s.BorderColor(theme.AccentBorder),
+			s.Radius(10),
 			s.Padding(pad),
 			s.Gap(theme.Sp4),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 		).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {

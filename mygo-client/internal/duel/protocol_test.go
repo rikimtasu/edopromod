@@ -174,14 +174,82 @@ func TestConnectEncodesSrvProProtocolVersionAndGameID(t *testing.T) {
 	if len(payload) != 48 {
 		t.Fatalf("SrvPro join payload length = %d, want 48", len(payload))
 	}
-	if got := binary.LittleEndian.Uint16(payload[0:2]); got != 0x1361 {
-		t.Fatalf("SrvPro protocol version = %#x, want %#x", got, 0x1361)
+	if got := binary.LittleEndian.Uint16(payload[0:2]); got != 0x1362 {
+		t.Fatalf("SrvPro protocol version = %#x, want %#x", got, 0x1362)
 	}
 	if got := binary.LittleEndian.Uint32(payload[4:8]); got != gameID {
 		t.Fatalf("SrvPro game ID = %#x, want %#x", got, gameID)
 	}
 	if got := decodeUTF16Z(payload[8:48]); got != "room-pass" {
 		t.Fatalf("SrvPro password = %q, want room-pass", got)
+	}
+}
+
+func TestConnectCreatesSrvProRoomViaJoinGame(t *testing.T) {
+	client := &NetClient{
+		Name:     "Alice",
+		IsSrvPro: true,
+		CreateRoom: &data.RoomPreset{
+			Mode:         "Tag (2v2)",
+			AllowedCards: "OCG",
+			Rule:         "MR4",
+			LP:           "16000",
+			NoCheck:      true,
+			NoShuffle:    true,
+			Password:     "sec",
+		},
+	}
+	conn := acceptNetClient(t, client)
+
+	if proto, _ := readNetPacket(t, conn); proto != CTOSPlayerInfo {
+		t.Fatalf("first packet = %#x, want CTOS_PLAYER_INFO", proto)
+	}
+	proto, payload := readNetPacket(t, conn)
+	if proto != CTOSJoinGame {
+		t.Fatalf("second packet = %#x, want CTOS_JOIN_GAME for SrvPro room creation", proto)
+	}
+	if len(payload) != 48 {
+		t.Fatalf("SrvPro create-room payload length = %d, want 48", len(payload))
+	}
+	if got := binary.LittleEndian.Uint16(payload[0:2]); got != SrvProClientVersion {
+		t.Fatalf("SrvPro protocol version = %#x, want %#x", got, SrvProClientVersion)
+	}
+	wantPass := "T,OO,MR4,LP16000,NC,NS#sec"
+	// UTF-16 fixed buffer holds up to 19 code units + NUL, so verify prefix matches encoded room code.
+	wantEncoded := decodeUTF16Z(encodeUTF16Fixed(wantPass, 20))
+	if got := decodeUTF16Z(payload[8:48]); got != wantEncoded {
+		t.Fatalf("SrvPro room code = %q, want %q", got, wantEncoded)
+	}
+}
+
+func TestConnectCreatesSrvProRoomUsesFallbackPasswordAndVersionOverride(t *testing.T) {
+	client := &NetClient{
+		Name:          "Alice",
+		Pass:          "fallback",
+		IsSrvPro:      true,
+		SrvProVersion: 0x1361,
+		CreateRoom: &data.RoomPreset{
+			Mode:         "Match (Bo3)",
+			AllowedCards: "OCG",
+			Rule:         "MR5",
+			LP:           "8000",
+			Hand:         "5",
+			Draw:         "1",
+			Time:         "180",
+		},
+	}
+	conn := acceptNetClient(t, client)
+
+	_, _ = readNetPacket(t, conn) // CTOS_PLAYER_INFO
+	proto, payload := readNetPacket(t, conn)
+	if proto != CTOSJoinGame {
+		t.Fatalf("second packet = %#x, want CTOS_JOIN_GAME", proto)
+	}
+	if got := binary.LittleEndian.Uint16(payload[0:2]); got != 0x1361 {
+		t.Fatalf("SrvPro protocol version = %#x, want override %#x", got, 0x1361)
+	}
+	if got := decodeUTF16Z(payload[8:48]); got != "M,OO#fallback" {
+		t.Fatalf("SrvPro room code = %q, want %q", got, "M,OO#fallback")
 	}
 }
 
@@ -208,6 +276,107 @@ func TestCreateGamePayloadUsesDefaultsForOutOfRangeValues(t *testing.T) {
 	}
 	if got := binary.LittleEndian.Uint16(payload[18:20]); got != 180 {
 		t.Fatalf("time limit = %d, want fallback 180", got)
+	}
+}
+
+func TestCreateGamePayloadEncodesFullEDOProOptions(t *testing.T) {
+	payload := encodeCreateGamePayload("Alice", "secret", data.RoomPreset{
+		BanlistHash:  0xDEADBEEF,
+		AllowedCards: "TCG",
+		Mode:         "Relay",
+		Rule:         "TCG MR5",
+		LP:           "12000",
+		Hand:         "6",
+		Draw:         "2",
+		Time:         "300",
+		Team1:        "3",
+		Team2:        "2",
+		BestOf:       "5",
+		Relay:        true,
+		NoCheck:      true,
+		NoShuffle:    true,
+		MainMin:      "30",
+		MainMax:      "50",
+		ExtraMin:     "2",
+		ExtraMax:     "10",
+		SideMin:      "0",
+		SideMax:      "12",
+		Notes:        "Casual TCG Relay — have fun!",
+	})
+	if len(payload) != 348 {
+		t.Fatalf("payload len = %d, want 348", len(payload))
+	}
+	if got := binary.LittleEndian.Uint32(payload[0:4]); got != 0xDEADBEEF {
+		t.Fatalf("lflist = %#x, want 0xdeadbeef", got)
+	}
+	if payload[4] != 1 { // TCG
+		t.Fatalf("rule (allowed cards) = %d, want 1 (TCG)", payload[4])
+	}
+	if payload[5] != 3 { // Relay mode
+		t.Fatalf("mode = %d, want 3 (Relay)", payload[5])
+	}
+	if payload[7] != 1 || payload[8] != 1 {
+		t.Fatalf("no_check/no_shuffle = %d/%d, want 1/1", payload[7], payload[8])
+	}
+	if got := binary.LittleEndian.Uint32(payload[12:16]); got != 12000 {
+		t.Fatalf("start_lp = %d, want 12000", got)
+	}
+	if payload[16] != 6 || payload[17] != 2 {
+		t.Fatalf("start_hand/draw_count = %d/%d, want 6/2", payload[16], payload[17])
+	}
+	if got := binary.LittleEndian.Uint16(payload[18:20]); got != 300 {
+		t.Fatalf("time_limit = %d, want 300", got)
+	}
+	if got := binary.LittleEndian.Uint32(payload[20:24]); got != 1 { // duelTCGSegocNonPublic high bit
+		t.Fatalf("duel_flag_high = %#x, want 0x1", got)
+	}
+	if got := int32(binary.LittleEndian.Uint32(payload[32:36])); got != 3 {
+		t.Fatalf("team1 = %d, want 3", got)
+	}
+	if got := int32(binary.LittleEndian.Uint32(payload[36:40])); got != 2 {
+		t.Fatalf("team2 = %d, want 2", got)
+	}
+	if got := int32(binary.LittleEndian.Uint32(payload[40:44])); got != 5 {
+		t.Fatalf("best_of = %d, want 5", got)
+	}
+	wantLow := uint32(0x2E800) | uint32(data.DuelFlagRelay()) | 0x10 // MR5 | DUEL_RELAY | DUEL_PSEUDO_SHUFFLE
+	if got := binary.LittleEndian.Uint32(payload[44:48]); got != wantLow {
+		t.Fatalf("duel_flag_low = %#x, want %#x", got, wantLow)
+	}
+	// Custom DeckSizes (offset 54..65)
+	if minM, maxM := binary.LittleEndian.Uint16(payload[54:56]), binary.LittleEndian.Uint16(payload[56:58]); minM != 30 || maxM != 50 {
+		t.Fatalf("main deck sizes = %d..%d, want 30..50", minM, maxM)
+	}
+	if minE, maxE := binary.LittleEndian.Uint16(payload[58:60]), binary.LittleEndian.Uint16(payload[60:62]); minE != 2 || maxE != 10 {
+		t.Fatalf("extra deck sizes = %d..%d, want 2..10", minE, maxE)
+	}
+	if minS, maxS := binary.LittleEndian.Uint16(payload[62:64]), binary.LittleEndian.Uint16(payload[64:66]); minS != 0 || maxS != 12 {
+		t.Fatalf("side deck sizes = %d..%d, want 0..12", minS, maxS)
+	}
+	// UTF-8 Notes (offset 148..348)
+	notesBytes := payload[148:348]
+	nul := 0
+	for nul < len(notesBytes) && notesBytes[nul] != 0 {
+		nul++
+	}
+	if got := string(notesBytes[:nul]); got != "Casual TCG Relay — have fun!" {
+		t.Fatalf("notes = %q, want %q", got, "Casual TCG Relay — have fun!")
+	}
+
+	// Verify NoCheckSize forces {0, 999} across Main/Extra/Side and GOAT sets forbiddentypes
+	goatPayload := encodeCreateGamePayload("Alice", "", data.RoomPreset{
+		Rule:        "GOAT",
+		NoCheckSize: true,
+	})
+	if got := binary.LittleEndian.Uint32(goatPayload[48:52]); got == 0 {
+		t.Fatalf("expected non-zero forbiddentypes for GOAT Format")
+	}
+	for off := 54; off < 66; off += 4 {
+		lo := binary.LittleEndian.Uint16(goatPayload[off : off+2])
+		hi := binary.LittleEndian.Uint16(goatPayload[off+2 : off+4])
+		if lo != 0 || hi != 999 {
+			t.Fatalf("NoCheckSize deck range at %d = %d..%d, want 0..999", off, lo, hi)
+		}
 	}
 }
 

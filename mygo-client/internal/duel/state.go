@@ -2008,7 +2008,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var speCount uint8
 		var forced bool
 		srvProWire := compat && s.IsSrvPro
-		srvPro1361 := srvProWire && s.SrvProVersion >= SrvProClientVersion
+		srvPro1361 := srvProWire && s.SrvProVersion >= SrvProWireV1361
 		if srvProWire {
 			speCount = r.u8()
 			forced = r.u8() != 0
@@ -2202,7 +2202,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var rp int
 		var mode uint8
 		if compat {
-			if !s.IsSrvPro || s.SrvProVersion >= SrvProClientVersion {
+			if !s.IsSrvPro || s.SrvProVersion >= SrvProWireV1361 {
 				mode = r.u8()
 			}
 			rp = int(r.u8())
@@ -2390,7 +2390,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		p := s.mapPlayer(r.u8())
 		// Native ocgcore v11 (!compat) has NO skip_panel byte.
 		// Compat mode has skip_panel unless talking to pre-0x1361 SrvPro.
-		if msgType == MsgConfirmCards && compat && (!s.IsSrvPro || s.SrvProVersion >= SrvProClientVersion) {
+		if msgType == MsgConfirmCards && compat && (!s.IsSrvPro || s.SrvProVersion >= SrvProWireV1361) {
 			_ = r.u8() // skip_panel
 		}
 		cnt := r.count(compat)

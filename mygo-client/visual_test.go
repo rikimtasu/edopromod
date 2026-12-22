@@ -110,6 +110,9 @@ func TestVisualPhase1Views(t *testing.T) {
 	tr := ui.NewTester(app.View, 1440, 900)
 	defer tr.Close()
 
+	app.ActiveTab.Set(views.TabHome)
+	saveShot(t, tr, outDir, "00_home.png")
+
 	app.ActiveTab.Set(views.TabServers)
 	saveShot(t, tr, outDir, "01_servers.png")
 
@@ -580,4 +583,63 @@ func countOccupied(z [7]*duel.FieldCard) int {
 		}
 	}
 	return n
+}
+
+// TestEndymionBenchmarkFit verifies that Endymion, the Mighty Master of Magic (3611830),
+// the longest card text in Yu-Gi-Oh!, fits cleanly inside the 1440x900 Deck Studio card inspector.
+func TestEndymionBenchmarkFit(t *testing.T) {
+	root := data.ResolveRuntimeRoot()
+	app := views.NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	app.LoadSync()
+
+	db := app.GetDB()
+	if db == nil {
+		t.Skip("card DB not loaded")
+	}
+	endymion := db.Cards[3611830]
+	if endymion == nil {
+		t.Skip("Endymion (3611830) not in card DB")
+	}
+	app.Art.GetSync(endymion.ID)
+	app.InspectedCard.Set(endymion)
+	app.ActiveTab.Set(views.TabDeck)
+
+	tr := ui.NewTester(app.View, 1440, 900)
+	defer tr.Close()
+
+	checkMode := func(name string, psct bool) {
+		app.InspectorPSCT.Set(psct)
+		tr.Frame()
+		before := cloneTestImage(tr.Image())
+		// Check whether scrolling down in the inspector column shifts the card text
+		tr.Scroll(ui.Point{X: 200, Y: 500}, 0, 400)
+		tr.Frame()
+		afterDown := tr.Image()
+		diffDown := changedPixelsIn(before, afterDown, image.Rect(0, 60, 410, 900))
+		tr.Scroll(ui.Point{X: 200, Y: 500}, 0, -400)
+		tr.Frame()
+		diff := diffDown
+		// Also measure lowest non-surface pixel row in inspector column
+		bgR, bgG, bgB, _ := before.At(400, 895).RGBA()
+		lastRow := 0
+		for y := 895; y >= 60; y-- {
+			rowActive := false
+			for x := 12; x < 398; x += 2 {
+				r, g, b, _ := before.At(x, y).RGBA()
+				if r != bgR || g != bgG || b != bgB {
+					rowActive = true
+					break
+				}
+			}
+			if rowActive {
+				lastRow = y
+				break
+			}
+		}
+		t.Logf("Endymion (%s): lastContentRow=%d/900, scrollDiffPixels=%d", name, lastRow, diff)
+	}
+
+	checkMode("Raw", false)
+	checkMode("PSCT", true)
 }

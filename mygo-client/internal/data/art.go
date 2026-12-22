@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"container/list"
 	"fmt"
+	_ "golang.org/x/image/webp"
 	"image"
 	"image/color"
 	_ "image/jpeg"
@@ -203,18 +204,25 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 	preferOCG := ac.preferOCG
 	ac.mu.Unlock()
 
+	neosWebP := filepath.Join(ac.root, "neos-assets", "fields", fmt.Sprintf("%d.webp", code))
 	paths := []string{
 		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
 		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
+		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.webp", code)),
 		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
 		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
+		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.webp", code)),
+		neosWebP,
 	}
 	if preferOCG {
 		paths = []string{
 			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
 			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
+			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.webp", code)),
 			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
 			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
+			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.webp", code)),
+			neosWebP,
 		}
 	}
 
@@ -529,12 +537,14 @@ func (ac *ArtCache) bumpVersion() {
 func (ac *ArtCache) localPaths(id uint32, preferOCG bool) []string {
 	ocgJpg := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id))
 	ocgPng := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.png", id))
+	ocgWebP := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.webp", id))
 	stdJpg := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id))
 	stdPng := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.png", id))
+	stdWebP := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.webp", id))
 	if preferOCG {
-		return []string{ocgJpg, ocgPng, stdJpg, stdPng}
+		return []string{ocgJpg, ocgPng, ocgWebP, stdJpg, stdPng, stdWebP}
 	}
-	return []string{stdJpg, stdPng, ocgJpg, ocgPng}
+	return []string{stdJpg, stdPng, stdWebP, ocgJpg, ocgPng, ocgWebP}
 }
 
 func (ac *ArtCache) loadLocal(id uint32, preferOCG bool) *ui.Bitmap {

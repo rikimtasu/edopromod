@@ -68,12 +68,30 @@ func (a *App) renderServers() {
 									s.BorderColor(theme.ColorBorder),
 									s.Align(s.Center),
 									s.Cursor(s.CursorPointer),
-									s.Hover(s.Background(theme.ColorBorder)),
+									s.Hover(s.Background(theme.ColorSurfaceHover)),
 								).OnClick(func() {
 									a.SelectedServer.Set(idx)
 									a.RefreshRooms()
 								}).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(56), s.Background(borderL), s.Shrink(0))
+									pingText := "..."
+									pingCol := theme.InkMuted
+									dotCol := theme.InkMuted
+									if srv.Online && srv.PingMs >= 0 {
+										pingText = fmt.Sprintf("%dms", srv.PingMs)
+										dotCol = theme.StatusEmerald
+										if srv.PingMs < 100 {
+											pingCol = theme.StatusEmerald
+										} else if srv.PingMs < 200 {
+											pingCol = theme.ColorAccent
+										} else {
+											pingCol = theme.InkSecondary
+										}
+									} else if srv.PingMs < 0 {
+										pingText = "Offline"
+										pingCol = theme.StatusCrimson
+										dotCol = theme.StatusCrimson
+									}
 									ui.Row().Style(
 										s.Grow(1),
 										s.MinWidth(0),
@@ -83,33 +101,21 @@ func (a *App) renderServers() {
 										s.Gap(theme.Sp2),
 									).Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
-											ui.Text(srv.Name).Style(
-												s.FontSize(theme.TypeSM),
-												s.FontWeight(s.Semibold),
-												s.TextColor(nameColor),
-												s.SingleLine(true),
-											)
+											ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+												ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.Shrink(0))
+												ui.Text(srv.Name).Style(
+													s.FontSize(theme.TypeSM),
+													s.FontWeight(s.Semibold),
+													s.TextColor(nameColor),
+													s.SingleLine(true),
+												)
+											})
 											ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
 												s.FontSize(theme.TypeXS),
 												s.TextColor(theme.InkMuted),
 												s.SingleLine(true),
 											)
 										})
-										pingText := "..."
-										pingCol := theme.InkMuted
-										if srv.Online && srv.PingMs >= 0 {
-											pingText = fmt.Sprintf("%dms", srv.PingMs)
-											if srv.PingMs < 100 {
-												pingCol = s.Hex("#3FA982")
-											} else if srv.PingMs < 200 {
-												pingCol = theme.ColorAccent
-											} else {
-												pingCol = theme.InkSecondary
-											}
-										} else if srv.PingMs < 0 {
-											pingText = "Offline"
-											pingCol = s.Hex("#E06666")
-										}
 										ui.Text(pingText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(pingCol), s.Shrink(0))
 									})
 								})
@@ -367,7 +373,8 @@ func (a *App) renderRoomsList(compact bool) {
 				}
 
 				if len(filtered) == 0 {
-					ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Icon(theme.IconGlobe).Style(s.Width(26), s.Height(26), s.TextColor(theme.InkMuted))
 						ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 					})
 					return
@@ -424,7 +431,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 	secondaryCol := theme.InkSecondary
 	ruleCol := theme.ColorInk
 	banCol := theme.ColorAccent
-	statusCol := s.Hex("#3FA982")
+	statusCol := theme.StatusEmerald
 	if room.Started {
 		primaryCol = theme.InkMuted
 		secondaryCol = theme.InkMuted
@@ -444,7 +451,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		s.Padding(theme.Sp2, theme.Sp3),
 		s.Align(s.Center),
 		s.Gap(theme.Sp2),
-		s.Hover(s.Background(theme.ColorSurface)),
+		s.Hover(s.Background(theme.ColorSurfaceHover)),
 	).Children(func() {
 		lockTxt := ""
 		if room.Locked {
@@ -504,7 +511,7 @@ func (a *App) launchSelectedServerRoom(gameID uint32, pass, label string, create
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:          "online",
 		Title:         srv.Name + " · " + label,
-		Host:          srv.Address,
+		Host:          srv.ConnectHost(),
 		Port:          srv.DuelPort,
 		GameID:        gameID,
 		Pass:          pass,
@@ -539,10 +546,11 @@ func (a *App) renderLockedRoomModal() {
 				s.MaxWidth(380),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorAccent),
-				s.Radius(8),
+				s.BorderColor(theme.AccentBorder),
+				s.Radius(10),
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 			).Children(func() {
 				ui.Text("🔒 "+a.T("servers.locked_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 				if room.Players != "" {
@@ -572,7 +580,16 @@ func (a *App) renderLockedRoomModal() {
 }
 
 func (a *App) applyHostPreset(p data.RoomPreset) {
+	if p.Banlist != "" {
+		a.HostBanlist.Set(p.Banlist)
+	}
+	if p.AllowedCards != "" {
+		a.HostAllowedCards.Set(p.AllowedCards)
+	} else {
+		a.HostAllowedCards.Set("OCG/TCG")
+	}
 	if p.Mode != "" {
+		a.lastHostMode = p.Mode
 		a.HostMode.Set(p.Mode)
 	}
 	if p.Rule != "" {
@@ -590,23 +607,82 @@ func (a *App) applyHostPreset(p data.RoomPreset) {
 	if p.Time != "" {
 		a.HostTime.Set(p.Time)
 	}
+	if p.Team1 != "" {
+		a.HostTeam1.Set(p.Team1)
+	} else if p.Mode == "Tag (2v2)" || p.Mode == "Relay" {
+		a.HostTeam1.Set("2")
+	} else {
+		a.HostTeam1.Set("1")
+	}
+	if p.Team2 != "" {
+		a.HostTeam2.Set(p.Team2)
+	} else if p.Mode == "Tag (2v2)" || p.Mode == "Relay" {
+		a.HostTeam2.Set("2")
+	} else {
+		a.HostTeam2.Set("1")
+	}
+	if p.BestOf != "" {
+		a.HostBestOf.Set(p.BestOf)
+	} else if p.Mode == "Match (Bo3)" {
+		a.HostBestOf.Set("3")
+	} else {
+		a.HostBestOf.Set("1")
+	}
+	a.HostRelay.Set(p.Relay || p.Mode == "Relay")
 	a.HostNoCheck.Set(p.NoCheck)
+	a.HostNoCheckSize.Set(p.NoCheckSize)
 	a.HostNoShuffle.Set(p.NoShuffle)
+	a.HostMainMin.Set(defaultStr(p.MainMin, "40"))
+	a.HostMainMax.Set(defaultStr(p.MainMax, "60"))
+	a.HostExtraMin.Set(defaultStr(p.ExtraMin, "0"))
+	a.HostExtraMax.Set(defaultStr(p.ExtraMax, "15"))
+	a.HostSideMin.Set(defaultStr(p.SideMin, "0"))
+	a.HostSideMax.Set(defaultStr(p.SideMax, "15"))
+	a.HostNotes.Set(p.Notes)
 	a.HostPass.Set(p.Password)
 }
 
+func defaultStr(val, fallback string) string {
+	if strings.TrimSpace(val) == "" {
+		return fallback
+	}
+	return val
+}
+
 func (a *App) currentHostPreset(name string) data.RoomPreset {
+	banlistName := strings.TrimSpace(a.HostBanlist.Get())
+	var banlistHash uint32
+	if db := a.GetDB(); db != nil && banlistName != "" {
+		if bl := db.BanlistByName(banlistName); bl != nil {
+			banlistHash = bl.Hash
+		}
+	}
 	return data.RoomPreset{
-		Name:      strings.TrimSpace(name),
-		Mode:      a.HostMode.Get(),
-		Rule:      a.HostRule.Get(),
-		LP:        a.HostLP.Get(),
-		Hand:      a.HostHand.Get(),
-		Draw:      a.HostDraw.Get(),
-		Time:      a.HostTime.Get(),
-		NoCheck:   a.HostNoCheck.Get(),
-		NoShuffle: a.HostNoShuffle.Get(),
-		Password:  a.HostPass.Get(),
+		Name:         strings.TrimSpace(name),
+		Banlist:      banlistName,
+		BanlistHash:  banlistHash,
+		AllowedCards: a.HostAllowedCards.Get(),
+		Mode:         a.HostMode.Get(),
+		Rule:         a.HostRule.Get(),
+		LP:           a.HostLP.Get(),
+		Hand:         a.HostHand.Get(),
+		Draw:         a.HostDraw.Get(),
+		Time:         a.HostTime.Get(),
+		Team1:        a.HostTeam1.Get(),
+		Team2:        a.HostTeam2.Get(),
+		BestOf:       a.HostBestOf.Get(),
+		Relay:        a.HostRelay.Get(),
+		NoCheck:      a.HostNoCheck.Get(),
+		NoCheckSize:  a.HostNoCheckSize.Get(),
+		NoShuffle:    a.HostNoShuffle.Get(),
+		MainMin:      a.HostMainMin.Get(),
+		MainMax:      a.HostMainMax.Get(),
+		ExtraMin:     a.HostExtraMin.Get(),
+		ExtraMax:     a.HostExtraMax.Get(),
+		SideMin:      a.HostSideMin.Get(),
+		SideMax:      a.HostSideMax.Get(),
+		Notes:        a.HostNotes.Get(),
+		Password:     a.HostPass.Get(),
 	}
 }
 
@@ -617,6 +693,38 @@ func (a *App) renderHostRoomModal() {
 		}
 		presets := a.HostPresets.Get()
 		liveCode := a.buildHostRoomCode()
+		compact := a.isCompact()
+		ctrlW := s.Width(240)
+		if compact {
+			ctrlW = s.Width(s.Fill)
+		}
+
+		// Sync Team1/Team2/BestOf/Relay defaults only when the user switches Duel Mode directly
+		if mode := a.HostMode.Get(); mode != a.lastHostMode {
+			a.lastHostMode = mode
+			switch mode {
+			case "Single (Bo1)":
+				a.HostTeam1.Set("1")
+				a.HostTeam2.Set("1")
+				a.HostBestOf.Set("1")
+				a.HostRelay.Set(false)
+			case "Match (Bo3)":
+				a.HostTeam1.Set("1")
+				a.HostTeam2.Set("1")
+				a.HostBestOf.Set("3")
+				a.HostRelay.Set(false)
+			case "Tag (2v2)":
+				a.HostTeam1.Set("2")
+				a.HostTeam2.Set("2")
+				a.HostBestOf.Set("1")
+				a.HostRelay.Set(false)
+			case "Relay":
+				a.HostTeam1.Set("2")
+				a.HostTeam2.Set("2")
+				a.HostBestOf.Set("1")
+				a.HostRelay.Set(true)
+			}
+		}
 
 		ui.Box().Style(
 			s.Position(s.Absolute),
@@ -628,17 +736,30 @@ func (a *App) renderHostRoomModal() {
 		).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.MaxWidth(520),
-				s.MaxHeight(680),
+				s.MaxWidth(580),
+				s.MaxHeight(780),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorAccent),
-				s.Radius(8),
+				s.BorderColor(theme.AccentBorder),
+				s.Radius(10),
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
+				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 			).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text(a.T("host.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				// Modal Header
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(0, 0, theme.Sp3, 0),
+					s.Gap(theme.Sp2),
+				).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+						ui.Text(a.T("host.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					})
 					ui.Box().Style(
 						s.Padding(2, 8),
 						s.Radius(4),
@@ -646,7 +767,7 @@ func (a *App) renderHostRoomModal() {
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
 					).Children(func() {
-						ui.Text(liveCode).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#3FA982")))
+						ui.Text(liveCode).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.StatusEmerald))
 					})
 				})
 
@@ -659,6 +780,7 @@ func (a *App) renderHostRoomModal() {
 					s.Radius(6),
 					s.Padding(theme.Sp2),
 					s.Gap(theme.Sp1),
+					s.Shrink(0),
 				).Children(func() {
 					ui.Text(a.T("host.presets")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
@@ -682,6 +804,7 @@ func (a *App) renderHostRoomModal() {
 								s.Align(s.Center),
 								s.Gap(4),
 								s.Cursor(s.CursorPointer),
+								s.Hover(s.BorderColor(theme.ColorAccent)),
 							).OnClick(func() {
 								a.applyHostPreset(item)
 							}).Children(func() {
@@ -693,7 +816,7 @@ func (a *App) renderHostRoomModal() {
 											a.ShowToast(a.Tf("host.preset_deleted", item.Name))
 										}
 									}).Children(func() {
-										ui.Text("×").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
+										ui.Text("×").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.StatusCrimson))
 									})
 								}
 							})
@@ -701,36 +824,100 @@ func (a *App) renderHostRoomModal() {
 					})
 				})
 
-				formRow(a.T("host.duel_mode"), func() {
-					ui.Select(a.HostMode, []string{"Match (Bo3)", "Single (Bo1)", "Tag (2v2)"}).Style(s.Width(210))
-				})
-				formRow(a.T("host.master_rule"), func() {
-					ui.Select(a.HostRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(210))
-				})
-				formRow(a.T("host.starting_lp"), func() {
-					ui.Select(a.HostLP, []string{"8000", "4000", "16000"}).Style(s.Width(210))
-				})
-				formRow(a.T("host.hand_draw_time"), func() {
-					ui.Row().Style(s.Width(210), s.Gap(theme.Sp1)).Children(func() {
-						ui.TextInput(a.HostHand).Placeholder("5").Style(s.Grow(1), s.MinWidth(0))
-						ui.TextInput(a.HostDraw).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
-						ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
+				// Scrollable Room Configuration Form
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3), s.Padding(0, theme.Sp1, 0, 0)).Children(func() {
+						formRow(a.T("host.banlist"), func() {
+							ui.Dynamic(func() {
+								lists := a.BanlistNames.Get()
+								if len(lists) == 0 {
+									lists = []string{"N/A (Unlimited)"}
+								}
+								ui.Select(a.HostBanlist, lists).Style(ctrlW)
+							})
+						})
+						formRow(a.T("host.allowed_cards"), func() {
+							ui.Select(a.HostAllowedCards, data.AllowedCardsOptions()).Style(ctrlW)
+						})
+						formRow(a.T("host.duel_mode"), func() {
+							ui.Select(a.HostMode, []string{"Match (Bo3)", "Single (Bo1)", "Tag (2v2)", "Relay"}).Style(ctrlW)
+						})
+						formRow(a.T("host.master_rule"), func() {
+							ui.Select(a.HostRule, data.MasterRuleOptions()).Style(ctrlW)
+						})
+						formRow(a.T("host.starting_lp"), func() {
+							ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(ctrlW)
+						})
+						formRow(a.T("host.hand_draw_time"), func() {
+							ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+								ui.TextInput(a.HostHand).Placeholder("5").Style(s.Grow(1), s.MinWidth(0))
+								ui.TextInput(a.HostDraw).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+								ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
+							})
+						})
+						formRow(a.T("host.teams_bestof"), func() {
+							ui.Row().Style(ctrlW, s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+								ui.TextInput(a.HostTeam1).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+								ui.TextInput(a.HostTeam2).Placeholder("1").Style(s.Grow(1), s.MinWidth(0))
+								ui.TextInput(a.HostBestOf).Placeholder("3").Style(s.Grow(1), s.MinWidth(0))
+								ui.Checkbox(a.HostRelay, a.T("host.relay"))
+							})
+						})
+						formRow(a.T("host.deck_rules"), func() {
+							ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
+								ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
+								ui.Checkbox(a.HostNoCheckSize, a.T("host.no_check_size"))
+								ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
+							})
+						})
+						ui.Dynamic(func() {
+							if a.HostNoCheckSize.Get() {
+								return
+							}
+							formRow(a.T("host.deck_sizes"), func() {
+								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+										ui.Text("Main").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.TextInput(a.HostMainMin).Placeholder("40").Style(s.Grow(1), s.MinWidth(0))
+										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.TextInput(a.HostMainMax).Placeholder("60").Style(s.Grow(1), s.MinWidth(0))
+									})
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+										ui.Text("Extra").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.TextInput(a.HostExtraMin).Placeholder("0").Style(s.Grow(1), s.MinWidth(0))
+										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.TextInput(a.HostExtraMax).Placeholder("15").Style(s.Grow(1), s.MinWidth(0))
+									})
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+										ui.Text("Side").Style(s.Width(38), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.TextInput(a.HostSideMin).Placeholder("0").Style(s.Grow(1), s.MinWidth(0))
+										ui.Text("–").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.TextInput(a.HostSideMax).Placeholder("15").Style(s.Grow(1), s.MinWidth(0))
+									})
+								})
+							})
+						})
+						formRow(a.T("host.notes"), func() {
+							ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(ctrlW)
+						})
+						formRow(a.T("host.password"), func() {
+							ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(ctrlW)
+						})
 					})
-				})
-				formRow(a.T("host.deck_rules"), func() {
-					ui.Row().Style(s.Gap(theme.Sp3)).Children(func() {
-						ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
-						ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
-					})
-				})
-				formRow(a.T("host.password"), func() {
-					ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(s.Width(210))
 				})
 
 				// Save current configuration as a reusable preset
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Align(s.Center),
+					s.Gap(theme.Sp2),
+					s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(theme.Sp3, 0, 0, 0),
+					s.Shrink(0),
+				).Children(func() {
 					ui.TextInput(a.HostPresetName).Placeholder(a.T("host.save_preset_hint")).Style(s.Grow(1))
-					ui.Button(a.T("host.save_preset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("host.save_preset")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 						name := strings.TrimSpace(a.HostPresetName.Get())
 						if name == "" {
 							return
@@ -743,7 +930,7 @@ func (a *App) renderHostRoomModal() {
 					})
 				})
 
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2), s.Shrink(0)).Children(func() {
 					ui.Button(a.T("common.cancel")).OnClick(func() { a.HostOpen.Set(false) })
 					ui.PrimaryButton(a.T("host.create_room")).OnClick(func() {
 						preset := a.currentHostPreset("")

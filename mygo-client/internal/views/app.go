@@ -23,6 +23,7 @@ import (
 type NavTab string
 
 const (
+	TabHome     NavTab = "home"
 	TabServers  NavTab = "servers"
 	TabSolo     NavTab = "solo"
 	TabDeck     NavTab = "deck"
@@ -55,6 +56,7 @@ type DuelLaunchConfig struct {
 	MasterRule    string
 	GoFirstMode   string // "rps", "first", "second"
 	NoShuffle     bool
+	Core          duel.CoreKind // CoreEDOPro (default) or CoreYGOPro
 	Puzzle        data.PuzzleEntry
 	ReplayPath    string
 }
@@ -74,8 +76,15 @@ type App struct {
 	DBReady    *ui.Signal[bool]
 	AudioMuted *ui.Signal[bool]
 
-	mu sync.RWMutex
-	DB *data.CardDB
+	DisplayFullscreen *ui.Signal[bool]
+	DisplayResolution *ui.Signal[string]
+	DisplayModes      []string
+	ApplyDisplay      func(fullscreen bool, resolution string) error
+	Exit              func()
+
+	mu       sync.RWMutex
+	DB       *data.CardDB
+	YGOProDB *data.CardDB
 
 	// Servers & Rooms
 	Servers           *ui.Signal[[]data.ServerConfig]
@@ -94,18 +103,33 @@ type App struct {
 	LockedRoomTarget  *ui.Signal[*data.RoomInfo]
 
 	// Host Room Modal
-	HostOpen       *ui.Signal[bool]
-	HostPresets    *ui.Signal[[]data.RoomPreset]
-	HostPresetName *ui.Signal[string]
-	HostMode       *ui.Signal[string]
-	HostRule       *ui.Signal[string]
-	HostLP         *ui.Signal[string]
-	HostHand       *ui.Signal[string]
-	HostDraw       *ui.Signal[string]
-	HostTime       *ui.Signal[string]
-	HostNoCheck    *ui.Signal[bool]
-	HostNoShuffle  *ui.Signal[bool]
-	HostPass       *ui.Signal[string]
+	HostOpen         *ui.Signal[bool]
+	HostPresets      *ui.Signal[[]data.RoomPreset]
+	HostPresetName   *ui.Signal[string]
+	HostBanlist      *ui.Signal[string]
+	HostAllowedCards *ui.Signal[string]
+	HostMode         *ui.Signal[string]
+	lastHostMode     string
+	HostRule         *ui.Signal[string]
+	HostLP           *ui.Signal[string]
+	HostHand         *ui.Signal[string]
+	HostDraw         *ui.Signal[string]
+	HostTime         *ui.Signal[string]
+	HostTeam1        *ui.Signal[string]
+	HostTeam2        *ui.Signal[string]
+	HostBestOf       *ui.Signal[string]
+	HostRelay        *ui.Signal[bool]
+	HostNoCheck      *ui.Signal[bool]
+	HostNoCheckSize  *ui.Signal[bool]
+	HostNoShuffle    *ui.Signal[bool]
+	HostMainMin      *ui.Signal[string]
+	HostMainMax      *ui.Signal[string]
+	HostExtraMin     *ui.Signal[string]
+	HostExtraMax     *ui.Signal[string]
+	HostSideMin      *ui.Signal[string]
+	HostSideMax      *ui.Signal[string]
+	HostNotes        *ui.Signal[string]
+	HostPass         *ui.Signal[string]
 
 	// Direct IP:Port Connect modal (Vanilla LAN / Custom Server)
 	DirectOpen         *ui.Signal[bool]
@@ -231,6 +255,7 @@ type App struct {
 
 	// Solo Bot Duel & Puzzles Config
 	SoloSubMode       *ui.Signal[string] // "Bot Duel" or "Puzzles"
+	SoloCore          *ui.Signal[string] // "EDOPro (ocgcore64)" or "Fluorohydride (YGOPro)"
 	SoloPlayerDeck    *ui.Signal[string]
 	SoloBotEngine     *ui.Signal[string] // "EDOPBot" or "Built-in AI"
 	SoloBotDifficulty *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
@@ -302,6 +327,10 @@ type App struct {
 	BotInstalledOK        *ui.Signal[bool]
 	BotUpdating           *ui.Signal[bool]
 	BotUpdateStatus       *ui.Signal[string]
+	ClientUpdating        *ui.Signal[bool]
+	ClientUpdateStatus    *ui.Signal[string]
+	ClientUpdateAvailable *ui.Signal[bool]
+	clientUpdate          *data.ClientUpdateCheck
 	Repos                 *ui.Signal[[]data.RepoInfo]
 	ReposSyncing          *ui.Signal[bool]
 
@@ -331,6 +360,22 @@ type App struct {
 
 func NewApp(root string, dispatch func(func())) *App {
 	cfg := data.LoadSystemConfig(root)
+	if strings.TrimSpace(cfg.DisplayResolution) == "" {
+		cfg.DisplayResolution = data.DefaultDisplayMode()
+	}
+	displayModes := data.DisplayModes()
+	if len(displayModes) > 0 {
+		valid := false
+		for _, mode := range displayModes {
+			if mode == cfg.DisplayResolution {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			cfg.DisplayResolution = data.DefaultDisplayMode()
+		}
+	}
 	servers := data.LoadServers(root)
 	deckNames := data.ListDecks(root)
 
@@ -388,11 +433,14 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckOpt:  deckopt.NewRunner(root),
 		Dispatch: dispatch,
 
-		ActiveTab:  ui.NewSignal(TabDeck),
-		ToastMsg:   ui.NewSignal(""),
-		SyncBanner: ui.NewSignal(""),
-		DBReady:    ui.NewSignal(false),
-		AudioMuted: ui.NewSignal(false),
+		ActiveTab:         ui.NewSignal(TabHome),
+		ToastMsg:          ui.NewSignal(""),
+		SyncBanner:        ui.NewSignal(""),
+		DBReady:           ui.NewSignal(false),
+		AudioMuted:        ui.NewSignal(false),
+		DisplayFullscreen: ui.NewSignal(cfg.DisplayFullscreen),
+		DisplayResolution: ui.NewSignal(cfg.DisplayResolution),
+		DisplayModes:      displayModes,
 
 		Servers:           newSliceSignal(servers),
 		SelectedServer:    ui.NewSignal(0),
@@ -409,18 +457,33 @@ func NewApp(root string, dispatch func(func())) *App {
 		LockedRoomPass:    ui.NewSignal(""),
 		LockedRoomTarget:  ui.NewSignal[*data.RoomInfo](nil),
 
-		HostOpen:       ui.NewSignal(false),
-		HostPresets:    newSliceSignal(data.AllRoomPresets(root)),
-		HostPresetName: ui.NewSignal(""),
-		HostMode:       ui.NewSignal("Match (Bo3)"),
-		HostRule:       ui.NewSignal("MR5"),
-		HostLP:         ui.NewSignal("8000"),
-		HostHand:       ui.NewSignal("5"),
-		HostDraw:       ui.NewSignal("1"),
-		HostTime:       ui.NewSignal("180"),
-		HostNoCheck:    ui.NewSignal(false),
-		HostNoShuffle:  ui.NewSignal(false),
-		HostPass:       ui.NewSignal(""),
+		HostOpen:         ui.NewSignal(false),
+		HostPresets:      newSliceSignal(data.AllRoomPresets(root)),
+		HostPresetName:   ui.NewSignal(""),
+		HostBanlist:      ui.NewSignal("N/A (Unlimited)"),
+		HostAllowedCards: ui.NewSignal("OCG/TCG"),
+		HostMode:         ui.NewSignal("Match (Bo3)"),
+		lastHostMode:     "Match (Bo3)",
+		HostRule:         ui.NewSignal("MR5"),
+		HostLP:           ui.NewSignal("8000"),
+		HostHand:         ui.NewSignal("5"),
+		HostDraw:         ui.NewSignal("1"),
+		HostTime:         ui.NewSignal("180"),
+		HostTeam1:        ui.NewSignal("1"),
+		HostTeam2:        ui.NewSignal("1"),
+		HostBestOf:       ui.NewSignal("3"),
+		HostRelay:        ui.NewSignal(false),
+		HostNoCheck:      ui.NewSignal(false),
+		HostNoCheckSize:  ui.NewSignal(false),
+		HostNoShuffle:    ui.NewSignal(false),
+		HostMainMin:      ui.NewSignal("40"),
+		HostMainMax:      ui.NewSignal("60"),
+		HostExtraMin:     ui.NewSignal("0"),
+		HostExtraMax:     ui.NewSignal("15"),
+		HostSideMin:      ui.NewSignal("0"),
+		HostSideMax:      ui.NewSignal("15"),
+		HostNotes:        ui.NewSignal(""),
+		HostPass:         ui.NewSignal(""),
 
 		DirectOpen:         ui.NewSignal(false),
 		DirectHost:         ui.NewSignal("127.0.0.1"),
@@ -535,6 +598,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
 		SoloSubMode:       ui.NewSignal("Bot Duel"),
+		SoloCore:          ui.NewSignal("EDOPro (ocgcore64)"),
 		SoloPlayerDeck:    ui.NewSignal(defaultDeck),
 		SoloBotEngine:     ui.NewSignal(defaultSoloBotEngine(root)),
 		SoloBotDifficulty: ui.NewSignal("Standard (400ms)"),
@@ -604,6 +668,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		BotInstalledOK:        ui.NewSignal(botOK),
 		BotUpdating:           ui.NewSignal(false),
 		BotUpdateStatus:       ui.NewSignal(""),
+		ClientUpdating:        ui.NewSignal(false),
+		ClientUpdateStatus:    ui.NewSignal(""),
+		ClientUpdateAvailable: ui.NewSignal(false),
 		Repos:                 newSliceSignal(data.LoadRepos(root)),
 		ReposSyncing:          ui.NewSignal(false),
 		ReposStatus:           ui.NewSignal(""),
@@ -638,7 +705,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		a.loadDeckByName(defaultDeck)
 	}
 	if dispatch != nil && a.Audio != nil {
-		a.Audio.PlayBGM(audio.BGMDeck)
+		a.Audio.PlayBGM(audio.BGMMenu)
 	}
 	return a
 }
@@ -684,6 +751,32 @@ func (a *App) GetDB() *data.CardDB {
 	return a.DB
 }
 
+// GetDBForProfile returns the CardDB for the requested simulator profile (EDOPro or YGOPro/SrvPro),
+// lazily loading profiles/ygopro when present and falling back to the primary EDOPro DB otherwise.
+func (a *App) GetDBForProfile(profile data.DBProfile) *data.CardDB {
+	if data.NormalizeDBProfile(profile) != data.DBProfileYGOPro {
+		return a.GetDB()
+	}
+	a.mu.RLock()
+	ydb := a.YGOProDB
+	fallback := a.DB
+	a.mu.RUnlock()
+	if ydb != nil {
+		return ydb
+	}
+	if !data.HasYGOProProfileDB(a.Root) {
+		return fallback
+	}
+	loaded, err := data.LoadCardDBWithProfile(a.Root, a.SetLanguage.Get(), data.DBProfileYGOPro)
+	if err != nil || loaded == nil {
+		return fallback
+	}
+	a.mu.Lock()
+	a.YGOProDB = loaded
+	a.mu.Unlock()
+	return loaded
+}
+
 func (a *App) LoadSync() {
 	db, err := data.LoadCardDBWithLang(a.Root, a.SetLanguage.Get())
 	if err == nil && db != nil {
@@ -692,6 +785,11 @@ func (a *App) LoadSync() {
 		a.mu.Unlock()
 		a.applyLoadedDB(db)
 		if d := a.CurrentDeck.Get(); d != nil {
+			if org := a.DeckOrganizer.Get(); org != nil {
+				if keyID := org.GetMeta(d.Name).KeyCard; keyID != 0 {
+					a.Art.GetSync(keyID)
+				}
+			}
 			for _, id := range d.Main {
 				a.Art.GetSync(id)
 			}
@@ -762,8 +860,13 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 	if err != nil || db == nil {
 		return
 	}
+	var ydb *data.CardDB
+	if data.HasYGOProProfileDB(a.Root) {
+		ydb, _ = data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
+	}
 	a.mu.Lock()
 	a.DB = db
+	a.YGOProDB = ydb
 	a.mu.Unlock()
 
 	arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
@@ -878,6 +981,72 @@ func (a *App) UpdateBotNow() {
 	}()
 }
 
+func (a *App) CheckClientUpdateNow() {
+	if a.ClientUpdating.Get() {
+		return
+	}
+	go func() {
+		a.uiDo(func() {
+			a.ClientUpdating.Set(true)
+			a.ClientUpdateStatus.Set("Checking for client updates…")
+			a.ClientUpdateAvailable.Set(false)
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		currentVersion := data.InstalledClientVersion(a.Root)
+		check, err := data.CheckClientUpdate(ctx, currentVersion, nil)
+		a.uiDo(func() {
+			a.ClientUpdating.Set(false)
+			if err != nil {
+				a.ClientUpdateStatus.Set("Client update check failed: " + err.Error())
+				a.clientUpdate = nil
+				return
+			}
+			if check.Manifest == nil && check.Version != "" && data.CompareSemver(check.Version, currentVersion) > 0 {
+				a.ClientUpdateStatus.Set("A newer release is available, but its incremental update package has not been published yet.")
+				a.clientUpdate = nil
+				return
+			}
+			if check.Manifest == nil {
+				a.ClientUpdateStatus.Set("Client is up to date · " + currentVersion)
+				a.clientUpdate = nil
+				return
+			}
+			a.clientUpdate = &check
+			a.ClientUpdateAvailable.Set(true)
+			a.ClientUpdateStatus.Set("Update available · " + check.Version)
+		})
+	}()
+}
+
+func (a *App) InstallClientUpdateNow() {
+	if a.ClientUpdating.Get() || a.clientUpdate == nil || a.DuelActive.Get() || a.DeckAIRunning.Get() {
+		return
+	}
+	check := *a.clientUpdate
+	go func() {
+		a.uiDo(func() {
+			a.ClientUpdating.Set(true)
+			a.ClientUpdateStatus.Set("Downloading and verifying client update…")
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		updated, err := data.DownloadClientUpdate(ctx, a.Root, check, nil)
+		a.uiDo(func() {
+			a.ClientUpdating.Set(false)
+			if err != nil {
+				a.ClientUpdateStatus.Set("Client update failed: " + err.Error())
+				a.ShowToast("Client update failed")
+				return
+			}
+			a.ClientUpdateAvailable.Set(false)
+			a.clientUpdate = nil
+			a.ClientUpdateStatus.Set(fmt.Sprintf("Installed %d updated file(s). Restart the client to finish.", updated))
+			a.ShowToast("Client update staged · restart to finish")
+		})
+	}()
+}
+
 // runBotUpdate checks rikimtasu/edopbot GitHub Releases and updates only the built-in bot sidecars in place.
 func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
 	if a.BotUpdating.Get() {
@@ -987,8 +1156,13 @@ func (a *App) ReloadDBAsync(lang string) {
 		if err != nil || db == nil {
 			return
 		}
+		var ydb *data.CardDB
+		if data.HasYGOProProfileDB(a.Root) {
+			ydb, _ = data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
+		}
 		a.mu.Lock()
 		a.DB = db
+		a.YGOProDB = ydb
 		a.mu.Unlock()
 		puzzles := data.ListPuzzles(a.Root)
 		a.uiDo(func() {
@@ -1050,6 +1224,9 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)
 		a.SelectedBanlist.Set(db.BanlistNames[0])
+		if cur := a.HostBanlist.Get(); cur == "" || cur == "N/A (Unlimited)" {
+			a.HostBanlist.Set(db.BanlistNames[0])
+		}
 	}
 	if curRooms := a.Rooms.Get(); len(curRooms) > 0 {
 		a.Rooms.Set(data.ResolveRoomBanlists(curRooms, db))
@@ -1290,6 +1467,21 @@ func (a *App) View() {
 		}
 	})
 
+	ui.Effect(func() {
+		fullscreen := a.DisplayFullscreen.Get()
+		resolution := a.DisplayResolution.Get()
+		if a.Config != nil {
+			a.Config.DisplayFullscreen = fullscreen
+			a.Config.DisplayResolution = resolution
+			_ = a.Config.Save()
+		}
+		if a.ApplyDisplay != nil {
+			if err := a.ApplyDisplay(fullscreen, resolution); err != nil {
+				a.ShowToast("Display setting error: " + err.Error())
+			}
+		}
+	})
+
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -1319,6 +1511,8 @@ func (a *App) View() {
 				ui.Dynamic(func() {
 					_ = a.SetUILang.Get()
 					switch a.ActiveTab.Get() {
+					case TabHome:
+						a.renderHome()
 					case TabServers:
 						a.renderServers()
 					case TabSolo:
@@ -1423,7 +1617,8 @@ func (a *App) renderTopBar() {
 					})
 				})
 
-				ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Gap(0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Gap(0)).Children(func() {
+					a.compactNavTab(TabHome, a.T("nav.home"))
 					a.compactNavTab(TabServers, a.T("nav.servers"))
 					a.compactNavTab(TabSolo, a.T("nav.solo"))
 					a.compactNavTab(TabDeck, a.T("nav.decks"))
@@ -1433,10 +1628,10 @@ func (a *App) renderTopBar() {
 			return
 		}
 
-		// Desktop single-row 48px flat header
+		// Desktop single-row 54px flat header
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Height(48),
+			s.Height(54),
 			s.Shrink(0),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
@@ -1446,7 +1641,16 @@ func (a *App) renderTopBar() {
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1), s.Height(s.Fill)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Padding(0, theme.Sp4, 0, 0)).Children(func() {
+				ui.Row().Style(
+					s.Align(s.Center),
+					s.Gap(theme.Sp2),
+					s.Padding(theme.Sp1, theme.Sp3, theme.Sp1, theme.Sp1),
+					s.Radius(6),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(theme.ColorSurfaceHover)),
+				).OnClick(func() {
+					a.SwitchTab(TabHome)
+				}).Children(func() {
 					ui.Box().Style(s.Width(20), s.Height(20)).Draw(func(p *ui.Painter, r ui.Rect) {
 						theme.PaintMillenniumEmblem(p, r)
 					})
@@ -1456,32 +1660,38 @@ func (a *App) renderTopBar() {
 						s.TextColor(theme.ColorAccent),
 					)
 				})
-				a.topTab(TabServers, a.T("nav.servers"))
-				a.topTab(TabSolo, a.T("nav.solo"))
-				a.topTab(TabDeck, a.T("nav.decks"))
-				a.topTab(TabReplays, a.T("nav.replays"))
+				ui.Box().Style(s.Width(1), s.Height(20), s.Background(theme.ColorBorder), s.Margin(0, theme.Sp2, 0, theme.Sp1))
+				a.topTab(TabHome, theme.IconHome, a.T("nav.home"))
+				a.topTab(TabServers, theme.IconGlobe, a.T("nav.servers"))
+				a.topTab(TabSolo, theme.IconSwords, a.T("nav.solo"))
+				a.topTab(TabDeck, theme.IconCards, a.T("nav.decks"))
+				a.topTab(TabReplays, theme.IconPlay, a.T("nav.replays"))
 				ui.Dynamic(func() {
 					if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
-						a.topTab(TabDuel, a.T("nav.duel"))
+						a.topTab(TabDuel, theme.IconSparkles, a.T("nav.duel"))
 					}
 				})
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Height(s.Fill)).Children(func() {
-				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(104))
+				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(116))
 				ui.Box().Style(
-					s.Padding(theme.Sp1, theme.Sp2),
+					s.Height(34),
+					s.Padding(0, theme.Sp2),
 					s.Radius(6),
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
 					s.Align(s.Center),
 					s.Justify(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.ColorBorder)),
+					s.Hover(s.BorderColor(theme.ColorAccent), s.Background(theme.ColorSurfaceHover)),
 					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
 				).OnClick(func() {
 					a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
 				}).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-						ui.Icon(theme.IconMusic).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorAccent))
+						ui.Icon(theme.IconMusic).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccent))
 						ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 					})
 				})
@@ -1494,7 +1704,7 @@ func (a *App) renderTopBar() {
 					}
 					a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
 				})
-				a.topTab(TabSettings, a.T("nav.settings"))
+				a.topTab(TabSettings, theme.IconSettings, a.T("nav.settings"))
 			})
 		})
 	})
@@ -1502,12 +1712,14 @@ func (a *App) renderTopBar() {
 
 func (a *App) renderUtilityIcon(icon *ui.SVG, col s.Color, onClick func()) {
 	ui.Box().Style(
-		s.Padding(theme.Sp1, theme.Sp2),
+		s.Width(30),
+		s.Height(30),
 		s.Radius(6),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(theme.ColorBorder)),
+		s.Hover(s.Background(theme.ColorSurfaceHover)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
 	).OnClick(onClick).Children(func() {
 		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(col))
 	})
@@ -1518,16 +1730,19 @@ func (a *App) compactNavTab(tab NavTab, label string) {
 		active := a.ActiveTab.Get() == tab
 		fg := theme.InkMuted
 		borderB := theme.ColorSurface
+		bg := theme.ColorSurface
 		weight := s.Medium
 		if active {
 			fg = theme.ColorAccent
 			borderB = theme.ColorAccent
+			bg = theme.AccentSubtle
 			weight = s.Semibold
 		}
 		ui.Box().Style(
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(s.Fill),
+			s.Background(bg),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.BorderWidth(0, 0, 2, 0),
@@ -1541,20 +1756,25 @@ func (a *App) compactNavTab(tab NavTab, label string) {
 	})
 }
 
-func (a *App) topTab(tab NavTab, label string) {
+func (a *App) topTab(tab NavTab, icon *ui.SVG, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
-		fg := theme.InkMuted
+		fg := theme.InkSecondary
+		iconCol := theme.InkMuted
 		borderB := theme.ColorSurface
+		bg := theme.ColorSurface
 		weight := s.Medium
 		if active {
 			fg = theme.ColorAccent
+			iconCol = theme.ColorAccent
 			borderB = theme.ColorAccent
+			bg = theme.AccentSubtle
 			weight = s.Semibold
 		}
 		ui.Box().Style(
 			s.Height(s.Fill),
 			s.Padding(0, theme.Sp3),
+			s.Background(bg),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.BorderWidth(0, 0, 2, 0),
@@ -1565,11 +1785,16 @@ func (a *App) topTab(tab NavTab, label string) {
 		).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
-			ui.Text(label).Style(
-				s.FontSize(theme.TypeMD),
-				s.FontWeight(weight),
-				s.TextColor(fg),
-			)
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				if icon != nil {
+					ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
+				}
+				ui.Text(label).Style(
+					s.FontSize(theme.TypeMD),
+					s.FontWeight(weight),
+					s.TextColor(fg),
+				)
+			})
 		})
 	})
 }
@@ -1586,9 +1811,10 @@ func (a *App) renderSyncBanner() {
 			s.Bottom(theme.Sp4),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
-			s.BorderColor(theme.ColorAccent),
-			s.Radius(6),
+			s.BorderColor(theme.AccentBorder),
+			s.Radius(8),
 			s.Padding(theme.Sp2, theme.Sp3),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.50)}),
 		).Children(func() {
 			ui.Text("⟳ "+msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 		})

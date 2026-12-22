@@ -18,17 +18,14 @@ import (
 )
 
 const (
-	OCG_DUEL_CREATION_SUCCESS = 0
-	OCG_DUEL_STATUS_END       = 0
-	OCG_DUEL_STATUS_AWAITING  = 1
-	OCG_DUEL_STATUS_CONTINUE  = 2
-
 	DUEL_MODE_MR5         uint64 = 0x2E800
 	DUEL_MODE_MR4         uint64 = 0x26800
 	DUEL_MODE_MR3         uint64 = 0x20800
 	DUEL_PSEUDO_SHUFFLE   uint64 = 0x10
 	DUEL_ATTACK_FIRST_TRN uint64 = 0x20
 )
+
+var _ DuelEngine = (*NativeDuel)(nil)
 
 // C-ABI structs matching subprojects/ocgcore/ocgapi_types.h (64-bit Windows ABI).
 type ocgCardData struct {
@@ -467,13 +464,16 @@ func (c *coreContext) readScript(name string) []byte {
 	return nil
 }
 
-// NativeDuel wraps an active ocgcore.dll OCG_Duel handle.
+// NativeDuel wraps an active EDOPro ocgcore64.dll OCG_Duel handle.
 type NativeDuel struct {
 	core   *OCGCore
 	handle uintptr
 	ctxID  uintptr
 	ctx    *coreContext
 }
+
+// CompatMode reports false because NativeDuel speaks native EDOPro ocgcore v11 wire format.
+func (nd *NativeDuel) CompatMode() bool { return false }
 
 func (o *OCGCore) Version() (int, int) {
 	var maj, min int32
@@ -855,9 +855,6 @@ func compactCards(in []*FieldCard) []*FieldCard {
 	return out
 }
 
-// DefaultBotQueryFlags matches EDOPro's standard MSG_UPDATE_DATA query bitmask.
-const DefaultBotQueryFlags uint32 = 0xF81FFF
-
 // QueryLocationRaw returns a Go-owned copy of OCG_DuelQueryLocation's wire-ready
 // [uint32 written_size][chunk_len:u16][TLV...] payload for MSG_UPDATE_DATA.
 func (nd *NativeDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) []byte {
@@ -881,9 +878,4 @@ func (nd *NativeDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) 
 	out := make([]byte, len(src))
 	copy(out, src)
 	return out
-}
-
-type RawPacket struct {
-	Type uint8
-	Data []byte
 }

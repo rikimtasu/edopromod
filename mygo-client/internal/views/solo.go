@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -25,22 +26,45 @@ func (a *App) renderSolo() {
 			s.Gap(theme.Sp2),
 			s.Shrink(0),
 		).Children(func() {
-			for _, mode := range []string{"Bot Duel", "Puzzles"} {
+			for _, mode := range []struct {
+				id   string
+				icon *ui.SVG
+			}{
+				{"Bot Duel", theme.IconBot},
+				{"Puzzles", theme.IconSparkles},
+			} {
 				m := mode
 				ui.Dynamic(func() {
-					active := a.SoloSubMode.Get() == m
+					active := a.SoloSubMode.Get() == m.id
 					label := a.T("solo.bot_duel")
-					if m == "Puzzles" {
+					if m.id == "Puzzles" {
 						label = a.T("solo.puzzles")
 						if n := len(a.Puzzles.Get()); n > 0 {
 							label = a.Tf("solo.puzzles_count", n)
 						}
 					}
+					bg := theme.ColorCanvas
+					border := theme.ColorBorder
+					fg := theme.InkSecondary
 					if active {
-						ui.PrimaryButton(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.SoloSubMode.Set(m) })
-					} else {
-						ui.Button(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.SoloSubMode.Set(m) })
+						bg = theme.AccentSubtle
+						border = theme.ColorAccent
+						fg = theme.ColorAccent
 					}
+					ui.Box().Style(
+						s.Padding(theme.Sp1, theme.Sp3),
+						s.Background(bg),
+						s.BorderWidth(1),
+						s.BorderColor(border),
+						s.Radius(6),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.BorderColor(theme.ColorAccent)),
+					).OnClick(func() { a.SoloSubMode.Set(m.id) }).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Icon(m.icon).Style(s.Width(14), s.Height(14), s.TextColor(fg))
+							ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					})
 				})
 			}
 		})
@@ -85,24 +109,49 @@ func (a *App) renderSoloBotForm() {
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
 				).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-						ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.Wrap(true),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.BorderWidth(0, 0, 1, 0),
+						s.BorderColor(theme.ColorBorder),
+						s.Padding(0, 0, theme.Sp3, 0),
+						s.Gap(theme.Sp2),
+					).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+							ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						})
 						ui.Dynamic(func() {
 							ver := a.BotVersion.Get()
 							ok := a.BotInstalledOK.Get()
 							updating := a.BotUpdating.Get()
 							badge := "EDOPBot"
+							dotCol := theme.StatusEmerald
 							if ver != "" && ver != "bundled" {
 								badge = "EDOPBot " + ver
 							} else if !ok {
 								badge = "EDOPBot · " + a.T("settings.bot_missing")
+								dotCol = theme.InkMuted
 							}
 							btnLbl := a.T("settings.bot_update")
 							if updating {
 								btnLbl = a.T("settings.bot_updating")
 							}
 							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Text(badge).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+								ui.Row().Style(
+									s.Padding(3, 8),
+									s.Radius(12),
+									s.Background(theme.ColorCanvas),
+									s.BorderWidth(1),
+									s.BorderColor(theme.ColorBorder),
+									s.Align(s.Center),
+									s.Gap(6),
+								).Children(func() {
+									ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol))
+									ui.Text(badge).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+								})
 								ui.Button(btnLbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 									if !updating {
 										a.UpdateBotNow()
@@ -121,8 +170,26 @@ func (a *App) renderSoloBotForm() {
 							ui.Select(a.SoloPlayerDeck, names).Style(ctrlW)
 						})
 					})
+					formRow("Sim Core", func() {
+						ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+							ui.Select(a.SoloCore, []string{"EDOPro (ocgcore64)", "Fluorohydride (YGOPro)"}).Style(s.Width(s.Fill))
+							ui.Dynamic(func() {
+								if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
+									if duel.FindYGOProCoreDLL(a.Root) == "" {
+										ui.Text("Place ocgcore_ygopro64.dll in profiles/ygopro/ + scripts in profiles/ygopro/script/").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+									} else {
+										ui.Text("Fluorohydride DLL detected · uses Built-in AI").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
+									}
+								}
+							})
+						})
+					})
 					formRow(a.T("solo.ai_engine"), func() {
 						ui.Dynamic(func() {
+							if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
+								ui.Text("Built-in AI (EDOPBot requires EDOPro core)").Style(ctrlW, s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+								return
+							}
 							if a.SoloBotEngine.Get() == "EDOPBot" {
 								ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
 									ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(s.Grow(1), s.MinWidth(0))
@@ -243,7 +310,10 @@ func (a *App) renderPuzzleBrowser() {
 				ui.Dynamic(func() {
 					pz := a.SelectedPuzzle.Get()
 					if pz == nil {
-						ui.Text(a.T("solo.select_puzzle")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						ui.Column().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							ui.Icon(theme.IconSparkles).Style(s.Width(28), s.Height(28), s.TextColor(theme.InkMuted))
+							ui.Text(a.T("solo.select_puzzle")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						})
 						return
 					}
 					chosen := *pz
@@ -253,15 +323,19 @@ func (a *App) renderPuzzleBrowser() {
 						s.Background(theme.ColorSurface),
 						s.BorderWidth(1),
 						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
+						s.Radius(10),
 						s.Padding(theme.Sp5),
 						s.Gap(theme.Sp4),
 					).Children(func() {
 						ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-								ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								ui.Box().Style(s.Padding(2, 8), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
+									ui.Text(chosen.Category).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								})
 								if data.IsPuzzleSolved(a.SolvedPuzzles.Get(), chosen.Path) {
-									ui.Text("✓ " + a.T("solo.solved")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
+									ui.Box().Style(s.Padding(2, 8), s.Radius(4), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.StatusEmerald)).Children(func() {
+										ui.Text("✓ "+a.T("solo.solved")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald))
+									})
 								}
 							})
 							ui.Text(chosen.Name).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
@@ -369,7 +443,8 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 				}
 
 				if len(filtered) == 0 {
-					ui.Box().Style(s.Padding(theme.Sp4)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp5), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Icon(theme.IconSearch).Style(s.Width(20), s.Height(20), s.TextColor(theme.InkMuted))
 						ui.Text("No puzzles found").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 					})
 					return
@@ -394,7 +469,7 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 							s.BorderColor(theme.ColorBorder),
 							s.Align(s.Center),
 							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(theme.ColorSurface)),
+							s.Hover(s.Background(theme.ColorSurfaceHover)),
 						).OnClick(func() {
 							cp := pz
 							a.SelectedPuzzle.Set(&cp)
@@ -405,7 +480,7 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 								ui.Text(pz.Category).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							})
 							if data.IsPuzzleSolved(solved, pz.Path) {
-								ui.Text("✓").Style(s.Padding(0, theme.Sp3), s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")), s.Shrink(0))
+								ui.Text("✓").Style(s.Padding(0, theme.Sp3), s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald), s.Shrink(0))
 							}
 						})
 					}
@@ -469,9 +544,14 @@ func (a *App) startSoloDuel() {
 	case "Random":
 		goMode = "rps"
 	}
+	coreKind := duel.CoreEDOPro
 	botEngine := "edopbot"
 	botLabel := "EDOPBot"
-	if a.SoloBotEngine.Get() == "Built-in AI" {
+	if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
+		coreKind = duel.CoreYGOPro
+		botEngine = "builtin"
+		botLabel = "CPU (Fluorohydride)"
+	} else if a.SoloBotEngine.Get() == "Built-in AI" {
 		botEngine = "builtin"
 		botLabel = "Built-in AI"
 	}
@@ -496,6 +576,7 @@ func (a *App) startSoloDuel() {
 		StartLP:      lp,
 		GoFirstMode:  goMode,
 		NoShuffle:    a.SetNoShuffle.Get(),
+		Core:         coreKind,
 	})
 }
 

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"os"
+	"strconv"
+	"strings"
+
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/views"
 
@@ -10,7 +14,11 @@ import (
 
 func main() {
 	root := data.ResolveRuntimeRoot()
-
+	if handedOff, err := data.StartPendingClientUpdate(root); err != nil {
+		// Keep the current client available if the staged restart helper cannot start.
+	} else if handedOff {
+		os.Exit(0)
+	}
 	var win *mygo.Window
 	dispatch := func(fn func()) {
 		if win != nil {
@@ -24,16 +32,52 @@ func main() {
 	views.AttachDuelController(app)
 
 	mygo.App.WhenReady(func() {
+		if err := data.ApplyDisplayMode(app.Config.DisplayResolution, app.Config.DisplayFullscreen); err != nil {
+			app.Config.DisplayResolution = data.DefaultDisplayMode()
+			_ = data.ApplyDisplayMode(app.Config.DisplayResolution, app.Config.DisplayFullscreen)
+		}
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "EDOProMod — MyGo GPU Edition",
-			Width:     1440,
-			Height:    900,
-			MinWidth:  1024,
-			MinHeight: 640,
-			Content:   ui.View(app.View),
+			Title:      "EDOProMod — MyGo GPU Edition",
+			Width:      displayDimension(app.Config.DisplayResolution, 0, 1440, 0),
+			Height:     displayDimension(app.Config.DisplayResolution, 1, 900, 0),
+			MinWidth:   1024,
+			MinHeight:  640,
+			FullScreen: app.Config.DisplayFullscreen,
+			Content:    ui.View(app.View),
 		})
+		if !app.Config.DisplayFullscreen {
+			win.SetContentSize(
+				displayDimension(app.Config.DisplayResolution, 0, 1440, win.NativeHandle()),
+				displayDimension(app.Config.DisplayResolution, 1, 900, win.NativeHandle()),
+			)
+			win.Center()
+		}
+		app.ApplyDisplay = func(fullscreen bool, resolution string) error {
+			if err := data.ApplyDisplayMode(resolution, fullscreen); err != nil {
+				return err
+			}
+			win.SetFullScreen(fullscreen)
+			if !fullscreen {
+				win.SetContentSize(displayDimension(resolution, 0, 1440, win.NativeHandle()), displayDimension(resolution, 1, 900, win.NativeHandle()))
+				win.Center()
+			}
+			return nil
+		}
+		app.Exit = win.Close
 		app.StartAsync()
 	})
 
 	mygo.App.Run()
+}
+
+func displayDimension(value string, index int, fallback int, hwnd uintptr) int {
+	parts := strings.Split(value, "x")
+	if len(parts) != 2 || index < 0 || index > 1 {
+		return fallback
+	}
+	n, err := strconv.Atoi(parts[index])
+	if err != nil || n < 320 || n > 16384 {
+		return fallback
+	}
+	return int(float64(n)*data.DisplayDIPScale(hwnd) + 0.5)
 }

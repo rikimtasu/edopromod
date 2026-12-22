@@ -252,6 +252,28 @@ func (a *App) renderReplays() {
 				})
 			})
 
+			// Sticky Column Headers (desktop)
+			if !compact {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Shrink(0),
+					s.Background(theme.ColorSurface),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.ColorBorder),
+					s.Padding(theme.Sp2, theme.Sp3),
+					s.Align(s.Center),
+					s.Gap(theme.Sp3),
+				).Children(func() {
+					hdrStyle := []s.Attr{s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted), s.SingleLine(true)}
+					ui.Box().Style(s.Width(28), s.Shrink(0))
+					ui.Text(a.T("replays.tab_replays")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+					ui.Text("FMT").Style(append([]s.Attr{s.Width(52), s.Shrink(0)}, hdrStyle...)...)
+					ui.Text("SIZE").Style(append([]s.Attr{s.Width(68), s.Shrink(0)}, hdrStyle...)...)
+					ui.Text("DATE").Style(append([]s.Attr{s.Width(126), s.Shrink(0)}, hdrStyle...)...)
+					ui.Box().Style(s.Width(136), s.Shrink(0))
+				})
+			}
+
 			// Replay list
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				ui.Dynamic(func() {
@@ -262,7 +284,8 @@ func (a *App) renderReplays() {
 					starOnly := a.ReplayStarOnly.Get()
 					tagFilter := a.ReplayTagFilter.Get()
 					if len(list) == 0 {
-						ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							ui.Icon(theme.IconPlay).Style(s.Width(26), s.Height(26), s.TextColor(theme.InkMuted))
 							ui.Text(a.T("replays.empty")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 						})
 						return
@@ -274,7 +297,8 @@ func (a *App) renderReplays() {
 						}
 					}
 					if len(filtered) == 0 {
-						ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							ui.Icon(theme.IconSearch).Style(s.Width(24), s.Height(24), s.TextColor(theme.InkMuted))
 							ui.Text(a.T("replays.no_match")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 						})
 						return
@@ -302,7 +326,7 @@ func (a *App) renderReplays() {
 								s.BorderColor(theme.ColorBorder),
 								s.Align(s.Center),
 								s.Cursor(s.CursorPointer),
-								s.Hover(s.Background(theme.ColorSurface)),
+								s.Hover(s.Background(theme.ColorSurfaceHover)),
 							).OnClick(func() {
 								a.SelectedReplay.Set(rp.Path)
 							}).Children(func() {
@@ -355,10 +379,16 @@ func (a *App) renderReplays() {
 											}
 										})
 										fmtColor := theme.ColorAccent
+										fmtBg := theme.AccentSubtle
 										if rp.Format != "yrpX" {
 											fmtColor = theme.InkMuted
+											fmtBg = theme.ColorSurface
 										}
-										ui.Text("."+rp.Format).Style(s.Width(52), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(fmtColor), s.Shrink(0))
+										ui.Box().Style(s.Width(52), s.Shrink(0), s.Align(s.Start)).Children(func() {
+											ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(fmtBg)).Children(func() {
+												ui.Text("."+rp.Format).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(fmtColor))
+											})
+										})
 										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(68), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
 										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(126), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
 										ui.Button("MP4/MKV").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(func() {

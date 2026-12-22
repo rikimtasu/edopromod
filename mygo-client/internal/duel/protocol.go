@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -66,7 +67,8 @@ const (
 	// EDOPro v41.0.2 core client version (client 41.0, core 11.0 -> 0x000b0029) & PRO_VERSION 0x1354
 	EDOProProVersion    uint16 = 0x1354
 	EDOProClientVersion uint32 = 41 | (0 << 8) | (11 << 16) | (0 << 24)
-	SrvProClientVersion uint16 = 0x1361
+	SrvProWireV1361     uint16 = 0x1361
+	SrvProClientVersion uint16 = 0x1362
 )
 
 // LobbyState mirrors vanilla EDOPro's Host/Join Waiting Room & Side Decking state.
@@ -91,6 +93,7 @@ type LobbyState struct {
 type NetClient struct {
 	Host          string
 	Port          int
+	WSURL         string // Optional ws:// or wss:// URL (auto-detected if Host starts with ws:// or wss://)
 	GameID        uint32 // EDOPro roomid when joining an existing room on an EDOPro server
 	Pass          string
 	IsSrvPro      bool
@@ -118,8 +121,16 @@ type NetClient struct {
 }
 
 func (c *NetClient) Connect() error {
-	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
-	conn, err := net.DialTimeout("tcp", addr, 8*time.Second)
+	var (
+		conn net.Conn
+		err  error
+	)
+	if wsTarget := resolveWebSocketTarget(c.WSURL, c.Host, c.Port); wsTarget != "" {
+		conn, err = dialWebSocket(wsTarget, 8*time.Second)
+	} else {
+		addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+		conn, err = net.DialTimeout("tcp", addr, 8*time.Second)
+	}
 	if err != nil {
 		return err
 	}
@@ -132,7 +143,7 @@ func (c *NetClient) Connect() error {
 		return err
 	}
 
-	if c.CreateRoom != nil {
+	if c.CreateRoom != nil && !c.IsSrvPro {
 		payload := encodeCreateGamePayload(c.Name, c.Pass, *c.CreateRoom)
 		if err := c.sendPacket(CTOSCreateGame, payload); err != nil {
 			_ = conn.Close()
@@ -142,8 +153,13 @@ func (c *NetClient) Connect() error {
 		return nil
 	}
 
-	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with gameid + ClientVersion for EDOPro)
-	passBuf := encodeUTF16Fixed(c.Pass, 20)
+	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with gameid + ClientVersion for EDOPro).
+	// On SrvPro servers, room creation is encoded into the CTOS_JOIN_GAME password string (e.g. M,OO#pass).
+	joinPass := c.Pass
+	if c.CreateRoom != nil && c.IsSrvPro {
+		joinPass = encodeSrvProCreateRoomPass(c.Pass, *c.CreateRoom)
+	}
+	passBuf := encodeUTF16Fixed(joinPass, 20)
 	var join []byte
 	if c.IsSrvPro {
 		if c.SrvProVersion == 0 {
@@ -169,6 +185,13 @@ func (c *NetClient) Connect() error {
 	return nil
 }
 
+func encodeSrvProCreateRoomPass(fallbackPass string, preset data.RoomPreset) string {
+	if strings.TrimSpace(preset.Password) == "" {
+		preset.Password = fallbackPass
+	}
+	return data.BuildRoomCode(preset)
+}
+
 func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPreset) []byte {
 	const hostInfoSize = 68
 	const nameOffset = hostInfoSize
@@ -176,16 +199,28 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 	const notesOffset = passOffset + 40
 	buf := make([]byte, notesOffset+200)
 
-	// CTOS_CreateGame begins with the 68-byte EDOPro HostInfo structure.
-	buf[4] = 0       // OCG rule
+	// CTOS_CreateGame begins with the 68-byte EDOPro HostInfo structure (gframe/network.h).
+	binary.LittleEndian.PutUint32(buf[0:4], preset.BanlistHash)
+	buf[4] = data.AllowedCardsToRule(preset.AllowedCards)
+
 	mode := uint8(1) // match
-	teamSize := uint32(1)
+	defaultTeam := 1
+	defaultBestOf := 3
 	switch preset.Mode {
 	case "Single (Bo1)":
 		mode = 0
+		defaultBestOf = 1
 	case "Tag (2v2)":
 		mode = 2
-		teamSize = 2
+		defaultTeam = 2
+		defaultBestOf = 1
+	case "Relay":
+		mode = 3
+		defaultTeam = 2
+		defaultBestOf = 1
+	}
+	if preset.Relay {
+		mode = 3
 	}
 	buf[5] = mode
 
@@ -205,30 +240,47 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 	buf[17] = byte(drawCount)
 	binary.LittleEndian.PutUint16(buf[18:20], uint16(timeLimit))
 
-	flags := DUEL_MODE_MR5
-	switch preset.Rule {
-	case "MR4":
-		flags = DUEL_MODE_MR4
-	case "MR3":
-		flags = DUEL_MODE_MR3
+	flags, forbiddenTypes := data.HostMasterRuleFlags(preset.Rule)
+	if preset.Relay {
+		flags |= data.DuelFlagRelay()
 	}
 	if preset.NoShuffle {
 		flags |= DUEL_PSEUDO_SHUFFLE
 	}
+	binary.LittleEndian.PutUint32(buf[20:24], uint32(flags>>32))
 	binary.LittleEndian.PutUint32(buf[24:28], 4043399681) // SERVER_HANDSHAKE
 	copy(buf[28:32], []byte{41, 0, 11, 0})                // client 41.0, core 11.0
-	binary.LittleEndian.PutUint32(buf[32:36], teamSize)
-	binary.LittleEndian.PutUint32(buf[36:40], teamSize)
-	bestOf := uint32(1)
-	if mode == 1 {
-		bestOf = 3
+
+	team1 := parseRoomIntRange(preset.Team1, defaultTeam, 1, 6)
+	team2 := parseRoomIntRange(preset.Team2, defaultTeam, 1, 6)
+	bestOf := parseRoomIntRange(preset.BestOf, defaultBestOf, 1, 99)
+	binary.LittleEndian.PutUint32(buf[32:36], uint32(team1))
+	binary.LittleEndian.PutUint32(buf[36:40], uint32(team2))
+	binary.LittleEndian.PutUint32(buf[40:44], uint32(bestOf))
+	binary.LittleEndian.PutUint32(buf[44:48], uint32(flags&0xffffffff))
+	binary.LittleEndian.PutUint32(buf[48:52], forbiddenTypes)
+
+	if preset.NoCheckSize {
+		binary.LittleEndian.PutUint16(buf[54:56], 0)
+		binary.LittleEndian.PutUint16(buf[56:58], 999)
+		binary.LittleEndian.PutUint16(buf[58:60], 0)
+		binary.LittleEndian.PutUint16(buf[60:62], 999)
+		binary.LittleEndian.PutUint16(buf[62:64], 0)
+		binary.LittleEndian.PutUint16(buf[64:66], 999)
+	} else {
+		mainMin := parseRoomInt(preset.MainMin, 40, 999)
+		mainMax := parseRoomInt(preset.MainMax, 60, 999)
+		extraMin := parseRoomInt(preset.ExtraMin, 0, 999)
+		extraMax := parseRoomInt(preset.ExtraMax, 15, 999)
+		sideMin := parseRoomInt(preset.SideMin, 0, 999)
+		sideMax := parseRoomInt(preset.SideMax, 15, 999)
+		binary.LittleEndian.PutUint16(buf[54:56], uint16(mainMin))
+		binary.LittleEndian.PutUint16(buf[56:58], uint16(mainMax))
+		binary.LittleEndian.PutUint16(buf[58:60], uint16(extraMin))
+		binary.LittleEndian.PutUint16(buf[60:62], uint16(extraMax))
+		binary.LittleEndian.PutUint16(buf[62:64], uint16(sideMin))
+		binary.LittleEndian.PutUint16(buf[64:66], uint16(sideMax))
 	}
-	binary.LittleEndian.PutUint32(buf[40:44], bestOf)
-	binary.LittleEndian.PutUint32(buf[44:48], uint32(flags))
-	binary.LittleEndian.PutUint16(buf[54:56], 40)
-	binary.LittleEndian.PutUint16(buf[56:58], 60)
-	binary.LittleEndian.PutUint16(buf[60:62], 15)
-	binary.LittleEndian.PutUint16(buf[64:66], 15)
 
 	roomName := preset.Name
 	if roomName == "" {
@@ -240,7 +292,22 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 		pass = fallbackPass
 	}
 	copy(buf[passOffset:notesOffset], encodeUTF16Fixed(pass, 20))
+	if notes := strings.TrimSpace(preset.Notes); notes != "" {
+		rawNotes := []byte(notes)
+		if len(rawNotes) > 199 {
+			rawNotes = rawNotes[:199]
+		}
+		copy(buf[notesOffset:notesOffset+200], rawNotes)
+	}
 	return buf
+}
+
+func parseRoomIntRange(value string, fallback, min, max int) int {
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || parsed < min || parsed > max {
+		return fallback
+	}
+	return parsed
 }
 
 func parseRoomInt(value string, fallback, max int) int {

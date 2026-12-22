@@ -45,3 +45,63 @@ func TestRoomPresetsPersistenceAndCodeBuilder(t *testing.T) {
 		t.Fatalf("expected %d presets after delete, got %d", len(builtins), len(afterDel))
 	}
 }
+
+func TestRoomPresetsExtendedFieldsAndCodeBuilder(t *testing.T) {
+	root := t.TempDir()
+
+	// Verify extended room code tokens for AllowedCards, alternate Master Rules, and Relay
+	goat := RoomPreset{
+		Name:         "GOAT Night",
+		Banlist:      "2005.04 GOAT",
+		BanlistHash:  0x12345678,
+		AllowedCards: "TCG",
+		Mode:         "Match (Bo3)",
+		Rule:         "GOAT",
+		LP:           "8000",
+		Hand:         "5",
+		Draw:         "1",
+		Time:         "180",
+		Team1:        "1",
+		Team2:        "1",
+		BestOf:       "3",
+		NoCheckSize:  true,
+		MainMin:      "40",
+		MainMax:      "60",
+		ExtraMin:     "0",
+		ExtraMax:     "15",
+		SideMin:      "0",
+		SideMax:      "15",
+		Notes:        "No Exarion",
+		Password:     "goat",
+	}
+	if got := BuildRoomCode(goat); got != "M,TO,GOAT#goat" {
+		t.Fatalf("expected M,TO,GOAT#goat, got %q", got)
+	}
+
+	relay := RoomPreset{
+		Mode:         "Relay",
+		AllowedCards: "OCG",
+		Rule:         "Speed",
+		LP:           "4000",
+		Hand:         "4",
+		Draw:         "1",
+		Time:         "180",
+		Relay:        true,
+	}
+	if got := BuildRoomCode(relay); got != "T,OO,SP,LP4000,ST4,RL#" {
+		t.Fatalf("expected T,OO,SP,LP4000,ST4,RL#, got %q", got)
+	}
+
+	// Verify JSON round-trip preserves all extended fields
+	if _, err := SaveCustomRoomPreset(root, goat); err != nil {
+		t.Fatalf("SaveCustomRoomPreset failed: %v", err)
+	}
+	loaded := LoadCustomRoomPresets(root)
+	if len(loaded) != 1 {
+		t.Fatalf("expected 1 loaded preset, got %d", len(loaded))
+	}
+	got := loaded[0]
+	if got.Banlist != "2005.04 GOAT" || got.AllowedCards != "TCG" || got.Rule != "GOAT" || !got.NoCheckSize || got.Notes != "No Exarion" {
+		t.Fatalf("extended preset fields lost on round-trip: %+v", got)
+	}
+}
