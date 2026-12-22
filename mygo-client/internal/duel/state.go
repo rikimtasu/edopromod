@@ -540,6 +540,58 @@ func (s *DuelState) ResolveDesc(desc uint64) string {
 	return s.DB.ResolveDesc(desc)
 }
 
+func locationDisplayName(loc uint32) string {
+	switch {
+	case loc&LocHand != 0:
+		return "Hand"
+	case loc&LocMZone != 0:
+		return "Monster Zone"
+	case loc&LocSZone != 0:
+		return "Spell/Trap Zone"
+	case loc&LocGrave != 0:
+		return "Graveyard"
+	case loc&LocRemoved != 0:
+		return "Banished"
+	case loc&LocExtra != 0:
+		return "Extra Deck"
+	case loc&LocDeck != 0:
+		return "Deck"
+	case loc&LocOverlay != 0:
+		return "Xyz Material"
+	default:
+		return ""
+	}
+}
+
+// formatPromptDesc replaces EDOPro strings.conf C-style %ls / %s / %d placeholders with readable card & zone names.
+func formatPromptDesc(tmpl, cardName, locName string) string {
+	out := strings.TrimSpace(tmpl)
+	if out == "" {
+		return ""
+	}
+	replacements := []string{}
+	if cardName != "" {
+		replacements = append(replacements, cardName)
+	}
+	if locName != "" {
+		replacements = append(replacements, locName)
+	}
+	for _, val := range replacements {
+		if strings.Contains(out, "%ls") {
+			out = strings.Replace(out, "%ls", val, 1)
+		} else if strings.Contains(out, "%s") {
+			out = strings.Replace(out, "%s", val, 1)
+		}
+	}
+	// Clean up any leftover unreplaced placeholders
+	out = strings.ReplaceAll(out, " from [%ls]", "")
+	out = strings.ReplaceAll(out, " in [%ls]", "")
+	out = strings.ReplaceAll(out, "[%ls]", "")
+	out = strings.ReplaceAll(out, "\"%ls\"", "this card")
+	out = strings.ReplaceAll(out, "%ls", "")
+	return strings.TrimSpace(out)
+}
+
 func (s *DuelState) consumeSelectHint(fallback string) string {
 	if s.HintSelectMsg != "" {
 		msg := s.HintSelectMsg
@@ -2122,7 +2174,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgSelectYesNo:
 		rp := int(r.u8())
 		desc := r.desc(compat)
-		title := s.ResolveDesc(desc)
+		title := formatPromptDesc(s.ResolveDesc(desc), "", "")
 		if title == "" {
 			title = fmt.Sprintf("Confirm Action? (Prompt #%d)", desc)
 		}
@@ -2137,11 +2189,23 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgSelectEffectYN:
 		rp := int(r.u8())
 		code := r.u32()
-		_ = r.readLoc(compat)
+		wl := r.readLoc(compat)
 		desc := r.desc(compat)
-		title := "Activate the effect of " + s.cardName(code) + "?"
-		if resolved := s.ResolveDesc(desc); resolved != "" {
-			title = fmt.Sprintf("%s — %s", s.cardName(code), resolved)
+		cName := s.cardName(code)
+		locName := locationDisplayName(uint32(wl.loc))
+		resolved := formatPromptDesc(s.ResolveDesc(desc), cName, locName)
+		title := fmt.Sprintf("Activate the effect of \"%s\"?", cName)
+		if locName != "" {
+			title = fmt.Sprintf("Activate the effect of \"%s\" in %s?", cName, locName)
+		}
+		if resolved != "" {
+			if strings.Contains(strings.ToLower(resolved), strings.ToLower(cName)) {
+				title = resolved
+			} else if locName != "" {
+				title = fmt.Sprintf("%s (%s) — %s", cName, locName, resolved)
+			} else {
+				title = fmt.Sprintf("%s — %s", cName, resolved)
+			}
 		}
 		s.ActivePrompt = Prompt{
 			Kind:       PromptSelectEffectYN,

@@ -22,6 +22,7 @@ type PlayerMatchStats struct {
 	BanishedCount int
 	DeckLeft      int
 	HandLeft      int
+	ExtraLeft     int
 	TotalActions  int
 }
 
@@ -49,6 +50,7 @@ type MatchSummary struct {
 	Players       [2]PlayerMatchStats
 	MVP           *MVPCardStat
 	TopCards      []MVPCardStat
+	Highlights    []string
 }
 
 // WinReasonLabel converts a YGOPro/EDOPro MSG_WIN reason code into a readable label.
@@ -165,6 +167,7 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 			BanishedCount: len(st.Removed[p]),
 			DeckLeft:      st.DeckCount[p],
 			HandLeft:      len(st.Hand[p]),
+			ExtraLeft:     len(st.Extra[p]),
 		}
 		if st.LP[p] < sum.Players[p].LowestLP {
 			sum.Players[p].LowestLP = st.LP[p]
@@ -313,17 +316,59 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 		chosen := all[mvpIdx]
 		sum.MVP = &chosen
 
-		// Remaining top cards (up to 3 runners-up).
+		// Remaining top cards (up to 4 runners-up).
 		for i, c := range all {
 			if i == mvpIdx {
 				continue
 			}
 			sum.TopCards = append(sum.TopCards, c)
-			if len(sum.TopCards) >= 3 {
+			if len(sum.TopCards) >= 4 {
 				break
 			}
 		}
 	}
 
+	// Build concrete match highlights so the post-duel summary explains what actually happened.
+	biggestHit := 0
+	biggestHitTurn := 0
+	biggestHitPlayer := -1
+	p0, p1 := startLP, startLP
+	for _, snap := range st.LPHistory {
+		if d := p1 - snap.LP1; d > biggestHit {
+			biggestHit = d
+			biggestHitTurn = snap.Turn
+			biggestHitPlayer = 0
+		}
+		if d := p0 - snap.LP0; d > biggestHit {
+			biggestHit = d
+			biggestHitTurn = snap.Turn
+			biggestHitPlayer = 1
+		}
+		p0, p1 = snap.LP0, snap.LP1
+	}
+	if biggestHit > 0 && biggestHitPlayer >= 0 {
+		sum.Highlights = append(sum.Highlights, fmt.Sprintf("Biggest LP swing: %s dealt %d damage on Turn %d", sum.Players[biggestHitPlayer].Name, biggestHit, maxIntLocal(biggestHitTurn, 1)))
+	}
+	if sum.MaxChain >= 2 {
+		sum.Highlights = append(sum.Highlights, fmt.Sprintf("Longest chain reached CL%d (%d total effects activated)", sum.MaxChain, sum.Players[0].Chains+sum.Players[1].Chains))
+	}
+	if sum.Players[0].Negates+sum.Players[1].Negates > 0 {
+		sum.Highlights = append(sum.Highlights, fmt.Sprintf("Interactions negated: %s %d · %s %d", sum.Players[0].Name, sum.Players[0].Negates, sum.Players[1].Name, sum.Players[1].Negates))
+	}
+	for i := len(st.LogEntries) - 1; i >= 0; i-- {
+		e := st.LogEntries[i]
+		if (e.Kind == LogAttack || e.Kind == LogChain || e.Kind == LogSummon) && e.Text != "" {
+			sum.Highlights = append(sum.Highlights, fmt.Sprintf("Deciding play (T%d): %s", maxIntLocal(e.Turn, 1), e.Text))
+			break
+		}
+	}
+
 	return sum
+}
+
+func maxIntLocal(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

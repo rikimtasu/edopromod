@@ -604,6 +604,11 @@ func (dc *DuelController) Render() {
 						}
 						dc.renderArenaPlaymat(st, compact)
 					})
+
+					// 3. Dedicated Bottom Replay Dock (full-width, zero clipping)
+					if dc.Session.Mode == "replay" {
+						dc.renderReplayBottomDock()
+					}
 				})
 
 				// 2.5. Compact-mode toggleable Inspector/Log sheet (390px)
@@ -745,7 +750,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp1)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 					if mode == "replay" {
-						dc.renderReplayControls()
+						ui.Text("REPLAY").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					} else {
 						if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP {
 							ui.Button("BP").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -848,12 +853,8 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 		// Player 1 LP Gauge (flat Millennium Gold)
 		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
 
-		// Center Controls: Replay playback bar OR Turn + Phase Rail
-		if mode == "replay" {
-			dc.renderReplayControls()
-		} else {
-			dc.renderTurnPhaseRail(st)
-		}
+		// Center Controls: Always show clean Turn + Phase Rail in top HUD (replay controls live in the bottom dock)
+		dc.renderTurnPhaseRail(st)
 
 		// Right Controls: Opponent LP + Chain Mode + Mute + Mode Action
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -1086,6 +1087,21 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 	})
 }
 
+func (dc *DuelController) renderReplayBottomDock() {
+	ui.Box().Style(
+		s.Width(s.Fill),
+		s.Shrink(0),
+		s.Background(theme.ColorSurface),
+		s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(theme.ColorBorder),
+		s.Padding(8, 16),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+	).Children(func() {
+		dc.renderReplayControls()
+	})
+}
+
 func (dc *DuelController) renderReplayControls() {
 	sess := dc.Session
 	if sess == nil || sess.ReplayFile == nil {
@@ -1107,7 +1123,7 @@ func (dc *DuelController) renderReplayControls() {
 			pct = 1
 		}
 	}
-	ui.Column().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Button("⏮").Style(s.Padding(4, 7), s.FontSize(11)).OnClick(func() {
 				sess.ReplayRewindTurn()
@@ -3540,7 +3556,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 		justifyMode := s.Center
 		padBot := float32(0)
 		modalW := float32(600)
-		if isCardTargeting {
+		modalMaxH := float32(540)
+		if pr.Kind == duel.PromptGameOver {
+			modalW = 740
+			modalMaxH = 680
+		} else if isCardTargeting {
 			scrimAlpha = 0.28
 			justifyMode = s.End
 			padBot = 16
@@ -3553,7 +3573,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			s.Background(s.RGBA(8, 11, 18, scrimAlpha)),
 			s.Align(s.Center),
 			s.Justify(justifyMode),
-			s.Padding(0, 16, padBot, 16),
+			s.Padding(12, 16, padBot, 16),
 		).OnPointer(func(e ui.PointerEvent) {
 			if e.Kind == ui.PointerPress && e.Button == 1 {
 				dc.handleRightClickCancel(st)
@@ -3562,8 +3582,9 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			ui.Column().Style(
 				s.Width(modalW),
 				s.MaxWidth(s.Fill),
-				s.MaxHeight(520),
-				s.Background(s.RGBA(15, 20, 32, 0.95)),
+				s.MaxHeight(modalMaxH),
+				s.Overflow(s.Clip),
+				s.Background(s.RGBA(15, 20, 32, 0.96)),
 				s.BorderWidth(1.5),
 				s.BorderColor(theme.MillenniumGold),
 				s.Radius(12),
@@ -3577,7 +3598,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 				}
 			}).Children(func() {
 				// Prompt Header + Peek Field toggle
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Shrink(0)).Children(func() {
 					ui.Text(pr.Title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(15.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
 					if isCardTargeting {
 						ui.Button("👁 Peek Field").Style(s.Padding(4, 10), s.FontSize(11.5), s.Shrink(0)).OnClick(func() {
@@ -3586,17 +3607,48 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					}
 				})
 
-				// Live "Activating [Card] → Targeting [Target · Exact Zone]" status bar (own isolated ui.Dynamic!)
-				if isCardTargeting && pr.Kind != duel.PromptSelectChain {
+				// Live "Activating [Card] → Targeting [Target · Exact Zone]" status bar (only for multi-choice target prompts)
+				if isCardTargeting && pr.Kind != duel.PromptSelectChain && pr.Kind != duel.PromptSelectYesNo && pr.Kind != duel.PromptSelectEffectYN {
 					dc.renderPromptTargetBanner(st)
 				}
 
 				switch pr.Kind {
 				case duel.PromptSelectYesNo, duel.PromptSelectEffectYN:
-					if pr.EffectCode != 0 {
-						ui.Image(dc.App.Art.Get(pr.EffectCode)).Fit(ui.Contain).Style(s.Width(116), s.Height(168), s.Radius(6))
-					}
-					ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Justify(s.Center), s.Gap(14)).Children(func() {
+						if pr.EffectCode != 0 {
+							ui.Box().Style(s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
+								dc.SelectedCard.Set(&duel.FieldCard{Code: pr.EffectCode})
+								dc.App.OpenCardArtLightbox(pr.EffectCode)
+							}).Children(func() {
+								ui.Image(dc.App.Art.Get(pr.EffectCode)).Fit(ui.Contain).Style(s.Width(116), s.Height(168), s.Radius(6))
+							})
+							if db := dc.App.GetDB(); db != nil {
+								if c := db.Cards[pr.EffectCode]; c != nil {
+									descText := strings.TrimSpace(c.Desc)
+									if strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja") && c.DescJA != "" {
+										descText = strings.TrimSpace(c.DescJA)
+									}
+									ui.ScrollView().Style(
+										s.Grow(1), s.MinWidth(0), s.MaxHeight(168),
+										s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+										s.Radius(6), s.Padding(10, 12),
+									).Children(func() {
+										ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+											cName := c.Name
+											if strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja") && c.NameJA != "" {
+												cName = c.NameJA
+											}
+											ui.Text(cName).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											if descText != "" {
+												ui.Text(descText).Style(s.FontSize(11.5), s.TextColor(theme.TextSecondary))
+											}
+										})
+									})
+								}
+							}
+						}
+					})
+					ui.Row().Style(s.Gap(12), s.Shrink(0)).Children(func() {
 						ui.PrimaryButton(dc.App.T("duel.yes_activate")).Style(s.Padding(9, 22), s.FontSize(13)).OnClick(func() {
 							if pr.EffectCode != 0 {
 								dc.ActivatingCode = pr.EffectCode
@@ -4205,8 +4257,14 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					})
 
 				case duel.PromptGameOver:
-					dc.renderPostDuelSummary(st)
-					ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
+					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						dc.renderPostDuelSummary(st)
+					})
+					ui.Row().Style(
+						s.Width(s.Fill), s.Justify(s.Center), s.Gap(10), s.Wrap(true),
+						s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorBorder),
+						s.Padding(10, 0, 0, 0), s.Shrink(0),
+					).Children(func() {
 						if dc.Session != nil && (len(dc.Session.Recorded) > 4 || len(dc.Session.ServerReplay) > 0) && dc.Session.Mode != "replay" {
 							ui.Button(dc.App.T("duel.save_replay")).OnClick(func() {
 								dc.SaveReplayName.Set("Duel_" + time.Now().Format("20060102_150405"))
