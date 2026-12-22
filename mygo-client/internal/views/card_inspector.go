@@ -372,6 +372,33 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 									})
 								})
 							})
+
+							// Quick Deck Add/Remove Action Strip (always accessible with a single left-click)
+							ui.Dynamic(func() {
+								_ = a.DeckVersion.Get()
+								cardID := card.ID
+								addLbl := "+ Main"
+								if card.IsExtra() {
+									addLbl = "+ Extra"
+								}
+								cnt := 0
+								if d := a.CurrentDeck.Get(); d != nil {
+									cnt = d.CountCopies(a.GetDB(), cardID)
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
+									ui.Button(addLbl).Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+										a.addCardToDeck(cardID, false)
+									})
+									ui.Button("+ Side").Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+										a.addCardToDeck(cardID, true)
+									})
+									if cnt > 0 {
+										ui.Button(fmt.Sprintf("- Remove (×%d)", cnt)).Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.removeOneCopyFromDeck(cardID)
+										})
+									}
+								})
+							})
 						})
 					})
 

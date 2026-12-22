@@ -318,16 +318,30 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 			}
 		}
 	}()
+	acceptCtx, cancelAccept := context.WithCancel(ctx)
+	var waitErr error
+	var waitMu sync.Mutex
 	go func() {
-		_ = cmd.Wait()
+		err := cmd.Wait()
+		waitMu.Lock()
+		waitErr = err
+		waitMu.Unlock()
+		cancelAccept()
 		_ = pipeW.Close()
 		_ = pipeR.Close()
 	}()
 
-	// Accept loopback connection from edopbot with deadline.
-	conn, err := acceptWithContext(ctx, ln)
+	// Accept loopback connection from edopbot with deadline (cancels immediately if process exits early).
+	conn, err := acceptWithContext(acceptCtx, ln)
+	cancelAccept()
 	if err != nil {
 		b.Close()
+		waitMu.Lock()
+		wErr := waitErr
+		waitMu.Unlock()
+		if wErr != nil {
+			return nil, fmt.Errorf("edopbot exited before connecting: %w", wErr)
+		}
 		return nil, fmt.Errorf("edopbot did not connect: %w", err)
 	}
 	b.conn = conn

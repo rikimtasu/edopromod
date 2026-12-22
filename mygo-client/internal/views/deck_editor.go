@@ -417,14 +417,21 @@ func (a *App) renderDeckSection(
 					if cardObj != nil {
 						a.InspectedCard.Set(cardObj)
 					}
-				}).OnMenuPress(func(_ ui.Point) {
-					if d := a.CurrentDeck.Get(); d != nil {
-						a.pushDeckUndo()
-						if d.RemoveAt(section, idx) {
-							a.DeckDirty.Set(true)
-							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-							a.Audio.PlaySFX(audio.SFXSet)
+				}).OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind != ui.PointerPress {
+						return
+					}
+					if ev.Button == 1 || (ev.Button == 0 && ev.Clicks == 2) {
+						if d := a.CurrentDeck.Get(); d != nil {
+							a.pushDeckUndo()
+							if d.RemoveAt(section, idx) {
+								a.DeckDirty.Set(true)
+								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+								a.Audio.PlaySFX(audio.SFXSet)
+							}
 						}
+					} else if ev.Button == 2 {
+						a.addCardToDeck(cardID, section == "side")
 					}
 				}).Children(func() {
 					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -759,8 +766,17 @@ func (a *App) renderCardPool(fullWidth bool) {
 					s.Hover(s.Background(theme.ColorSurfaceHover)),
 				).OnClick(func() {
 					a.InspectedCard.Set(card)
-				}).OnMenuPress(func(_ ui.Point) {
-					a.addCardToDeck(card.ID, false)
+				}).OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind != ui.PointerPress {
+						return
+					}
+					if ev.Button == 1 || (ev.Button == 0 && ev.Clicks == 2) {
+						a.InspectedCard.Set(card)
+						a.addCardToDeck(card.ID, false)
+					} else if ev.Button == 2 {
+						a.InspectedCard.Set(card)
+						a.addCardToDeck(card.ID, true)
+					}
 				}).Children(func() {
 					ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(frameC), s.Shrink(0))
 					ui.Dynamic(func() {
@@ -780,37 +796,47 @@ func (a *App) renderCardPool(fullWidth bool) {
 							s.SingleLine(true),
 						)
 					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Shrink(0)).Children(func() {
 						ui.Dynamic(func() {
 							_ = a.DeckVersion.Get()
 							if d := a.CurrentDeck.Get(); d != nil {
 								if cnt := d.CountCopies(a.GetDB(), card.ID); cnt > 0 {
 									ui.Text(fmt.Sprintf("×%d", cnt)).Style(
 										s.FontSize(10.5), s.FontWeight(s.Bold),
-										s.TextColor(theme.MillenniumGoldBright), s.Padding(0, 3),
+										s.TextColor(theme.MillenniumGoldBright), s.Padding(0, 2),
 									)
+									ui.Box().Style(
+										s.Padding(2, 6), s.Radius(4), s.Background(theme.ColorCanvas),
+										s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+										s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.StatusCrimson), s.Background(theme.ColorSurfaceHover)),
+									).OnClick(func() {
+										a.InspectedCard.Set(card)
+										a.removeOneCopyFromDeck(card.ID)
+									}).Children(func() {
+										ui.Text("-").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.StatusCrimson))
+									})
 								}
 							}
 						})
-						ui.Text("+").Style(
-							s.FontSize(15),
-							s.FontWeight(s.Bold),
-							s.TextColor(theme.MillenniumGold),
-							s.Padding(4, 5),
-							s.Cursor(s.CursorPointer),
+						ui.Box().Style(
+							s.Padding(2, 6), s.Radius(4), s.Background(theme.ColorCanvas),
+							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+							s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.MillenniumGold), s.Background(theme.ColorSurfaceHover)),
 						).OnClick(func() {
 							a.InspectedCard.Set(card)
 							a.addCardToDeck(card.ID, false)
+						}).Children(func() {
+							ui.Text("+").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGold))
 						})
-						ui.Text("S").Style(
-							s.FontSize(11),
-							s.FontWeight(s.Bold),
-							s.TextColor(theme.DuelCyan),
-							s.Padding(4, 4),
-							s.Cursor(s.CursorPointer),
+						ui.Box().Style(
+							s.Padding(2, 5), s.Radius(4), s.Background(theme.ColorCanvas),
+							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+							s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.DuelCyan), s.Background(theme.ColorSurfaceHover)),
 						).OnClick(func() {
 							a.InspectedCard.Set(card)
 							a.addCardToDeck(card.ID, true)
+						}).Children(func() {
+							ui.Text("S").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.DuelCyan))
 						})
 					})
 				})
@@ -889,6 +915,30 @@ func (a *App) addCardToDeck(id uint32, toSide bool) {
 	a.DeckDirty.Set(true)
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 	a.Audio.PlaySFX(audio.SFXSet)
+}
+
+func (a *App) removeOneCopyFromDeck(id uint32) {
+	d := a.CurrentDeck.Get()
+	if d == nil {
+		return
+	}
+	removeFrom := func(sec string, list []uint32) bool {
+		for i := len(list) - 1; i >= 0; i-- {
+			if list[i] == id {
+				a.pushDeckUndo()
+				if d.RemoveAt(sec, i) {
+					a.DeckDirty.Set(true)
+					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+					a.Audio.PlaySFX(audio.SFXSet)
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if removeFrom("main", d.Main) || removeFrom("extra", d.Extra) || removeFrom("side", d.Side) {
+		return
+	}
 }
 
 func (a *App) saveCurrentDeck() {

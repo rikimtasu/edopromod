@@ -318,6 +318,10 @@ func LoadOCGCore(root string) (*OCGCore, error) {
 			ocgErr = fmt.Errorf("ocgcore.dll not found under %s", root)
 			return
 		}
+		if dirPtr, pErr := syscall.UTF16PtrFromString(filepath.Dir(dllPath)); pErr == nil {
+			k32 := syscall.NewLazyDLL("kernel32.dll")
+			_, _, _ = k32.NewProc("SetDllDirectoryW").Call(uintptr(unsafe.Pointer(dirPtr)))
+		}
 		dll := syscall.NewLazyDLL(dllPath)
 		if err := dll.Load(); err != nil {
 			ocgErr = fmt.Errorf("failed loading %s: %w", dllPath, err)
