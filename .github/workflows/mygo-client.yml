@@ -1,0 +1,44 @@
+name: Build & Verify MyGo Client
+
+on:
+  push:
+    branches: [mod-main, main]
+  pull_request:
+    branches: [mod-main, main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: mygo-client
+    env:
+      CGO_ENABLED: "0"
+      GOOS: windows
+      GOARCH: amd64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: mygo-client/go.mod
+          cache-dependency-path: mygo-client/go.sum
+
+      - name: Vet all packages
+        run: go vet ./...
+
+      - name: Run unit tests
+        run: go test ./internal/audio ./internal/data ./internal/i18n
+
+      - name: Build Windows executable
+        run: go build -ldflags "-H=windowsgui -s -w" -o edopromod-mygo.exe .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: edopromod-mygo-windows-amd64
+          path: mygo-client/edopromod-mygo.exe
+          retention-days: 7
