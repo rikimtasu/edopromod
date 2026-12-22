@@ -148,12 +148,6 @@ func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
 	if !hasPair("-protocol", "ygopro") {
 		t.Fatalf("missing -protocol ygopro in %v", args)
 	}
-	if !hasPair("-core", "ygopro") {
-		t.Fatalf("missing -core ygopro in %v", args)
-	}
-	if !hasPair("-core-dll", dllPath) {
-		t.Fatalf("missing -core-dll %s in %v", dllPath, args)
-	}
 	if !hasPair("-scripts", scrDir) {
 		t.Fatalf("missing -scripts %s in %v", scrDir, args)
 	}
@@ -189,18 +183,226 @@ func TestLiveYGOProCoreSoloDuel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadDeck: %v", err)
 	}
+	botEngine := os.Getenv("EDOPROMOD_LIVE_BOT_ENGINE")
+	if botEngine == "" {
+		botEngine = "builtin"
+	}
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		Title:      "Live YGOPro Core Test",
+		Title:       "Live YGOPro Core Test",
+		PlayerName:  "You",
+		PlayerDeck:  dk,
+		BotDeck:     dk.Clone(),
+		BotDeckPath: filepath.Join(root, "deck", "Maliss OCG.ydk"),
+		Core:        CoreYGOPro,
+		BotEngine:   botEngine,
+		Format:      "ocg",
+		StartLP:     8000,
+		NoShuffle:   true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("StartLocalSoloWithOptions: %v", err)
+	}
+	defer sess.Close()
+	t.Logf("Started YGOPro duel (%s): turn=%d hand0=%d hand1=%d prompt=%v actions=%d",
+		botEngine, sess.State.Turn, len(sess.State.Hand[0]), len(sess.State.Hand[1]),
+		sess.State.ActivePrompt.Kind, len(sess.State.ActivePrompt.Actions))
+
+	// Activate effects / step through prompts up to 20 actions!
+	for step := 0; step < 20 && sess.State.Winner == -1; step++ {
+		p := sess.State.ActivePrompt
+		t.Logf("step %d: prompt=%v phase=%d actions=%d cards=%d",
+			step, p.Kind, sess.State.Phase, len(p.Actions), len(p.Cards))
+		switch p.Kind {
+		case PromptIdleCmd:
+			var picked *ActionOption
+			for i := range p.Actions {
+				if p.Actions[i].Category == 5 { // Activate
+					picked = &p.Actions[i]
+					break
+				}
+			}
+			if picked == nil {
+				for i := range p.Actions {
+					if p.Actions[i].Category == 0 || p.Actions[i].Category == 1 { // Summon / SpSummon
+						picked = &p.Actions[i]
+						break
+					}
+				}
+			}
+			if picked != nil {
+				t.Logf("  -> action cat=%d idx=%d code=%d (%s)", picked.Category, picked.Index, picked.Code, picked.Label)
+				sess.SendInt(int32((picked.Index << 16) | picked.Category))
+			} else {
+				sess.SendInt(7) // end phase
+			}
+		case PromptSelectCard, PromptSelectTribute:
+			minSel := p.Min
+			if minSel < 1 {
+				minSel = 1
+			}
+			idxs := make([]int, 0, minSel)
+			for i := 0; i < minSel && i < len(p.Cards); i++ {
+				idxs = append(idxs, i)
+			}
+			sess.SendCardSelection(idxs, false)
+		case PromptSelectEffectYN, PromptSelectYesNo:
+			sess.SendInt(1)
+		case PromptSelectChain:
+			if len(p.Cards) > 0 {
+				sess.SendInt(0)
+			} else {
+				sess.SendInt(-1)
+			}
+		case PromptSelectPlace:
+			sess.SendPlaceSelection(0, LocMZone, 0)
+		case PromptSelectOption:
+			sess.SendInt(0)
+		case PromptSelectPosition:
+			if p.PosMask != 0 {
+				for _, pos := range []int32{1, 4, 2, 8} {
+					if p.PosMask&uint8(pos) != 0 {
+						sess.SendInt(pos)
+						break
+					}
+				}
+			} else {
+				sess.SendInt(1)
+			}
+		case PromptSelectUnselect:
+			if len(p.Cards) > 0 {
+				sess.SendUnselectCard(0, false)
+			} else {
+				sess.SendUnselectCard(-1, true)
+			}
+		default:
+			t.Logf("  -> unhandled prompt %v, stopping", p.Kind)
+			return
+		}
+	}
+	for _, l := range sess.State.Log {
+		t.Logf("LOG: %s", l)
+	}
+}
+
+func TestLiveYGOProActivateEffect(t *testing.T) {
+	if os.Getenv("EDOPROMOD_LIVE_YGOPRO_TEST") != "1" {
+		t.Skip("set EDOPROMOD_LIVE_YGOPRO_TEST=1")
+	}
+	root := `D:\Video_Game\Stand Alone Games\EDOProMod`
+	db, err := data.LoadCardDB(root)
+	if err != nil || db == nil {
+		t.Fatalf("LoadCardDB: %v", err)
+	}
+	dk, err := data.LoadDeck(filepath.Join(root, "deck", "Maliss OCG.ydk"))
+	if err != nil {
+		t.Fatalf("LoadDeck: %v", err)
+	}
+	// Put immediately activatable Spells & monsters at top of Main deck (index 0..4 drawn first with NoShuffle: true)
+	// 55144522 = Pot of Greed, 73628505 = Terraforming, 45508030 = Maliss in Underground, 66102515, 45538320
+	top := []uint32{55144522, 73628505, 45508030, 66102515, 45538320}
+	dk.Main = append(top, dk.Main...)
+
+	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
+		Title:      "Live YGOPro Activate Test",
 		PlayerName: "You",
 		PlayerDeck: dk,
 		BotDeck:    dk.Clone(),
 		Core:       CoreYGOPro,
 		BotEngine:  "builtin",
 		StartLP:    8000,
+		NoShuffle:  true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("StartLocalSoloWithOptions: %v", err)
 	}
 	defer sess.Close()
-	t.Logf("Started YGOPro duel: turn=%d hand0=%d hand1=%d", sess.State.Turn, len(sess.State.Hand[0]), len(sess.State.Hand[1]))
+	t.Logf("Turn=%d Hand0=%d Actions=%d", sess.State.Turn, len(sess.State.Hand[0]), len(sess.State.ActivePrompt.Actions))
+	for _, a := range sess.State.ActivePrompt.Actions {
+		t.Logf("  Action: cat=%d idx=%d code=%d (%s)", a.Category, a.Index, a.Code, a.Label)
+	}
+	for step := 0; step < 15 && sess.State.Winner == -1; step++ {
+		p := sess.State.ActivePrompt
+		t.Logf("step %d: prompt=%v title=%q actions=%d cards=%d min=%d max=%d",
+			step, p.Kind, p.Title, len(p.Actions), len(p.Cards), p.Min, p.Max)
+		for _, a := range p.Actions {
+			t.Logf("  avail: cat=%d idx=%d code=%d (%s)", a.Category, a.Index, a.Code, a.Label)
+		}
+		switch p.Kind {
+		case PromptIdleCmd:
+			var picked *ActionOption
+			for i := range p.Actions {
+				if p.Actions[i].Category == 5 {
+					picked = &p.Actions[i]
+					break
+				}
+			}
+			if picked == nil {
+				for i := range p.Actions {
+					if p.Actions[i].Category == 0 {
+						picked = &p.Actions[i]
+						break
+					}
+				}
+			}
+			if picked == nil {
+				return
+			}
+			t.Logf("  -> sending cat=%d idx=%d code=%d", picked.Category, picked.Index, picked.Code)
+			sess.SendInt(int32((picked.Index << 16) | picked.Category))
+		case PromptSelectCard, PromptSelectTribute:
+			minSel := p.Min
+			if minSel < 1 {
+				minSel = 1
+			}
+			idxs := make([]int, 0, minSel)
+			for i := 0; i < minSel && i < len(p.Cards); i++ {
+				idxs = append(idxs, i)
+			}
+			sess.SendCardSelection(idxs, false)
+		case PromptSelectEffectYN, PromptSelectYesNo:
+			sess.SendInt(1)
+		case PromptSelectChain:
+			if len(p.Cards) > 0 {
+				sess.SendInt(0)
+			} else {
+				sess.SendInt(-1)
+			}
+		case PromptSelectPlace:
+			pickedPlace := false
+			for bit := 0; bit < 32; bit++ {
+				if p.PlaceMask&(1<<uint(bit)) == 0 {
+					continue
+				}
+				con := 0
+				b := bit
+				if b >= 16 {
+					con = 1
+					b -= 16
+				}
+				if b < 7 {
+					sess.SendPlaceSelection(con, LocMZone, b)
+					pickedPlace = true
+					break
+				}
+				if b >= 8 && b < 16 {
+					sess.SendPlaceSelection(con, LocSZone, b-8)
+					pickedPlace = true
+					break
+				}
+			}
+			if !pickedPlace {
+				sess.SendPlaceSelection(0, LocSZone, 0)
+			}
+		case PromptSelectOption:
+			sess.SendInt(0)
+		case PromptSelectPosition:
+			sess.SendInt(1)
+		default:
+			t.Logf("  -> stopping on prompt %v", p.Kind)
+			return
+		}
+	}
+	for _, l := range sess.State.Log {
+		t.Logf("LOG: %s", l)
+	}
 }

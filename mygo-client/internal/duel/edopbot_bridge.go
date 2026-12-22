@@ -125,12 +125,6 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 		"-wait=true",
 		"-rematch=false",
 	}
-	if isYGOPro {
-		args = append(args, "-core", "ygopro")
-		if dll := FindYGOProCoreDLL(cfg.Root); dll != "" {
-			args = append(args, "-core-dll", dll)
-		}
-	}
 	if pass != "" {
 		args = append(args, "-pass", pass)
 	}

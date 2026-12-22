@@ -273,7 +273,7 @@ func (c *ygoCoreContext) readScript(name string) []byte {
 
 func initYGOProCallbacks() {
 	ygoCBOnce.Do(func() {
-		ygoCBCardReader = syscall.NewCallback(func(code uint32, outPtr uintptr) uintptr {
+		ygoCBCardReader = syscall.NewCallback(func(code uintptr, outPtr uintptr) uintptr {
 			ygoActiveMu.RLock()
 			ctx := ygoActiveCtx
 			ygoActiveMu.RUnlock()
@@ -285,7 +285,7 @@ func initYGOProCallbacks() {
 				*out = ygoCardData{}
 				return 0
 			}
-			populateYGOCardData(out, ctx.db.Cards[code])
+			populateYGOCardData(out, ctx.db.Cards[uint32(code)])
 			return 0
 		})
 
@@ -301,6 +301,9 @@ func initYGOProCallbacks() {
 			}
 			name := cStringToGo(namePtr)
 			raw := ctx.readScript(name)
+			if len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
+				raw = raw[3:]
+			}
 			if len(raw) == 0 {
 				return 0
 			}
@@ -314,7 +317,7 @@ func initYGOProCallbacks() {
 			return bufPtr
 		})
 
-		ygoCBMsgHandler = syscall.NewCallback(func(pduel uintptr, msgType uint32) uintptr {
+		ygoCBMsgHandler = syscall.NewCallback(func(pduel uintptr, msgType uintptr) uintptr {
 			ygoActiveMu.RLock()
 			ctx := ygoActiveCtx
 			ygoActiveMu.RUnlock()
@@ -347,6 +350,7 @@ func (y *YGOProCore) ensureCallbacks() {
 
 // YGOProDuel wraps an active Fluorohydride ygopro-core duel handle and implements DuelEngine.
 type YGOProDuel struct {
+	mu      sync.Mutex
 	core    *YGOProCore
 	handle  uintptr
 	options uint32
@@ -460,7 +464,12 @@ func translateYGOProProcessStatus(raw uint32) int {
 }
 
 func (yd *YGOProDuel) Process() int {
-	if yd == nil || yd.handle == 0 {
+	if yd == nil {
+		return OCG_DUEL_STATUS_END
+	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
 		return OCG_DUEL_STATUS_END
 	}
 	r, _, _ := yd.core.pProcess.Call(yd.handle)
@@ -468,7 +477,12 @@ func (yd *YGOProDuel) Process() int {
 }
 
 func (yd *YGOProDuel) PopMessages() []RawPacket {
-	if yd == nil || yd.handle == 0 {
+	if yd == nil {
+		return nil
+	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
 		return nil
 	}
 	var buf [0x10000]byte
@@ -483,23 +497,39 @@ func (yd *YGOProDuel) PopMessages() []RawPacket {
 }
 
 func (yd *YGOProDuel) SetResponse(resp []byte) {
-	if yd == nil || yd.handle == 0 {
+	if yd == nil {
 		return
 	}
-	var buf [64]byte
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
+		return
+	}
+	// Fluorohydride duel::set_responseb copies SIZE_RETURN_VALUE (256) bytes.
+	var buf [256]byte
 	copy(buf[:], resp)
 	yd.core.pSetResponseB.Call(yd.handle, uintptr(unsafe.Pointer(&buf[0])))
 }
 
 func (yd *YGOProDuel) SetResponseInt(v int32) {
-	if yd == nil || yd.handle == 0 {
+	if yd == nil {
+		return
+	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
 		return
 	}
 	yd.core.pSetResponseI.Call(yd.handle, uintptr(v))
 }
 
 func (yd *YGOProDuel) LoadScriptBytes(raw []byte, name string) bool {
-	if yd == nil || yd.handle == 0 || len(raw) == 0 || name == "" {
+	if yd == nil || len(raw) == 0 || name == "" {
+		return false
+	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
 		return false
 	}
 	ygoActiveMu.Lock()
@@ -517,7 +547,12 @@ func (yd *YGOProDuel) LoadScriptBytes(raw []byte, name string) bool {
 }
 
 func (yd *YGOProDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) []byte {
-	if yd == nil || yd.handle == 0 || yd.core == nil || yd.core.pQueryFieldCard == nil {
+	if yd == nil || yd.core == nil || yd.core.pQueryFieldCard == nil {
+		return nil
+	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
 		return nil
 	}
 	if flags == 0 {
@@ -600,10 +635,12 @@ func (yd *YGOProDuel) Close() {
 	if yd == nil {
 		return
 	}
+	yd.mu.Lock()
 	if yd.handle != 0 {
 		yd.core.pEndDuel.Call(yd.handle)
 		yd.handle = 0
 	}
+	yd.mu.Unlock()
 	ygoActiveMu.Lock()
 	if ygoActiveCtx == yd.ctx {
 		ygoActiveCtx = nil
