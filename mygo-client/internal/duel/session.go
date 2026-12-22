@@ -270,8 +270,7 @@ func StartLocalSoloWithOptions(
 	}
 
 	botDisplayName := "EDOPBot"
-	// edopbot.exe speaks EDOPro's native TLV wire format; use built-in AI for Fluorohydride core.
-	useEDOPBot := opts.BotEngine != "builtin" && coreKind != CoreYGOPro
+	useEDOPBot := opts.BotEngine != "builtin"
 	if !useEDOPBot {
 		botDisplayName = "CPU"
 	}
@@ -289,6 +288,7 @@ func StartLocalSoloWithOptions(
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		b, bErr := StartBotBridge(ctx, BotBridgeConfig{
 			Root:         root,
+			Core:         coreKind,
 			DB:           db,
 			Runner:       runner,
 			PlayerName:   opts.PlayerName,
@@ -427,6 +427,7 @@ func StartLocalSoloWithOptions(
 		// Keep exact deck parity with ocgcore by passing -format none when using the pre-loaded deck file.
 		botCfg := BotBridgeConfig{
 			Root:        root,
+			Core:        coreKind,
 			DB:          db,
 			Runner:      runner,
 			PlayerName:  opts.PlayerName,
@@ -1817,8 +1818,8 @@ func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
 			return
 		}
 	}
-	if pkt.Type == MsgDraw && len(pkt.Data) >= 5 && pkt.Data[0] != botTeam {
-		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponent(pkt.Data))
+	if pkt.Type == MsgDraw && len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
+		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponentCore(pkt.Data, s.CoreKind))
 		return
 	}
 	_ = b.SendGameMsg(pkt.Type, pkt.Data)
@@ -1863,8 +1864,8 @@ func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer 
 			return
 		}
 	}
-	if pkt.Type == MsgDraw && len(pkt.Data) >= 5 && pkt.Data[0] != botTeam {
-		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponent(pkt.Data))
+	if pkt.Type == MsgDraw && len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
+		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponentCore(pkt.Data, s.CoreKind))
 		return
 	}
 	_ = b.SendGameMsg(pkt.Type, pkt.Data)

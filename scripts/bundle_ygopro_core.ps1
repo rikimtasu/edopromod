@@ -52,7 +52,7 @@ $objs = New-Object System.Collections.Generic.List[string]
 Write-Host "[3/5] Compiling Lua 5.4 (C++ mode)..."
 Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "luac.c", "onelua.c", "ltests.c") } | ForEach-Object {
     $obj = Join-Path $ObjDir ($_.BaseName + ".o")
-    & $gpp -x c++ -std=c++17 -O2 -DNDEBUG -DLUA_COMPAT_5_3 -I$LuaSrc -c $_.FullName -o $obj
+    & $gpp -x c++ -std=c++17 -O2 -DNDEBUG -DLUA_COMPAT_5_3 "-I$LuaSrc" -c $_.FullName -o $obj
     if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
     $objs.Add($obj)
 }
@@ -60,46 +60,40 @@ Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "
 Write-Host "[3/5] Compiling Fluorohydride ygopro-core..."
 Get-ChildItem $CoreSrc -Filter "*.cpp" | ForEach-Object {
     $obj = Join-Path $ObjDir ($_.BaseName + ".o")
-    & $gpp -std=c++17 -O2 -DNDEBUG -DOCGCORE_EXPORT_FUNCTIONS -I$LuaSrc -I$CoreSrc -c $_.FullName -o $obj
+    & $gpp -std=c++17 -O2 -DNDEBUG -DOCGCORE_EXPORT_FUNCTIONS "-I$LuaSrc" "-I$CoreSrc" -c $_.FullName -o $obj
     if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
     $objs.Add($obj)
 }
-
-$compatPath = Join-Path $ObjDir "luaopen_compat.cpp"
-@"
-struct lua_State;
-extern int cpp_luaopen_base(lua_State*) asm("_Z12luaopen_baseP9lua_State");
-extern int cpp_luaopen_io(lua_State*) asm("_Z10luaopen_ioP9lua_State");
-extern int cpp_luaopen_math(lua_State*) asm("_Z12luaopen_mathP9lua_State");
-extern int cpp_luaopen_string(lua_State*) asm("_Z14luaopen_stringP9lua_State");
-extern int cpp_luaopen_table(lua_State*) asm("_Z13luaopen_tableP9lua_State");
-extern int cpp_luaopen_utf8(lua_State*) asm("_Z12luaopen_utf8P9lua_State");
-extern "C" {
-int luaopen_base(lua_State* L) { return cpp_luaopen_base(L); }
-int luaopen_io(lua_State* L) { return cpp_luaopen_io(L); }
-int luaopen_math(lua_State* L) { return cpp_luaopen_math(L); }
-int luaopen_string(lua_State* L) { return cpp_luaopen_string(L); }
-int luaopen_table(lua_State* L) { return cpp_luaopen_table(L); }
-int luaopen_utf8(lua_State* L) { return cpp_luaopen_utf8(L); }
-}
-"@ | Set-Content -Encoding ASCII $compatPath
-$compatObj = Join-Path $ObjDir "luaopen_compat.o"
-& $gpp -std=c++17 -O2 -c $compatPath -o $compatObj
-if ($LASTEXITCODE -ne 0) { throw "Failed compiling luaopen_compat.cpp" }
-$objs.Add($compatObj)
 
 Write-Host "[3/5] Linking $OutDll..."
 & $gpp -shared -O2 -o $OutDll $objs.ToArray() -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
 if ($LASTEXITCODE -ne 0) { throw "Failed linking $OutDll" }
 
+# Locate 64-bit libwinpthread-1.dll so profiles/ygopro/ never hits a 32-bit copy on PATH
+$pthreadDll = $null
+foreach ($cand in @(
+    (Join-Path $GameRoot "libwinpthread-1.dll"),
+    (Join-Path $gppDir "libwinpthread-1.dll"),
+    "C:\Program Files\Git\mingw64\bin\libwinpthread-1.dll"
+)) {
+    if ($cand -and (Test-Path $cand)) { $pthreadDll = $cand; break }
+}
+
 # 4. Bundle into live EDOProMod install and v0.1.8 staging folder
-Write-Host "[4/5] Bundling profiles/ygopro/ into live install and v0.1.8 staging..."
+Write-Host "[4/5] Bundling profiles/ygopro/ and latest edopromod-mygo.exe into live install and v0.1.8 staging..."
+$AppExe = Join-Path $RepoRoot "build\edopromod-mygo.exe"
 foreach ($destBase in @($GameRoot, $StageRoot)) {
     $profDir = Join-Path $destBase "profiles\ygopro"
     $scrDir  = Join-Path $profDir "script"
     New-Item -ItemType Directory -Force -Path $scrDir | Out-Null
     Copy-Item -Force $OutDll (Join-Path $profDir "ocgcore_ygopro64.dll")
+    if ($pthreadDll) {
+        Copy-Item -Force $pthreadDll (Join-Path $profDir "libwinpthread-1.dll")
+    }
     Copy-Item -Force (Join-Path $ScriptSrc "*.lua") $scrDir
+    if (Test-Path $AppExe) {
+        Copy-Item -Force $AppExe (Join-Path $destBase "edopromod-mygo.exe")
+    }
 }
 
 # 5. Repackage EDOProMod-v0.1.8-windows-x64.zip and regenerate SHA256SUMS.txt

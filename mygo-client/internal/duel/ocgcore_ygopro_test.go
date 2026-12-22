@@ -116,3 +116,91 @@ func TestStartLocalSoloWithYGOProCoreRoutesToYGOProLoader(t *testing.T) {
 		t.Fatal("expected error when Fluorohydride ygopro-core DLL is missing")
 	}
 }
+
+func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
+	tmp := t.TempDir()
+	ygoDir := filepath.Join(tmp, "profiles", "ygopro")
+	scrDir := filepath.Join(ygoDir, "script")
+	if err := os.MkdirAll(scrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dllPath := filepath.Join(ygoDir, "ocgcore_ygopro64.dll")
+	if err := os.WriteFile(dllPath, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := BuildEdopbotArgs("127.0.0.1", 7911, "secret", BotBridgeConfig{
+		Root:        tmp,
+		Core:        CoreYGOPro,
+		BotDeckPath: "deck/test.ydk",
+		Format:      "ocg",
+		GoFirstMode: "first",
+		ThinkMs:     400,
+	}, EdopbotPaths{ScriptsDir: filepath.Join(tmp, "script")})
+
+	hasPair := func(k, v string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == k && args[i+1] == v {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasPair("-protocol", "ygopro") {
+		t.Fatalf("missing -protocol ygopro in %v", args)
+	}
+	if !hasPair("-core", "ygopro") {
+		t.Fatalf("missing -core ygopro in %v", args)
+	}
+	if !hasPair("-core-dll", dllPath) {
+		t.Fatalf("missing -core-dll %s in %v", dllPath, args)
+	}
+	if !hasPair("-scripts", scrDir) {
+		t.Fatalf("missing -scripts %s in %v", scrDir, args)
+	}
+}
+
+func TestMaskDrawForOpponentYGOPro(t *testing.T) {
+	// Classic YGOPro MSG_DRAW: [player=0][count=2][code0=0x11223344][code1=0x55667788]
+	raw := []byte{0, 2, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55}
+	masked := maskDrawForOpponentCore(raw, CoreYGOPro)
+	if len(masked) != len(raw) || masked[0] != 0 || masked[1] != 2 {
+		t.Fatalf("unexpected header: %v", masked)
+	}
+	for i := 2; i < len(masked); i++ {
+		if masked[i] != 0 {
+			t.Fatalf("expected masked byte at %d to be 0, got %#x", i, masked[i])
+		}
+	}
+}
+
+func TestLiveYGOProCoreSoloDuel(t *testing.T) {
+	if os.Getenv("EDOPROMOD_LIVE_YGOPRO_TEST") != "1" {
+		t.Skip("set EDOPROMOD_LIVE_YGOPRO_TEST=1 to run live Fluorohydride DLL duel test")
+	}
+	root := `D:\Video_Game\Stand Alone Games\EDOProMod`
+	if FindYGOProCoreDLL(root) == "" {
+		t.Skip("ocgcore_ygopro64.dll not present in live install")
+	}
+	db, err := data.LoadCardDB(root)
+	if err != nil || db == nil {
+		t.Fatalf("LoadCardDB: %v", err)
+	}
+	dk, err := data.LoadDeck(filepath.Join(root, "deck", "Maliss OCG.ydk"))
+	if err != nil {
+		t.Fatalf("LoadDeck: %v", err)
+	}
+	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
+		Title:      "Live YGOPro Core Test",
+		PlayerName: "You",
+		PlayerDeck: dk,
+		BotDeck:    dk.Clone(),
+		Core:       CoreYGOPro,
+		BotEngine:  "builtin",
+		StartLP:    8000,
+	}, nil)
+	if err != nil {
+		t.Fatalf("StartLocalSoloWithOptions: %v", err)
+	}
+	defer sess.Close()
+	t.Logf("Started YGOPro duel: turn=%d hand0=%d hand1=%d", sess.State.Turn, len(sess.State.Hand[0]), len(sess.State.Hand[1]))
+}

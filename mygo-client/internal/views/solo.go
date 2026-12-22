@@ -178,7 +178,7 @@ func (a *App) renderSoloBotForm() {
 									if duel.FindYGOProCoreDLL(a.Root) == "" {
 										ui.Text("Place ocgcore_ygopro64.dll in profiles/ygopro/ + scripts in profiles/ygopro/script/").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 									} else {
-										ui.Text("Fluorohydride DLL detected · uses Built-in AI").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
+										ui.Text("Fluorohydride DLL detected · EDOPBot & Built-in AI ready").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
 									}
 								}
 							})
@@ -186,10 +186,6 @@ func (a *App) renderSoloBotForm() {
 					})
 					formRow(a.T("solo.ai_engine"), func() {
 						ui.Dynamic(func() {
-							if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
-								ui.Text("Built-in AI (EDOPBot requires EDOPro core)").Style(ctrlW, s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
-								return
-							}
 							if a.SoloBotEngine.Get() == "EDOPBot" {
 								ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
 									ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(s.Grow(1), s.MinWidth(0))
@@ -545,13 +541,12 @@ func (a *App) startSoloDuel() {
 		goMode = "rps"
 	}
 	coreKind := duel.CoreEDOPro
-	botEngine := "edopbot"
-	botLabel := "EDOPBot"
 	if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
 		coreKind = duel.CoreYGOPro
-		botEngine = "builtin"
-		botLabel = "CPU (Fluorohydride)"
-	} else if a.SoloBotEngine.Get() == "Built-in AI" {
+	}
+	botEngine := "edopbot"
+	botLabel := "EDOPBot"
+	if a.SoloBotEngine.Get() == "Built-in AI" {
 		botEngine = "builtin"
 		botLabel = "Built-in AI"
 	}

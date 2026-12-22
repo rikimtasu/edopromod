@@ -84,6 +84,7 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 // BotBridgeConfig configures an in-process loopback host + edopbot.exe sidecar.
 type BotBridgeConfig struct {
 	Root         string
+	Core         CoreKind
 	DB           *data.CardDB
 	Runner       *deckopt.Runner
 	PlayerName   string
@@ -109,15 +110,26 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	}
 	// When human chooses "second", tell edopbot to prefer going first upon winning RPS.
 	botGoFirst := cfg.GoFirstMode != "first"
+	isYGOPro := NormalizeCoreKind(cfg.Core) == CoreYGOPro
+	protoName := "edopro"
+	if isYGOPro {
+		protoName = "ygopro"
+	}
 
 	args := []string{
 		"-host", host,
 		"-port", strconv.Itoa(port),
 		"-mode", "join",
-		"-protocol", "edopro",
+		"-protocol", protoName,
 		"-name", "EDOPBot",
 		"-wait=true",
 		"-rematch=false",
+	}
+	if isYGOPro {
+		args = append(args, "-core", "ygopro")
+		if dll := FindYGOProCoreDLL(cfg.Root); dll != "" {
+			args = append(args, "-core-dll", dll)
+		}
 	}
 	if pass != "" {
 		args = append(args, "-pass", pass)
@@ -140,8 +152,15 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	if paths.CDBPath != "" {
 		args = append(args, "-cdb", paths.CDBPath)
 	}
-	if paths.ScriptsDir != "" {
-		args = append(args, "-scripts", paths.ScriptsDir)
+	scriptsDir := paths.ScriptsDir
+	if isYGOPro && cfg.Root != "" {
+		profScr := filepath.Join(cfg.Root, "profiles", "ygopro", "script")
+		if st, err := os.Stat(profScr); err == nil && st.IsDir() {
+			scriptsDir = profScr
+		}
+	}
+	if scriptsDir != "" {
+		args = append(args, "-scripts", scriptsDir)
 	}
 	if paths.LflistsDir != "" {
 		args = append(args, "-lflists", paths.LflistsDir)
@@ -191,6 +210,28 @@ func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
 	binary.LittleEndian.PutUint16(buf[60:62], 15)
 	binary.LittleEndian.PutUint16(buf[62:64], 0)
 	binary.LittleEndian.PutUint16(buf[64:66], 15)
+	return buf
+}
+
+// EncodeClassicHostInfo encodes the 32-byte classic YGOPro HostInfo wire struct.
+func EncodeClassicHostInfo(startLP uint32, noShuffle bool) []byte {
+	if startLP == 0 {
+		startLP = 8000
+	}
+	buf := make([]byte, 32)
+	binary.LittleEndian.PutUint32(buf[0:4], 0) // lflist
+	buf[4] = 5                                 // rule: OCG/TCG
+	buf[5] = 0                                 // mode: single
+	buf[6] = 5                                 // duel_rule: MR5
+	buf[7] = 1                                 // no_check_deck_content
+	if noShuffle {
+		buf[8] = 1
+	}
+	binary.LittleEndian.PutUint32(buf[12:16], startLP)
+	buf[16] = 5 // start_hand
+	buf[17] = 1 // draw_count
+	binary.LittleEndian.PutUint16(buf[18:20], 0)
+	binary.LittleEndian.PutUint32(buf[20:24], uint32(DUEL_MODE_MR5))
 	return buf
 }
 
@@ -431,7 +472,11 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 			if startLP == 0 {
 				startLP = 8000
 			}
-			if err := b.sendFrame(STOCJoinGame, EncodeHostInfo(startLP, cfg.NoShuffle)); err != nil {
+			hostPayload := EncodeHostInfo(startLP, cfg.NoShuffle)
+			if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
+				hostPayload = EncodeClassicHostInfo(startLP, cfg.NoShuffle)
+			}
+			if err := b.sendFrame(STOCJoinGame, hostPayload); err != nil {
 				return err
 			}
 			// Bot joins as duelist slot 1 (non-host)
@@ -731,9 +776,25 @@ func generateRandomPass(n int) string {
 	return string(out)
 }
 
-// maskDrawForOpponent returns a copy of a MSG_DRAW payload with card codes zeroed
+// maskDrawForOpponent returns a copy of an EDOPro MSG_DRAW payload with card codes zeroed
 // so edopbot sees opponent draw count without peeking at hidden cards.
 func maskDrawForOpponent(payload []byte) []byte {
+	return maskDrawForOpponentCore(payload, CoreEDOPro)
+}
+
+// maskDrawForOpponentCore masks hidden opponent draw card codes for either EDOPro or classic YGOPro.
+func maskDrawForOpponentCore(payload []byte, core CoreKind) []byte {
+	if NormalizeCoreKind(core) == CoreYGOPro {
+		if len(payload) < 2 {
+			return payload
+		}
+		out := append([]byte(nil), payload...)
+		count := int(out[1])
+		for i := 0; i < count && 2+(i+1)*4 <= len(out); i++ {
+			binary.LittleEndian.PutUint32(out[2+i*4:], 0)
+		}
+		return out
+	}
 	if len(payload) < 5 {
 		return payload
 	}
