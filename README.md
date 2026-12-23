@@ -6,38 +6,42 @@
 
 ---
 
-## Major Changes vs. Vanilla EDOPro
+## Key Highlights vs. Vanilla EDOPro
 
-### Pure-Go GPU Client (`edopromod-mygo.exe`)
-- **Modern Responsive UI:** Built from scratch in Go (`mygo-client`) with a flat Nordic design system, HiDPI typography (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock in the top bar and duel HUD, and responsive desktop & compact layouts.
-- **Dual-Core Engine Integration:** Runs official Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`) core support, with full coverage of native EDOPro and SrvPro/YGOPro compatibility wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`, and more).
-- **Hardened Online Stability:** Online duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
+- **Pure-Go GPU Client & Home Dashboard:** Rebuilt desktop client (`edopromod-mygo.exe`) with a responsive HiDPI UI, Home dashboard (quick deck switcher, 1-click **Test Hand**, session stats, recent matches & replays), and in-process dual-core support (`ocgcore64.dll` v11 + Fluorohydride `ygopro-core`).
+- **Modern Duel Board, Streaming Mode & OBS Overlays:** 3D perspective field with custom playmats, readable effect prompts with inline card text, global **Card Art Lightbox** (`Full Card` / `Full Art` + zoom), detailed post-duel summary, **Streaming Mode** (`Playmaker` / `Challenger` privacy aliases), and built-in OBS browser sources (`/overlay`, `/live`, `/deck`).
+- **Overhauled Deck Studio & Infographic Export:** Bilingual EN/JP search, PSCT highlighting, banlist diff & auto-fill, opening-hand calculator, Test Hand sandbox, YDKE import/export, and rich **infographic PNG decklists** (header stats, banlist badges, and grouped card text sidebar).
+- **Built-in AI (`edopbot`) & Online Crossplay:** Bundled `edopbot` / `deckopt` / `indexer` sidecars for solo AI duels and deck optimization, plus full EDOPro Host Room parity and crossplay across EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket servers.
+- **Replays, Highlights & Pure-Go Audio:** `.yrpX` / `.yrp` / `.yrp3d` playback with a **Bottom Replay Dock**, auto-bookmarked **Replay Highlights**, heuristic **Replay Coach**, optional AV1/MP4 video export, and gapless crossfaded BGM + Jukebox.
+- **Zero-Config Assets & Self-Updating:** Pre-bundled databases (`BabelCDB` + `DeltaBagooska`), scripts, banlists, puzzles, audio, and fonts with ETag background sync, independent `edopbot` updates, and resilient delta client updates.
+
+<details>
+<summary><strong>Full Technical Feature Breakdown</strong></summary>
+
+### Pure-Go GPU Client & Home Dashboard
+- **Responsive UI & Typography:** Flat Nordic design system with HiDPI fonts (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock, multi-language UI (English / 日本語 / 中文), and a Home dashboard featuring active deck quick-launch (**Test Hand**), Session & Match Stats, Recent Matches with 1-click replay watch, Quick Switch Deck pills, and Recent Replays.
+- **Dual-Core & Protocol Coverage:** Runs Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`), covering native EDOPro and SrvPro/YGOPro wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`).
+- **Hardened Online Stability:** Duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
 
 ### Full EDOPro Host Room & Quick Settings Parity
-- **3-Tab Host Room Modal (`Duel` | `Deck Options` | `Custom Rule`):**
-  - **Duel:** Banlist, Allowed Cards, Team1 vs. Team2 / Best of / Relay, Master Rule presets, `TCG SEGOC Rulings`, `Host Port`, Deck Check/Shuffle toggles, LP/Hand/Draw/Time, Notes/Password, and an expandable **`Extra Rules`** picker (`Sealed`, `Booster Draft`, `Concentration`, `Dimension`, `Turbo`, `Command`, `Skill Cards`, `Deck Master`, `Action Duel`).
-  - **Deck Options:** Dedicated Min/Max Main (`40–60`), Extra (`0–15`), and Side (`0–15`) limits plus deck validation toggles.
-  - **Custom Rule:** All **32** EDOPro `==Game rules==` bitmask checkboxes (including `Normal Summon in face-up Defense position`) and all **5** `==Card Type filter==` checkboxes (`No Fusion`, `No Synchro`, `No Xyz`, `No Pendulum`, `No Link`), synced with Master Rule presets and saved room presets.
-- **Quick Settings (Client & Duel Options):** Persisted in `system.conf`, including scope labels, hide archetypes/passcodes, filter WindBots by Master Rule, UI scale (%), skin selector & reload, hide hands in replays, ignore deck edit limitations, disable update checks, clear-deck confirmation dialog, mute opponents/spectators, quick animations, top-down vs. 3D field view, aspect ratio locks, right-aligned phase buttons, hide chain buttons, automatic chain link order, dotted lines, automatic monster/Spell-Trap placement (+ randomize), fake delay, and automatic RPS.
+- **3-Tab Host Room Modal (`Duel` | `Deck Options` | `Custom Rule`):** Banlist, Allowed Cards, Team/Best-of/Relay, Master Rule presets, `TCG SEGOC Rulings`, `Host Port`, `Extra Rules` (`Sealed`, `Booster Draft`, `Concentration`, `Dimension`, `Turbo`, `Command`, `Skill Cards`, `Deck Master`, `Action Duel`), Main/Extra/Side size bounds, all **32** EDOPro `==Game rules==` bitmask flags, and all **5** `==Card Type filter==` flags.
+- **Quick Settings (`system.conf`):** Scope labels, hide archetypes/passcodes, WindBot MR filtering, UI scale (%), skin selector & reload, hide hands in replays, ignore deck edit limits, clear-deck confirmation, mute opponents/spectators, quick animations, 3D vs. top-down field, aspect locks, right-aligned phase buttons, auto chain order, auto placement (+ randomize), fake delay, and automatic RPS.
 
-### Duel Board, Prompts, Lightbox & Post-Duel Summary
-- **3D Perspective Field & Custom Playmats:** Restored 3D perspective duel board with custom playmat image support, shared Extra Monster Zones (EMZ) with `OPP` badges, Link ratings (`ATK / L-N`), modified ATK/DEF colors, Pendulum Scale badges (`◇ N`), Xyz material & counter badges, and live chain-target highlights (`TGT`).
-- **Clearer Prompts & Action Banners:** Enlarged top-left action spotlight and chain stack overlay; readable effect activation prompts (formatted with exact card names and zone labels instead of raw `%ls` placeholders) with an inline scrollable card text preview right beside the card art.
-- **Global Card Art Lightbox:** Click any card art anywhere (Deck Studio, Duel Inspector, Pile Drawer, Effect Prompts, or Result Screen) to open an enlarged viewer with **`Full Card` / `Full Art`** toggle, **`Zoom +/-`**, and a matching-height scrollable **Card Text & Stats** side panel.
-- **Detailed Scrollable Result Screen:** Shows plain-English match outcome, win reason, played duration (`MM:SS`), Max Chain, side-by-side player resource/LP breakdowns, **Match Highlights** (biggest LP swing, longest chain, negates, deciding play), head-to-head stat bars, MVP spotlight, and clickable 2-column Key Cards.
-- **Duel HUD & Chat:** Structured filterable Duel Log, live LP history graph, quick-search Pile Drawer (GY / Banished / Extra), and `Enter`-to-send in both Duel Chat and Online Lobby Chat.
+### Duel Board, Streaming & Post-Duel Summary
+- **3D Perspective Field & Lightbox:** Custom playmats, shared EMZ with `OPP` badges, Link ratings (`ATK / L-N`), modified ATK/DEF colors, Pendulum Scales (`◇ N`), Xyz material/counter badges, chain-target (`TGT`) highlights, formatted effect prompts with inline card text, and a global **Card Art Lightbox** (`Full Card` / `Full Art`, zoom, scrollable text).
+- **Streaming Mode & Local OBS Server:** Toggle **Streaming Mode** in Settings or the In-Match Settings menu to mask player names with lore-friendly aliases (`Playmaker` / `Challenger`) across the duel HUD, Home, and OBS routes. Built-in local HTTP server serves `/overlay` (card spotlight), `/live` (HUD bar, LP, phase, turn, chain badge), and `/deck` (current decklist).
+- **Result Screen & Duel HUD:** Plain-English match outcome, win reason, duration, Max Chain, resource/LP breakdowns, Match Highlights, head-to-head stat bars, MVP spotlight, clickable Key Cards, filterable Duel Log, live LP graph, Pile Drawer, and `Enter`-to-send chat.
 
-### Built-in AI (`edopbot`) & Online Crossplay
-- **Solo Bot Duels & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` sidecars ([`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) `v1.10.0`) for local AI duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
-- **Independent In-App Bot Updater:** Checks [`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot) GitHub Releases (on startup or via **Settings → Built-in Bot (EDOPBot)**) to download, SHA-256 verify, and atomically update the bot sidecars in place without updating the main client version.
-- **Incremental Client Updates:** Checks for a platform update manifest, downloads only changed files, verifies SHA-256 hashes, and stages replacement on restart. Maintainers can run **Actions → Publish Client Update Assets** to publish cumulative delta packages.
-- **Online Lobby & Crossplay:** Layered server list supporting EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket (`ws://` / `wss://`) servers with non-blocking ping display, auto-refresh on room exit, room presets, and direct-connect bookmarks.
+### Built-in AI (`edopbot`), Crossplay & Updaters
+- **Solo AI & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` ([`rikimtasu/edopbot`](https://github.com/rikimtasu/edopbot)) for local duels, AI Auto-Build, archetype brewing, and genetic-algorithm deck optimization.
+- **Independent Bot & Delta Client Updaters:** Updates `edopbot` sidecars in place from `rikimtasu/edopbot` Releases (SHA-256 verified) and downloads incremental client delta packages from `rikimtasu/edopromod` with automatic GitHub web-route fallback when API rate limits (`HTTP 403/429`) occur.
+- **Online Lobby & Crossplay:** Layered server list supporting EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket (`ws://` / `wss://`) servers with non-blocking ping display, room presets, and direct-connect bookmarks.
 
-### Overhauled Deck Studio, Replays & Audio
-- **Deck Studio Power Tools:** Bidirectional English/Japanese card search, PSCT text highlighting, saved search presets, banlist diff viewer, **`Trim & Fill (40)` / `Fill Deck`** auto-filler when switching banlists, opening-hand consistency calculator, deck validation, snapshots, deck diff, folder/tag organizer, deck notes, Test Hand sandbox, YDKE import/export, and PNG deck export.
-- **Replays & Bottom Replay Dock:** Supports `.yrpX`, legacy `.yrp` (YRP1), and `.yrp3d` replays with a full-width **Bottom Replay Dock** (transport buttons, speed `0.5x–4x`, interactive timeline scrubber, clickable turn markers, heuristic **Replay Coach**, and **Practice Deck**), replay metadata notes, optional AV1/MP4 video export (`ffmpeg` / `SvtAv1EncApp`), and Canon puzzle progress tracking.
-- **Pure-Go Audio Engine & Jukebox:** Streaming `.ogg`, `.flac`, `.mp3`, `.wav`, and `.aiff` playback with ~333ms smoothstep S-curve BGM loop crossfade, persistent **`Stick to BGM`** lock in the Jukebox, custom per-event SFX overrides, and per-scene BGM overrides.
-- **Pre-Bundled Assets & Auto-Sync:** Ships pre-bundled with `ocgcore64.dll`, `edopbot`/`deckopt`/`indexer`, `BabelCDB` + `DeltaBagooska` databases, `LFLists` banlists, `CardScripts`, Canon `Puzzles`, Japanese DB overlay, starter decks, audio, textures, and fonts, with zero-config HTTPS ETag auto-sync (`304 Not Modified`) and multi-language UI (English / 日本語 / 中文).
+### Deck Studio, Replays & Audio
+- **Deck Studio:** Bidirectional EN/JP search, PSCT highlighting, saved presets, banlist diff viewer, `Trim & Fill (40)` / `Fill Deck`, opening-hand consistency calculator, validation, snapshots, deck diff, folder/tag organizer, notes, Test Hand sandbox (with in-match return to Deck Builder), YDKE import/export, and **infographic PNG decklist export** (deck stats banner, banlist limit badges, and grouped card list sidebar).
+- **Replays & Audio:** `.yrpX` / `.yrp` / `.yrp3d` playback with a Bottom Replay Dock (`0.5x–4x`, timeline scrubber, turn markers, auto-bookmarked **Replay Highlights** for high chains/big LP swings/boss summons, **Replay Coach**, **Practice Deck**), optional AV1/MP4 export (`ffmpeg` / `SvtAv1EncApp`), Canon puzzle progress, and streaming `.ogg`/`.flac`/`.mp3`/`.wav`/`.aiff` audio with ~333ms smoothstep BGM crossfade and **`Stick to BGM`** Jukebox lock.
+
+</details>
 
 ---
 
@@ -113,10 +117,16 @@ ninja -C build
 
 ---
 
-## Credits & License
+## Credits & Acknowledgements
 
-- **Upstream Engine & Base Client:** [Project Ignis: EDOPro](https://github.com/edo9300/edopro), [ocgcore](https://github.com/edo9300/ygopro-core), [CardScripts](https://github.com/ProjectIgnis/CardScripts), [BabelCDB](https://github.com/ProjectIgnis/BabelCdb), and [LFLists](https://github.com/ProjectIgnis/LFLists).
-- **AI & Deck Assistant Sidecar:** `edopbot` (MIT License — see [notices/edopbot-LICENSE.txt](notices/edopbot-LICENSE.txt)).
-- **License:** EDOProMod is free and open-source software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0)** (see [LICENSE](LICENSE), [COPYING](COPYING), and [notices/](notices/)).
+- **Project Ignis:** Base client, rules engine, card databases, scripts, and banlists — [EDOPro](https://github.com/edo9300/edopro), [ocgcore](https://github.com/edo9300/ygopro-core), [DeltaBagooska](https://github.com/ProjectIgnis/DeltaBagooska), [BabelCDB](https://github.com/ProjectIgnis/BabelCdb), [CardScripts](https://github.com/ProjectIgnis/CardScripts), and [LFLists](https://github.com/ProjectIgnis/LFLists).
+- **Fluorohydride & YGOPro Ecosystem:** [ygopro-core](https://github.com/Fluorohydride/ygopro-core) and [ygopro-scripts](https://github.com/Fluorohydride/ygopro-scripts) for dual-core compatibility and legacy protocol heritage.
+- **AI & Deck Assistant Sidecars:** [`edopbot`](https://github.com/rikimtasu/edopbot) (`edopbot`, `deckopt`, `indexer` — MIT License, see [notices/edopbot-LICENSE.txt](notices/edopbot-LICENSE.txt)).
+- **Go Libraries & Fonts:** [`egoist/mygo`](https://github.com/egoist/mygo), `golang.org/x/image`, `modernc.org/sqlite`, `ebitengine/oto` & audio decoders (`go-mp3`, `oggvorbis`, `flac`), and bundled fonts (**Inter**, **BIZ UDPGothic**, **JetBrains Mono**, **Noto Sans JP**).
+- **Community & QoL Inspirations:** Various UX details, streaming tools, infographic deck exports, and post-duel analytics were inspired by *Yu-Gi-Oh! Master Duel*, *YGO Omega*, *DuelingBook*, *YGOProDeck*, and *Shadowverse: Worlds Beyond*.
 
-Yu-Gi-Oh! is a trademark of Shueisha and Konami. This project is not affiliated with or endorsed by Shueisha or Konami.
+## License
+
+EDOProMod is free and open-source software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0)** — see [LICENSE](LICENSE), [COPYING](COPYING), and [notices/](notices/).
+
+*Yu-Gi-Oh!* is a trademark of Shueisha and Konami. This project is not affiliated with or endorsed by Project Ignis, Shueisha, or Konami.
