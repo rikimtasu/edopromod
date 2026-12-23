@@ -737,6 +737,10 @@ func (a *App) renderSettings() {
 								})
 							})
 
+							formRow("Streaming Mode (Playmaker / Challenger)", func() {
+								ui.Switch(a.SetStreamingMode, "")
+							})
+
 							formRow("Enable Local OBS Overlay (127.0.0.1)", func() {
 								ui.Switch(a.SetOBSOverlayEnabled, "")
 							})
@@ -981,6 +985,7 @@ func (a *App) saveSettings() {
 	a.Config.AutoResetChainOn = a.SetAutoResetChainOn.Get()
 	a.Config.MouseHoldChain = a.SetMouseHoldChain.Get()
 	a.Config.AutoPickBlindFacedown = a.SetAutoPickBlindFacedown.Get()
+	a.Config.StreamingMode = a.SetStreamingMode.Get()
 	a.Config.OBSOverlayEnabled = a.SetOBSOverlayEnabled.Get()
 	if p, err := strconv.Atoi(strings.TrimSpace(a.SetOBSOverlayPort.Get())); err == nil && p >= 1024 && p <= 65535 {
 		a.Config.OBSOverlayPort = p

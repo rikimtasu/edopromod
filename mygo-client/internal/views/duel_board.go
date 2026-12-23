@@ -1123,7 +1123,24 @@ func (dc *DuelController) renderDuelSettingsModal() {
 			})
 		})
 
-		// 7. Quick Zone / Pile Search Drawer
+		// 7. Streaming Mode (anonymize names as Playmaker / Challenger)
+		settingRow("Streaming Mode (Playmaker)", func() {
+			ui.Dynamic(func() {
+				on := dc.App.SetStreamingMode != nil && dc.App.SetStreamingMode.Get()
+				lbl := "Off"
+				if on {
+					lbl = "On (Playmaker)"
+				}
+				ui.Button(lbl).Style(s.Padding(4, 12), s.FontSize(11.5)).OnClick(func() {
+					if dc.App.SetStreamingMode != nil {
+						dc.App.SetStreamingMode.Set(!on)
+						dc.App.saveSettings()
+					}
+				})
+			})
+		})
+
+		// 8. Quick Zone / Pile Search Drawer
 		settingRow("Zone Search (GY / Banished / Extra)", func() {
 			ui.Button("Open Zones").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
 				dc.SettingsOpen.Set(false)
@@ -1181,7 +1198,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 		).Children(func() {
 			// Row 1: Player LP | Turn/Phase | Opponent LP
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true, mode != "replay")
+				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true, mode != "replay")
 				turnNum := maxInt(st.Turn, 1)
 				ui.Column().Style(s.Align(s.Center), s.Shrink(0), s.Gap(2)).Children(func() {
 					ui.Text(fmt.Sprintf("T%d", turnNum)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
@@ -1197,7 +1214,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					}
 					ui.Text(phaseTxt).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(phaseCol))
 				})
-				dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true, false)
+				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true, false)
 			})
 			// Row 2: Phase advance + Log + Jukebox + Mute + Surrender/Exit
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp1)).Children(func() {
@@ -1266,9 +1283,9 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 	).Children(func() {
 		// Balanced Matchup Cluster: P1 LP + Turn/Phase Rail + Opponent LP (no dead void between LP and Turn)
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
-			dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
+			dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
 			dc.renderTurnPhaseRail(st)
-			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false, false)
+			dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false, false)
 		})
 
 		// Right Controls: Chain Mode + Turn Timer + Mute + Settings + Mode Action
@@ -2564,7 +2581,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, compact 
 	} else if len(st.ChainStack) > 0 {
 		sub = fmt.Sprintf("Chain Active (CL%d) · %s", len(st.ChainStack), st.PhaseFullName())
 	} else if pumping && st.TurnPlayer == 1 {
-		sub = fmt.Sprintf("%s acting · %s", st.PlayerNames[1], st.PhaseFullName())
+		sub = fmt.Sprintf("%s acting · %s", dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.PhaseFullName())
 	} else if pumping {
 		sub = "Resolving · " + st.PhaseFullName()
 	}
@@ -3475,7 +3492,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 		).Children(func() {
 			// Top-Left: Floating Translucent Opponent LP Pill
 			ui.Box().Style(s.Shrink(0)).Children(func() {
-				dc.renderFloatingLPPill(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, st.TurnPlayer == 1, false)
+				dc.renderFloatingLPPill(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP[1], st.StartLP, theme.DuelCrimson, st.TurnPlayer == 1, false)
 			})
 
 			// Top-Right: Floating Translucent Controls Pill (wraps cleanly so Exit/Decks never clips off-screen)
@@ -3657,7 +3674,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 		s.Bottom(0), s.Left(0),
 		s.Padding(0, 0, 14, 14),
 	).Children(func() {
-		dc.renderFloatingLPPill(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, st.TurnPlayer == 0, mode != "replay")
+		dc.renderFloatingLPPill(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP[0], st.StartLP, theme.ColorAccent, st.TurnPlayer == 0, mode != "replay")
 	})
 }
 

@@ -70,6 +70,7 @@ type SystemConfig struct {
 	AutoPickBlindFacedown bool   // auto-pick blind random face-down card prompts
 	OBSOverlayEnabled     bool   // enable local 127.0.0.1 OBS Browser-Source overlay
 	OBSOverlayPort        int    // loopback port for OBS overlay (default 47321)
+	StreamingMode         bool   // replace displayed player names with lore-friendly aliases (Playmaker / Challenger)
 	rawLines              []string
 	keyToLineIdx          map[string]int
 }
@@ -105,6 +106,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoPickBlindFacedown: true,
 		OBSOverlayEnabled:     false,
 		OBSOverlayPort:        47321,
+		StreamingMode:         false,
 		keyToLineIdx:          make(map[string]int),
 	}
 
@@ -275,6 +277,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			if p, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && p >= 1024 && p <= 65535 {
 				cfg.OBSOverlayPort = p
 			}
+		case "streaming_mode":
+			cfg.StreamingMode = v == "1" || strings.EqualFold(v, "true")
 		}
 	}
 	return cfg
@@ -360,11 +364,28 @@ func (c *SystemConfig) Save() error {
 		c.OBSOverlayPort = 47321
 	}
 	set("obs_overlay_port", strconv.Itoa(c.OBSOverlayPort))
+	set("streaming_mode", b2s(c.StreamingMode))
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(c.Path, []byte(strings.Join(c.rawLines, "\n")+"\n"), 0o644)
+}
+
+const (
+	StreamingLocalAlias    = "Playmaker"
+	StreamingOpponentAlias = "Challenger"
+)
+
+// DisplayPlayerName returns a lore-friendly generic alias when StreamingMode is enabled.
+func DisplayPlayerName(realName string, isOpponent, streamingMode bool) string {
+	if streamingMode {
+		if isOpponent {
+			return StreamingOpponentAlias
+		}
+		return StreamingLocalAlias
+	}
+	return realName
 }
 
 func clamp01(v float64) float64 {

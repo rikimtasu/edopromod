@@ -401,6 +401,9 @@ func (a *App) renderHomeStatsStrip(compact bool) {
 					if strings.HasPrefix(obsStatus, "Running") {
 						renderSmallPill("OBS Live", theme.StatusEmerald, theme.StatusEmerald.Alpha(0.14), theme.StatusEmerald.Alpha(0.55))
 					}
+					if a.SetStreamingMode != nil && a.SetStreamingMode.Get() {
+						renderSmallPill("Streaming · Playmaker", theme.CatMauve, theme.CatMauve.Alpha(0.14), theme.CatMauve.Alpha(0.55))
+					}
 				})
 				ui.Button("Reset Session").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 					a.ResetSessionStats()
@@ -459,7 +462,7 @@ func (a *App) renderHomeRecentMatches() {
 				}
 				oppLabel := m.OpponentArchetype
 				if oppLabel == "" || oppLabel == "Unknown" {
-					oppLabel = m.Opponent
+					oppLabel = a.DisplayPlayerName(m.Opponent, true)
 				}
 				if oppLabel == "" {
 					oppLabel = "Opponent"

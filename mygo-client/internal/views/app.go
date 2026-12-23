@@ -386,6 +386,7 @@ type App struct {
 	SetAutoPickBlindFacedown *ui.Signal[bool]
 	SetOBSOverlayEnabled     *ui.Signal[bool]
 	SetOBSOverlayPort        *ui.Signal[string]
+	SetStreamingMode         *ui.Signal[bool]
 	OBSOverlayStatus         *ui.Signal[string]
 	SessionStartedAt         *ui.Signal[time.Time]
 	LiveOpponent             *ui.Signal[string]
@@ -400,6 +401,7 @@ type App struct {
 	obsLiveOppArch           string
 	obsLiveDuel              *data.OBSLiveDuel
 	obsDecklist              *data.OBSDecklist
+	obsStreamingMode         bool
 	BotVersion               *ui.Signal[string]
 	BotLatestVersion         *ui.Signal[string]
 	BotInstalledOK           *ui.Signal[bool]
@@ -805,6 +807,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAutoPickBlindFacedown: ui.NewSignal(cfg.AutoPickBlindFacedown),
 		SetOBSOverlayEnabled:     ui.NewSignal(cfg.OBSOverlayEnabled),
 		SetOBSOverlayPort:        ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
+		SetStreamingMode:         ui.NewSignal(cfg.StreamingMode),
 		OBSOverlayStatus:         ui.NewSignal("Stopped"),
 		SessionStartedAt:         ui.NewSignal(time.Now()),
 		LiveOpponent:             ui.NewSignal(""),
@@ -1660,6 +1663,10 @@ func (a *App) syncOBSCache() {
 			dl = data.BuildOBSDecklist(cur, a.DB)
 		}
 	}
+	var streaming bool
+	if a.SetStreamingMode != nil {
+		streaming = a.SetStreamingMode.Get()
+	}
 	a.obsMu.Lock()
 	a.obsRecords = recs
 	a.obsSessionStart = sessStart
@@ -1670,7 +1677,13 @@ func (a *App) syncOBSCache() {
 	if dl != nil {
 		a.obsDecklist = dl
 	}
+	a.obsStreamingMode = streaming
 	a.obsMu.Unlock()
+}
+
+func (a *App) DisplayPlayerName(realName string, isOpponent bool) string {
+	streaming := a != nil && a.SetStreamingMode != nil && a.SetStreamingMode.Get()
+	return data.DisplayPlayerName(realName, isOpponent, streaming)
 }
 
 func (a *App) buildOBSSnapshot() data.OBSOverlaySnapshot {
@@ -1681,15 +1694,28 @@ func (a *App) buildOBSSnapshot() data.OBSOverlaySnapshot {
 	inDuel := a.obsInDuel
 	opp := a.obsLiveOpp
 	oppArch := a.obsLiveOppArch
+	streaming := a.obsStreamingMode
 	var liveCopy *data.OBSLiveDuel
 	if a.obsLiveDuel != nil {
 		cp := *a.obsLiveDuel
 		cp.ActiveLocks = append([]string(nil), a.obsLiveDuel.ActiveLocks...)
+		if streaming {
+			cp.PlayerName = data.StreamingLocalAlias
+			cp.OpponentName = data.StreamingOpponentAlias
+		}
 		liveCopy = &cp
 	}
 	dl := a.obsDecklist
 	a.obsMu.RUnlock()
+	if streaming {
+		opp = data.StreamingOpponentAlias
+	}
 	snap := data.BuildOBSSnapshot(recs, sessStart, deck, inDuel, opp, oppArch)
+	if streaming {
+		for i := range snap.RecentMatches {
+			snap.RecentMatches[i].Opponent = data.StreamingOpponentAlias
+		}
+	}
 	snap.LiveDuel = liveCopy
 	snap.Decklist = dl
 	return snap
