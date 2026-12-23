@@ -26,7 +26,7 @@ jobs:
         echo "VCPKG_CACHE_ZIP_URL=$DEPENDENCIES_BASE_URL/installed_x86-windows-static.zip" >> $GITHUB_ENV
     - name: Add msbuild to PATH
       uses: microsoft/setup-msbuild@v3
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -104,7 +104,7 @@ jobs:
       shell: bash
       run: |
         echo "VCPKG_CACHE_ZIP_URL=$DEPENDENCIES_BASE_URL/${{ matrix.package_name }}" >> $GITHUB_ENV
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -175,7 +175,7 @@ jobs:
         apt install sudo
         sudo apt remove libsqlite3-dev
         sudo apt install -y g++ build-essential curl p7zip-full p7zip-rar zip git
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -228,7 +228,7 @@ jobs:
       shell: bash
       run: |
         sudo apt remove libsqlite3-dev
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -284,7 +284,7 @@ jobs:
       shell: bash
       run: |
         sudo apt remove libsqlite3-dev
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -340,7 +340,7 @@ jobs:
       shell: bash
       run: |
         sudo apt remove libsqlite3-dev
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -403,7 +403,7 @@ jobs:
         apt install sudo
         sudo apt remove libsqlite3-dev
         sudo apt install -y g++ build-essential curl p7zip-full p7zip-rar zip git gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -473,7 +473,7 @@ jobs:
       shell: bash
       run: |
         echo "VCPKG_CACHE_7Z_URL=$DEPENDENCIES_BASE_URL/$ARCHIVE_NAME" >> $GITHUB_ENV
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -533,7 +533,7 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     needs: [ Mac-os-cctools ]
     steps:
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -611,7 +611,7 @@ jobs:
       shell: bash
       run: |
         echo "VCPKG_CACHE_7Z_URL=$DEPENDENCIES_BASE_URL/${{ matrix.package_name }}" >> $GITHUB_ENV
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
@@ -672,7 +672,7 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     needs: [ Ios-cctools ]
     steps:
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}
         repository: ${{github.event.pull_request.head.repo.full_name}}
