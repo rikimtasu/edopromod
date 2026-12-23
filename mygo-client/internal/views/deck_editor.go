@@ -12,6 +12,7 @@ import (
 	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
+	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"

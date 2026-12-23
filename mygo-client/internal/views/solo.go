@@ -943,7 +943,7 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 				for _, g := range groups {
 					item := g
 					if filterQ != "" && a.DB != nil {
-						if c, ok := a.DB.Get(item.code); !ok || c == nil || !strings.Contains(strings.ToLower(c.Name), filterQ) {
+						if c := a.DB.Cards[item.code]; c == nil || !strings.Contains(strings.ToLower(c.Name), filterQ) {
 							continue
 						}
 					}
