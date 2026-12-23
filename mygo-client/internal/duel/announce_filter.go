@@ -588,5 +588,30 @@ func (s *DuelState) parseCompatQueryCard(player int, loc uint32, seq int, buf []
 		}
 		fc.Counters = total
 	}
+	if flags&0x40000 != 0 { // QUERY_OWNER
+		_ = r.u32()
+	}
+	if flags&0x80000 != 0 { // QUERY_STATUS (YGOPro bit)
+		fc.Status = r.u32()
+	}
+	if flags&0x100000 != 0 { // QUERY_IS_DISABLED
+		fc.Disabled = r.u32() != 0
+	}
+	if flags&0x200000 != 0 { // QUERY_IS_PUBLIC (YGOPro) / QUERY_STATUS (EDOPro)
+		if v := r.u32(); v != 0 {
+			if fc.Status == 0 && v > 1 {
+				fc.Status = v
+			} else {
+				fc.Public = true
+			}
+		}
+	}
+	if flags&0x400000 != 0 { // QUERY_LSCALE / QUERY_IS_PUBLIC
+		if r.rem() >= 4 {
+			if v := r.u32(); v == 1 {
+				fc.Public = true
+			}
+		}
+	}
 	return fc, blockLen
 }

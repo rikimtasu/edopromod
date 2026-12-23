@@ -34,31 +34,36 @@ const (
 
 // DuelLaunchConfig describes a native duel session (Solo Bot, Online/SrvPro, Hand Test, Puzzle, or Replay).
 type DuelLaunchConfig struct {
-	Mode          string // "solo", "online", "handtest", "puzzle", "replay"
-	Title         string
-	Host          string
-	Port          int
-	GameID        uint32 // EDOPro roomid when joining an existing EDOPro room
-	Pass          string
-	IsSrvPro      bool
-	SrvProVersion uint16
-	CreateRoom    *data.RoomPreset
-	PlayerName    string
-	PlayerDeck    *data.Deck
-	BotMode       string // "deck" or "autobuild"
-	BotDeckPath   string
-	BotArchetype  string
-	BotEngine     string // "edopbot" or "builtin"
-	BotThinkMs    int    // 100, 400, 1200
-	Format        string
-	StartLP       int
-	StartHand     int
-	MasterRule    string
-	GoFirstMode   string // "rps", "first", "second"
-	NoShuffle     bool
-	Core          duel.CoreKind // CoreEDOPro (default) or CoreYGOPro
-	Puzzle        data.PuzzleEntry
-	ReplayPath    string
+	Mode                 string // "solo", "online", "handtest", "puzzle", "replay"
+	Title                string
+	Host                 string
+	Port                 int
+	GameID               uint32 // EDOPro roomid when joining an existing EDOPro room
+	Pass                 string
+	IsSrvPro             bool
+	SrvProVersion        uint16
+	CreateRoom           *data.RoomPreset
+	PlayerName           string
+	PlayerDeck           *data.Deck
+	BotMode              string // "deck" or "autobuild"
+	BotDeckPath          string
+	BotArchetype         string
+	BotEngine            string // "edopbot" or "builtin"
+	BotThinkMs           int    // 100, 400, 1200
+	Format               string
+	StartLP              int
+	StartHand            int
+	MasterRule           string
+	GoFirstMode          string // "rps", "first", "second"
+	NoShuffle            bool
+	Core                 duel.CoreKind // CoreEDOPro (default) or CoreYGOPro
+	PlayerStartingHand   []uint32      // Practice: guaranteed opening hand cards for player
+	OpponentStartingHand []uint32      // Practice: guaranteed opening hand cards for opponent
+	InjectOpponentHand   bool          // Practice: inject missing handtrap staples into opponent's top-of-deck
+	PeekOpponentHand     bool          // Practice: start with visual opponent hand peek
+	TakeOverOpponent     bool          // Practice: start with manual opponent takeover
+	Puzzle               data.PuzzleEntry
+	ReplayPath           string
 }
 
 // App holds all shared reactive state for the EDOProMod MyGo client.
@@ -164,6 +169,14 @@ type App struct {
 	OddsOpen            *ui.Signal[bool]
 	OddsCustomCopies    *ui.Signal[int]
 	OddsCustomMin       *ui.Signal[int]
+	ComboStarterCopies  *ui.Signal[int]
+	ComboStarterMin     *ui.Signal[int]
+	ComboExtenderCopies *ui.Signal[int]
+	ComboExtenderMin    *ui.Signal[int]
+	ComboHandtrapCopies *ui.Signal[int]
+	ComboHandtrapMin    *ui.Signal[int]
+	ComboGarnetCopies   *ui.Signal[int]
+	ComboGarnetMax      *ui.Signal[int]
 	OddsSampleHand      *ui.Signal[[]uint32]
 	oddsSampleDeck      []uint32
 	DeckRolesVersion    *ui.Signal[int]
@@ -229,12 +242,14 @@ type App struct {
 	SearchResults       *ui.Signal[[]*data.Card]
 	DeckDirty           *ui.Signal[bool]
 
-	// Hand Test Settings Dialog (Vanilla EDOPro parity)
+	// Hand Test Settings Dialog (Vanilla EDOPro parity + Custom Starting Hand)
 	HandTestOpen      *ui.Signal[bool]
 	HandTestHand      *ui.Signal[string]
 	HandTestLP        *ui.Signal[string]
 	HandTestRule      *ui.Signal[string]
 	HandTestNoShuffle *ui.Signal[bool]
+	HandTestStartHand *ui.Signal[[]uint32]
+	HandTestOppHand   *ui.Signal[[]uint32]
 
 	// Deck File Dialogs
 	SaveAsOpen     *ui.Signal[bool]
@@ -264,25 +279,31 @@ type App struct {
 	DeckAIArchetype *ui.Signal[[]string]
 
 	// Solo Bot Duel & Puzzles Config
-	SoloSubMode       *ui.Signal[string] // "Bot Duel" or "Puzzles"
-	SoloCore          *ui.Signal[string] // "EDOPro (ocgcore64)" or "Fluorohydride (YGOPro)"
-	SoloPlayerDeck    *ui.Signal[string]
-	SoloBotEngine     *ui.Signal[string] // "EDOPBot" or "Built-in AI"
-	SoloBotDifficulty *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
-	SoloBotMode       *ui.Signal[string]
-	SoloBotDeck       *ui.Signal[string]
-	SoloBotArchetype  *ui.Signal[string]
-	SoloFormat        *ui.Signal[string]
-	SoloStartLP       *ui.Signal[string]
-	SoloTurnOrder     *ui.Signal[string]
-	SoloStatus        *ui.Signal[string]
-	Puzzles           *ui.Signal[[]data.PuzzleEntry]
-	PuzzleCategories  *ui.Signal[[]string]
-	PuzzleCategory    *ui.Signal[string]
-	PuzzleQuery       *ui.Signal[string]
-	SelectedPuzzle    *ui.Signal[*data.PuzzleEntry]
-	SolvedPuzzles     *ui.Signal[map[string]bool]
-	HideSolvedPuzzles *ui.Signal[bool]
+	SoloSubMode         *ui.Signal[string] // "Bot Duel" or "Puzzles"
+	SoloCore            *ui.Signal[string] // "EDOPro (ocgcore64)" or "Fluorohydride (YGOPro)"
+	SoloPlayerDeck      *ui.Signal[string]
+	SoloBotEngine       *ui.Signal[string] // "EDOPBot" or "Built-in AI"
+	SoloBotDifficulty   *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
+	SoloBotMode         *ui.Signal[string]
+	SoloBotDeck         *ui.Signal[string]
+	SoloBotArchetype    *ui.Signal[string]
+	SoloFormat          *ui.Signal[string]
+	SoloStartLP         *ui.Signal[string]
+	SoloTurnOrder       *ui.Signal[string]
+	SoloCustomHandsOpen *ui.Signal[bool]
+	SoloPlayerStartHand *ui.Signal[[]uint32]
+	SoloBotStartHand    *ui.Signal[[]uint32]
+	SoloInjectOppHand   *ui.Signal[bool]
+	SoloPeekOppHand     *ui.Signal[bool]
+	SoloTakeOverOpp     *ui.Signal[bool]
+	SoloStatus          *ui.Signal[string]
+	Puzzles             *ui.Signal[[]data.PuzzleEntry]
+	PuzzleCategories    *ui.Signal[[]string]
+	PuzzleCategory      *ui.Signal[string]
+	PuzzleQuery         *ui.Signal[string]
+	SelectedPuzzle      *ui.Signal[*data.PuzzleEntry]
+	SolvedPuzzles       *ui.Signal[map[string]bool]
+	HideSolvedPuzzles   *ui.Signal[bool]
 
 	// Replays, Match History & Video Export
 	Replays          *ui.Signal[[]duel.ReplayEntry]
@@ -344,32 +365,52 @@ type App struct {
 	SetSkin               *ui.Signal[string]
 	DeckClearConfirmOpen  *ui.Signal[bool]
 	// EDOPro Quick Settings: Duel
-	SetMuteOpponents      *ui.Signal[bool]
-	SetMuteSpectators     *ui.Signal[bool]
-	SetQuickAnimations    *ui.Signal[bool]
-	SetTopdownField       *ui.Signal[bool]
-	SetKeepFieldAspect    *ui.Signal[bool]
-	SetKeepCardAspect     *ui.Signal[bool]
-	SetAlignPhaseRight    *ui.Signal[bool]
-	SetHideChainButtons   *ui.Signal[bool]
-	SetAutoChainOrder     *ui.Signal[bool]
-	SetDrawDottedLines    *ui.Signal[bool]
-	SetAutoMonsterPlace   *ui.Signal[bool]
-	SetRandomizePlace     *ui.Signal[bool]
-	SetAutoSTPlace        *ui.Signal[bool]
-	SetFakeDelay          *ui.Signal[bool]
-	SetAutoRPS            *ui.Signal[bool]
-	BotVersion            *ui.Signal[string]
-	BotLatestVersion      *ui.Signal[string]
-	BotInstalledOK        *ui.Signal[bool]
-	BotUpdating           *ui.Signal[bool]
-	BotUpdateStatus       *ui.Signal[string]
-	ClientUpdating        *ui.Signal[bool]
-	ClientUpdateStatus    *ui.Signal[string]
-	ClientUpdateAvailable *ui.Signal[bool]
-	clientUpdate          *data.ClientUpdateCheck
-	Repos                 *ui.Signal[[]data.RepoInfo]
-	ReposSyncing          *ui.Signal[bool]
+	SetMuteOpponents         *ui.Signal[bool]
+	SetMuteSpectators        *ui.Signal[bool]
+	SetQuickAnimations       *ui.Signal[bool]
+	SetTopdownField          *ui.Signal[bool]
+	SetKeepFieldAspect       *ui.Signal[bool]
+	SetKeepCardAspect        *ui.Signal[bool]
+	SetAlignPhaseRight       *ui.Signal[bool]
+	SetHideChainButtons      *ui.Signal[bool]
+	SetAutoChainOrder        *ui.Signal[bool]
+	SetDrawDottedLines       *ui.Signal[bool]
+	SetAutoMonsterPlace      *ui.Signal[bool]
+	SetRandomizePlace        *ui.Signal[bool]
+	SetAutoSTPlace           *ui.Signal[bool]
+	SetFakeDelay             *ui.Signal[bool]
+	SetAutoRPS               *ui.Signal[bool]
+	SetStartDuelChainMode    *ui.Signal[string]
+	SetAutoResetChainOn      *ui.Signal[bool]
+	SetMouseHoldChain        *ui.Signal[bool]
+	SetAutoPickBlindFacedown *ui.Signal[bool]
+	SetOBSOverlayEnabled     *ui.Signal[bool]
+	SetOBSOverlayPort        *ui.Signal[string]
+	OBSOverlayStatus         *ui.Signal[string]
+	SessionStartedAt         *ui.Signal[time.Time]
+	LiveOpponent             *ui.Signal[string]
+	LiveOpponentArchetype    *ui.Signal[string]
+	OBSOverlay               *data.OBSOverlayServer
+	obsMu                    sync.RWMutex
+	obsRecords               []data.MatchRecord
+	obsSessionStart          time.Time
+	obsActiveDeck            string
+	obsInDuel                bool
+	obsLiveOpp               string
+	obsLiveOppArch           string
+	obsLiveDuel              *data.OBSLiveDuel
+	obsDecklist              *data.OBSDecklist
+	BotVersion               *ui.Signal[string]
+	BotLatestVersion         *ui.Signal[string]
+	BotInstalledOK           *ui.Signal[bool]
+	BotUpdating              *ui.Signal[bool]
+	BotUpdateStatus          *ui.Signal[string]
+	ClientUpdating           *ui.Signal[bool]
+	ClientUpdateStatus       *ui.Signal[string]
+	ClientUpdateAvailable    *ui.Signal[bool]
+	clientUpdate             *data.ClientUpdateCheck
+	Repos                    *ui.Signal[[]data.RepoInfo]
+	ReposSyncing             *ui.Signal[bool]
 
 	// BGM Jukebox & Audio Customizer state
 	JukeboxOpen   *ui.Signal[bool]
@@ -395,10 +436,11 @@ type App struct {
 	ReposStatus     *ui.Signal[string]
 
 	// Phase 2 Duel Board hook
-	DuelViewFunc func(a *App)
-	OnLaunchDuel func(cfg DuelLaunchConfig)
-	DuelActive   *ui.Signal[bool]
-	DuelSummary  *ui.Signal[string]
+	DuelViewFunc    func(a *App)
+	OnLaunchDuel    func(cfg DuelLaunchConfig)
+	OnSettingsSaved func()
+	DuelActive      *ui.Signal[bool]
+	DuelSummary     *ui.Signal[string]
 }
 
 func NewApp(root string, dispatch func(func())) *App {
@@ -557,6 +599,14 @@ func NewApp(root string, dispatch func(func())) *App {
 		OddsOpen:            ui.NewSignal(false),
 		OddsCustomCopies:    ui.NewSignal(12),
 		OddsCustomMin:       ui.NewSignal(1),
+		ComboStarterCopies:  ui.NewSignal(12),
+		ComboStarterMin:     ui.NewSignal(1),
+		ComboExtenderCopies: ui.NewSignal(6),
+		ComboExtenderMin:    ui.NewSignal(1),
+		ComboHandtrapCopies: ui.NewSignal(12),
+		ComboHandtrapMin:    ui.NewSignal(1),
+		ComboGarnetCopies:   ui.NewSignal(2),
+		ComboGarnetMax:      ui.NewSignal(0),
 		OddsSampleHand:      newSliceSignal([]uint32(nil)),
 		DeckRolesVersion:    ui.NewSignal(0),
 		ShortcutsOpen:       ui.NewSignal(false),
@@ -625,6 +675,8 @@ func NewApp(root string, dispatch func(func())) *App {
 		HandTestLP:          ui.NewSignal("8000"),
 		HandTestRule:        ui.NewSignal("MR5"),
 		HandTestNoShuffle:   ui.NewSignal(cfg.NoShuffleDeck),
+		HandTestStartHand:   newSliceSignal([]uint32{}),
+		HandTestOppHand:     newSliceSignal([]uint32{}),
 
 		SaveAsOpen:     ui.NewSignal(false),
 		SaveAsName:     ui.NewSignal(""),
@@ -650,25 +702,31 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIReport:    ui.NewSignal(""),
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
-		SoloSubMode:       ui.NewSignal("Bot Duel"),
-		SoloCore:          ui.NewSignal("EDOPro (ocgcore64)"),
-		SoloPlayerDeck:    ui.NewSignal(defaultDeck),
-		SoloBotEngine:     ui.NewSignal(defaultSoloBotEngine(root)),
-		SoloBotDifficulty: ui.NewSignal("Standard (400ms)"),
-		SoloBotMode:       ui.NewSignal("Deck File"),
-		SoloBotDeck:       ui.NewSignal(botDeck),
-		SoloBotArchetype:  ui.NewSignal("Blue-Eyes"),
-		SoloFormat:        ui.NewSignal("ocg"),
-		SoloStartLP:       ui.NewSignal("8000"),
-		SoloTurnOrder:     ui.NewSignal("Go First"),
-		SoloStatus:        ui.NewSignal(""),
-		Puzzles:           newSliceSignal([]data.PuzzleEntry{}),
-		PuzzleCategories:  newSliceSignal([]string{"All"}),
-		PuzzleCategory:    ui.NewSignal("All"),
-		PuzzleQuery:       ui.NewSignal(""),
-		SelectedPuzzle:    ui.NewSignal[*data.PuzzleEntry](nil),
-		SolvedPuzzles:     ui.NewSignalFunc(data.LoadSolvedPuzzles(root), func(_, _ map[string]bool) bool { return false }),
-		HideSolvedPuzzles: ui.NewSignal(false),
+		SoloSubMode:         ui.NewSignal("Bot Duel"),
+		SoloCore:            ui.NewSignal("EDOPro (ocgcore64)"),
+		SoloPlayerDeck:      ui.NewSignal(defaultDeck),
+		SoloBotEngine:       ui.NewSignal(defaultSoloBotEngine(root)),
+		SoloBotDifficulty:   ui.NewSignal("Standard (400ms)"),
+		SoloBotMode:         ui.NewSignal("Deck File"),
+		SoloBotDeck:         ui.NewSignal(botDeck),
+		SoloBotArchetype:    ui.NewSignal("Blue-Eyes"),
+		SoloFormat:          ui.NewSignal("ocg"),
+		SoloStartLP:         ui.NewSignal("8000"),
+		SoloTurnOrder:       ui.NewSignal("Go First"),
+		SoloCustomHandsOpen: ui.NewSignal(false),
+		SoloPlayerStartHand: newSliceSignal([]uint32{}),
+		SoloBotStartHand:    newSliceSignal([]uint32{}),
+		SoloInjectOppHand:   ui.NewSignal(true),
+		SoloPeekOppHand:     ui.NewSignal(false),
+		SoloTakeOverOpp:     ui.NewSignal(false),
+		SoloStatus:          ui.NewSignal(""),
+		Puzzles:             newSliceSignal([]data.PuzzleEntry{}),
+		PuzzleCategories:    newSliceSignal([]string{"All"}),
+		PuzzleCategory:      ui.NewSignal("All"),
+		PuzzleQuery:         ui.NewSignal(""),
+		SelectedPuzzle:      ui.NewSignal[*data.PuzzleEntry](nil),
+		SolvedPuzzles:       ui.NewSignalFunc(data.LoadSolvedPuzzles(root), func(_, _ map[string]bool) bool { return false }),
+		HideSolvedPuzzles:   ui.NewSignal(false),
 
 		Replays:          newSliceSignal(duel.ListReplays(root)),
 		ReplaysSubTab:    ui.NewSignal("replays"),
@@ -691,67 +749,77 @@ func NewApp(root string, dispatch func(func())) *App {
 		VideoProgress:    ui.NewSignal(""),
 		VideoProgressPct: ui.NewSignal(0.0),
 
-		SetNickname:           ui.NewSignal(cfg.Nickname),
-		SetUILang:             ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
-		SetLanguage:           ui.NewSignal(cfg.Language),
-		Languages:             newSliceSignal(data.ListLanguages(root)),
-		SetPreferOCG:          ui.NewSignal(cfg.PreferOCGArt),
-		SetEnableSound:        ui.NewSignal(cfg.EnableSound),
-		SetEnableMusic:        ui.NewSignal(cfg.EnableMusic),
-		SetSoundVol:           ui.NewSignal(cfg.SoundVolume),
-		SetMusicVol:           ui.NewSignal(cfg.MusicVolume),
-		SetVSync:              ui.NewSignal(cfg.VSync),
-		SetShowFPS:            ui.NewSignal(cfg.ShowFPS),
-		SetAutoChain:          ui.NewSignal(cfg.AutoChain),
-		SetNoCheckDeck:        ui.NewSignal(cfg.NoCheckDeck),
-		SetNoShuffle:          ui.NewSignal(cfg.NoShuffleDeck),
-		SetHidePasscodes:      ui.NewSignal(cfg.HidePasscodes),
-		SetAddCardNames:       ui.NewSignal(cfg.AddCardNames),
-		SetAutoSaveReplay:     ui.NewSignal(cfg.AutoSaveReplay),
-		SetAutoUpdateBot:      ui.NewSignal(cfg.AutoUpdateBot),
-		SetField3D:            ui.NewSignal(cfg.Field3D),
-		SetFieldSpellBackdrop: ui.NewSignal(cfg.FieldSpellBackdrop),
-		SetDuelPace:           ui.NewSignal(cfg.DuelPace),
-		SetCustomBG:           ui.NewSignal(cfg.CustomBG),
-		SetCustomCover:        ui.NewSignal(cfg.CustomCover),
-		SetCustomPlaymat:      ui.NewSignal(cfg.CustomPlaymat),
-		SetPlayerAvatar:       ui.NewSignal(cfg.PlayerAvatar),
-		SetShowScopeLabels:    ui.NewSignal(cfg.ShowScopeLabels),
-		SetHideArchetypes:     ui.NewSignal(cfg.HideArchetypes),
-		SetFilterBotsByMR:     ui.NewSignal(cfg.FilterBotsByMR),
-		SetUIScale:            ui.NewSignal(fmt.Sprintf("%d", cfg.UIScale)),
-		SetHideHandsInReplays: ui.NewSignal(cfg.HideHandsInReplays),
-		SetIgnoreDeckLimits:   ui.NewSignal(cfg.IgnoreDeckLimits),
-		SetNoCheckUpdates:     ui.NewSignal(cfg.NoCheckUpdates),
-		SetConfirmClearDeck:   ui.NewSignal(cfg.ConfirmClearDeck),
-		SetSkin:               ui.NewSignal(cfg.Skin),
-		DeckClearConfirmOpen:  ui.NewSignal(false),
-		SetMuteOpponents:      ui.NewSignal(cfg.MuteOpponents),
-		SetMuteSpectators:     ui.NewSignal(cfg.MuteSpectators),
-		SetQuickAnimations:    ui.NewSignal(cfg.QuickAnimations),
-		SetTopdownField:       ui.NewSignal(!cfg.Field3D),
-		SetKeepFieldAspect:    ui.NewSignal(cfg.KeepFieldAspect),
-		SetKeepCardAspect:     ui.NewSignal(cfg.KeepCardAspect),
-		SetAlignPhaseRight:    ui.NewSignal(cfg.AlignPhaseRight),
-		SetHideChainButtons:   ui.NewSignal(cfg.HideChainButtons),
-		SetAutoChainOrder:     ui.NewSignal(cfg.AutoChainOrder),
-		SetDrawDottedLines:    ui.NewSignal(cfg.DrawDottedLines),
-		SetAutoMonsterPlace:   ui.NewSignal(cfg.AutoMonsterPlace),
-		SetRandomizePlace:     ui.NewSignal(cfg.RandomizePlace),
-		SetAutoSTPlace:        ui.NewSignal(cfg.AutoSTPlace),
-		SetFakeDelay:          ui.NewSignal(cfg.FakeDelay),
-		SetAutoRPS:            ui.NewSignal(cfg.AutoRPS),
-		BotVersion:            ui.NewSignal(botVer),
-		BotLatestVersion:      ui.NewSignal(""),
-		BotInstalledOK:        ui.NewSignal(botOK),
-		BotUpdating:           ui.NewSignal(false),
-		BotUpdateStatus:       ui.NewSignal(""),
-		ClientUpdating:        ui.NewSignal(false),
-		ClientUpdateStatus:    ui.NewSignal(""),
-		ClientUpdateAvailable: ui.NewSignal(false),
-		Repos:                 newSliceSignal(data.LoadRepos(root)),
-		ReposSyncing:          ui.NewSignal(false),
-		ReposStatus:           ui.NewSignal(""),
+		SetNickname:              ui.NewSignal(cfg.Nickname),
+		SetUILang:                ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
+		SetLanguage:              ui.NewSignal(cfg.Language),
+		Languages:                newSliceSignal(data.ListLanguages(root)),
+		SetPreferOCG:             ui.NewSignal(cfg.PreferOCGArt),
+		SetEnableSound:           ui.NewSignal(cfg.EnableSound),
+		SetEnableMusic:           ui.NewSignal(cfg.EnableMusic),
+		SetSoundVol:              ui.NewSignal(cfg.SoundVolume),
+		SetMusicVol:              ui.NewSignal(cfg.MusicVolume),
+		SetVSync:                 ui.NewSignal(cfg.VSync),
+		SetShowFPS:               ui.NewSignal(cfg.ShowFPS),
+		SetAutoChain:             ui.NewSignal(cfg.AutoChain),
+		SetNoCheckDeck:           ui.NewSignal(cfg.NoCheckDeck),
+		SetNoShuffle:             ui.NewSignal(cfg.NoShuffleDeck),
+		SetHidePasscodes:         ui.NewSignal(cfg.HidePasscodes),
+		SetAddCardNames:          ui.NewSignal(cfg.AddCardNames),
+		SetAutoSaveReplay:        ui.NewSignal(cfg.AutoSaveReplay),
+		SetAutoUpdateBot:         ui.NewSignal(cfg.AutoUpdateBot),
+		SetField3D:               ui.NewSignal(cfg.Field3D),
+		SetFieldSpellBackdrop:    ui.NewSignal(cfg.FieldSpellBackdrop),
+		SetDuelPace:              ui.NewSignal(cfg.DuelPace),
+		SetCustomBG:              ui.NewSignal(cfg.CustomBG),
+		SetCustomCover:           ui.NewSignal(cfg.CustomCover),
+		SetCustomPlaymat:         ui.NewSignal(cfg.CustomPlaymat),
+		SetPlayerAvatar:          ui.NewSignal(cfg.PlayerAvatar),
+		SetShowScopeLabels:       ui.NewSignal(cfg.ShowScopeLabels),
+		SetHideArchetypes:        ui.NewSignal(cfg.HideArchetypes),
+		SetFilterBotsByMR:        ui.NewSignal(cfg.FilterBotsByMR),
+		SetUIScale:               ui.NewSignal(fmt.Sprintf("%d", cfg.UIScale)),
+		SetHideHandsInReplays:    ui.NewSignal(cfg.HideHandsInReplays),
+		SetIgnoreDeckLimits:      ui.NewSignal(cfg.IgnoreDeckLimits),
+		SetNoCheckUpdates:        ui.NewSignal(cfg.NoCheckUpdates),
+		SetConfirmClearDeck:      ui.NewSignal(cfg.ConfirmClearDeck),
+		SetSkin:                  ui.NewSignal(cfg.Skin),
+		DeckClearConfirmOpen:     ui.NewSignal(false),
+		SetMuteOpponents:         ui.NewSignal(cfg.MuteOpponents),
+		SetMuteSpectators:        ui.NewSignal(cfg.MuteSpectators),
+		SetQuickAnimations:       ui.NewSignal(cfg.QuickAnimations),
+		SetTopdownField:          ui.NewSignal(!cfg.Field3D),
+		SetKeepFieldAspect:       ui.NewSignal(cfg.KeepFieldAspect),
+		SetKeepCardAspect:        ui.NewSignal(cfg.KeepCardAspect),
+		SetAlignPhaseRight:       ui.NewSignal(cfg.AlignPhaseRight),
+		SetHideChainButtons:      ui.NewSignal(cfg.HideChainButtons),
+		SetAutoChainOrder:        ui.NewSignal(cfg.AutoChainOrder),
+		SetDrawDottedLines:       ui.NewSignal(cfg.DrawDottedLines),
+		SetAutoMonsterPlace:      ui.NewSignal(cfg.AutoMonsterPlace),
+		SetRandomizePlace:        ui.NewSignal(cfg.RandomizePlace),
+		SetAutoSTPlace:           ui.NewSignal(cfg.AutoSTPlace),
+		SetFakeDelay:             ui.NewSignal(cfg.FakeDelay),
+		SetAutoRPS:               ui.NewSignal(cfg.AutoRPS),
+		SetStartDuelChainMode:    ui.NewSignal(cfg.StartDuelChainMode),
+		SetAutoResetChainOn:      ui.NewSignal(cfg.AutoResetChainOn),
+		SetMouseHoldChain:        ui.NewSignal(cfg.MouseHoldChain),
+		SetAutoPickBlindFacedown: ui.NewSignal(cfg.AutoPickBlindFacedown),
+		SetOBSOverlayEnabled:     ui.NewSignal(cfg.OBSOverlayEnabled),
+		SetOBSOverlayPort:        ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
+		OBSOverlayStatus:         ui.NewSignal("Stopped"),
+		SessionStartedAt:         ui.NewSignal(time.Now()),
+		LiveOpponent:             ui.NewSignal(""),
+		LiveOpponentArchetype:    ui.NewSignal(""),
+		BotVersion:               ui.NewSignal(botVer),
+		BotLatestVersion:         ui.NewSignal(""),
+		BotInstalledOK:           ui.NewSignal(botOK),
+		BotUpdating:              ui.NewSignal(false),
+		BotUpdateStatus:          ui.NewSignal(""),
+		ClientUpdating:           ui.NewSignal(false),
+		ClientUpdateStatus:       ui.NewSignal(""),
+		ClientUpdateAvailable:    ui.NewSignal(false),
+		Repos:                    newSliceSignal(data.LoadRepos(root)),
+		ReposSyncing:             ui.NewSignal(false),
+		ReposStatus:              ui.NewSignal(""),
 
 		JukeboxOpen:        ui.NewSignal(false),
 		JukeboxFilter:      ui.NewSignal(""),
@@ -785,6 +853,11 @@ func NewApp(root string, dispatch func(func())) *App {
 
 	if defaultDeck != "" {
 		a.loadDeckByName(defaultDeck)
+	}
+	a.OBSOverlay = data.NewOBSOverlayServer(a.buildOBSSnapshot)
+	a.syncOBSCache()
+	if dispatch != nil && cfg.OBSOverlayEnabled {
+		a.SyncOBSOverlay()
 	}
 	if dispatch != nil && a.Audio != nil {
 		a.Audio.PlayBGM(audio.BGMMenu)
@@ -1503,16 +1576,149 @@ func (a *App) ToggleMute() {
 }
 
 func (a *App) ReloadMatchHistory() {
-	a.MatchHistory.Set(data.LoadMatchHistory(a.Root))
+	records := data.LoadMatchHistory(a.Root)
+	a.MatchHistory.Set(records)
+	a.syncOBSCache()
 }
 
 func (a *App) RecordMatch(rec data.MatchRecord) {
 	updated, err := data.AppendMatchRecord(a.Root, rec)
 	if err == nil {
+		a.obsMu.Lock()
+		a.obsRecords = append([]data.MatchRecord(nil), updated...)
+		a.obsInDuel = false
+		a.obsLiveDuel = nil
+		a.obsMu.Unlock()
 		a.uiDo(func() {
 			a.MatchHistory.Set(updated)
 			a.Replays.Set(duel.ListReplays(a.Root))
+			a.syncOBSCache()
 		})
+	}
+}
+
+func (a *App) ResetSessionStats() {
+	now := time.Now()
+	a.SessionStartedAt.Set(now)
+	a.syncOBSCache()
+	a.ShowToast("Session stats reset")
+}
+
+func (a *App) SetLiveDuelMeta(inDuel bool, deckName, opponent, oppArchetype string) {
+	a.obsMu.Lock()
+	a.obsInDuel = inDuel
+	if strings.TrimSpace(deckName) != "" {
+		a.obsActiveDeck = deckName
+	}
+	a.obsLiveOpp = opponent
+	a.obsLiveOppArch = oppArchetype
+	if !inDuel {
+		a.obsLiveDuel = nil
+	}
+	a.obsMu.Unlock()
+	if a.LiveOpponent != nil && a.LiveOpponent.Get() != opponent {
+		a.LiveOpponent.Set(opponent)
+	}
+	if a.LiveOpponentArchetype != nil && a.LiveOpponentArchetype.Get() != oppArchetype {
+		a.LiveOpponentArchetype.Set(oppArchetype)
+	}
+}
+
+func (a *App) SetLiveDuelScoreboard(live *data.OBSLiveDuel, deck *data.Deck) {
+	var dl *data.OBSDecklist
+	if deck != nil {
+		dl = data.BuildOBSDecklist(deck, a.DB)
+	}
+	a.obsMu.Lock()
+	a.obsLiveDuel = live
+	if dl != nil {
+		a.obsDecklist = dl
+	}
+	a.obsMu.Unlock()
+}
+
+func (a *App) syncOBSCache() {
+	var recs []data.MatchRecord
+	if a.MatchHistory != nil {
+		recs = append([]data.MatchRecord(nil), a.MatchHistory.Get()...)
+	}
+	var sessStart time.Time
+	if a.SessionStartedAt != nil {
+		sessStart = a.SessionStartedAt.Get()
+	}
+	var deck string
+	if a.SelectedDeck != nil {
+		deck = a.SelectedDeck.Get()
+	}
+	var inDuel bool
+	if a.DuelActive != nil {
+		inDuel = a.DuelActive.Get()
+	}
+	var dl *data.OBSDecklist
+	if a.CurrentDeck != nil {
+		if cur := a.CurrentDeck.Get(); cur != nil {
+			dl = data.BuildOBSDecklist(cur, a.DB)
+		}
+	}
+	a.obsMu.Lock()
+	a.obsRecords = recs
+	a.obsSessionStart = sessStart
+	if deck != "" {
+		a.obsActiveDeck = deck
+	}
+	a.obsInDuel = inDuel
+	if dl != nil {
+		a.obsDecklist = dl
+	}
+	a.obsMu.Unlock()
+}
+
+func (a *App) buildOBSSnapshot() data.OBSOverlaySnapshot {
+	a.obsMu.RLock()
+	recs := append([]data.MatchRecord(nil), a.obsRecords...)
+	sessStart := a.obsSessionStart
+	deck := a.obsActiveDeck
+	inDuel := a.obsInDuel
+	opp := a.obsLiveOpp
+	oppArch := a.obsLiveOppArch
+	var liveCopy *data.OBSLiveDuel
+	if a.obsLiveDuel != nil {
+		cp := *a.obsLiveDuel
+		cp.ActiveLocks = append([]string(nil), a.obsLiveDuel.ActiveLocks...)
+		liveCopy = &cp
+	}
+	dl := a.obsDecklist
+	a.obsMu.RUnlock()
+	snap := data.BuildOBSSnapshot(recs, sessStart, deck, inDuel, opp, oppArch)
+	snap.LiveDuel = liveCopy
+	snap.Decklist = dl
+	return snap
+}
+
+func (a *App) SyncOBSOverlay() {
+	if a.OBSOverlay == nil {
+		return
+	}
+	a.syncOBSCache()
+	if !a.Config.OBSOverlayEnabled {
+		_ = a.OBSOverlay.Stop()
+		if a.OBSOverlayStatus != nil {
+			a.OBSOverlayStatus.Set("Stopped")
+		}
+		return
+	}
+	port := a.Config.OBSOverlayPort
+	if port < 1024 || port > 65535 {
+		port = data.DefaultOBSOverlayPort
+	}
+	if err := a.OBSOverlay.Start(port); err != nil {
+		if a.OBSOverlayStatus != nil {
+			a.OBSOverlayStatus.Set("Error: " + err.Error())
+		}
+		return
+	}
+	if a.OBSOverlayStatus != nil {
+		a.OBSOverlayStatus.Set("Running · " + a.OBSOverlay.URL())
 	}
 }
 
@@ -1729,15 +1935,15 @@ func (a *App) renderTopBar() {
 			return
 		}
 
-		// Desktop single-row 54px flat header
+		// Desktop single-row 46px flat header
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Height(54),
+			s.Height(46),
 			s.Shrink(0),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorder),
-			s.Padding(0, theme.Sp4),
+			s.Padding(0, theme.Sp3),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 		).Children(func() {

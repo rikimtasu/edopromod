@@ -24,9 +24,9 @@ func (a *App) renderHome() {
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				compact := a.isCompact()
-				pad := float32(theme.Sp6)
+				pad := float32(theme.Sp4)
 				if compact {
-					pad = float32(theme.Sp4)
+					pad = float32(theme.Sp3)
 				}
 
 				ui.Box().Style(
@@ -36,9 +36,8 @@ func (a *App) renderHome() {
 				).Children(func() {
 					ui.Column().Style(
 						s.Width(s.Fill),
-						s.MaxWidth(860),
-						s.Gap(theme.Sp5),
-						s.Padding(theme.Sp4, 0),
+						s.MaxWidth(1140),
+						s.Gap(theme.Sp4),
 					).Children(func() {
 						// Clean Title Header + Compact Status Pills
 						ui.Row().Style(
@@ -276,7 +275,7 @@ func (a *App) renderHomeDeckCard() {
 func (a *App) homeAction(icon *ui.SVG, title string, accent s.Color, tab NavTab) {
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MinHeight(128),
+		s.MinHeight(112),
 		s.Background(theme.ColorSurface),
 		s.BorderWidth(1),
 		s.BorderColor(theme.ColorBorder),
@@ -291,7 +290,7 @@ func (a *App) homeAction(icon *ui.SVG, title string, accent s.Color, tab NavTab)
 		ui.Row().Style(
 			s.Grow(1),
 			s.Width(s.Fill),
-			s.Padding(theme.Sp5),
+			s.Padding(theme.Sp4),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(theme.Sp3),

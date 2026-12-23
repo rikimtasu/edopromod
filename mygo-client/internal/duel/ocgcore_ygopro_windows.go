@@ -580,7 +580,7 @@ func (yd *YGOProDuel) SyncFromCore(st *DuelState) {
 	if yd == nil || yd.handle == 0 || st == nil {
 		return
 	}
-	const qFlags uint32 = 0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x200 | 0x10000 | 0x20000
+	const qFlags uint32 = 0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x200 | 0x10000 | 0x20000 | 0x100000 | 0x200000 | 0x400000
 
 	queryLoc := func(rawTeam uint8, loc uint32) []*FieldCard {
 		raw := yd.QueryLocationRaw(rawTeam, loc, qFlags)
@@ -593,6 +593,7 @@ func (yd *YGOProDuel) SyncFromCore(st *DuelState) {
 			if fc == nil {
 				continue
 			}
+			fc.ApplyStatusFlags(st.DB)
 			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 				st.MaskHiddenOpponentCard(fc)
 			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {

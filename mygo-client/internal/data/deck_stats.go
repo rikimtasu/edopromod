@@ -85,6 +85,112 @@ func HypergeomZero(deckSize, copies, handSize int) float64 {
 	return HypergeomExact(deckSize, copies, handSize, 0)
 }
 
+// ComboCondition specifies one disjoint card pool requirement in an opening hand
+// (e.g., >=1 Starter, >=1 Extender, >=1 Handtrap, and 0 Garnets).
+// Max < 0 means no upper bound; Max == 0 means draw 0 copies (avoiding bricks/garnets).
+type ComboCondition struct {
+	Name   string
+	Copies int
+	Min    int
+	Max    int // <0 = unbounded
+}
+
+// ComboOddsResult holds exact multivariate hypergeometric opening-hand odds.
+type ComboOddsResult struct {
+	First  float64 // 5-card opening hand
+	Second float64 // 6-card opening hand
+}
+
+// MultivariateHypergeomCombo computes the exact probability of simultaneously satisfying
+// all disjoint ComboConditions when drawing `handSize` cards from a `deckSize`-card deck.
+func MultivariateHypergeomCombo(deckSize, handSize int, conds []ComboCondition) float64 {
+	if deckSize <= 0 || handSize < 0 {
+		return 0
+	}
+	if handSize > deckSize {
+		handSize = deckSize
+	}
+	// Filter active conditions (Copies > 0 or Min > 0).
+	active := make([]ComboCondition, 0, len(conds))
+	totalCopies := 0
+	minSum := 0
+	for _, c := range conds {
+		if c.Copies < 0 {
+			c.Copies = 0
+		}
+		if c.Min < 0 {
+			c.Min = 0
+		}
+		if c.Max >= 0 && c.Max < c.Min {
+			return 0
+		}
+		if c.Min > c.Copies {
+			return 0
+		}
+		if c.Copies == 0 {
+			// 0 copies in deck satisfies Min==0 regardless of Max.
+			continue
+		}
+		totalCopies += c.Copies
+		minSum += c.Min
+		active = append(active, c)
+	}
+	if len(active) == 0 {
+		return 1
+	}
+	if totalCopies > deckSize || minSum > handSize {
+		return 0
+	}
+
+	remDeck := deckSize - totalCopies
+	logDenom := logChoose(deckSize, handSize)
+	totalProb := 0.0
+
+	var dfs func(idx, usedHand int, logNum float64)
+	dfs = func(idx, usedHand int, logNum float64) {
+		if idx == len(active) {
+			needRem := handSize - usedHand
+			if needRem >= 0 && needRem <= remDeck {
+				totalProb += math.Exp(logNum + logChoose(remDeck, needRem) - logDenom)
+			}
+			return
+		}
+		c := active[idx]
+		// Remaining minimum required by later conditions
+		laterMin := 0
+		for j := idx + 1; j < len(active); j++ {
+			laterMin += active[j].Min
+		}
+		upper := c.Copies
+		if c.Max >= 0 && c.Max < upper {
+			upper = c.Max
+		}
+		maxHere := handSize - usedHand - laterMin
+		if maxHere < upper {
+			upper = maxHere
+		}
+		for k := c.Min; k <= upper; k++ {
+			dfs(idx+1, usedHand+k, logNum+logChoose(c.Copies, k))
+		}
+	}
+	dfs(0, 0, 0)
+	if totalProb < 0 {
+		return 0
+	}
+	if totalProb > 1 {
+		return 1
+	}
+	return totalProb
+}
+
+// ComputeComboOdds computes exact Going 1st (5) and Going 2nd (6) probabilities for a multi-condition combo.
+func ComputeComboOdds(deckSize int, conds []ComboCondition) ComboOddsResult {
+	return ComboOddsResult{
+		First:  MultivariateHypergeomCombo(deckSize, 5, conds),
+		Second: MultivariateHypergeomCombo(deckSize, 6, conds),
+	}
+}
+
 // ConsistencyMetric represents one auto-computed probability row for Going 1st (5) and Going 2nd (6).
 type ConsistencyMetric struct {
 	Key    string  // i18n or category key

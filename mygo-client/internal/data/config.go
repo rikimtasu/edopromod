@@ -50,52 +50,62 @@ type SystemConfig struct {
 	ConfirmClearDeck   bool
 	Skin               string
 	// EDOPro Duel Quick Settings
-	MuteOpponents    bool
-	MuteSpectators   bool
-	QuickAnimations  bool
-	KeepFieldAspect  bool
-	KeepCardAspect   bool
-	AlignPhaseRight  bool
-	HideChainButtons bool
-	AutoChainOrder   bool
-	DrawDottedLines  bool
-	AutoMonsterPlace bool
-	RandomizePlace   bool
-	AutoSTPlace      bool
-	FakeDelay        bool
-	AutoRPS          bool
-	rawLines         []string
-	keyToLineIdx     map[string]int
+	MuteOpponents         bool
+	MuteSpectators        bool
+	QuickAnimations       bool
+	KeepFieldAspect       bool
+	KeepCardAspect        bool
+	AlignPhaseRight       bool
+	HideChainButtons      bool
+	AutoChainOrder        bool
+	DrawDottedLines       bool
+	AutoMonsterPlace      bool
+	RandomizePlace        bool
+	AutoSTPlace           bool
+	FakeDelay             bool
+	AutoRPS               bool
+	StartDuelChainMode    string // "auto", "off", "on", "smart"
+	AutoResetChainOn      bool   // reset Chain ON back to default after a window/phase
+	MouseHoldChain        bool   // hold RMB to suppress chains, MMB/Side to force chains
+	AutoPickBlindFacedown bool   // auto-pick blind random face-down card prompts
+	OBSOverlayEnabled     bool   // enable local 127.0.0.1 OBS Browser-Source overlay
+	OBSOverlayPort        int    // loopback port for OBS overlay (default 47321)
+	rawLines              []string
+	keyToLineIdx          map[string]int
 }
 
 func LoadSystemConfig(root string) *SystemConfig {
 	cfg := &SystemConfig{
-		Path:               filepath.Join(root, "config", "system.conf"),
-		Nickname:           "Player",
-		LastDeck:           "",
-		LastServer:         "[SRVPRO] MyCard / SrvPro OCG (Casual)",
-		PreferOCGArt:       true,
-		Language:           "English",
-		UILanguage:         "en",
-		EnableSound:        true,
-		EnableMusic:        true,
-		SoundVolume:        0.8,
-		MusicVolume:        0.6,
-		VSync:              true,
-		ShowFPS:            true,
-		AutoSaveReplay:     true,
-		AutoUpdateBot:      true,
-		Field3D:            true,
-		DisplayFullscreen:  true,
-		DisplayResolution:  DefaultDisplayMode(),
-		FieldSpellBackdrop: false,
-		DuelPace:           "normal",
-		ShowScopeLabels:    true,
-		FilterBotsByMR:     true,
-		UIScale:            100,
-		ConfirmClearDeck:   true,
-		Skin:               "Default",
-		keyToLineIdx:       make(map[string]int),
+		Path:                  filepath.Join(root, "config", "system.conf"),
+		Nickname:              "Player",
+		LastDeck:              "",
+		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
+		PreferOCGArt:          true,
+		Language:              "English",
+		UILanguage:            "en",
+		EnableSound:           true,
+		EnableMusic:           true,
+		SoundVolume:           0.8,
+		MusicVolume:           0.6,
+		VSync:                 true,
+		ShowFPS:               true,
+		AutoSaveReplay:        true,
+		AutoUpdateBot:         true,
+		Field3D:               true,
+		DisplayFullscreen:     true,
+		DisplayResolution:     DefaultDisplayMode(),
+		FieldSpellBackdrop:    false,
+		DuelPace:              "normal",
+		ShowScopeLabels:       true,
+		FilterBotsByMR:        true,
+		UIScale:               100,
+		ConfirmClearDeck:      true,
+		Skin:                  "Default",
+		StartDuelChainMode:    "auto",
+		AutoPickBlindFacedown: true,
+		OBSOverlayEnabled:     false,
+		OBSOverlayPort:        47321,
+		keyToLineIdx:          make(map[string]int),
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -248,6 +258,23 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.FakeDelay = v != "0"
 		case "auto_rps":
 			cfg.AutoRPS = v != "0"
+		case "start_duel_chain_mode":
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "auto", "off", "on", "smart":
+				cfg.StartDuelChainMode = strings.ToLower(strings.TrimSpace(v))
+			}
+		case "auto_reset_chain_on":
+			cfg.AutoResetChainOn = v != "0"
+		case "mouse_hold_chain":
+			cfg.MouseHoldChain = v != "0"
+		case "auto_pick_blind_facedown":
+			cfg.AutoPickBlindFacedown = v != "0"
+		case "obs_overlay_enabled":
+			cfg.OBSOverlayEnabled = v == "1" || strings.EqualFold(v, "true")
+		case "obs_overlay_port":
+			if p, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && p >= 1024 && p <= 65535 {
+				cfg.OBSOverlayPort = p
+			}
 		}
 	}
 	return cfg
@@ -324,6 +351,15 @@ func (c *SystemConfig) Save() error {
 	set("auto_st_place", b2s(c.AutoSTPlace))
 	set("fake_delay", b2s(c.FakeDelay))
 	set("auto_rps", b2s(c.AutoRPS))
+	set("start_duel_chain_mode", c.StartDuelChainMode)
+	set("auto_reset_chain_on", b2s(c.AutoResetChainOn))
+	set("mouse_hold_chain", b2s(c.MouseHoldChain))
+	set("auto_pick_blind_facedown", b2s(c.AutoPickBlindFacedown))
+	set("obs_overlay_enabled", b2s(c.OBSOverlayEnabled))
+	if c.OBSOverlayPort < 1024 || c.OBSOverlayPort > 65535 {
+		c.OBSOverlayPort = 47321
+	}
+	set("obs_overlay_port", strconv.Itoa(c.OBSOverlayPort))
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err

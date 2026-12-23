@@ -3,6 +3,7 @@ package views
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -351,6 +352,21 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 											}
 											a.saveDeckOrganizer(o)
 										})
+										if card.IsMonster() {
+											isBoss := org != nil && org.GetMeta(deckName).BossCardCode == cardID && org.GetMeta(deckName).BossBGMPath != ""
+											bossLbl := "♪ Boss BGM"
+											bossCol := theme.InkMuted
+											if isBoss {
+												bossLbl = "♪ Boss ✓"
+												bossCol = theme.DuelViolet
+											}
+											ui.Text(bossLbl).Style(
+												s.FontSize(11.5), s.FontWeight(s.Bold),
+												s.TextColor(bossCol), s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												a.cycleDeckBossBGM(deckName, cardID)
+											})
+										}
 									}
 
 									favs := a.FavoriteCards.Get()
@@ -537,6 +553,42 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 							})
 						})
 					}
+
+					// Related / Co-Played Cards (100% local: .ydk co-occurrence + Setcode + text cross-refs)
+					if related := data.FindRelatedCards(db, a.Root, card, 8); len(related) > 0 {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(6, 0, 0, 0)).Children(func() {
+							ui.Text("RELATED & CO-PLAYED CARDS").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+							for _, rel := range related {
+								r := rel
+								rCard := r.Card
+								ui.Row().Style(
+									s.Width(s.Fill),
+									s.Align(s.Center),
+									s.Gap(6),
+									s.Padding(3, 5),
+									s.Radius(5),
+									s.Background(theme.ColorCanvas),
+									s.BorderWidth(1),
+									s.BorderColor(theme.ColorBorder),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.BorderColor(theme.ColorAccent)),
+								).OnClick(func() {
+									a.InspectedCard.Set(rCard)
+								}).Children(func() {
+									ui.Box().Style(s.Width(24), s.Height(35), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
+										ui.Image(a.Art.Get(rCard.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+									})
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+										ui.Text(rCard.Name).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+										ui.Text(r.Reason).Style(s.FontSize(9.5), s.TextColor(theme.ColorAccent), s.SingleLine(true))
+									})
+									ui.Button("+").Style(s.Padding(2, 7), s.FontSize(11), s.Shrink(0)).OnClick(func() {
+										a.addCardToDeck(rCard.ID, false)
+									})
+								})
+							}
+						})
+					}
 				})
 			})
 		})
@@ -688,13 +740,58 @@ func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 	})
 }
 
-func renderPSCTClauseRow(_ string, body string, accent s.Color, fontSz float32) {
-	ui.Box().Style(
+func psctKeywordColor(kind string) s.Color {
+	switch kind {
+	case "negate":
+		return theme.DuelCrimson
+	case "banish":
+		return theme.DuelViolet
+	case "destroy":
+		return s.Hex("#E87458")
+	case "target":
+		return theme.MillenniumGoldBright
+	case "lock":
+		return s.Hex("#E5A23B")
+	case "immune":
+		return theme.DuelCyan
+	case "search":
+		return theme.DuelEmerald
+	default:
+		return theme.ColorAccent
+	}
+}
+
+func renderPSCTClauseRow(tag string, body string, accent s.Color, fontSz float32) {
+	kws := data.ExtractClauseKeywords(body)
+	ui.Column().Style(
 		s.Width(s.Fill),
+		s.Background(accent.Alpha(0.06)),
 		s.BorderWidth(0, 0, 0, 2.5),
 		s.BorderColor(accent),
-		s.Padding(1, 0, 1, 7),
+		s.Radius(0, 4, 4, 0),
+		s.Padding(2, 5, 2, 7),
+		s.Gap(2),
 	).Children(func() {
+		if tag != "" || len(kws) > 0 {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+				if tag != "" {
+					ui.Text(strings.ToUpper(tag)).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent), s.Shrink(0))
+				}
+				for _, kw := range kws {
+					kc := psctKeywordColor(kw.Kind)
+					ui.Box().Style(
+						s.Background(kc.Alpha(0.14)),
+						s.BorderWidth(1),
+						s.BorderColor(kc.Alpha(0.48)),
+						s.Radius(3),
+						s.Padding(0, 4),
+						s.Shrink(0),
+					).Children(func() {
+						ui.Text(kw.Label).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(kc))
+					})
+				}
+			})
+		}
 		ui.Text(body).Style(s.FontSize(fontSz), s.LineHeight(1.26), s.TextColor(theme.ColorInk))
 	})
 }

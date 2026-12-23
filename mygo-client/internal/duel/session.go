@@ -82,8 +82,19 @@ type Session struct {
 	closed      bool
 	onChange    func()
 
-	// Chain prompt policy: "auto", "on", "off"
-	ChainMode string
+	// Chain prompt policy: "auto", "on", "smart", "off", plus Random Delay Chain, Hold A/S/Mouse, Auto-Reset, Blind Auto-Pick & Auto-Place
+	ChainMode             string
+	StartDuelChainMode    string               // initial ChainMode applied on MsgStart ("", "auto", "off", "on", "smart")
+	AutoResetChainOn      bool                 // auto-reset ChainMode from "on" back to default after a chain window/phase
+	MouseHoldChain        bool                 // hold RMB to suppress chains, MMB/Side to force/bluff chains
+	AutoPickBlindFacedown bool                 // auto-resolve blind random face-down PromptSelectCard prompts
+	AutoMonsterPlace      bool                 // auto-place Monster cards on MsgSelectPlace
+	AutoSTPlace           bool                 // auto-place Spell/Trap cards on MsgSelectPlace
+	RandomizePlace        bool                 // randomize legal open zones when auto-placing
+	DelayChain            bool                 // randomized 0.5–2.5s anti-tell delay on auto-declined chain windows
+	chainHoldOverride     string               // optional programmatic/UI hold override ("", "force", "suppress")
+	chainHoldSuppressed   bool                 // true while typing in chat input so A/S don't misfire
+	delayChainFn          func() time.Duration // optional test hook; defaults to RandomChainDelay
 
 	// Replay recording (all local & online game packets)
 	Recorded            []RawPacket
@@ -101,25 +112,107 @@ type Session struct {
 	// Online Waiting Room & Side Decking state
 	Lobby      LobbyState
 	ActiveDeck *data.Deck
+	BaseDeck   *data.Deck // Game 1 deck snapshot for 1-click Reset Side
+
+	// Hand Test deterministic undo replay state
+	handTestInit    *handTestSnapshot
+	handTestHistory []handTestStep
+}
+
+type handTestSnapshot struct {
+	coreKind   CoreKind
+	db         *data.CardDB
+	flags      uint64
+	startLP    int
+	startHand  int
+	playerName string
+	deckName   string
+	deal0      *data.Deck
+	deal1      *data.Deck
+}
+
+type handTestStep struct {
+	resp   []byte
+	isUser bool
 }
 
 // SoloOptions configures a local Solo Bot Duel (EDOPBot sidecar or built-in fallback AI).
 type SoloOptions struct {
-	Title        string
-	PlayerName   string
-	PlayerDeck   *data.Deck
-	BotDeck      *data.Deck
-	BotDeckPath  string
-	BotArchetype string
-	Format       string
-	StartLP      int
-	GoFirstMode  string // "first", "second", "rps"
-	NoShuffle    bool
-	Core         CoreKind // CoreEDOPro (default) or CoreYGOPro (Fluorohydride)
-	BotEngine    string   // "edopbot" (default) or "builtin"
-	BotThinkMs   int      // 100, 400, 1200
-	AsyncPump    bool     // true when caller has a thread-safe UI dispatcher
-	PaceScale    float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
+	Title                string
+	PlayerName           string
+	PlayerDeck           *data.Deck
+	BotDeck              *data.Deck
+	BotDeckPath          string
+	BotArchetype         string
+	Format               string
+	StartLP              int
+	GoFirstMode          string // "first", "second", "rps"
+	NoShuffle            bool
+	Core                 CoreKind // CoreEDOPro (default) or CoreYGOPro (Fluorohydride)
+	BotEngine            string   // "edopbot" (default) or "builtin"
+	BotThinkMs           int      // 100, 400, 1200
+	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
+	PaceScale            float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
+	PlayerStartingHand   []uint32 // optional card codes guaranteed at top of player's deck
+	OpponentStartingHand []uint32 // optional card codes guaranteed at top of opponent's deck
+	InjectOpponentHand   bool     // inject missing opponent starting hand cards (e.g., handtrap presets)
+	PeekOpponentHand     bool     // start with visual opponent hand peek enabled
+	TakeOverOpponent     bool     // start with manual opponent takeover enabled
+}
+
+// HandTestOptions configures a solitaire Hand Test session with optional practice overrides.
+type HandTestOptions struct {
+	Core                 CoreKind
+	PlayerName           string
+	Deck                 *data.Deck
+	OpponentDeck         *data.Deck // defaults to Deck when nil
+	StartLP              int
+	StartHand            int
+	Rule                 string
+	NoShuffle            bool
+	PlayerStartingHand   []uint32
+	OpponentStartingHand []uint32
+	InjectOpponentHand   bool
+	PeekOpponentHand     bool
+	TakeOverOpponent     bool
+}
+
+// PrepareDeckWithStartingHand returns a cloned deck where cards matching wanted (up to the
+// copies actually present in deck.Main) are placed at the front of Main so ocgcore draws them
+// first in the opening hand. Remaining cards are optionally Fisher-Yates shuffled.
+func PrepareDeckWithStartingHand(deck *data.Deck, wanted []uint32, shuffleRest bool) *data.Deck {
+	if deck == nil {
+		return nil
+	}
+	if len(wanted) == 0 {
+		if shuffleRest {
+			return ShuffleDeckMain(deck)
+		}
+		return deck.Clone()
+	}
+	remaining := append([]uint32(nil), deck.Main...)
+	picked := make([]uint32, 0, len(wanted))
+	for _, want := range wanted {
+		if want == 0 {
+			continue
+		}
+		for i, code := range remaining {
+			if code == want {
+				picked = append(picked, code)
+				remaining = append(remaining[:i], remaining[i+1:]...)
+				break
+			}
+		}
+	}
+	if shuffleRest && len(remaining) > 1 {
+		tmp := &data.Deck{Main: remaining}
+		remaining = ShuffleDeckMain(tmp).Main
+	}
+	out := deck.Clone()
+	out.Main = make([]uint32, 0, len(picked)+len(remaining))
+	out.Main = append(out.Main, picked...)
+	out.Main = append(out.Main, remaining...)
+	return out
 }
 
 func localSoloTeams(goFirstMode string, rpsBit uint8) (playerTeam, opponentTeam uint8) {
@@ -299,9 +392,12 @@ func StartLocalSoloWithOptions(
 		botDeck != nil && len(botDeck.Main) > 0
 
 	flags, forbiddenTypes, duelRule := SoloFormatDuelRules(opts.Format)
-	if opts.NoShuffle {
+	hasCustomHands := len(opts.PlayerStartingHand) > 0 || len(opts.OpponentStartingHand) > 0
+	if opts.NoShuffle || hasCustomHands {
 		flags |= DUEL_PSEUDO_SHUFFLE
 	}
+	st.PeekOpponentHand = opts.PeekOpponentHand
+	st.TakeOverOpponent = opts.TakeOverOpponent
 
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
@@ -397,12 +493,9 @@ func StartLocalSoloWithOptions(
 	st.ExtraCount[1] = len(botDeck.Extra)
 
 	// Vanilla EDOPro shuffles main decks host-side before OCG_DuelNewCard (unless NoShuffle is checked).
-	dealPlayer := playerDeck.Clone()
-	dealBot := botDeck.Clone()
-	if !opts.NoShuffle {
-		dealPlayer = ShuffleDeckMain(dealPlayer)
-		dealBot = ShuffleDeckMain(dealBot)
-	}
+	// When custom starting hands are specified, matched cards are placed at Main[0..] while remaining cards still shuffle.
+	dealPlayer := PrepareDeckWithStartingHand(playerDeck, opts.PlayerStartingHand, !opts.NoShuffle)
+	dealBot := PrepareDeckWithStartingHandForce(botDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand)
 	nd.AddDeck(playerTeam, dealPlayer)
 	nd.AddDeck(botTeam, dealBot)
 
@@ -501,27 +594,55 @@ func StartHandTestWithCore(
 	noShuffle bool,
 	onChange func(),
 ) (*Session, error) {
+	return StartHandTestWithPracticeOptions(root, db, HandTestOptions{
+		Core:       coreKind,
+		PlayerName: playerName,
+		Deck:       deck,
+		StartLP:    startLP,
+		StartHand:  startHand,
+		Rule:       rule,
+		NoShuffle:  noShuffle,
+	}, onChange)
+}
+
+// StartHandTestWithPracticeOptions launches a solitaire hand test with optional custom starting hands
+// for both sides and optional peek/takeover practice flags.
+func StartHandTestWithPracticeOptions(
+	root string,
+	db *data.CardDB,
+	opts HandTestOptions,
+	onChange func(),
+) (*Session, error) {
+	deck := opts.Deck
 	if deck == nil || len(deck.Main) == 0 {
 		return nil, fmt.Errorf("deck is empty")
 	}
-	coreKind = NormalizeCoreKind(coreKind)
+	oppDeck := opts.OpponentDeck
+	if oppDeck == nil || len(oppDeck.Main) == 0 {
+		oppDeck = deck
+	}
+	coreKind := NormalizeCoreKind(opts.Core)
 	flags := DUEL_MODE_MR5
-	switch rule {
+	switch opts.Rule {
 	case "MR4":
 		flags = DUEL_MODE_MR4
 	case "MR3":
 		flags = DUEL_MODE_MR3
 	}
-	if noShuffle {
-		flags |= DUEL_PSEUDO_SHUFFLE
-	}
+	// Always use DUEL_PSEUDO_SHUFFLE for Hand Test because deal0/deal1 are already shuffled host-side
+	// via crypto/rand when !opts.NoShuffle, enabling 100% deterministic Undo Last Action replay.
+	flags |= DUEL_PSEUDO_SHUFFLE
+	startLP := opts.StartLP
 	if startLP <= 0 {
 		startLP = 8000
 	}
+	startHand := opts.StartHand
 	if startHand <= 0 || startHand > 15 {
 		startHand = 5
 	}
-	st := NewDuelState(db, "Test Hand · "+deck.Name, playerName, "Training Dummy", startLP)
+	st := NewDuelState(db, "Test Hand · "+deck.Name, opts.PlayerName, "Training Dummy", startLP)
+	st.PeekOpponentHand = opts.PeekOpponentHand
+	st.TakeOverOpponent = opts.TakeOverOpponent
 	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
@@ -532,14 +653,10 @@ func StartHandTestWithCore(
 	st.LocalPlayer = 0
 	st.DeckCount[0] = len(deck.Main)
 	st.ExtraCount[0] = len(deck.Extra)
-	st.DeckCount[1] = len(deck.Main)
-	st.ExtraCount[1] = len(deck.Extra)
-	deal0 := deck.Clone()
-	deal1 := deck.Clone()
-	if !noShuffle {
-		deal0 = ShuffleDeckMain(deal0)
-		deal1 = ShuffleDeckMain(deal1)
-	}
+	st.DeckCount[1] = len(oppDeck.Main)
+	st.ExtraCount[1] = len(oppDeck.Extra)
+	deal0 := PrepareDeckWithStartingHand(deck, opts.PlayerStartingHand, !opts.NoShuffle)
+	deal1 := PrepareDeckWithStartingHandForce(oppDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand)
 	nd.AddDeck(0, deal0)
 	nd.AddDeck(1, deal1)
 	nd.Start()
@@ -554,6 +671,17 @@ func StartHandTestWithCore(
 		onChange:   onChange,
 		ChainMode:  "auto",
 		ActiveDeck: deck.Clone(),
+		handTestInit: &handTestSnapshot{
+			coreKind:   coreKind,
+			db:         db,
+			flags:      flags,
+			startLP:    startLP,
+			startHand:  startHand,
+			playerName: opts.PlayerName,
+			deckName:   deck.Name,
+			deal0:      deal0.Clone(),
+			deal1:      deal1.Clone(),
+		},
 	}
 	st.AddLog(fmt.Sprintf("Test Hand · %s (%d cards)", deck.Name, startHand))
 	sess.pumpLocal()
@@ -942,6 +1070,41 @@ func (s *Session) ReplayRewindTurn() {
 	s.ReplayJumpTo(targetIdx)
 }
 
+// ReplayJumpToTurn jumps replay playback directly to the start of the given 1-based turn number.
+func (s *Session) ReplayJumpToTurn(turn int) {
+	markers := s.ReplayTurnMarkers()
+	for _, m := range markers {
+		if m.Turn == turn {
+			s.ReplayJumpTo(m.PktIdx)
+			return
+		}
+	}
+}
+
+// ReplayPacketsSnapshot returns a copy of the replay or recorded packet stream and title.
+func (s *Session) ReplayPacketsSnapshot() ([]RawPacket, string) {
+	if s == nil {
+		return nil, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	title := ""
+	if s.State != nil {
+		title = s.State.Title
+	}
+	if s.ReplayFile != nil && len(s.ReplayFile.Packets) > 0 {
+		out := make([]RawPacket, len(s.ReplayFile.Packets))
+		copy(out, s.ReplayFile.Packets)
+		return out, title
+	}
+	if len(s.Recorded) > 0 {
+		out := make([]RawPacket, len(s.Recorded))
+		copy(out, s.Recorded)
+		return out, title
+	}
+	return nil, title
+}
+
 func (s *Session) ReplayRestart() {
 	s.mu.Lock()
 	if s.ReplayFile == nil {
@@ -1151,6 +1314,7 @@ func StartOnlineWithDispatch(
 		OnSelectHand: func() {
 			runOnUI(func() {
 				sess.mu.Lock()
+				st.CoinKnown = true
 				st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
 				sess.mu.Unlock()
 			})
@@ -1161,6 +1325,8 @@ func StartOnlineWithDispatch(
 		OnSelectTP: func() {
 			runOnUI(func() {
 				sess.mu.Lock()
+				st.CoinKnown = true
+				st.WonCoin = true
 				st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
 				sess.mu.Unlock()
 			})
@@ -1188,11 +1354,13 @@ func StartOnlineWithDispatch(
 		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
 			var (
-				autoResp  []byte
-				autoCli   *NetClient
-				paceDelay time.Duration
-				stopCh    chan struct{}
-				closed    bool
+				autoResp   []byte
+				autoCli    *NetClient
+				chainDelay time.Duration
+				bluffHold  bool
+				paceDelay  time.Duration
+				stopCh     chan struct{}
+				closed     bool
 			)
 			runOnUI(func() {
 				sess.mu.Lock()
@@ -1201,10 +1369,17 @@ func StartOnlineWithDispatch(
 					closed = true
 					return
 				}
+				stopCh = sess.stopCh
 				st.CompatMode = compat
 				st.LastVisual = 0
 				sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 				needs, _ := st.ApplyMessage(msgType, payload, compat)
+				if msgType == MsgStart && sess.StartDuelChainMode != "" {
+					sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
+				}
+				if msgType == MsgNewPhase || msgType == MsgChainEnd {
+					sess.maybeAutoResetChainOnLocked()
+				}
 				if msgType == MsgNewTurn && st.Turn >= 1 {
 					sess.openingDone = true
 				}
@@ -1218,8 +1393,30 @@ func StartOnlineWithDispatch(
 					autoCli = sess.netCli
 					return
 				}
-				// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
-				if ShouldAutoDeclineChain(sess.ChainMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
+				// Auto-pick blind random face-down cards (e.g. Bingo Machine, Go!!!).
+				if idxs, ok := PickBlindFacedownIndices(sess.AutoPickBlindFacedown, st); ok {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					st.AddLogEvent(LogSystem, 0, 0, "Auto-picked blind face-down card(s)")
+					autoResp = encodeCardSelection(idxs, st.CompatMode)
+					autoCli = sess.netCli
+					return
+				}
+				// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
+				if choices, ok := PickAutoPlaceChoices(sess.AutoMonsterPlace, sess.AutoSTPlace, sess.RandomizePlace, st); ok {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					autoResp = encodePlaceResponse(st.LocalPlayer, choices)
+					autoCli = sess.netCli
+					return
+				}
+				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides or per-card mute
+				holdMode := sess.activeChainHoldLocked()
+				effMode := EffectiveChainMode(sess.ChainMode, holdMode)
+				if ShouldAutoDeclineChain(effMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
+					if holdMode == ChainHoldForce && len(st.ActivePrompt.Cards) == 0 && (st.TurnTimer[0] == 0 || st.TurnTimer[0] > 15) {
+						bluffHold = true
+					} else if ShouldApplyDelayChain(sess.DelayChain, holdMode, st) {
+						chainDelay = sess.nextChainDelayLocked()
+					}
 					st.ActivePrompt = Prompt{Kind: PromptNone}
 					var b [4]byte
 					binary.LittleEndian.PutUint32(b[:], ^uint32(0))
@@ -1227,7 +1424,6 @@ func StartOnlineWithDispatch(
 					autoCli = sess.netCli
 					return
 				}
-				stopCh = sess.stopCh
 				if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
 					base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
 					if base > 0 {
@@ -1243,6 +1439,19 @@ func StartOnlineWithDispatch(
 				return
 			}
 			if autoResp != nil {
+				if bluffHold {
+					// Hold A bluff: pause priority while A remains held (capped at 3.5s for safety).
+					deadline := time.Now().Add(3500 * time.Millisecond)
+					for time.Now().Before(deadline) && sess.ActiveChainHold() == ChainHoldForce {
+						if !sleepPaced(50*time.Millisecond, stopCh) {
+							return
+						}
+					}
+				} else if chainDelay > 0 {
+					if !sleepPaced(chainDelay, stopCh) {
+						return
+					}
+				}
 				if autoCli != nil {
 					_ = autoCli.SendResponse(autoResp)
 				}
@@ -1268,6 +1477,284 @@ func StartOnlineWithDispatch(
 	return sess, nil
 }
 
+// SetDelayChain toggles YGO Omega-style randomized 0.5–2.5s anti-tell chain delay.
+func (s *Session) SetDelayChain(on bool) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.DelayChain = on
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return on
+}
+
+// GetDelayChain reports whether Random Delay Chain is enabled.
+func (s *Session) GetDelayChain() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.DelayChain
+}
+
+// GetChainMode returns the currently active base ChainMode ("auto", "on", "smart", "off").
+func (s *Session) GetChainMode() string {
+	if s == nil {
+		return ChainModeAuto
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return NormalizeChainMode(s.ChainMode)
+}
+
+// SetStartDuelChainMode configures the default ChainMode applied when a duel starts.
+func (s *Session) SetStartDuelChainMode(mode string) string {
+	if s == nil {
+		return ChainModeAuto
+	}
+	norm := NormalizeChainMode(mode)
+	s.mu.Lock()
+	s.StartDuelChainMode = norm
+	if s.State == nil || s.State.Turn <= 1 {
+		s.ChainMode = norm
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return norm
+}
+
+// SetAutoResetChainOn toggles automatic reset from Chain ON back to default after a chain window/phase.
+func (s *Session) SetAutoResetChainOn(on bool) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.AutoResetChainOn = on
+	s.mu.Unlock()
+	return on
+}
+
+// SetMouseHoldChain toggles Right/Middle Mouse Button chain hold overrides on desktop.
+func (s *Session) SetMouseHoldChain(on bool) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.MouseHoldChain = on
+	s.mu.Unlock()
+	return on
+}
+
+// SetAutoPickBlindFacedown toggles automatic random selection for blind face-down card prompts.
+func (s *Session) SetAutoPickBlindFacedown(on bool) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.AutoPickBlindFacedown = on
+	s.mu.Unlock()
+	return on
+}
+
+// SetAutoPlace configures automatic Monster and Spell/Trap zone placement.
+func (s *Session) SetAutoPlace(monster, st, randomize bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.AutoMonsterPlace = monster
+	s.AutoSTPlace = st
+	s.RandomizePlace = randomize
+	s.mu.Unlock()
+}
+
+// GetAutoPlace returns the current AutoMonsterPlace, AutoSTPlace, and RandomizePlace flags.
+func (s *Session) GetAutoPlace() (monster, st, randomize bool) {
+	if s == nil {
+		return false, false, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.AutoMonsterPlace, s.AutoSTPlace, s.RandomizePlace
+}
+
+func (s *Session) maybeAutoResetChainOnLocked() {
+	if s == nil || !s.AutoResetChainOn {
+		return
+	}
+	if NormalizeChainMode(s.ChainMode) == ChainModeOn {
+		s.ChainMode = AutoResetTargetChainMode(s.StartDuelChainMode)
+	}
+}
+
+// SetChainHoldMode sets an explicit Hold A/S/Touch override ("", "force", "suppress").
+func (s *Session) SetChainHoldMode(mode string) string {
+	if s == nil {
+		return ChainHoldNone
+	}
+	norm := NormalizeChainHoldMode(mode)
+	s.mu.Lock()
+	s.chainHoldOverride = norm
+	s.mu.Unlock()
+	return norm
+}
+
+// SetChainHoldInputPaused disables physical A/S/Mouse polling while typing in chat/search inputs.
+func (s *Session) SetChainHoldInputPaused(paused bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.chainHoldSuppressed = paused
+	s.mu.Unlock()
+}
+
+func (s *Session) activeChainHoldLocked() string {
+	if s == nil {
+		return ChainHoldNone
+	}
+	if s.chainHoldOverride != ChainHoldNone {
+		return s.chainHoldOverride
+	}
+	if s.chainHoldSuppressed {
+		return ChainHoldNone
+	}
+	return PollPhysicalChainHoldWithMouse(s.MouseHoldChain)
+}
+
+// ActiveChainHold reports the currently active temporary chain hold ("", "force", or "suppress").
+func (s *Session) ActiveChainHold() string {
+	if s == nil {
+		return ChainHoldNone
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeChainHoldLocked()
+}
+
+func (s *Session) nextChainDelayLocked() time.Duration {
+	if s != nil && s.delayChainFn != nil {
+		return s.delayChainFn()
+	}
+	return RandomChainDelay()
+}
+
+// SupportsPracticeControls reports whether live Peek/Take Over Opponent practice controls are allowed.
+func (s *Session) SupportsPracticeControls() bool {
+	if s == nil {
+		return false
+	}
+	return s.Mode == "solo" || s.Mode == "handtest"
+}
+
+// PeekOpponentHand reports whether visual opponent hand peek is enabled.
+func (s *Session) PeekOpponentHand() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.State != nil && s.State.PeekOpponentHand
+}
+
+// SetPeekOpponentHand toggles visual opponent hand visibility in local Solo/Hand Test duels
+// without sending any reveal message to ocgcore.
+func (s *Session) SetPeekOpponentHand(on bool) bool {
+	if !s.SupportsPracticeControls() {
+		return false
+	}
+	s.mu.Lock()
+	if s.closed || s.State == nil {
+		s.mu.Unlock()
+		return false
+	}
+	s.State.PeekOpponentHand = on
+	if s.native != nil {
+		s.native.SyncFromCore(s.State)
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return on
+}
+
+// TakeOverOpponent reports whether manual opponent control is enabled.
+func (s *Session) TakeOverOpponent() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.State != nil && s.State.TakeOverOpponent
+}
+
+// ControllingOpponent reports whether the user is currently answering an opponent prompt.
+func (s *Session) ControllingOpponent() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.State != nil && s.State.ControllingOpponent()
+}
+
+// SetTakeOverOpponent toggles manual opponent control in local Solo/Hand Test duels.
+// Turning it off while an opponent prompt is active immediately hands control back to the AI.
+func (s *Session) SetTakeOverOpponent(on bool) bool {
+	if !s.SupportsPracticeControls() {
+		return false
+	}
+	s.mu.Lock()
+	if s.closed || s.State == nil {
+		s.mu.Unlock()
+		return false
+	}
+	s.State.TakeOverOpponent = on
+	if s.native != nil {
+		s.native.SyncFromCore(s.State)
+	}
+	// If turning off takeover while paused on an opponent prompt, hand that prompt back to AI now.
+	handBack := !on && s.native != nil && !s.pumping &&
+		s.State.ActivePrompt.Kind != PromptNone &&
+		s.State.ActivePrompt.Player != s.State.LocalPlayer
+	if handBack {
+		var resp []byte
+		if s.Mode == "handtest" {
+			resp = computePassDummyResponse(s.State)
+		} else {
+			resp = computeBotResponse(s.State, 0)
+		}
+		s.State.LastPrompt = s.State.ActivePrompt
+		s.State.ActivePrompt = Prompt{Kind: PromptNone}
+		s.State.SelectedIdxs = map[int]bool{}
+		s.native.SetResponse(resp)
+		asyncBot := s.asyncPump
+		s.mu.Unlock()
+		if asyncBot {
+			go s.pumpLocal()
+		} else {
+			s.pumpLocal()
+		}
+		return false
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return on
+}
+
 // SendInt sends a 32-bit integer response (IdleCmd, BattleCmd, YesNo, EffectYN, Option, Position, Chain).
 func (s *Session) SendInt(val int32) {
 	var b [4]byte
@@ -1282,12 +1769,19 @@ func (s *Session) SendBytes(resp []byte) {
 		s.mu.Unlock()
 		return
 	}
-	if s.State.ActivePrompt.Kind != PromptNone {
+	prevKind := s.State.ActivePrompt.Kind
+	if prevKind != PromptNone {
 		s.State.LastPrompt = s.State.ActivePrompt
+	}
+	if prevKind == PromptSelectChain {
+		s.maybeAutoResetChainOnLocked()
 	}
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.State.SelectedIdxs = map[int]bool{}
 	if s.native != nil {
+		if s.Mode == "handtest" {
+			s.handTestHistory = append(s.handTestHistory, handTestStep{resp: append([]byte(nil), resp...), isUser: true})
+		}
 		s.native.SetResponse(resp)
 		asyncBot := s.asyncPump
 		s.mu.Unlock()
@@ -1308,6 +1802,25 @@ func (s *Session) SendBytes(resp []byte) {
 	}
 }
 
+func encodeCardSelection(indices []int, compat bool) []byte {
+	if compat {
+		buf := make([]byte, 1+len(indices))
+		buf[0] = uint8(len(indices))
+		for i, idx := range indices {
+			buf[1+i] = uint8(idx)
+		}
+		return buf
+	}
+	// Native ocgcore v11 format: [type=0:i32][count:u32][idx:u32...]
+	buf := make([]byte, 8+4*len(indices))
+	binary.LittleEndian.PutUint32(buf[0:4], 0)
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(indices)))
+	for i, idx := range indices {
+		binary.LittleEndian.PutUint32(buf[8+i*4:], uint32(idx))
+	}
+	return buf
+}
+
 // SendCardSelection encodes selected card indices in EDOPro/SrvPro wire format.
 func (s *Session) SendCardSelection(indices []int, cancel bool) {
 	if cancel {
@@ -1317,24 +1830,7 @@ func (s *Session) SendCardSelection(indices []int, cancel bool) {
 	s.mu.Lock()
 	compat := s.State.CompatMode
 	s.mu.Unlock()
-
-	if compat {
-		buf := make([]byte, 1+len(indices))
-		buf[0] = uint8(len(indices))
-		for i, idx := range indices {
-			buf[1+i] = uint8(idx)
-		}
-		s.SendBytes(buf)
-		return
-	}
-	// Native ocgcore v11 format: [type=0:i32][count:u32][idx:u32...]
-	buf := make([]byte, 8+4*len(indices))
-	binary.LittleEndian.PutUint32(buf[0:4], 0)
-	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(indices)))
-	for i, idx := range indices {
-		binary.LittleEndian.PutUint32(buf[8+i*4:], uint32(idx))
-	}
-	s.SendBytes(buf)
+	s.SendBytes(encodeCardSelection(indices, compat))
 }
 
 // PlaceChoice represents one board zone picked for MSG_SELECT_PLACE / MSG_SELECT_DISFIELD.
@@ -1876,8 +2372,9 @@ func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer 
 		}
 	}
 
-	// Only send interactive prompts to edopbot when they target the bot's team.
-	if isPrompt && promptPlayer != int(botTeam) {
+	// Only send interactive prompts to edopbot when they target the bot's team
+	// and the human is not currently manually controlling the opponent.
+	if isPrompt && (promptPlayer != int(botTeam) || s.State.TakeOverOpponent) {
 		return
 	}
 	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
@@ -2046,6 +2543,12 @@ func (s *Session) pumpLocal() {
 			}
 			s.State.LastVisual = 0
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, compat)
+			if pkt.Type == MsgStart && s.StartDuelChainMode != "" {
+				s.ChainMode = NormalizeChainMode(s.StartDuelChainMode)
+			}
+			if pkt.Type == MsgNewPhase || pkt.Type == MsgChainEnd {
+				s.maybeAutoResetChainOnLocked()
+			}
 			s.forwardToBotLocked(pkt, needs, rp)
 			if needs {
 				pendingPrompt = true
@@ -2089,7 +2592,9 @@ func (s *Session) pumpLocal() {
 			break
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && pendingPrompt {
-			if promptPlayer == s.State.LocalPlayer {
+			humanPrompt := promptPlayer == s.State.LocalPlayer ||
+				(s.State.TakeOverOpponent && (s.Mode == "solo" || s.Mode == "handtest"))
+			if humanPrompt {
 				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
 				if s.State.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(s.State.ActivePrompt.PosMask) == 1 {
 					posVal := int32(s.State.ActivePrompt.PosMask)
@@ -2098,8 +2603,33 @@ func (s *Session) pumpLocal() {
 					s.native.SetResponseInt(posVal)
 					continue
 				}
-				// Auto-decline optional chains under active ChainMode preset (Off / Smart) or per-card mute
-				if ShouldAutoDeclineChain(s.ChainMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes) {
+				// Auto-pick blind random face-down cards (e.g. Bingo Machine, Go!!!).
+				if promptPlayer == s.State.LocalPlayer {
+					if idxs, ok := PickBlindFacedownIndices(s.AutoPickBlindFacedown, s.State); ok {
+						s.State.LastPrompt = s.State.ActivePrompt
+						s.State.ActivePrompt = Prompt{Kind: PromptNone}
+						s.State.AddLogEvent(LogSystem, 0, 0, "Auto-picked blind face-down card(s)")
+						s.native.SetResponse(encodeCardSelection(idxs, s.State.CompatMode))
+						continue
+					}
+					// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
+					if choices, ok := PickAutoPlaceChoices(s.AutoMonsterPlace, s.AutoSTPlace, s.RandomizePlace, s.State); ok {
+						s.State.LastPrompt = s.State.ActivePrompt
+						s.State.ActivePrompt = Prompt{Kind: PromptNone}
+						s.native.SetResponse(encodePlaceResponse(s.State.LocalPlayer, choices))
+						continue
+					}
+				}
+				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides or per-card mute
+				// only for the local player's own prompts (never swallow opponent handtrap windows during takeover).
+				holdMode := s.activeChainHoldLocked()
+				effMode := EffectiveChainMode(s.ChainMode, holdMode)
+				if promptPlayer == s.State.LocalPlayer && (ShouldAutoDeclineChain(effMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes)) {
+					if s.openingDone && s.paceScale > 0 && ShouldApplyDelayChain(s.DelayChain, holdMode, s.State) {
+						if !s.flushAndPaceLocked(s.nextChainDelayLocked()) {
+							return
+						}
+					}
 					s.State.LastPrompt = s.State.ActivePrompt
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
 					s.native.SetResponseInt(-1)
@@ -2193,10 +2723,16 @@ func (s *Session) pumpLocal() {
 			}
 			s.State.LastBanner = ""
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
+			if s.Mode == "handtest" {
+				s.handTestHistory = append(s.handTestHistory, handTestStep{resp: append([]byte(nil), resp...), isUser: false})
+			}
 			s.native.SetResponse(resp)
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && !pendingPrompt {
 			// Fallback safe response for uncommon sub-prompts
+			if s.Mode == "handtest" {
+				s.handTestHistory = append(s.handTestHistory, handTestStep{resp: []byte{0, 0, 0, 0}, isUser: false})
+			}
 			s.native.SetResponseInt(0)
 		}
 	}

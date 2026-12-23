@@ -86,3 +86,210 @@ func TestChainPresetsAutoDeclineLogic(t *testing.T) {
 		t.Fatalf("expected ChainModeSmart to prompt on timed opponent turn when going second")
 	}
 }
+
+func TestHoldBluffOverridesAndRandomDelayChain(t *testing.T) {
+	// EffectiveChainMode: Hold A (force) overrides Auto/Smart/Off -> On; Hold S (suppress) overrides Auto/On/Smart -> Off.
+	for _, base := range []string{ChainModeAuto, ChainModeOn, ChainModeSmart, ChainModeOff} {
+		if got := EffectiveChainMode(base, ChainHoldForce); got != ChainModeOn {
+			t.Fatalf("EffectiveChainMode(%q, force) = %q, want %q", base, got, ChainModeOn)
+		}
+		if got := EffectiveChainMode(base, ChainHoldSuppress); got != ChainModeOff {
+			t.Fatalf("EffectiveChainMode(%q, suppress) = %q, want %q", base, got, ChainModeOff)
+		}
+		if got := EffectiveChainMode(base, ChainHoldNone); got != base {
+			t.Fatalf("EffectiveChainMode(%q, none) = %q, want %q", base, got, base)
+		}
+	}
+
+	// RandomChainDelay stays within [500ms, 2500ms] and varies across samples.
+	seen := map[int64]bool{}
+	for i := 0; i < 32; i++ {
+		d := RandomChainDelay()
+		ms := d.Milliseconds()
+		if ms < DelayChainMinMs || ms > DelayChainMaxMs {
+			t.Fatalf("RandomChainDelay() = %dms, out of [%d, %d]", ms, DelayChainMinMs, DelayChainMaxMs)
+		}
+		seen[ms] = true
+	}
+	if len(seen) < 8 {
+		t.Fatalf("expected randomized chain delays across 32 draws, got only %d unique values", len(seen))
+	}
+
+	// ShouldApplyDelayChain: respects enabled flag, Hold S suppression, and online low-timer safety guard.
+	chainState := &DuelState{
+		IsOnline:     true,
+		TurnTimer:    [2]int{120, 120},
+		ActivePrompt: Prompt{Kind: PromptSelectChain, Cancelable: true},
+	}
+	if !ShouldApplyDelayChain(true, ChainHoldNone, chainState) {
+		t.Fatalf("expected delay chain to apply when enabled on online SelectChain with healthy timer")
+	}
+	if ShouldApplyDelayChain(false, ChainHoldNone, chainState) {
+		t.Fatalf("expected delay chain NOT to apply when disabled")
+	}
+	if ShouldApplyDelayChain(true, ChainHoldSuppress, chainState) {
+		t.Fatalf("expected Hold S (suppress) to bypass delay chain for instant silent pass")
+	}
+	lowTimerState := &DuelState{
+		IsOnline:     true,
+		TurnTimer:    [2]int{12, 120},
+		ActivePrompt: Prompt{Kind: PromptSelectChain, Cancelable: true},
+	}
+	if ShouldApplyDelayChain(true, ChainHoldNone, lowTimerState) {
+		t.Fatalf("expected delay chain to skip when online timer <= 15s to prevent timeout")
+	}
+	nonChainState := &DuelState{
+		IsOnline:     true,
+		TurnTimer:    [2]int{120, 120},
+		ActivePrompt: Prompt{Kind: PromptSelectPosition},
+	}
+	if ShouldApplyDelayChain(true, ChainHoldNone, nonChainState) {
+		t.Fatalf("expected delay chain NOT to apply on non-chain prompts")
+	}
+
+	// Session programmatic controls
+	sess := &Session{ChainMode: ChainModeAuto}
+	sess.SetDelayChain(true)
+	if !sess.GetDelayChain() {
+		t.Fatalf("expected GetDelayChain() == true")
+	}
+	sess.SetChainHoldMode(ChainHoldForce)
+	if got := sess.ActiveChainHold(); got != ChainHoldForce {
+		t.Fatalf("expected ActiveChainHold() == %q, got %q", ChainHoldForce, got)
+	}
+	sess.SetChainHoldMode(ChainHoldSuppress)
+	if got := sess.ActiveChainHold(); got != ChainHoldSuppress {
+		t.Fatalf("expected ActiveChainHold() == %q, got %q", ChainHoldSuppress, got)
+	}
+	sess.SetChainHoldMode(ChainHoldNone)
+	sess.SetChainHoldInputPaused(true)
+	if got := sess.ActiveChainHold(); got != ChainHoldNone {
+		t.Fatalf("expected paused input to return ChainHoldNone, got %q", got)
+	}
+}
+
+func TestStartDuelChainModeAndAutoReset(t *testing.T) {
+	sess := &Session{ChainMode: ChainModeAuto, State: NewDuelState(nil, "Test", "You", "Opp", 8000)}
+	if got := sess.SetStartDuelChainMode(ChainModeOff); got != ChainModeOff {
+		t.Fatalf("expected StartDuelChainMode=off, got %q", got)
+	}
+	if got := sess.GetChainMode(); got != ChainModeOff {
+		t.Fatalf("expected initial ChainMode=off before turn 2, got %q", got)
+	}
+
+	// Enable Auto-Reset Chain ON: manually toggling ON then triggering reset returns to StartDuelChainMode (off).
+	sess.SetAutoResetChainOn(true)
+	sess.SetChainMode(ChainModeOn)
+	sess.maybeAutoResetChainOnLocked()
+	if got := sess.GetChainMode(); got != ChainModeOff {
+		t.Fatalf("expected Auto-Reset to return ChainMode to off, got %q", got)
+	}
+
+	// When StartDuelChainMode is "on" or "auto", Auto-Reset falls back to "auto" (never loops back to "on").
+	sess.SetStartDuelChainMode(ChainModeOn)
+	sess.SetChainMode(ChainModeOn)
+	sess.maybeAutoResetChainOnLocked()
+	if got := sess.GetChainMode(); got != ChainModeAuto {
+		t.Fatalf("expected Auto-Reset fallback to auto when StartDuelChainMode=on, got %q", got)
+	}
+
+	// When Auto-Reset is disabled, ChainModeOn remains sticky.
+	sess.SetAutoResetChainOn(false)
+	sess.SetChainMode(ChainModeOn)
+	sess.maybeAutoResetChainOnLocked()
+	if got := sess.GetChainMode(); got != ChainModeOn {
+		t.Fatalf("expected ChainMode to stay on when AutoResetChainOn=false, got %q", got)
+	}
+}
+
+func TestPickBlindFacedownIndices(t *testing.T) {
+	st := NewDuelState(nil, "BlindPick", "You", "Opp", 8000)
+	st.ActivePrompt = Prompt{
+		Kind:       PromptSelectCard,
+		Cancelable: false,
+		Min:        1,
+		Max:        1,
+		Cards: []CardChoice{
+			{Index: 0, Code: 0, Con: 1, Loc: LocHand, Seq: 0, Pos: PosFaceDownAttack},
+			{Index: 1, Code: 0, Con: 1, Loc: LocHand, Seq: 1, Pos: PosFaceDownAttack},
+			{Index: 2, Code: 0, Con: 1, Loc: LocHand, Seq: 2, Pos: PosFaceDownAttack},
+		},
+	}
+	if _, ok := PickBlindFacedownIndices(false, st); ok {
+		t.Fatalf("expected disabled AutoPickBlindFacedown to return false")
+	}
+	idxs, ok := PickBlindFacedownIndices(true, st)
+	if !ok || len(idxs) != 1 || idxs[0] < 0 || idxs[0] > 2 {
+		t.Fatalf("expected 1 blind random index in [0..2], got (%v, %v)", idxs, ok)
+	}
+
+	// If one card is remembered via KnownZoneCards, do NOT auto-pick blindly!
+	st.SetKnownZoneCard(1, LocHand, 1, 10045474)
+	if _, ok := PickBlindFacedownIndices(true, st); ok {
+		t.Fatalf("expected KnownZoneCard to prevent blind auto-pick")
+	}
+	st.ClearKnownLocCards(1, LocHand)
+
+	// If any card is visible (Code != 0 and visible), do NOT auto-pick!
+	st.ActivePrompt.Cards[0].Code = 89631139
+	st.ActivePrompt.Cards[0].Pos = PosFaceUpAttack
+	if _, ok := PickBlindFacedownIndices(true, st); ok {
+		t.Fatalf("expected visible card to prevent blind auto-pick")
+	}
+
+	// Cancelable prompt must never auto-pick.
+	st.ActivePrompt.Cards[0].Code = 0
+	st.ActivePrompt.Cards[0].Pos = PosFaceDownAttack
+	st.ActivePrompt.Cancelable = true
+	if _, ok := PickBlindFacedownIndices(true, st); ok {
+		t.Fatalf("expected cancelable prompt to prevent blind auto-pick")
+	}
+}
+
+func TestPickAutoPlaceChoices(t *testing.T) {
+	st := NewDuelState(nil, "AutoPlace", "You", "Opp", 8000)
+	// MMZ 0..4 all open (bits 0..4 = 0x1F)
+	st.ActivePrompt = Prompt{
+		Kind:      PromptSelectPlace,
+		Min:       1,
+		Max:       1,
+		PlaceMask: 0x0000001F,
+	}
+	if _, ok := PickAutoPlaceChoices(false, true, false, st); ok {
+		t.Fatalf("expected autoMonster=false to skip MMZ placement")
+	}
+	choices, ok := PickAutoPlaceChoices(true, false, false, st)
+	if !ok || len(choices) != 1 || choices[0].Loc != LocMZone || choices[0].Seq != 2 {
+		t.Fatalf("expected center MMZ (seq=2), got (%+v, %v)", choices, ok)
+	}
+
+	// STZ 0..4 open (bits 8..12 = 0x1F00)
+	st.ActivePrompt.PlaceMask = 0x00001F00
+	choices, ok = PickAutoPlaceChoices(false, true, false, st)
+	if !ok || len(choices) != 1 || choices[0].Loc != LocSZone || choices[0].Seq != 2 {
+		t.Fatalf("expected center STZ (seq=2), got (%+v, %v)", choices, ok)
+	}
+
+	// Disfield (zone lock) must NEVER auto-place.
+	st.ActivePrompt.IsDisfield = true
+	if _, ok := PickAutoPlaceChoices(true, true, false, st); ok {
+		t.Fatalf("expected IsDisfield=true to block auto-placement")
+	}
+	st.ActivePrompt.IsDisfield = false
+
+	// Opponent zone mask (bits 16..31) must NEVER auto-place.
+	st.ActivePrompt.PlaceMask = 0x001F0000
+	if _, ok := PickAutoPlaceChoices(true, true, false, st); ok {
+		t.Fatalf("expected opponent zone mask to block auto-placement")
+	}
+
+	// Session setters round-trip.
+	sess := &Session{}
+	sess.SetMouseHoldChain(true)
+	sess.SetAutoPickBlindFacedown(true)
+	sess.SetAutoPlace(true, false, true)
+	m, sz, r := sess.GetAutoPlace()
+	if !m || sz || !r {
+		t.Fatalf("expected GetAutoPlace()=(true, false, true), got (%v, %v, %v)", m, sz, r)
+	}
+}

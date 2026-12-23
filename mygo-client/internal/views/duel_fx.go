@@ -327,18 +327,23 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 	fx.mu.Unlock()
 
 	hasChainArrows := false
+	hasChainFlow := false
 	if st != nil {
+		activeLinks := 0
 		for _, cl := range st.ChainStack {
-			if !cl.Solved && cl.Loc != 0 && len(cl.Targets) > 0 {
-				hasChainArrows = true
-				break
+			if !cl.Solved && cl.Loc != 0 {
+				activeLinks++
+				if len(cl.Targets) > 0 {
+					hasChainArrows = true
+				}
 			}
 		}
+		hasChainFlow = activeLinks >= 2
 	}
 	hasDragArrow := dragFrom != nil && dragTo != nil
 	hasPreview := len(previewTargets) > 0
 
-	if len(snapshot) == 0 && !hasChainArrows && !hasDragArrow && !hasPreview {
+	if len(snapshot) == 0 && !hasChainArrows && !hasChainFlow && !hasDragArrow && !hasPreview {
 		if hasScheduled && fx.fixedNow.IsZero() {
 			p.AnimationFrame()
 		}
@@ -379,28 +384,77 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 		}
 	}
 
+	pulsePhase := float32(math.Mod(float64(now.UnixNano())/750_000_000.0, 1.0))
+
 	drawAll := func() {
-		// Persistent live targeting arrows for active chain links (with target reticle & label)
+		// Animated chain-link-to-chain-link flow arcs (CL1 -> CL2 -> CL3) across the board
+		if hasChainFlow {
+			var prev *duel.ChainLink
+			for i := range st.ChainStack {
+				cl := &st.ChainStack[i]
+				if cl.Solved || cl.Loc == 0 {
+					continue
+				}
+				if prev != nil {
+					sx, sy := anchor(prev.Con, prev.Loc, prev.Seq)
+					tx, ty := anchor(cl.Con, cl.Loc, cl.Seq)
+					col := theme.DuelCyan
+					if cl.Negated {
+						col = theme.DuelCrimson
+					} else if cl.Solving {
+						col = theme.MillenniumGoldBright
+					}
+					mx, my := arrowArcControl(sx, sy, tx, ty, -38)
+					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, 2.8, 12, col, theme.ColorInk, 0.72, false)
+					if !reduce {
+						paintAnimatedArrowPulse(p, sx, sy, mx, my, tx, ty, pulsePhase, col, 0.85, 4.5)
+					}
+					bx, by := quadBezier(sx, sy, mx, my, tx, ty, 0.5)
+					badge := fmt.Sprintf("CL%d -> CL%d", prev.LinkNo, cl.LinkNo)
+					if cl.Negated {
+						badge = fmt.Sprintf("CL%d NEGATED", cl.LinkNo)
+					}
+					paintArrowMidBadge(p, bx, by, badge, col, 0.88)
+				}
+				prev = cl
+			}
+		}
+
+		// Persistent animated targeting arrows for active chain links (with traveling pulses, midpoint CL# pill, and target reticle)
 		if hasChainArrows {
 			for _, cl := range st.ChainStack {
 				if cl.Solved || cl.Loc == 0 || len(cl.Targets) == 0 {
 					continue
 				}
 				col := theme.MillenniumGoldBright
-				if cl.Con == 1 {
+				if cl.Negated {
+					col = theme.DuelCrimson
+				} else if cl.Con == 1 {
 					col = theme.DuelCrimson
 				}
 				w := float32(3.8)
 				alpha := float32(0.86)
+				speedMult := float32(1.0)
 				if cl.Solving {
 					w = 5.0
 					alpha = 0.98
+					speedMult = 1.6
 				}
 				sx, sy := anchor(cl.Con, cl.Loc, cl.Seq)
 				for _, tg := range cl.Targets {
 					tx, ty := anchor(tg.Con, tg.Loc, tg.Seq)
 					mx, my := arrowArcControl(sx, sy, tx, ty, 44)
 					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, w, 15, col, theme.ColorInk, alpha, true)
+					if !reduce {
+						ph := float32(math.Mod(float64(pulsePhase*speedMult), 1.0))
+						paintAnimatedArrowPulse(p, sx, sy, mx, my, tx, ty, ph, col, alpha, w*1.45)
+					}
+					bx, by := quadBezier(sx, sy, mx, my, tx, ty, 0.5)
+					midLbl := fmt.Sprintf("CL%d", cl.LinkNo)
+					if cl.Negated {
+						midLbl = fmt.Sprintf("CL%d X", cl.LinkNo)
+					}
+					paintArrowMidBadge(p, bx, by, midLbl, col, alpha)
 					paintTargetReticleBadge(p, tx, ty, fmt.Sprintf("CL%d TARGET", cl.LinkNo), col, alpha)
 				}
 			}
@@ -427,6 +481,9 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 					sx, sy := anchor(pt.From.Con, pt.From.Loc, pt.From.Seq)
 					mx, my := arrowArcControl(sx, sy, tx, ty, 52)
 					paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, width, 16, col, theme.ColorInk, alpha, true)
+					if !reduce {
+						paintAnimatedArrowPulse(p, sx, sy, mx, my, tx, ty, pulsePhase, col, alpha, width*1.35)
+					}
 				}
 				lbl := pt.Label
 				if lbl == "" {
@@ -479,7 +536,7 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 	}
 
 	fx.mu.Lock()
-	stillLive := len(fx.events) > 0 && fx.fixedNow.IsZero()
+	stillLive := (len(fx.events) > 0 || (!reduce && (hasChainArrows || hasChainFlow || hasPreview))) && fx.fixedNow.IsZero()
 	fx.mu.Unlock()
 	if stillLive {
 		p.AnimationFrame()
@@ -1326,6 +1383,38 @@ func paintCurvedArrow(
 		p.Fill(ui.Rect{X: sx - 4, Y: sy - 4, W: 8, H: 8}, mainCol.Alpha(0.90*alpha), 4)
 		p.StrokePath(circlePath(tx, ty, 18), 2.0, mainCol.Alpha(0.85*alpha))
 	}
+}
+
+// paintAnimatedArrowPulse draws two traveling luminous energy beads moving from origin to target along a quadratic Bezier.
+func paintAnimatedArrowPulse(p *ui.Painter, sx, sy, cx, cy, tx, ty, phase float32, col s.Color, alpha, radius float32) {
+	if alpha <= 0.01 || radius <= 0.5 {
+		return
+	}
+	dist := float32(math.Hypot(float64(tx-sx), float64(ty-sy)))
+	if dist < 18 {
+		return
+	}
+	for _, offset := range []float32{0.0, 0.5} {
+		u := float32(math.Mod(float64(phase+offset), 1.0))
+		if u < 0.05 || u > 0.94 {
+			continue
+		}
+		bx, by := quadBezier(sx, sy, cx, cy, tx, ty, u)
+		p.Fill(ui.Rect{X: bx - radius*1.4, Y: by - radius*1.4, W: radius * 2.8, H: radius * 2.8}, col.Alpha(0.32*alpha), radius*1.4)
+		p.Fill(ui.Rect{X: bx - radius, Y: by - radius, W: radius * 2.0, H: radius * 2.0}, theme.ColorInk.Alpha(0.95*alpha), radius)
+	}
+}
+
+// paintArrowMidBadge draws a compact pill label (e.g. CL1, CL1 -> CL2) centered on a curved arrow midpoint.
+func paintArrowMidBadge(p *ui.Painter, cx, cy float32, label string, col s.Color, alpha float32) {
+	if label == "" || alpha <= 0.01 {
+		return
+	}
+	l := p.ShapeText(label, s.Of(s.FontSize(9.5), s.FontWeight(s.Bold)), 0)
+	box := ui.Rect{X: cx - l.Width*0.5 - 6, Y: cy - l.Height*0.5 - 3, W: l.Width + 12, H: l.Height + 6}
+	p.Fill(box, theme.ColorCanvas.Alpha(0.92*alpha), 5)
+	p.Border(box, col.Alpha(0.92*alpha), 1.2, 5)
+	p.Text(l, cx-l.Width*0.5, box.Y+3, col.Alpha(0.98*alpha))
 }
 
 func cubicBezier(x0, y0, x1, y1, x2, y2, x3, y3, t float32) (float32, float32) {

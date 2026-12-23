@@ -219,6 +219,23 @@ func (dc *DuelController) renderPileModal() {
 								s.Direction(s.Stacked),
 							).Children(func() {
 								ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								if !isHidden && card.NotProperlySummoned {
+									ui.Box().Style(
+										s.Position(s.Absolute), s.Top(2), s.Left(2),
+										s.Background(s.RGBA(180, 48, 36, 0.94)),
+										s.Radius(3), s.Padding(1, 4),
+									).Children(func() {
+										ui.Text("!SUM").Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+									})
+								} else if !isHidden && card.Disabled {
+									ui.Box().Style(
+										s.Position(s.Absolute), s.Top(2), s.Left(2),
+										s.Background(s.RGBA(185, 28, 28, 0.94)),
+										s.Radius(3), s.Padding(1, 4),
+									).Children(func() {
+										ui.Text("NEG").Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+									})
+								}
 								if isFaceDown {
 									ui.Box().Style(
 										s.Position(s.Absolute), s.Bottom(2), s.Left(2), s.Right(2),

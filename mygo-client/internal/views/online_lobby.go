@@ -44,8 +44,8 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		s.Justify(s.Center),
 	).Children(func() {
 		dir := s.Horizontal
-		boxH := s.Height(520)
-		pad := theme.Sp5
+		boxH := s.Height(540)
+		pad := theme.Sp4
 		if compact {
 			dir = s.Vertical
 			boxH = s.MaxHeight(720)
@@ -54,14 +54,14 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		ui.Box().Style(
 			s.Direction(dir),
 			s.Width(s.Fill),
-			s.MaxWidth(860),
+			s.MaxWidth(960),
 			boxH,
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
 			s.BorderColor(theme.AccentBorder),
 			s.Radius(10),
 			s.Padding(pad),
-			s.Gap(theme.Sp4),
+			s.Gap(theme.Sp3),
 			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 		).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
@@ -200,7 +200,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 			})
 
 			// Right / Bottom: Live Lobby Chat
-			chatW := s.Width(260)
+			chatW := s.Width(300)
 			chatH := s.Height(s.Fill)
 			if compact {
 				chatW = s.Width(s.Fill)
@@ -302,14 +302,14 @@ func (dc *DuelController) renderSideDeckOverlay() {
 	).Children(func() {
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.MaxWidth(960),
-			s.MaxHeight(680),
+			s.MaxWidth(1080),
+			s.MaxHeight(720),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
 			s.BorderColor(theme.ColorBorder),
 			s.Radius(8),
-			s.Padding(theme.Sp4),
-			s.Gap(theme.Sp3),
+			s.Padding(theme.Sp3),
+			s.Gap(theme.Sp2),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
@@ -324,9 +324,21 @@ func (dc *DuelController) renderSideDeckOverlay() {
 				})
 			})
 
-			// Quick 1-Click Matchup Side Plans from Deck Notes
+			// Snapshot Game 1 deck once so the user can Reset Side back cleanly in 1 click.
+			if sess.BaseDeck == nil {
+				sess.BaseDeck = deck.Clone()
+			}
+
+			// Quick 1-Click Matchup Side Plans from Deck Notes (auto-highlighting detected opponent archetype)
 			notes := data.GetDeckNotes(dc.App.Root, deck.Name)
-			if len(notes.Matchups) > 0 {
+			detectedArch := ""
+			if dc.App != nil && dc.App.LiveOpponentArchetype != nil {
+				detectedArch = strings.TrimSpace(dc.App.LiveOpponentArchetype.Get())
+				if strings.EqualFold(detectedArch, "Unknown") {
+					detectedArch = ""
+				}
+			}
+			if len(notes.Matchups) > 0 || sess.BaseDeck != nil {
 				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Wrap(true),
@@ -341,7 +353,20 @@ func (dc *DuelController) renderSideDeckOverlay() {
 					ui.Text("Quick Side Plans:").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					for _, mu := range notes.Matchups {
 						plan := mu
-						ui.Button("vs "+plan.Opponent).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+						isDetected := detectedArch != "" && (strings.Contains(strings.ToLower(detectedArch), strings.ToLower(plan.Opponent)) ||
+							strings.Contains(strings.ToLower(plan.Opponent), strings.ToLower(detectedArch)))
+						lbl := "vs " + plan.Opponent
+						if isDetected {
+							lbl += " · Detected"
+						}
+						applyPlan := func() {
+							// Always apply relative to Game 1 base deck so switching plans doesn't double-swap!
+							if sess.BaseDeck != nil {
+								base := sess.BaseDeck.Clone()
+								deck.Main = base.Main
+								deck.Extra = base.Extra
+								deck.Side = base.Side
+							}
 							res := data.ApplyMatchupSidePlan(deck, plan, db)
 							dc.bump()
 							msg := fmt.Sprintf("Applied vs %s (+%d in / -%d out)", plan.Opponent, res.SwappedIn, res.SwappedOut)
@@ -349,6 +374,21 @@ func (dc *DuelController) renderSideDeckOverlay() {
 								msg += " · " + res.Warnings[0]
 							}
 							dc.App.ShowToast(msg)
+						}
+						if isDetected {
+							ui.PrimaryButton(lbl).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(applyPlan)
+						} else {
+							ui.Button(lbl).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(applyPlan)
+						}
+					}
+					if sess.BaseDeck != nil {
+						ui.Button("Reset Side (G1)").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+							base := sess.BaseDeck.Clone()
+							deck.Main = base.Main
+							deck.Extra = base.Extra
+							deck.Side = base.Side
+							dc.bump()
+							dc.App.ShowToast("Restored Game 1 deck")
 						})
 					}
 				})

@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
@@ -135,6 +136,59 @@ func (a *App) renderDeckMetaStrip() {
 				})
 			}
 
+			// Per-Deck Turn Order Default ("Ask" -> "Go 1st" -> "Go 2nd")
+			goPref := data.NormalizeGoFirstPref(meta.GoFirstPref)
+			goLbl := "Going: " + data.GoFirstPrefLabel(goPref)
+			goFG := theme.InkMuted
+			goBC := theme.ColorBorder
+			goBG := theme.ColorCanvas
+			if goPref == "first" {
+				goFG = theme.StatusEmerald
+				goBC = theme.StatusEmerald
+				goBG = theme.StatusEmerald.Alpha(0.12)
+			} else if goPref == "second" {
+				goFG = s.Hex("#F59E0B")
+				goBC = s.Hex("#F59E0B")
+				goBG = s.Hex("#F59E0B").Alpha(0.12)
+			}
+			ui.Box().Style(
+				s.Padding(2, 7),
+				s.Radius(4),
+				s.Background(goBG),
+				s.BorderWidth(1),
+				s.BorderColor(goBC),
+				s.Cursor(s.CursorPointer),
+			).OnClick(func() {
+				next := org.CycleGoFirstPref(deckName)
+				a.saveDeckOrganizer(org)
+				a.ShowToast("Deck default turn order: " + data.GoFirstPrefLabel(next))
+			}).Children(func() {
+				ui.Text(goLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(goFG))
+			})
+
+			// Custom Boss BGM chip (when configured for this deck)
+			if meta.BossCardCode != 0 && meta.BossBGMPath != "" {
+				bossName := fmt.Sprintf("#%d", meta.BossCardCode)
+				if db := a.GetDB(); db != nil {
+					if c := db.Cards[meta.BossCardCode]; c != nil && c.Name != "" {
+						bossName = c.Name
+					}
+				}
+				trackName := strings.TrimSuffix(filepath.Base(meta.BossBGMPath), filepath.Ext(meta.BossBGMPath))
+				ui.Box().Style(
+					s.Padding(2, 7),
+					s.Radius(4),
+					s.Background(s.RGBA(124, 58, 237, 0.14)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.DuelViolet),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					a.cycleDeckBossBGM(deckName, meta.BossCardCode)
+				}).Children(func() {
+					ui.Text("♪ "+bossName+" → "+trackName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.DuelViolet), s.MaxWidth(210), s.SingleLine(true))
+				})
+			}
+
 			// Quick "+ Organize" chip
 			ui.Box().Style(
 				s.Padding(2, 7),
@@ -150,6 +204,55 @@ func (a *App) renderDeckMetaStrip() {
 			})
 		})
 	})
+}
+
+func (a *App) cycleDeckBossBGM(deckName string, cardID uint32) {
+	if deckName == "" || cardID == 0 {
+		return
+	}
+	org := a.DeckOrganizer.Get()
+	if org == nil {
+		org = data.NewDeckOrganizer()
+	}
+	if a.Audio == nil {
+		a.ShowToast("Audio engine not available")
+		return
+	}
+	tracks := a.Audio.ListAllBGMTracks()
+	if len(tracks) == 0 {
+		a.ShowToast("No BGM tracks found — add tracks in Jukebox first")
+		return
+	}
+	meta := org.GetMeta(deckName)
+	nextIdx := 0
+	if meta.BossCardCode == cardID && meta.BossBGMPath != "" {
+		found := -1
+		for i, tr := range tracks {
+			if tr.Path == meta.BossBGMPath {
+				found = i
+				break
+			}
+		}
+		if found >= 0 && found+1 < len(tracks) {
+			nextIdx = found + 1
+		} else if found == len(tracks)-1 {
+			// Clear Boss BGM after cycling past the last track
+			org.SetBossBGM(deckName, 0, "")
+			a.saveDeckOrganizer(org)
+			a.ShowToast("Cleared custom Boss BGM for " + deckName)
+			return
+		}
+	}
+	chosen := tracks[nextIdx]
+	org.SetBossBGM(deckName, cardID, chosen.Path)
+	a.saveDeckOrganizer(org)
+	cardName := fmt.Sprintf("#%d", cardID)
+	if db := a.GetDB(); db != nil {
+		if c := db.Cards[cardID]; c != nil && c.Name != "" {
+			cardName = c.Name
+		}
+	}
+	a.ShowToast(fmt.Sprintf("Boss BGM: %s → %s (click again to cycle)", cardName, chosen.Title))
 }
 
 func (a *App) renderDeckOrganizerModal() {

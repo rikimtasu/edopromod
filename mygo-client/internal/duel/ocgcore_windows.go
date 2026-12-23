@@ -705,16 +705,19 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 		return
 	}
 	const (
-		qCode     uint32 = 0x1
-		qPosition uint32 = 0x2
-		qLevel    uint32 = 0x10
-		qRank     uint32 = 0x20
-		qAttack   uint32 = 0x100
-		qDefense  uint32 = 0x200
-		qOverlay  uint32 = 0x10000
-		qCounters uint32 = 0x20000
-		qEnd      uint32 = 0x80000000
-		qFlags           = qCode | qPosition | qLevel | qRank | qAttack | qDefense | qOverlay | qCounters
+		qCode       uint32 = 0x1
+		qPosition   uint32 = 0x2
+		qLevel      uint32 = 0x10
+		qRank       uint32 = 0x20
+		qAttack     uint32 = 0x100
+		qDefense    uint32 = 0x200
+		qOverlay    uint32 = 0x10000
+		qCounters   uint32 = 0x20000
+		qIsDisabled uint32 = 0x100000
+		qStatus     uint32 = 0x200000
+		qIsPublic   uint32 = 0x400000
+		qEnd        uint32 = 0x80000000
+		qFlags             = qCode | qPosition | qLevel | qRank | qAttack | qDefense | qOverlay | qCounters | qIsDisabled | qStatus | qIsPublic
 	)
 
 	queryLoc := func(rawTeam uint8, loc uint32) []*FieldCard {
@@ -801,6 +804,18 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 						}
 						fc.Counters = total
 					}
+				case qIsDisabled:
+					if len(dataBuf) >= 4 {
+						fc.Disabled = binary.LittleEndian.Uint32(dataBuf[0:4]) != 0
+					}
+				case qStatus:
+					if len(dataBuf) >= 4 {
+						fc.Status = binary.LittleEndian.Uint32(dataBuf[0:4])
+					}
+				case qIsPublic:
+					if len(dataBuf) >= 4 {
+						fc.Public = binary.LittleEndian.Uint32(dataBuf[0:4]) != 0
+					}
 				}
 				if pos+2 > len(buf) {
 					break
@@ -808,6 +823,7 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 				chunkLen = int(binary.LittleEndian.Uint16(buf[pos : pos+2]))
 				pos += 2
 			}
+			fc.ApplyStatusFlags(st.DB)
 			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 				st.MaskHiddenOpponentCard(fc)
 			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {

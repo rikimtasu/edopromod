@@ -191,7 +191,7 @@ func (a *App) renderReplays() {
 					s.Background(theme.ColorCanvas),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.ColorBorder),
-					s.Padding(theme.Sp2, padH),
+					s.Padding(theme.Sp1, padH),
 					s.Wrap(true),
 					s.Align(s.Center),
 					s.Gap(theme.Sp2),
@@ -260,7 +260,7 @@ func (a *App) renderReplays() {
 					s.Background(theme.ColorSurface),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.ColorBorder),
-					s.Padding(theme.Sp2, theme.Sp3),
+					s.Padding(theme.Sp1, theme.Sp3),
 					s.Align(s.Center),
 					s.Gap(theme.Sp3),
 				).Children(func() {
@@ -330,14 +330,14 @@ func (a *App) renderReplays() {
 							).OnClick(func() {
 								a.SelectedReplay.Set(rp.Path)
 							}).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(56), s.Background(borderL), s.Shrink(0))
+								ui.Box().Style(s.Width(3), s.Height(42), s.Background(borderL), s.Shrink(0))
 								starChar := "☆"
 								starCol := theme.InkMuted
 								if rMeta.Starred {
 									starChar = "★"
 									starCol = theme.ColorAccent
 								}
-								ui.Box().Style(s.Padding(theme.Sp2, theme.Sp2), s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
+								ui.Box().Style(s.Padding(theme.Sp1, theme.Sp2), s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
 									if rm != nil {
 										rm.ToggleStar(rp.Path)
 										_ = data.SaveReplayMeta(a.Root, rm)
@@ -363,7 +363,7 @@ func (a *App) renderReplays() {
 										})
 									})
 								} else {
-									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp3, theme.Sp3), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp1, theme.Sp3), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
 										ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
 											ui.Text(rp.Name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameC))
 											for _, t := range rMeta.Tags {
@@ -496,131 +496,231 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 			}
 
 			deckFilter := strings.TrimSpace(a.HistoryDeckFilter.Get())
+			sessStart := a.SessionStartedAt.Get()
+			sessRecords := data.FilterMatchRecordsSince(records, sessStart)
+			sessStats, _ := data.ComputeMatchStats(sessRecords)
 			overall, deckStats := data.ComputeMatchStats(records)
 			matchupStats := data.ComputeMatchupStats(records, deckFilter)
+			archStats := data.ComputeArchetypeStats(records, deckFilter)
 			colWin := s.Hex("#3FA982")
 			colLoss := s.Hex("#E06666")
+			colGold := s.Hex("#E5B454")
 
-			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp4, padH), s.Gap(theme.Sp4)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp3, padH), s.Gap(theme.Sp3)).Children(func() {
+				// 0. Live Session Stats Strip (Winrate / Coin / Streak + Reset)
+				ui.Row().Style(
+					s.Width(s.Fill), s.Padding(theme.Sp2, theme.Sp3), s.Radius(8),
+					s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+					s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp3),
+				).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
+						ui.Text("LIVE SESSION").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(fmt.Sprintf("%dW - %dL (%.1f%%)", sessStats.Wins, sessStats.Losses, sessStats.WinRate)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						if sessStats.CoinTotal > 0 {
+							ui.Text(fmt.Sprintf("Coin %.0f%% (%d/%d)", sessStats.CoinWinRate, sessStats.CoinWins, sessStats.CoinTotal)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(colGold))
+						}
+						sessStreak := "—"
+						sessStreakCol := theme.InkMuted
+						if sessStats.Streak > 0 {
+							sessStreak = fmt.Sprintf("W%d", sessStats.Streak)
+							sessStreakCol = colWin
+						} else if sessStats.Streak < 0 {
+							sessStreak = fmt.Sprintf("L%d", -sessStats.Streak)
+							sessStreakCol = colLoss
+						}
+						ui.Text(fmt.Sprintf("Streak %s · Best W%d", sessStreak, sessStats.BestStreak)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(sessStreakCol))
+					})
+					ui.Button("Reset Session").Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.ResetSessionStats()
+					})
+				})
+
 				// 1. Overall KPI summary cards
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
 					renderStatTile(a.T("history.overall"), fmt.Sprintf("%dW - %dL", overall.Wins, overall.Losses), fmt.Sprintf("%.1f%% %s", overall.WinRate, a.T("history.win_rate")), theme.ColorAccent)
 					renderStatTile(a.T("history.going_first"), fmt.Sprintf("%.1f%%", overall.FirstWinRate), fmt.Sprintf("%dW / %d", overall.FirstWins, overall.FirstTotal), colWin)
 					renderStatTile(a.T("history.going_second"), fmt.Sprintf("%.1f%%", overall.SecondWinRate), fmt.Sprintf("%dW / %d", overall.SecondWins, overall.SecondTotal), theme.DuelViolet)
+					coinVal := "—"
+					if overall.CoinTotal > 0 {
+						coinVal = fmt.Sprintf("%.1f%%", overall.CoinWinRate)
+					}
+					renderStatTile("Coin Flip", coinVal, fmt.Sprintf("%dW / %d", overall.CoinWins, overall.CoinTotal), colGold)
 					streakVal := fmt.Sprintf("W%d", overall.Streak)
 					streakCol := colWin
 					if overall.Streak < 0 {
 						streakVal = fmt.Sprintf("L%d", -overall.Streak)
 						streakCol = colLoss
 					}
-					renderStatTile(a.T("history.streak"), streakVal, fmt.Sprintf("%d total", overall.Total), streakCol)
+					renderStatTile(a.T("history.streak"), streakVal, fmt.Sprintf("Best W%d · %d total", overall.BestStreak, overall.Total), streakCol)
 				})
 
-				// 2. Per-Deck Win Rates (click any deck row to filter Matchup Breakdown)
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					if deckFilter != "" {
-						ui.Button("Show All Decks").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
-							a.HistoryDeckFilter.Set("")
-						})
-					}
-				})
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.Background(theme.ColorSurface),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Radius(8),
-					s.Gap(0),
-				).Children(func() {
-					for i, ds := range deckStats {
-						item := ds
-						bBot := 1.0
-						if i == len(deckStats)-1 {
-							bBot = 0
-						}
-						wrCol := theme.ColorInk
-						if item.WinRate >= 55 {
-							wrCol = colWin
-						} else if item.WinRate < 45 {
-							wrCol = colLoss
-						}
-						rowBg := theme.ColorSurface
-						if strings.EqualFold(deckFilter, item.DeckName) {
-							rowBg = theme.AccentSubtle
-						}
-						ui.Row().Style(
-							s.Width(s.Fill),
-							s.Padding(theme.Sp2, theme.Sp3),
-							s.Background(rowBg),
-							s.BorderWidth(0, 0, float32(bBot), 0),
-							s.BorderColor(theme.ColorBorder),
-							s.Align(s.Center),
-							s.Wrap(compact),
-							s.Gap(theme.Sp3),
-							s.Cursor(s.CursorPointer),
-						).OnClick(func() {
-							if strings.EqualFold(a.HistoryDeckFilter.Get(), item.DeckName) {
-								a.HistoryDeckFilter.Set("")
-							} else {
-								a.HistoryDeckFilter.Set(item.DeckName)
-							}
-						}).Children(func() {
-							ui.Text(item.DeckName).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-							ui.Text(fmt.Sprintf("%dW-%dL", item.Wins, item.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%.1f%%", item.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), item.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), item.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
-							ui.Text(fmt.Sprintf("%.1f%s", item.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
-						})
-					}
-				})
-
-				// 2b. Per-Matchup Win-Rate Breakdown
-				muTitle := "Matchup Breakdown (All Decks)"
-				if deckFilter != "" {
-					muTitle = fmt.Sprintf("Matchup Breakdown · %s", deckFilter)
+				// 2. Side-by-side Per-Deck Win Rates & Per-Matchup Breakdown on desktop
+				statsCols := 2
+				if compact {
+					statsCols = 1
 				}
-				ui.Text(muTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-				if len(matchupStats) == 0 {
-					ui.Text("No matches recorded for this deck filter yet.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-				} else {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(8),
-						s.Gap(0),
-					).Children(func() {
-						for i, ms := range matchupStats {
-							bBot := 1.0
-							if i == len(matchupStats)-1 {
-								bBot = 0
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Columns(s.Repeat(statsCols, s.Fr(1))),
+					s.Gap(theme.Sp3),
+				).Children(func() {
+					// 2a. Per-Deck Win Rates (click any deck row to filter Matchup Breakdown)
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							if deckFilter != "" {
+								ui.Button("Show All Decks").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+									a.HistoryDeckFilter.Set("")
+								})
 							}
-							wrCol := theme.ColorInk
-							if ms.WinRate >= 55 {
-								wrCol = colWin
-							} else if ms.WinRate < 45 {
-								wrCol = colLoss
+						})
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(8),
+							s.Gap(0),
+						).Children(func() {
+							for i, ds := range deckStats {
+								item := ds
+								bBot := 1.0
+								if i == len(deckStats)-1 {
+									bBot = 0
+								}
+								wrCol := theme.ColorInk
+								if item.WinRate >= 55 {
+									wrCol = colWin
+								} else if item.WinRate < 45 {
+									wrCol = colLoss
+								}
+								rowBg := theme.ColorSurface
+								if strings.EqualFold(deckFilter, item.DeckName) {
+									rowBg = theme.AccentSubtle
+								}
+								ui.Row().Style(
+									s.Width(s.Fill),
+									s.Padding(theme.Sp2, theme.Sp3),
+									s.Background(rowBg),
+									s.BorderWidth(0, 0, float32(bBot), 0),
+									s.BorderColor(theme.ColorBorder),
+									s.Align(s.Center),
+									s.Wrap(compact),
+									s.Gap(theme.Sp2),
+									s.Cursor(s.CursorPointer),
+								).OnClick(func() {
+									if strings.EqualFold(a.HistoryDeckFilter.Get(), item.DeckName) {
+										a.HistoryDeckFilter.Set("")
+									} else {
+										a.HistoryDeckFilter.Set(item.DeckName)
+									}
+								}).Children(func() {
+									ui.Text(item.DeckName).Style(s.Grow(1), s.MinWidth(90), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+									ui.Text(fmt.Sprintf("%dW-%dL", item.Wins, item.Losses)).Style(s.Width(64), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%.1f%%", item.WinRate)).Style(s.Width(54), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), item.FirstWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), item.SecondWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%.1f%s", item.AvgTurns, a.T("history.turns"))).Style(s.Width(44), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+								})
 							}
-							ui.Row().Style(
+						})
+					})
+
+					// 2b. Per-Matchup Win-Rate Breakdown
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+						muTitle := "Matchup Breakdown (All Decks)"
+						if deckFilter != "" {
+							muTitle = fmt.Sprintf("Matchup Breakdown · %s", deckFilter)
+						}
+						ui.Text(muTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						if len(matchupStats) == 0 {
+							ui.Text("No matches recorded for this deck filter yet.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+						} else {
+							ui.Column().Style(
 								s.Width(s.Fill),
-								s.Padding(theme.Sp2, theme.Sp3),
-								s.BorderWidth(0, 0, float32(bBot), 0),
+								s.Background(theme.ColorSurface),
+								s.BorderWidth(1),
 								s.BorderColor(theme.ColorBorder),
-								s.Align(s.Center),
-								s.Wrap(compact),
-								s.Gap(theme.Sp3),
+								s.Radius(8),
+								s.Gap(0),
 							).Children(func() {
-								ui.Text("vs "+ms.Opponent).Style(s.Grow(1), s.MinWidth(120), s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-								ui.Text(fmt.Sprintf("%dW-%dL", ms.Wins, ms.Losses)).Style(s.Width(72), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-								ui.Text(fmt.Sprintf("%.1f%%", ms.WinRate)).Style(s.Width(64), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
-								ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), ms.FirstWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
-								ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), ms.SecondWinRate)).Style(s.Width(84), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
-								ui.Text(fmt.Sprintf("%.1f%s", ms.AvgTurns, a.T("history.turns"))).Style(s.Width(48), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+								for i, ms := range matchupStats {
+									bBot := 1.0
+									if i == len(matchupStats)-1 {
+										bBot = 0
+									}
+									wrCol := theme.ColorInk
+									if ms.WinRate >= 55 {
+										wrCol = colWin
+									} else if ms.WinRate < 45 {
+										wrCol = colLoss
+									}
+									ui.Row().Style(
+										s.Width(s.Fill),
+										s.Padding(theme.Sp2, theme.Sp3),
+										s.BorderWidth(0, 0, float32(bBot), 0),
+										s.BorderColor(theme.ColorBorder),
+										s.Align(s.Center),
+										s.Wrap(compact),
+										s.Gap(theme.Sp2),
+									).Children(func() {
+										ui.Text("vs "+ms.Opponent).Style(s.Grow(1), s.MinWidth(90), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+										ui.Text(fmt.Sprintf("%dW-%dL", ms.Wins, ms.Losses)).Style(s.Width(64), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%.1f%%", ms.WinRate)).Style(s.Width(54), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), ms.FirstWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), ms.SecondWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%.1f%s", ms.AvgTurns, a.T("history.turns"))).Style(s.Width(44), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+									})
+								}
 							})
 						}
+					})
+				})
+
+				// 2c. Detected Opponent Archetype Breakdown
+				if len(archStats) > 0 {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+						archTitle := "Opponent Archetypes (Auto-Detected)"
+						if deckFilter != "" {
+							archTitle = fmt.Sprintf("Opponent Archetypes · %s", deckFilter)
+						}
+						ui.Text(archTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(8),
+							s.Gap(0),
+						).Children(func() {
+							for i, as := range archStats {
+								bBot := 1.0
+								if i == len(archStats)-1 {
+									bBot = 0
+								}
+								wrCol := theme.ColorInk
+								if as.WinRate >= 55 {
+									wrCol = colWin
+								} else if as.WinRate < 45 {
+									wrCol = colLoss
+								}
+								ui.Row().Style(
+									s.Width(s.Fill),
+									s.Padding(theme.Sp2, theme.Sp3),
+									s.BorderWidth(0, 0, float32(bBot), 0),
+									s.BorderColor(theme.ColorBorder),
+									s.Align(s.Center),
+									s.Wrap(compact),
+									s.Gap(theme.Sp2),
+								).Children(func() {
+									ui.Text(as.Archetype).Style(s.Grow(1), s.MinWidth(90), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+									ui.Text(fmt.Sprintf("%dW-%dL", as.Wins, as.Losses)).Style(s.Width(64), s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%.1f%%", as.WinRate)).Style(s.Width(54), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(wrCol), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.first"), as.FirstWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(colWin), s.Shrink(0))
+									ui.Text(fmt.Sprintf("%s %.0f%%", a.T("history.second"), as.SecondWinRate)).Style(s.Width(72), s.FontSize(theme.TypeXS), s.TextColor(theme.DuelViolet), s.Shrink(0))
+								})
+							}
+						})
 					})
 				}
 
@@ -677,9 +777,24 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 								ui.Text(resLabel).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(resCol))
 							})
 							ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(2)).Children(func() {
-								ui.Text(fmt.Sprintf("%s  vs  %s", rec.DeckName, rec.Opponent)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-								meta := fmt.Sprintf("%s · %s · %d%s · LP %d / %d · %s",
-									strings.ToUpper(rec.Mode), orderLabel, rec.Turns, a.T("history.turns"),
+								ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+									ui.Text(fmt.Sprintf("%s  vs  %s", rec.DeckName, rec.Opponent)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+									if arch := strings.TrimSpace(rec.OpponentArchetype); arch != "" && arch != "Unknown" {
+										ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(theme.AccentSubtle), s.Shrink(0)).Children(func() {
+											ui.Text(arch).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+										})
+									}
+								})
+								coinTag := ""
+								if rec.CoinKnown {
+									if rec.WonCoin {
+										coinTag = " · Coin W"
+									} else {
+										coinTag = " · Coin L"
+									}
+								}
+								meta := fmt.Sprintf("%s · %s%s · %d%s · LP %d / %d · %s",
+									strings.ToUpper(rec.Mode), orderLabel, coinTag, rec.Turns, a.T("history.turns"),
 									rec.FinalLP0, rec.FinalLP1, rec.Timestamp.Format("2006-01-02 15:04"))
 								ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							})

@@ -32,8 +32,8 @@ func (a *App) renderJukeboxModal() {
 		filter := strings.ToLower(strings.TrimSpace(a.JukeboxFilter.Get()))
 		query := strings.ToLower(strings.TrimSpace(a.JukeboxQuery.Get()))
 
-		modalW := s.Width(580)
-		pad := theme.Sp5
+		modalW := s.Width(640)
+		pad := theme.Sp4
 		if compact {
 			modalW = s.Width(s.Fill)
 			pad = theme.Sp3
@@ -49,14 +49,14 @@ func (a *App) renderJukeboxModal() {
 		).Children(func() {
 			ui.Column().Style(
 				modalW,
-				s.MaxWidth(580),
-				s.MaxHeight(680),
+				s.MaxWidth(640),
+				s.MaxHeight(720),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
 				s.BorderColor(theme.AccentBorder),
 				s.Radius(10),
 				s.Padding(pad),
-				s.Gap(theme.Sp3),
+				s.Gap(theme.Sp2),
 				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 				s.Enter(s.Opacity(0), s.Scale(0.95), s.Y(12)),
 				s.Exit(s.Opacity(0), s.Scale(0.96), s.Y(8)),

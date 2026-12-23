@@ -144,7 +144,7 @@ func (a *App) renderCardInspector(fullWidth bool) {
 
 func (a *App) renderDeckCanvas(compact bool) {
 	cols := 10
-	pad := theme.Sp3
+	pad := theme.Sp2
 	if compact {
 		cols = 6
 		pad = theme.Sp2
@@ -156,8 +156,8 @@ func (a *App) renderDeckCanvas(compact bool) {
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorder),
-			s.Padding(theme.Sp2, theme.Sp3),
-			s.Gap(theme.Sp2),
+			s.Padding(6, theme.Sp2),
+			s.Gap(4),
 			s.Shrink(0),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(compact), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -314,7 +314,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 				fu, sy, xy, lk := d.ExtraBreakdown(db)
 				val := data.ValidateDeck(d, db, bl)
 
-				ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Gap(theme.Sp3)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Gap(theme.Sp2)).Children(func() {
 					if !val.Legal {
 						a.renderLegalityBanner(d, db, bl, val)
 					}
@@ -348,8 +348,8 @@ func (a *App) renderDeckSection(
 		s.BorderWidth(1),
 		s.BorderColor(theme.ColorBorder),
 		s.Radius(6),
-		s.Padding(theme.Sp2, theme.Sp3),
-		s.Gap(theme.Sp2),
+		s.Padding(6, theme.Sp2),
+		s.Gap(theme.Sp1),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -373,7 +373,7 @@ func (a *App) renderDeckSection(
 		if len(cards) == 0 {
 			ui.Box().Style(
 				s.Width(s.Fill),
-				s.Height(56),
+				s.Height(40),
 				s.Background(theme.ColorCanvas),
 				s.BorderWidth(1),
 				s.BorderColor(theme.ColorBorder),
@@ -756,12 +756,12 @@ func (a *App) renderCardPool(fullWidth bool) {
 
 				ui.Row().Style(
 					s.Width(s.Fill),
-					s.Height(68),
+					s.Height(58),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.BorderSubtle),
 					s.Align(s.Center),
 					s.Gap(8),
-					s.Padding(4, 10, 4, 0),
+					s.Padding(3, 8, 3, 0),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(theme.ColorSurfaceHover)),
 				).OnClick(func() {
@@ -1497,15 +1497,21 @@ func (a *App) launchConfiguredHandTest() {
 	if err != nil || hand <= 0 {
 		hand = 5
 	}
+	oppHand := append([]uint32(nil), a.HandTestOppHand.Get()...)
 	a.LaunchDuel(DuelLaunchConfig{
-		Mode:       "handtest",
-		Title:      "Test Hand · " + d.Name,
-		PlayerName: a.SetNickname.Get(),
-		PlayerDeck: d.Clone(),
-		StartLP:    lp,
-		StartHand:  hand,
-		MasterRule: a.HandTestRule.Get(),
-		NoShuffle:  a.HandTestNoShuffle.Get(),
+		Mode:                 "handtest",
+		Title:                "Test Hand · " + d.Name,
+		PlayerName:           a.SetNickname.Get(),
+		PlayerDeck:           d.Clone(),
+		StartLP:              lp,
+		StartHand:            hand,
+		MasterRule:           a.HandTestRule.Get(),
+		NoShuffle:            a.HandTestNoShuffle.Get(),
+		PlayerStartingHand:   filterHandForDeck(d, a.HandTestStartHand.Get()),
+		OpponentStartingHand: oppHand,
+		InjectOpponentHand:   len(oppHand) > 0,
+		PeekOpponentHand:     len(oppHand) > 0,
+		TakeOverOpponent:     len(oppHand) > 0,
 	})
 }
 
@@ -1521,8 +1527,12 @@ func (a *App) renderHandTestSettingsModal() {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 		).Children(func() {
+			maxHand, _ := strconv.Atoi(strings.TrimSpace(a.HandTestHand.Get()))
+			if maxHand <= 0 || maxHand > 15 {
+				maxHand = 5
+			}
 			ui.Column().Style(
-				s.Width(400),
+				s.Width(460),
 				s.Background(theme.BgGlassDeep),
 				s.BorderWidth(1.5),
 				s.BorderColor(theme.BorderGold),
@@ -1543,6 +1553,8 @@ func (a *App) renderHandTestSettingsModal() {
 				formRow("No Shuffle Deck", func() {
 					ui.Switch(a.HandTestNoShuffle, "")
 				})
+				a.renderCustomHandPicker("Custom Starting Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 128)
+				a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
 					ui.Button("Close").OnClick(func() { a.HandTestOpen.Set(false) })
 					ui.PrimaryButton("Start Test Hand").OnClick(func() {

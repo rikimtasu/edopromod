@@ -25,10 +25,10 @@ func (a *App) renderServers() {
 			return
 		}
 
-		// Desktop 1440px: 260px flat Server Rail + Rooms Workspace
+		// Desktop 1440px: 236px flat Server Rail + Rooms Workspace
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 			ui.Column().Style(
-				s.Width(260),
+				s.Width(236),
 				s.Shrink(0),
 				s.Height(s.Fill),
 				s.Background(theme.ColorSurface),
@@ -38,7 +38,7 @@ func (a *App) renderServers() {
 			).Children(func() {
 				ui.Box().Style(
 					s.Width(s.Fill),
-					s.Padding(theme.Sp3, theme.Sp4),
+					s.Padding(theme.Sp2, theme.Sp3),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.ColorBorder),
 				).Children(func() {
@@ -73,7 +73,7 @@ func (a *App) renderServers() {
 									a.SelectedServer.Set(idx)
 									a.RefreshRooms()
 								}).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(56), s.Background(borderL), s.Shrink(0))
+									ui.Box().Style(s.Width(3), s.Height(46), s.Background(borderL), s.Shrink(0))
 									pingText := "..."
 									pingCol := theme.InkMuted
 									dotCol := theme.InkMuted
@@ -95,7 +95,7 @@ func (a *App) renderServers() {
 									ui.Row().Style(
 										s.Grow(1),
 										s.MinWidth(0),
-										s.Padding(theme.Sp2, theme.Sp3),
+										s.Padding(theme.Sp1, theme.Sp3),
 										s.Align(s.Center),
 										s.Justify(s.SpaceBetween),
 										s.Gap(theme.Sp2),
@@ -200,7 +200,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 		// Row 1: Nickname, SrvPro quick-join (when SrvPro server selected), Host, Direct IP, Refresh
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Padding(theme.Sp2, padH),
+			s.Padding(theme.Sp1, padH),
 			s.Wrap(true),
 			s.Align(s.Center),
 			s.Gap(theme.Sp2),
@@ -251,7 +251,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 		if !compact {
 			ui.Row().Style(
 				s.Width(s.Fill),
-				s.Padding(theme.Sp1, padH, theme.Sp2, padH),
+				s.Padding(2, padH, theme.Sp1, padH),
 				s.Wrap(true),
 				s.Align(s.Center),
 				s.Gap(theme.Sp2),
@@ -313,7 +313,7 @@ func (a *App) renderRoomsList(compact bool) {
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(theme.ColorBorder),
-				s.Padding(theme.Sp2, theme.Sp3),
+				s.Padding(theme.Sp1, theme.Sp3),
 				s.Align(s.Center),
 				s.Gap(theme.Sp2),
 			).Children(func() {
@@ -448,7 +448,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		s.Background(theme.ColorCanvas),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp2, theme.Sp3),
+		s.Padding(theme.Sp1, theme.Sp3),
 		s.Align(s.Center),
 		s.Gap(theme.Sp2),
 		s.Hover(s.Background(theme.ColorSurfaceHover)),
@@ -770,14 +770,14 @@ func (a *App) renderHostRoomModal() {
 		).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.MaxWidth(580),
+				s.MaxWidth(680),
 				s.MaxHeight(780),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
 				s.BorderColor(theme.AccentBorder),
 				s.Radius(10),
-				s.Padding(theme.Sp5),
-				s.Gap(theme.Sp3),
+				s.Padding(theme.Sp4),
+				s.Gap(theme.Sp2),
 				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
 			).Children(func() {
 				// Modal Header

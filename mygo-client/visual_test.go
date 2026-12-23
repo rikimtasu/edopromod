@@ -434,10 +434,10 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	dc.Version.Set(dc.Version.Get() + 1)
 	tr.Frame()
 	fieldAfter := tr.Image()
-	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(460, 590, 590, 720)); changed < 500 {
+	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(455, 465, 585, 578)); changed < 500 {
 		t.Fatalf("Field Spell art did not change the rendered field slot enough: changed pixels=%d", changed)
 	}
-	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(16, 8, 58, 52)); changed > 4 {
+	if changed := changedPixelsIn(fieldBefore, fieldAfter, image.Rect(402, 838, 438, 874)); changed > 4 {
 		t.Fatalf("local avatar moved away from the local HUD when raw team changed: changed pixels=%d", changed)
 	}
 	saveShot(t, tr, outDir, "15_field_spell_active_chain.png")

@@ -471,6 +471,116 @@ func (a *App) renderConsistencyModal() {
 						})
 					})
 
+					// 2b. Multi-Condition Combo Odds Calculator (Multivariate Hypergeometric AND/OR)
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(6),
+						s.Padding(10),
+						s.Gap(8),
+					).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+							ui.Text("MULTI-CONDITION COMBO ODDS (EXACT)").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Button("Auto-Fill from Deck").Style(s.Padding(2, 8), s.FontSize(10.5)).OnClick(func() {
+								sC, eC, hC, gC := 0, 0, 0, 0
+								for _, m := range rep.Metrics {
+									switch m.Key {
+									case "starter":
+										sC = m.Copies
+									case "extender":
+										eC = m.Copies
+									case "handtrap":
+										hC = m.Copies
+									case "brick", "garnet":
+										gC = m.Copies
+									}
+								}
+								if sC+eC+hC+gC <= rep.MainCount {
+									a.ComboStarterCopies.Set(sC)
+									a.ComboExtenderCopies.Set(eC)
+									a.ComboHandtrapCopies.Set(hC)
+									a.ComboGarnetCopies.Set(gC)
+								}
+							})
+						})
+
+						ui.Dynamic(func() {
+							sC, sMin := a.ComboStarterCopies.Get(), a.ComboStarterMin.Get()
+							eC, eMin := a.ComboExtenderCopies.Get(), a.ComboExtenderMin.Get()
+							hC, hMin := a.ComboHandtrapCopies.Get(), a.ComboHandtrapMin.Get()
+							gC, gMax := a.ComboGarnetCopies.Get(), a.ComboGarnetMax.Get()
+
+							conds := []data.ComboCondition{
+								{Name: "Starters", Copies: sC, Min: sMin, Max: -1},
+								{Name: "Extenders", Copies: eC, Min: eMin, Max: -1},
+								{Name: "Handtraps", Copies: hC, Min: hMin, Max: -1},
+								{Name: "Garnets", Copies: gC, Min: 0, Max: gMax},
+							}
+							combo := data.ComputeComboOdds(rep.MainCount, conds)
+							totalPool := sC + eC + hC + gC
+
+							renderPoolRow := func(label string, copiesSig, boundSig *ui.Signal[int], isMax bool, col s.Color) {
+								cVal := copiesSig.Get()
+								bVal := boundSig.Get()
+								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+									ui.Text(label).Style(s.Width(86), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(col))
+									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+										ui.Text("Copies:").Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+										ui.Button("-").Style(s.Padding(1, 7), s.FontSize(10.5)).OnClick(func() {
+											if v := copiesSig.Get(); v > 0 {
+												copiesSig.Set(v - 1)
+											}
+										})
+										ui.Text(fmt.Sprintf("%2d", cVal)).Style(s.Width(22), s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+										ui.Button("+").Style(s.Padding(1, 7), s.FontSize(10.5)).OnClick(func() {
+											if v := copiesSig.Get(); v < rep.MainCount {
+												copiesSig.Set(v + 1)
+											}
+										})
+									})
+									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+										prefix := "Min:"
+										op := "≥"
+										if isMax {
+											prefix = "Max:"
+											op = "≤"
+										}
+										ui.Text(prefix).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+										ui.Button("-").Style(s.Padding(1, 7), s.FontSize(10.5)).OnClick(func() {
+											if v := boundSig.Get(); v > 0 {
+												boundSig.Set(v - 1)
+											}
+										})
+										ui.Text(fmt.Sprintf("%s %d", op, bVal)).Style(s.Width(32), s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+										ui.Button("+").Style(s.Padding(1, 7), s.FontSize(10.5)).OnClick(func() {
+											if v := boundSig.Get(); v < 5 {
+												boundSig.Set(v + 1)
+											}
+										})
+									})
+								})
+							}
+
+							ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+								renderPoolRow("Starters", a.ComboStarterCopies, a.ComboStarterMin, false, theme.ColorAccent)
+								renderPoolRow("Extenders", a.ComboExtenderCopies, a.ComboExtenderMin, false, psctEffColor)
+								renderPoolRow("Handtraps", a.ComboHandtrapCopies, a.ComboHandtrapMin, false, theme.DuelCyan)
+								renderPoolRow("Garnets", a.ComboGarnetCopies, a.ComboGarnetMax, true, theme.DuelCrimson)
+							})
+
+							if totalPool > rep.MainCount {
+								ui.Text(fmt.Sprintf("Pool sum (%d) exceeds Main Deck (%d) — reduce copy counts.", totalPool, rep.MainCount)).Style(s.FontSize(10.5), s.TextColor(theme.DuelCrimson))
+							} else {
+								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10)).Children(func() {
+									renderStatKPI("Combo Going 1st (5)", fmt.Sprintf("%.1f%%", combo.First*100), theme.ColorAccent)
+									renderStatKPI("Combo Going 2nd (6)", fmt.Sprintf("%.1f%%", combo.Second*100), psctEffColor)
+								})
+							}
+						})
+					})
+
 					// 3. Inline Sample Hand Simulator
 					ui.Column().Style(
 						s.Width(s.Fill),

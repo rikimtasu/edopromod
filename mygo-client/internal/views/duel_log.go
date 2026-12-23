@@ -97,7 +97,7 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 						continue
 					}
 
-					badge, badgeCol := logKindBadge(ev.Kind, ev.Text)
+					badge, badgeCol := logKindBadge(ev.Kind, ev.Text, ev.SummonMethod)
 					sideCol := theme.ColorBorder
 					whoLbl := ""
 					switch ev.Player {
@@ -110,61 +110,119 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 					}
 
 					clickable := ev.CardCode > 0
-					row := ui.Row().Style(
+					cardBox := ui.Column().Style(
 						s.Width(s.Fill),
 						s.Padding(5, 7),
 						s.Radius(5),
 						s.Background(theme.ColorCanvas),
 						s.BorderWidth(1, 1, 1, 3),
 						s.BorderColor(sideCol.Alpha(0.75)),
-						s.Align(s.Center),
-						s.Gap(7),
-						s.Hover(s.Background(theme.BgElevated)),
+						s.Gap(5),
 					)
-					if clickable {
-						code := ev.CardCode
-						player := ev.Player
-						if player < 0 {
-							player = 0
-						}
-						row = row.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
-							dc.SelectedCard.Set(&duel.FieldCard{
-								Code: code,
-								Con:  player,
-								Pos:  duel.PosFaceUpAttack,
+					cardBox.Children(func() {
+						row := ui.Row().Style(
+							s.Width(s.Fill),
+							s.Align(s.Center),
+							s.Gap(7),
+							s.Radius(4),
+							s.Hover(s.Background(theme.BgElevated)),
+						)
+						if clickable {
+							code := ev.CardCode
+							player := ev.Player
+							if player < 0 {
+								player = 0
+							}
+							row = row.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
+								dc.SelectedCard.Set(&duel.FieldCard{
+									Code: code,
+									Con:  player,
+									Pos:  duel.PosFaceUpAttack,
+								})
 							})
-						})
-					}
-					row.Children(func() {
-						if ev.CardCode > 0 && dc.App != nil && dc.App.Art != nil {
-							ui.Image(dc.App.Art.Get(ev.CardCode)).Fit(ui.Cover).Style(s.Width(22), s.Height(32), s.Radius(2), s.Shrink(0))
 						}
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-									ui.Box().Style(
-										s.Padding(1, 5),
-										s.Radius(3),
-										s.Background(badgeCol.Alpha(0.16)),
-										s.BorderWidth(1),
-										s.BorderColor(badgeCol.Alpha(0.6)),
-									).Children(func() {
-										ui.Text(badge).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(badgeCol))
+						row.Children(func() {
+							if ev.CardCode > 0 && dc.App != nil && dc.App.Art != nil {
+								ui.Image(dc.App.Art.Get(ev.CardCode)).Fit(ui.Cover).Style(s.Width(22), s.Height(32), s.Radius(2), s.Shrink(0))
+							}
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+										ui.Box().Style(
+											s.Padding(1, 5),
+											s.Radius(3),
+											s.Background(badgeCol.Alpha(0.16)),
+											s.BorderWidth(1),
+											s.BorderColor(badgeCol.Alpha(0.6)),
+										).Children(func() {
+											ui.Text(badge).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(badgeCol))
+										})
+										if whoLbl != "" {
+											ui.Text(whoLbl).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(sideCol))
+										}
 									})
-									if whoLbl != "" {
-										ui.Text(whoLbl).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(sideCol))
+									if ev.Phase != "" && ev.Turn > 0 {
+										ui.Text(ev.Phase).Style(s.FontSize(9), s.TextColor(theme.TextDim))
 									}
 								})
-								if ev.Phase != "" && ev.Turn > 0 {
-									ui.Text(ev.Phase).Style(s.FontSize(9), s.TextColor(theme.TextDim))
+								txtCol := theme.ColorInk
+								if ev.Kind == duel.LogMove || ev.Kind == duel.LogSystem {
+									txtCol = theme.InkSecondary
 								}
+								ui.Text(cleanLogText(ev.Text)).Style(s.FontSize(12), s.LineHeight(1.35), s.TextColor(txtCol))
 							})
-							txtCol := theme.ColorInk
-							if ev.Kind == duel.LogMove || ev.Kind == duel.LogSystem {
-								txtCol = theme.InkSecondary
-							}
-							ui.Text(cleanLogText(ev.Text)).Style(s.FontSize(12), s.LineHeight(1.35), s.TextColor(txtCol))
 						})
+
+						// Nested Summon Materials (Master Duel-style indented material tree under Fusion/Synchro/Xyz/Link/Ritual/Tribute Summons)
+						if len(ev.Materials) > 0 {
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Padding(3, 0, 1, 8),
+								s.BorderWidth(0, 0, 0, 2),
+								s.BorderColor(badgeCol.Alpha(0.55)),
+								s.Gap(3),
+							).Children(func() {
+								ui.Text(fmt.Sprintf("└ Materials (%d)", len(ev.Materials))).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
+								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+									for _, mat := range ev.Materials {
+										m := mat
+										mPlayer := ev.Player
+										if mPlayer < 0 {
+											mPlayer = 0
+										}
+										chip := ui.Row().Style(
+											s.Align(s.Center),
+											s.Gap(4),
+											s.Padding(2, 5),
+											s.Radius(4),
+											s.Background(theme.BgElevated),
+											s.BorderWidth(1),
+											s.BorderColor(theme.ColorBorder),
+											s.Hover(s.BorderColor(badgeCol.Alpha(0.8))),
+										)
+										if m.Code > 0 {
+											chip = chip.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
+												dc.SelectedCard.Set(&duel.FieldCard{
+													Code: m.Code,
+													Con:  mPlayer,
+													Pos:  duel.PosFaceUpAttack,
+												})
+											})
+										}
+										chip.Children(func() {
+											if m.Code > 0 && dc.App != nil && dc.App.Art != nil {
+												ui.Image(dc.App.Art.Get(m.Code)).Fit(ui.Cover).Style(s.Width(14), s.Height(20), s.Radius(2), s.Shrink(0))
+											}
+											matLabel := m.Name
+											if matLabel == "" && m.Code > 0 {
+												matLabel = fmt.Sprintf("#%d", m.Code)
+											}
+											ui.Text(matLabel).Style(s.FontSize(10), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+										})
+									}
+								})
+							})
+						}
 					})
 				}
 			})
@@ -242,10 +300,25 @@ func matchesLogFilter(kind duel.LogKind, filter string) bool {
 	}
 }
 
-func logKindBadge(kind duel.LogKind, text string) (string, s.Color) {
+func logKindBadge(kind duel.LogKind, text string, summonMethod string) (string, s.Color) {
 	switch kind {
 	case duel.LogSummon:
-		return "SUMMON", s.Hex("#5B9BD5")
+		switch summonMethod {
+		case "Link":
+			return "LINK", s.Hex("#3B82F6")
+		case "Synchro":
+			return "SYNCHRO", s.Hex("#CBD5E1")
+		case "Xyz":
+			return "XYZ", s.Hex("#A78BFA")
+		case "Fusion":
+			return "FUSION", s.Hex("#C084FC")
+		case "Ritual":
+			return "RITUAL", s.Hex("#60A5FA")
+		case "Tribute":
+			return "TRIBUTE", s.Hex("#F59E0B")
+		default:
+			return "SUMMON", s.Hex("#5B9BD5")
+		}
 	case duel.LogChain:
 		return "CHAIN", theme.DuelViolet
 	case duel.LogNegate:

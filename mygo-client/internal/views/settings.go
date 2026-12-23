@@ -21,15 +21,17 @@ func (a *App) renderSettings() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
 			compact := a.isCompact()
-			outerPad := theme.Sp5
-			cardPad := theme.Sp5
-			ctrlW := s.Width(240)
-			sliderW := s.Width(260)
+			outerPad := theme.Sp4
+			cardPad := theme.Sp4
+			ctrlW := s.Width(220)
+			sliderW := s.Width(230)
+			cols := 2
 			if compact {
 				outerPad = theme.Sp3
-				cardPad = theme.Sp4
+				cardPad = theme.Sp3
 				ctrlW = s.Width(s.Fill)
 				sliderW = s.Width(s.Fill)
+				cols = 1
 			}
 
 			ui.Box().Style(
@@ -37,713 +39,820 @@ func (a *App) renderSettings() {
 				s.Align(s.Center),
 				s.Padding(outerPad),
 			).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(theme.Sp4)).Children(func() {
-					// Section 1: Profile & Display
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(10),
-						s.Padding(cardPad),
-						s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
+				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(1320), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(theme.Sp4), s.Align(s.Start)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
+						// Section 1: Profile & Display
+						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Align(s.Center),
-							s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
 							s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0),
-							s.Gap(theme.Sp2),
+							s.Radius(10),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
 						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0),
+								s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0),
+								s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Button("⌨ "+a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+									a.ShortcutsOpen.Set(true)
+								})
 							})
-							ui.Button("⌨ "+a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
-								a.ShortcutsOpen.Set(true)
+							formRow(a.T("settings.display_fullscreen"), func() {
+								ui.Switch(a.DisplayFullscreen, "")
 							})
-						})
-						formRow(a.T("settings.display_fullscreen"), func() {
-							ui.Switch(a.DisplayFullscreen, "")
-						})
-						formRow(a.T("settings.display_resolution"), func() {
-							ui.Dynamic(func() {
-								modes := a.DisplayModes
-								if len(modes) == 0 {
-									modes = []string{a.DisplayResolution.Peek()}
-								}
-								ui.Select(a.DisplayResolution, modes).Style(ctrlW)
+							formRow(a.T("settings.display_resolution"), func() {
+								ui.Dynamic(func() {
+									modes := a.DisplayModes
+									if len(modes) == 0 {
+										modes = []string{a.DisplayResolution.Peek()}
+									}
+									ui.Select(a.DisplayResolution, modes).Style(ctrlW)
+								})
 							})
-						})
 
-						formRow(a.T("settings.ui_language"), func() {
-							ui.Select(a.SetUILang, i18n.Options()).Style(ctrlW)
-						})
-						formRow(a.T("settings.nickname"), func() {
-							ui.TextInput(a.SetNickname).Style(ctrlW)
-						})
-						formRow(a.T("settings.player_avatar"), func() {
-							ui.Dynamic(func() {
-								avatarPath := a.SetPlayerAvatar.Get()
-								_ = a.Art.Version.Get()
-								label := a.T("common.default")
-								if avatarPath != "" {
-									label = filepath.Base(avatarPath)
-								}
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									if avatar := a.Art.PlayerAvatar(); avatar != nil {
-										ui.Image(avatar).Fit(ui.Cover).Style(s.Width(30), s.Height(30), s.Radius(15), s.Shrink(0))
-									} else {
-										ui.Box().Style(s.Width(30), s.Height(30), s.Radius(15), s.Background(theme.AccentSubtle), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
-											ui.Text("P").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-										})
-									}
-									ui.Text(label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(120), s.SingleLine(true))
-									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										go func() {
-											if path, ok := data.PickImageFile("Select Player Avatar", filepath.Join(a.Root, "textures")); ok && path != "" {
-												if a.Art.SetCustomPlayerAvatar(path) {
-													a.uiDo(func() {
-														a.SetPlayerAvatar.Set(path)
-														a.saveSettings()
-													})
-												}
-											}
-										}()
-									})
+							formRow(a.T("settings.ui_language"), func() {
+								ui.Select(a.SetUILang, i18n.Options()).Style(ctrlW)
+							})
+							formRow(a.T("settings.nickname"), func() {
+								ui.TextInput(a.SetNickname).Style(ctrlW)
+							})
+							formRow(a.T("settings.player_avatar"), func() {
+								ui.Dynamic(func() {
+									avatarPath := a.SetPlayerAvatar.Get()
+									_ = a.Art.Version.Get()
+									label := a.T("common.default")
 									if avatarPath != "" {
-										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.Art.SetCustomPlayerAvatar("")
-											a.SetPlayerAvatar.Set("")
-											a.saveSettings()
-										})
+										label = filepath.Base(avatarPath)
 									}
-								})
-							})
-						})
-						formRow(a.T("settings.card_language"), func() {
-							ui.Dynamic(func() {
-								langs := a.Languages.Get()
-								if len(langs) == 0 {
-									langs = []string{"English"}
-								}
-								ui.Select(a.SetLanguage, langs).Style(ctrlW)
-							})
-						})
-						formRow(a.T("settings.prefer_ocg_art"), func() {
-							ui.Switch(a.SetPreferOCG, "")
-						})
-						formRow(a.T("settings.show_fps"), func() {
-							ui.Switch(a.SetShowFPS, "")
-						})
-						formRow(a.T("settings.vsync"), func() {
-							ui.Switch(a.SetVSync, "")
-						})
-						formRow(a.T("settings.custom_bg"), func() {
-							ui.Dynamic(func() {
-								bgPath := a.SetCustomBG.Get()
-								lbl := a.T("common.default")
-								if bgPath != "" {
-									lbl = filepath.Base(bgPath)
-								}
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										go func() {
-											if p, ok := data.PickImageFile("Select Custom Background", filepath.Join(a.Root, "textures")); ok && p != "" {
-												if a.Art.SetCustomBackground(p) {
-													a.uiDo(func() {
-														a.SetCustomBG.Set(p)
-														a.saveSettings()
-													})
-												}
-											}
-										}()
-									})
-									if bgPath != "" {
-										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.Art.SetCustomBackground("")
-											a.SetCustomBG.Set("")
-											a.saveSettings()
-										})
-									}
-								})
-							})
-						})
-						formRow(a.T("settings.custom_sleeve"), func() {
-							ui.Dynamic(func() {
-								covPath := a.SetCustomCover.Get()
-								lbl := a.T("common.default")
-								if covPath != "" {
-									lbl = filepath.Base(covPath)
-								}
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										go func() {
-											if p, ok := data.PickImageFile("Select Custom Card Back", filepath.Join(a.Root, "textures")); ok && p != "" {
-												if a.Art.SetCustomCardBack(p) {
-													a.uiDo(func() {
-														a.SetCustomCover.Set(p)
-														a.saveSettings()
-													})
-												}
-											}
-										}()
-									})
-									if covPath != "" {
-										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.Art.SetCustomCardBack("")
-											a.SetCustomCover.Set("")
-											a.saveSettings()
-										})
-									}
-								})
-							})
-						})
-						formRow("3D Duel Field", func() {
-							ui.Switch(a.SetField3D, "")
-						})
-						formRow(a.T("settings.field_spell_backdrop"), func() {
-							ui.Switch(a.SetFieldSpellBackdrop, "")
-						})
-						formRow("Duel Action Speed", func() {
-							ui.Dynamic(func() {
-								cur := a.SetDuelPace.Get()
-								ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
-									for _, opt := range []struct {
-										id, lbl string
-									}{
-										{duel.DuelPaceSlow, "Slow"},
-										{duel.DuelPaceNormal, "Normal"},
-										{duel.DuelPaceFast, "Fast"},
-									} {
-										o := opt
-										if cur == o.id {
-											ui.PrimaryButton(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {})
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										if avatar := a.Art.PlayerAvatar(); avatar != nil {
+											ui.Image(avatar).Fit(ui.Cover).Style(s.Width(30), s.Height(30), s.Radius(15), s.Shrink(0))
 										} else {
-											ui.Button(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-												a.SetDuelPace.Set(o.id)
+											ui.Box().Style(s.Width(30), s.Height(30), s.Radius(15), s.Background(theme.AccentSubtle), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+												ui.Text("P").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											})
+										}
+										ui.Text(label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(120), s.SingleLine(true))
+										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											go func() {
+												if path, ok := data.PickImageFile("Select Player Avatar", filepath.Join(a.Root, "textures")); ok && path != "" {
+													if a.Art.SetCustomPlayerAvatar(path) {
+														a.uiDo(func() {
+															a.SetPlayerAvatar.Set(path)
+															a.saveSettings()
+														})
+													}
+												}
+											}()
+										})
+										if avatarPath != "" {
+											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.Art.SetCustomPlayerAvatar("")
+												a.SetPlayerAvatar.Set("")
 												a.saveSettings()
 											})
 										}
-									}
+									})
 								})
 							})
-						})
-						formRow("Custom Playmat", func() {
-							ui.Dynamic(func() {
-								pmPath := a.SetCustomPlaymat.Get()
-								lbl := a.T("common.default")
-								if pmPath != "" {
-									lbl = filepath.Base(pmPath)
-								}
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										go func() {
-											if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(a.Root, "textures")); ok && p != "" {
-												if a.Art.SetCustomPlaymat(p) {
-													a.uiDo(func() {
-														a.SetCustomPlaymat.Set(p)
-														a.saveSettings()
-													})
+							formRow(a.T("settings.card_language"), func() {
+								ui.Dynamic(func() {
+									langs := a.Languages.Get()
+									if len(langs) == 0 {
+										langs = []string{"English"}
+									}
+									ui.Select(a.SetLanguage, langs).Style(ctrlW)
+								})
+							})
+							formRow(a.T("settings.prefer_ocg_art"), func() {
+								ui.Switch(a.SetPreferOCG, "")
+							})
+							formRow(a.T("settings.show_fps"), func() {
+								ui.Switch(a.SetShowFPS, "")
+							})
+							formRow(a.T("settings.vsync"), func() {
+								ui.Switch(a.SetVSync, "")
+							})
+							formRow(a.T("settings.custom_bg"), func() {
+								ui.Dynamic(func() {
+									bgPath := a.SetCustomBG.Get()
+									lbl := a.T("common.default")
+									if bgPath != "" {
+										lbl = filepath.Base(bgPath)
+									}
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
+										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											go func() {
+												if p, ok := data.PickImageFile("Select Custom Background", filepath.Join(a.Root, "textures")); ok && p != "" {
+													if a.Art.SetCustomBackground(p) {
+														a.uiDo(func() {
+															a.SetCustomBG.Set(p)
+															a.saveSettings()
+														})
+													}
 												}
-											}
-										}()
-									})
-									if pmPath != "" {
-										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.Art.SetCustomPlaymat("")
-											a.SetCustomPlaymat.Set("")
-											a.saveSettings()
+											}()
 										})
+										if bgPath != "" {
+											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.Art.SetCustomBackground("")
+												a.SetCustomBG.Set("")
+												a.saveSettings()
+											})
+										}
+									})
+								})
+							})
+							formRow(a.T("settings.custom_sleeve"), func() {
+								ui.Dynamic(func() {
+									covPath := a.SetCustomCover.Get()
+									lbl := a.T("common.default")
+									if covPath != "" {
+										lbl = filepath.Base(covPath)
 									}
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
+										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											go func() {
+												if p, ok := data.PickImageFile("Select Custom Card Back", filepath.Join(a.Root, "textures")); ok && p != "" {
+													if a.Art.SetCustomCardBack(p) {
+														a.uiDo(func() {
+															a.SetCustomCover.Set(p)
+															a.saveSettings()
+														})
+													}
+												}
+											}()
+										})
+										if covPath != "" {
+											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.Art.SetCustomCardBack("")
+												a.SetCustomCover.Set("")
+												a.saveSettings()
+											})
+										}
+									})
 								})
 							})
+							formRow("3D Duel Field", func() {
+								ui.Switch(a.SetField3D, "")
+							})
+							formRow(a.T("settings.field_spell_backdrop"), func() {
+								ui.Switch(a.SetFieldSpellBackdrop, "")
+							})
+							formRow("Duel Action Speed", func() {
+								ui.Dynamic(func() {
+									cur := a.SetDuelPace.Get()
+									ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+										for _, opt := range []struct {
+											id, lbl string
+										}{
+											{duel.DuelPaceSlow, "Slow"},
+											{duel.DuelPaceNormal, "Normal"},
+											{duel.DuelPaceFast, "Fast"},
+										} {
+											o := opt
+											if cur == o.id {
+												ui.PrimaryButton(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {})
+											} else {
+												ui.Button(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+													a.SetDuelPace.Set(o.id)
+													a.saveSettings()
+												})
+											}
+										}
+									})
+								})
+							})
+							formRow("Custom Playmat", func() {
+								ui.Dynamic(func() {
+									pmPath := a.SetCustomPlaymat.Get()
+									lbl := a.T("common.default")
+									if pmPath != "" {
+										lbl = filepath.Base(pmPath)
+									}
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
+										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											go func() {
+												if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(a.Root, "textures")); ok && p != "" {
+													if a.Art.SetCustomPlaymat(p) {
+														a.uiDo(func() {
+															a.SetCustomPlaymat.Set(p)
+															a.saveSettings()
+														})
+													}
+												}
+											}()
+										})
+										if pmPath != "" {
+											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.Art.SetCustomPlaymat("")
+												a.SetCustomPlaymat.Set("")
+												a.saveSettings()
+											})
+										}
+									})
+								})
+							})
+							// 1-Click Quick Presets discovered from textures/
+							if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
+								formRow(a.T("settings.quick_presets")+" (BG)", func() {
+									ui.Dynamic(func() {
+										cur := a.SetCustomBG.Get()
+										ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+											for _, p := range bgPresets {
+												path := p
+												name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+												active := strings.EqualFold(cur, path)
+												bgCol := theme.ColorCanvas
+												bCol := theme.ColorBorder
+												fgCol := theme.InkMuted
+												if active {
+													bgCol = theme.AccentSubtle
+													bCol = theme.ColorAccent
+													fgCol = theme.ColorAccent
+												}
+												ui.Box().Style(
+													s.Padding(2, 7), s.Radius(4),
+													s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+													s.Cursor(s.CursorPointer),
+												).OnClick(func() {
+													if a.Art.SetCustomBackground(path) {
+														a.SetCustomBG.Set(path)
+														a.saveSettings()
+													}
+												}).Children(func() {
+													ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+												})
+											}
+										})
+									})
+								})
+							}
+							if covPresets := discoverTexturePresets(a.Root, "cover"); len(covPresets) > 0 {
+								formRow(a.T("settings.quick_presets")+" (Sleeve)", func() {
+									ui.Dynamic(func() {
+										cur := a.SetCustomCover.Get()
+										ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+											for _, p := range covPresets {
+												path := p
+												name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+												active := strings.EqualFold(cur, path)
+												bgCol := theme.ColorCanvas
+												bCol := theme.ColorBorder
+												fgCol := theme.InkMuted
+												if active {
+													bgCol = theme.AccentSubtle
+													bCol = theme.ColorAccent
+													fgCol = theme.ColorAccent
+												}
+												ui.Box().Style(
+													s.Padding(2, 7), s.Radius(4),
+													s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+													s.Cursor(s.CursorPointer),
+												).OnClick(func() {
+													if a.Art.SetCustomCardBack(path) {
+														a.SetCustomCover.Set(path)
+														a.saveSettings()
+													}
+												}).Children(func() {
+													ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+												})
+											}
+										})
+									})
+								})
+							}
+							if pmPresets := append(discoverTexturePresets(a.Root, "playmat"), discoverTexturePresets(a.Root, "field")...); len(pmPresets) > 0 {
+								formRow(a.T("settings.quick_presets")+" (Playmat)", func() {
+									ui.Dynamic(func() {
+										cur := a.SetCustomPlaymat.Get()
+										ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
+											for _, p := range pmPresets {
+												path := p
+												name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+												active := strings.EqualFold(cur, path)
+												bgCol := theme.ColorCanvas
+												bCol := theme.ColorBorder
+												fgCol := theme.InkMuted
+												if active {
+													bgCol = theme.AccentSubtle
+													bCol = theme.ColorAccent
+													fgCol = theme.ColorAccent
+												}
+												ui.Box().Style(
+													s.Padding(2, 7), s.Radius(4),
+													s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
+													s.Cursor(s.CursorPointer),
+												).OnClick(func() {
+													if a.Art.SetCustomPlaymat(path) {
+														a.SetCustomPlaymat.Set(path)
+														a.saveSettings()
+													}
+												}).Children(func() {
+													ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
+												})
+											}
+										})
+									})
+								})
+							}
 						})
-						// 1-Click Quick Presets discovered from textures/
-						if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
-							formRow(a.T("settings.quick_presets")+" (BG)", func() {
-								ui.Dynamic(func() {
-									cur := a.SetCustomBG.Get()
-									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
-										for _, p := range bgPresets {
-											path := p
-											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-											active := strings.EqualFold(cur, path)
-											bgCol := theme.ColorCanvas
-											bCol := theme.ColorBorder
-											fgCol := theme.InkMuted
-											if active {
-												bgCol = theme.AccentSubtle
-												bCol = theme.ColorAccent
-												fgCol = theme.ColorAccent
-											}
-											ui.Box().Style(
-												s.Padding(2, 7), s.Radius(4),
-												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
-												s.Cursor(s.CursorPointer),
-											).OnClick(func() {
-												if a.Art.SetCustomBackground(path) {
-													a.SetCustomBG.Set(path)
-													a.saveSettings()
-												}
-											}).Children(func() {
-												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
-											})
-										}
-									})
-								})
-							})
-						}
-						if covPresets := discoverTexturePresets(a.Root, "cover"); len(covPresets) > 0 {
-							formRow(a.T("settings.quick_presets")+" (Sleeve)", func() {
-								ui.Dynamic(func() {
-									cur := a.SetCustomCover.Get()
-									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
-										for _, p := range covPresets {
-											path := p
-											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-											active := strings.EqualFold(cur, path)
-											bgCol := theme.ColorCanvas
-											bCol := theme.ColorBorder
-											fgCol := theme.InkMuted
-											if active {
-												bgCol = theme.AccentSubtle
-												bCol = theme.ColorAccent
-												fgCol = theme.ColorAccent
-											}
-											ui.Box().Style(
-												s.Padding(2, 7), s.Radius(4),
-												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
-												s.Cursor(s.CursorPointer),
-											).OnClick(func() {
-												if a.Art.SetCustomCardBack(path) {
-													a.SetCustomCover.Set(path)
-													a.saveSettings()
-												}
-											}).Children(func() {
-												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
-											})
-										}
-									})
-								})
-							})
-						}
-						if pmPresets := append(discoverTexturePresets(a.Root, "playmat"), discoverTexturePresets(a.Root, "field")...); len(pmPresets) > 0 {
-							formRow(a.T("settings.quick_presets")+" (Playmat)", func() {
-								ui.Dynamic(func() {
-									cur := a.SetCustomPlaymat.Get()
-									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp1), s.Justify(s.End)).Children(func() {
-										for _, p := range pmPresets {
-											path := p
-											name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-											active := strings.EqualFold(cur, path)
-											bgCol := theme.ColorCanvas
-											bCol := theme.ColorBorder
-											fgCol := theme.InkMuted
-											if active {
-												bgCol = theme.AccentSubtle
-												bCol = theme.ColorAccent
-												fgCol = theme.ColorAccent
-											}
-											ui.Box().Style(
-												s.Padding(2, 7), s.Radius(4),
-												s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
-												s.Cursor(s.CursorPointer),
-											).OnClick(func() {
-												if a.Art.SetCustomPlaymat(path) {
-													a.SetCustomPlaymat.Set(path)
-													a.saveSettings()
-												}
-											}).Children(func() {
-												ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
-											})
-										}
-									})
-								})
-							})
-						}
-					})
 
-					// Section 2: Audio Levels & Duel Rules
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(10),
-						s.Padding(cardPad),
-						s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
+						// Section 2: Audio Levels & Duel Rules
+						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Align(s.Center),
-							s.BorderWidth(0, 0, 1, 0),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
 							s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0),
-							s.Gap(theme.Sp2),
+							s.Radius(10),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
 						).Children(func() {
-							ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-							ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-						})
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Align(s.Center),
+								s.BorderWidth(0, 0, 1, 0),
+								s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0),
+								s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							})
 
-						formRow(a.T("settings.sound_effects"), func() {
-							ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Slider(a.SetSoundVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
-								ui.Dynamic(func() {
-									ui.Text(fmt.Sprintf("%d%%", int(a.SetSoundVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+							formRow(a.T("settings.sound_effects"), func() {
+								ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Slider(a.SetSoundVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
+									ui.Dynamic(func() {
+										ui.Text(fmt.Sprintf("%d%%", int(a.SetSoundVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+									})
+									ui.Switch(a.SetEnableSound, "")
 								})
-								ui.Switch(a.SetEnableSound, "")
+							})
+							formRow(a.T("settings.music"), func() {
+								ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Slider(a.SetMusicVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
+									ui.Dynamic(func() {
+										ui.Text(fmt.Sprintf("%d%%", int(a.SetMusicVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+									})
+									ui.Switch(a.SetEnableMusic, "")
+								})
+							})
+							formRow(a.T("settings.auto_chain"), func() {
+								ui.Switch(a.SetAutoChain, "")
+							})
+							formRow(a.T("settings.ignore_deck"), func() {
+								ui.Switch(a.SetNoCheckDeck, "")
+							})
+							formRow(a.T("settings.no_shuffle"), func() {
+								ui.Switch(a.SetNoShuffle, "")
+							})
+							formRow(a.T("settings.auto_save_replay"), func() {
+								ui.Switch(a.SetAutoSaveReplay, "")
+							})
+
+							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
+								ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
 							})
 						})
-						formRow(a.T("settings.music"), func() {
-							ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Slider(a.SetMusicVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
-								ui.Dynamic(func() {
-									ui.Text(fmt.Sprintf("%d%%", int(a.SetMusicVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-								})
-								ui.Switch(a.SetEnableMusic, "")
-							})
-						})
-						formRow(a.T("settings.auto_chain"), func() {
-							ui.Switch(a.SetAutoChain, "")
-						})
-						formRow(a.T("settings.ignore_deck"), func() {
-							ui.Switch(a.SetNoCheckDeck, "")
-						})
-						formRow(a.T("settings.no_shuffle"), func() {
-							ui.Switch(a.SetNoShuffle, "")
-						})
-						formRow(a.T("settings.auto_save_replay"), func() {
-							ui.Switch(a.SetAutoSaveReplay, "")
-						})
 
-						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
-							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
-							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
+						// Section 2B: EDOPro Client Quick Settings
+						ui.Column().Style(
+							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text("Client Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+							})
+
+							formRow("Show scope labels on card art", func() {
+								ui.Switch(a.SetShowScopeLabels, "")
+							})
+							formRow("Hide archetypes in card display", func() {
+								ui.Switch(a.SetHideArchetypes, "")
+							})
+							formRow("Hide passcodes and scopes in card display", func() {
+								ui.Switch(a.SetHidePasscodes, "")
+							})
+							formRow("Filter available WindBots by Master Rule", func() {
+								ui.Switch(a.SetFilterBotsByMR, "")
+							})
+							formRow("UI Scale (%)", func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.TextInput(a.SetUIScale).Placeholder("100").Style(s.Width(72))
+									ui.Text("%").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+									ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+								})
+							})
+							formRow("Skin", func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Select(a.SetSkin, []string{"Default", "Obsidian Gold", "Purple - Obsessed", "Midnight Blue", "Crimson Duel"}).Style(s.Width(170))
+									ui.Button("Reload skin").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										a.saveSettings()
+										a.ShowToast("Skin reloaded: " + a.SetSkin.Get())
+									})
+								})
+							})
+							formRow("Hide hands in replays", func() {
+								ui.Switch(a.SetHideHandsInReplays, "")
+							})
+							formRow("Ignore Deck edit limitations", func() {
+								ui.Switch(a.SetIgnoreDeckLimits, "")
+							})
+							formRow("Don't check for client updates", func() {
+								ui.Switch(a.SetNoCheckUpdates, "")
+							})
+							formRow("Ask for confirmation when clearing Deck", func() {
+								ui.Switch(a.SetConfirmClearDeck, "")
+							})
+							formRow("Save card names in deck files", func() {
+								ui.Switch(a.SetAddCardNames, "")
+							})
 						})
 					})
 
-					// Section 2B: EDOPro Client Quick Settings
-					ui.Column().Style(
-						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
+						// Section 2C: EDOPro Duel Quick Settings
+						ui.Column().Style(
+							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
 						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text("Client Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-							})
-							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
-						})
-
-						formRow("Show scope labels on card art", func() {
-							ui.Switch(a.SetShowScopeLabels, "")
-						})
-						formRow("Hide archetypes in card display", func() {
-							ui.Switch(a.SetHideArchetypes, "")
-						})
-						formRow("Hide passcodes and scopes in card display", func() {
-							ui.Switch(a.SetHidePasscodes, "")
-						})
-						formRow("Filter available WindBots by Master Rule", func() {
-							ui.Switch(a.SetFilterBotsByMR, "")
-						})
-						formRow("UI Scale (%)", func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.TextInput(a.SetUIScale).Placeholder("100").Style(s.Width(72))
-								ui.Text("%").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-								ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
-							})
-						})
-						formRow("Skin", func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Select(a.SetSkin, []string{"Default", "Obsidian Gold", "Purple - Obsessed", "Midnight Blue", "Crimson Duel"}).Style(s.Width(170))
-								ui.Button("Reload skin").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-									a.saveSettings()
-									a.ShowToast("Skin reloaded: " + a.SetSkin.Get())
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text("Duel Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
+								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
 							})
-						})
-						formRow("Hide hands in replays", func() {
-							ui.Switch(a.SetHideHandsInReplays, "")
-						})
-						formRow("Ignore Deck edit limitations", func() {
-							ui.Switch(a.SetIgnoreDeckLimits, "")
-						})
-						formRow("Don't check for client updates", func() {
-							ui.Switch(a.SetNoCheckUpdates, "")
-						})
-						formRow("Ask for confirmation when clearing Deck", func() {
-							ui.Switch(a.SetConfirmClearDeck, "")
-						})
-						formRow("Save card names in deck files", func() {
-							ui.Switch(a.SetAddCardNames, "")
-						})
-					})
 
-					// Section 2C: EDOPro Duel Quick Settings
-					ui.Column().Style(
-						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
-						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text("Duel Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							formRow("Mute opponents", func() {
+								ui.Switch(a.SetMuteOpponents, "")
 							})
-							ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
-						})
-
-						formRow("Mute opponents", func() {
-							ui.Switch(a.SetMuteOpponents, "")
-						})
-						formRow("Mute spectators", func() {
-							ui.Switch(a.SetMuteSpectators, "")
-						})
-						formRow("Quick animations", func() {
-							ui.Switch(a.SetQuickAnimations, "")
-						})
-						formRow("Topdown field view", func() {
-							ui.Switch(a.SetTopdownField, "")
-						})
-						formRow("Keep game field aspect ratio", func() {
-							ui.Switch(a.SetKeepFieldAspect, "")
-						})
-						formRow("Keep card picture aspect ratio", func() {
-							ui.Switch(a.SetKeepCardAspect, "")
-						})
-						formRow("Align phase buttons to the right", func() {
-							ui.Switch(a.SetAlignPhaseRight, "")
-						})
-						formRow("Hide Chain buttons", func() {
-							ui.Switch(a.SetHideChainButtons, "")
-						})
-						formRow("Automatic Chain Link order", func() {
-							ui.Switch(a.SetAutoChainOrder, "")
-						})
-						formRow("Draw dotted lines", func() {
-							ui.Switch(a.SetDrawDottedLines, "")
-						})
-						formRow("Automatic Monster Card placement", func() {
-							ui.Switch(a.SetAutoMonsterPlace, "")
-						})
-						ui.Dynamic(func() {
-							if a.SetAutoMonsterPlace.Get() || a.SetAutoSTPlace.Get() {
-								formRow("  ↳ Randomize card placement", func() {
-									ui.Switch(a.SetRandomizePlace, "")
-								})
-							}
-						})
-						formRow("Automatic Spell/Trap Card placement", func() {
-							ui.Switch(a.SetAutoSTPlace, "")
-						})
-						formRow("Add a delay even when no response", func() {
-							ui.Switch(a.SetFakeDelay, "")
-						})
-						formRow("Automatically choose RPS at duel start", func() {
-							ui.Switch(a.SetAutoRPS, "")
-						})
-					})
-
-					// Section 3: BGM Jukebox & SE/BGM Customization
-					a.renderAudioCustomizerPanel()
-
-					// Section 4: Client Updater
-					ui.Column().Style(
-						s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
-						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text(a.T("settings.client_update")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							formRow("Mute spectators", func() {
+								ui.Switch(a.SetMuteSpectators, "")
+							})
+							formRow("Quick animations", func() {
+								ui.Switch(a.SetQuickAnimations, "")
+							})
+							formRow("Topdown field view", func() {
+								ui.Switch(a.SetTopdownField, "")
+							})
+							formRow("Keep game field aspect ratio", func() {
+								ui.Switch(a.SetKeepFieldAspect, "")
+							})
+							formRow("Keep card picture aspect ratio", func() {
+								ui.Switch(a.SetKeepCardAspect, "")
+							})
+							formRow("Align phase buttons to the right", func() {
+								ui.Switch(a.SetAlignPhaseRight, "")
+							})
+							formRow("Hide Chain buttons", func() {
+								ui.Switch(a.SetHideChainButtons, "")
+							})
+							formRow("Automatic Chain Link order", func() {
+								ui.Switch(a.SetAutoChainOrder, "")
+							})
+							formRow("Draw dotted lines", func() {
+								ui.Switch(a.SetDrawDottedLines, "")
+							})
+							formRow("Automatic Monster Card placement", func() {
+								ui.Switch(a.SetAutoMonsterPlace, "")
 							})
 							ui.Dynamic(func() {
-								busy := a.ClientUpdating.Get()
-								available := a.ClientUpdateAvailable.Get()
-								label := a.T("settings.client_check")
-								if busy {
-									label = a.T("settings.client_checking")
-								} else if available {
-									label = a.T("settings.client_install")
+								if a.SetAutoMonsterPlace.Get() || a.SetAutoSTPlace.Get() {
+									formRow("  ↳ Randomize card placement", func() {
+										ui.Switch(a.SetRandomizePlace, "")
+									})
 								}
-								ui.PrimaryButton(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							})
+							formRow("Automatic Spell/Trap Card placement", func() {
+								ui.Switch(a.SetAutoSTPlace, "")
+							})
+							formRow("Random Delay Chain (0.5–2.5s anti-tell)", func() {
+								ui.Switch(a.SetFakeDelay, "")
+							})
+							formRow("Start-of-duel Chain Mode", func() {
+								ui.Dynamic(func() {
+									cur := a.SetStartDuelChainMode.Get()
+									ui.Row().Style(s.Gap(4)).Children(func() {
+										for _, opt := range []struct{ id, lbl string }{
+											{"auto", "Auto"},
+											{"off", "Off"},
+											{"on", "On"},
+											{"smart", "Smart"},
+										} {
+											o := opt
+											bg, fg, bc := theme.ColorCanvas, theme.InkMuted, theme.ColorBorder
+											if cur == o.id {
+												bg, fg, bc = theme.AccentSubtle, theme.ColorAccent, theme.ColorAccent
+											}
+											ui.Box().Style(s.Padding(3, 8), s.Radius(4), s.Background(bg), s.BorderWidth(1), s.BorderColor(bc), s.Cursor(s.CursorPointer)).OnClick(func() {
+												a.SetStartDuelChainMode.Set(o.id)
+											}).Children(func() {
+												ui.Text(o.lbl).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg))
+											})
+										}
+									})
+								})
+							})
+							formRow("Auto-reset Chain ON after window/phase", func() {
+								ui.Switch(a.SetAutoResetChainOn, "")
+							})
+							formRow("Mouse-Hold Chain Override (RMB=Hide, MMB=Bluff)", func() {
+								ui.Switch(a.SetMouseHoldChain, "")
+							})
+							formRow("Auto-pick blind random face-down cards", func() {
+								ui.Switch(a.SetAutoPickBlindFacedown, "")
+							})
+							formRow("Automatically choose RPS at duel start", func() {
+								ui.Switch(a.SetAutoRPS, "")
+							})
+						})
+
+						// Section 3: BGM Jukebox & SE/BGM Customization
+						a.renderAudioCustomizerPanel()
+
+						// Section 4: Client Updater
+						ui.Column().Style(
+							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text(a.T("settings.client_update")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Dynamic(func() {
+									busy := a.ClientUpdating.Get()
+									available := a.ClientUpdateAvailable.Get()
+									label := a.T("settings.client_check")
 									if busy {
-										return
+										label = a.T("settings.client_checking")
+									} else if available {
+										label = a.T("settings.client_install")
 									}
-									if available {
-										a.InstallClientUpdateNow()
-									} else {
-										a.CheckClientUpdateNow()
-									}
+									ui.PrimaryButton(label).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+										if busy {
+											return
+										}
+										if available {
+											a.InstallClientUpdateNow()
+										} else {
+											a.CheckClientUpdateNow()
+										}
+									})
 								})
 							})
+							ui.Text(a.T("settings.client_update_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							ui.Dynamic(func() {
+								if status := a.ClientUpdateStatus.Get(); status != "" {
+									ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+								}
+							})
 						})
-						ui.Text(a.T("settings.client_update_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-						ui.Dynamic(func() {
-							if status := a.ClientUpdateStatus.Get(); status != "" {
-								ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-							}
-						})
-					})
 
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(10),
-						s.Padding(cardPad),
-						s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(10),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
 						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-							})
-							ui.Dynamic(func() {
-								updating := a.BotUpdating.Get()
-								lbl := a.T("settings.bot_update")
-								if updating {
-									lbl = a.T("settings.bot_updating")
-								}
-								ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-									if !updating {
-										a.UpdateBotNow()
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Dynamic(func() {
+									updating := a.BotUpdating.Get()
+									lbl := a.T("settings.bot_update")
+									if updating {
+										lbl = a.T("settings.bot_updating")
 									}
+									ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+										if !updating {
+											a.UpdateBotNow()
+										}
+									})
 								})
 							})
-						})
 
-						formRow(a.T("settings.bot_version"), func() {
-							ui.Dynamic(func() {
-								ver := a.BotVersion.Get()
-								ok := a.BotInstalledOK.Get()
-								statusLbl := a.T("settings.bot_ready")
-								stColor := theme.ColorAccent
-								if !ok {
-									statusLbl = a.T("settings.bot_missing")
-									stColor = theme.InkMuted
-								}
-								verLbl := ver
-								if verLbl == "" || verLbl == "bundled" {
-									if ok {
-										verLbl = a.T("settings.bot_bundled")
-									} else {
-										verLbl = "—"
-									}
-								}
-								ui.Text(verLbl+" · "+statusLbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(stColor))
-							})
-						})
-
-						formRow(a.T("settings.bot_source"), func() {
-							ui.Text("github.com/rikimtasu/edopbot").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-						})
-
-						formRow(a.T("settings.bot_auto_update"), func() {
-							ui.Switch(a.SetAutoUpdateBot, "")
-						})
-
-						ui.Text(a.T("settings.bot_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-
-						ui.Dynamic(func() {
-							if msg := a.BotUpdateStatus.Get(); msg != "" {
-								ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-							}
-						})
-					})
-
-					// Section 5: Repositories
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(10),
-						s.Padding(cardPad),
-						s.Gap(theme.Sp3),
-					).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
-							s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
-							s.Padding(0, 0, theme.Sp3, 0),
-						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-								ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-							})
-							ui.Dynamic(func() {
-								syncing := a.ReposSyncing.Get()
-								lbl := a.T("settings.sync_all")
-								if syncing {
-									lbl = a.T("settings.syncing")
-								}
-								ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-									if !syncing {
-										a.syncAllRepos()
-									}
-								})
-							})
-						})
-
-						ui.Dynamic(func() {
-							repos := a.Repos.Get()
-							if len(repos) == 0 {
-								ui.Text(a.T("settings.no_repos")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-								return
-							}
-							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-								for _, item := range repos {
-									r := item
+							formRow(a.T("settings.bot_version"), func() {
+								ui.Dynamic(func() {
+									ver := a.BotVersion.Get()
+									ok := a.BotInstalledOK.Get()
+									statusLbl := a.T("settings.bot_ready")
 									stColor := theme.ColorAccent
-									if !r.Installed {
+									if !ok {
+										statusLbl = a.T("settings.bot_missing")
 										stColor = theme.InkMuted
 									}
-									ui.Row().Style(
-										s.Width(s.Fill),
-										s.BorderWidth(0, 0, 1, 0),
-										s.BorderColor(theme.ColorBorder),
-										s.Padding(0, 0, theme.Sp2, 0),
-										s.Align(s.Center),
-										s.Justify(s.SpaceBetween),
-										s.Gap(theme.Sp2),
-									).Children(func() {
-										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
-											ui.Text(r.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-											ui.Text(r.RepoPath).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
-										})
-										ui.Text(r.Status).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(stColor), s.Shrink(0))
-									})
+									verLbl := ver
+									if verLbl == "" || verLbl == "bundled" {
+										if ok {
+											verLbl = a.T("settings.bot_bundled")
+										} else {
+											verLbl = "—"
+										}
+									}
+									ui.Text(verLbl+" · "+statusLbl).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(stColor))
+								})
+							})
+
+							formRow(a.T("settings.bot_source"), func() {
+								ui.Text("github.com/rikimtasu/edopbot").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							})
+
+							formRow(a.T("settings.bot_auto_update"), func() {
+								ui.Switch(a.SetAutoUpdateBot, "")
+							})
+
+							ui.Text(a.T("settings.bot_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+
+							ui.Dynamic(func() {
+								if msg := a.BotUpdateStatus.Get(); msg != "" {
+									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 								}
 							})
 						})
 
-						ui.Dynamic(func() {
-							if msg := a.ReposStatus.Get(); msg != "" {
-								ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-							}
+						// Section 4b: Local OBS Browser-Source Overlay & Session Stats
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(10),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text("OBS Stream Overlay & Session Stats").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Button("Reset Session").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+									a.ResetSessionStats()
+								})
+							})
+
+							formRow("Enable Local OBS Overlay (127.0.0.1)", func() {
+								ui.Switch(a.SetOBSOverlayEnabled, "")
+							})
+
+							formRow("Loopback Port (1024-65535)", func() {
+								ui.TextInput(a.SetOBSOverlayPort).Placeholder("47321").Style(s.Width(110))
+							})
+
+							ui.Dynamic(func() {
+								status := a.OBSOverlayStatus.Get()
+								urlStr := ""
+								liveURL := ""
+								deckURL := ""
+								if a.OBSOverlay != nil {
+									urlStr = a.OBSOverlay.URL()
+									liveURL = a.OBSOverlay.LiveURL()
+									deckURL = a.OBSOverlay.DeckURL()
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+									ui.Text("Status: "+status).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+									if urlStr != "" {
+										ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
+											copyBtn := func(label, target, toast string) {
+												ui.Button(label).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+													if err := data.WriteClipboard(target); err != nil {
+														a.ShowToast("Clipboard error: " + err.Error())
+													} else {
+														a.ShowToast(toast)
+													}
+												})
+											}
+											copyBtn("Copy /overlay", urlStr, "Copied /overlay URL")
+											if liveURL != "" {
+												copyBtn("Copy /live", liveURL, "Copied /live Match URL")
+											}
+											if deckURL != "" {
+												copyBtn("Copy /deck", deckURL, "Copied /deck Decklist URL")
+											}
+										})
+									}
+								})
+							})
+
+							ui.Text("OBS Browser Sources (transparent background, 127.0.0.1 only): /overlay (stats, ?mode=overall&compact=1), /live (scoreboard, ?hide_idle=1), /deck (decklist, ?side=1&compact=1).").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						})
+
+						// Section 5: Repositories
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(10),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Dynamic(func() {
+									syncing := a.ReposSyncing.Get()
+									lbl := a.T("settings.sync_all")
+									if syncing {
+										lbl = a.T("settings.syncing")
+									}
+									ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+										if !syncing {
+											a.syncAllRepos()
+										}
+									})
+								})
+							})
+
+							ui.Dynamic(func() {
+								repos := a.Repos.Get()
+								if len(repos) == 0 {
+									ui.Text(a.T("settings.no_repos")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+									return
+								}
+								ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+									for _, item := range repos {
+										r := item
+										stColor := theme.ColorAccent
+										if !r.Installed {
+											stColor = theme.InkMuted
+										}
+										ui.Row().Style(
+											s.Width(s.Fill),
+											s.BorderWidth(0, 0, 1, 0),
+											s.BorderColor(theme.ColorBorder),
+											s.Padding(0, 0, theme.Sp2, 0),
+											s.Align(s.Center),
+											s.Justify(s.SpaceBetween),
+											s.Gap(theme.Sp2),
+										).Children(func() {
+											ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
+												ui.Text(r.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+												ui.Text(r.RepoPath).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+											})
+											ui.Text(r.Status).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(stColor), s.Shrink(0))
+										})
+									}
+								})
+							})
+
+							ui.Dynamic(func() {
+								if msg := a.ReposStatus.Get(); msg != "" {
+									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+								}
+							})
 						})
 					})
 				})
@@ -868,6 +977,21 @@ func (a *App) saveSettings() {
 	a.Config.AutoSTPlace = a.SetAutoSTPlace.Get()
 	a.Config.FakeDelay = a.SetFakeDelay.Get()
 	a.Config.AutoRPS = a.SetAutoRPS.Get()
+	a.Config.StartDuelChainMode = a.SetStartDuelChainMode.Get()
+	a.Config.AutoResetChainOn = a.SetAutoResetChainOn.Get()
+	a.Config.MouseHoldChain = a.SetMouseHoldChain.Get()
+	a.Config.AutoPickBlindFacedown = a.SetAutoPickBlindFacedown.Get()
+	a.Config.OBSOverlayEnabled = a.SetOBSOverlayEnabled.Get()
+	if p, err := strconv.Atoi(strings.TrimSpace(a.SetOBSOverlayPort.Get())); err == nil && p >= 1024 && p <= 65535 {
+		a.Config.OBSOverlayPort = p
+	} else {
+		a.Config.OBSOverlayPort = data.DefaultOBSOverlayPort
+		a.SetOBSOverlayPort.Set(strconv.Itoa(data.DefaultOBSOverlayPort))
+	}
+	a.SyncOBSOverlay()
+	if a.OnSettingsSaved != nil {
+		a.OnSettingsSaved()
+	}
 	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)

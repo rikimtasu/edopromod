@@ -18,12 +18,15 @@ var DefaultPresetTags = []string{
 	"OCG", "TCG", "Combo", "Control", "Midrange", "Going 2nd", "Casual", "Testing",
 }
 
-// DeckMeta stores virtual folder, tags, pin status, and optional key card for a single deck.
+// DeckMeta stores virtual folder, tags, pin status, key card, turn-order preference, and custom boss BGM for a single deck.
 type DeckMeta struct {
-	Folder  string   `json:"folder,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
-	Pinned  bool     `json:"pinned,omitempty"`
-	KeyCard uint32   `json:"key_card,omitempty"`
+	Folder       string   `json:"folder,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Pinned       bool     `json:"pinned,omitempty"`
+	KeyCard      uint32   `json:"key_card,omitempty"`
+	GoFirstPref  string   `json:"go_first_pref,omitempty"` // "", "ask", "first", "second"
+	BossCardCode uint32   `json:"boss_card_code,omitempty"`
+	BossBGMPath  string   `json:"boss_bgm_path,omitempty"`
 }
 
 // DeckOrganizer persists virtual folders and tags for decks without moving .ydk files.
@@ -106,7 +109,10 @@ func (o *DeckOrganizer) normalize() {
 			}
 		}
 		meta.Tags = dedupeSortTags(meta.Tags)
-		if meta.Folder == "" && len(meta.Tags) == 0 && !meta.Pinned && meta.KeyCard == 0 {
+		meta.GoFirstPref = NormalizeGoFirstPref(meta.GoFirstPref)
+		meta.BossBGMPath = strings.TrimSpace(meta.BossBGMPath)
+		if meta.Folder == "" && len(meta.Tags) == 0 && !meta.Pinned && meta.KeyCard == 0 &&
+			meta.GoFirstPref == "" && meta.BossCardCode == 0 && meta.BossBGMPath == "" {
 			delete(o.Decks, name)
 		} else {
 			o.Decks[name] = meta
@@ -271,6 +277,70 @@ func (o *DeckOrganizer) ToggleKeyCard(deckName string, cardID uint32) bool {
 	o.Decks[deckName] = meta
 	o.normalize()
 	return meta.KeyCard == cardID
+}
+
+// NormalizeGoFirstPref normalizes a per-deck turn-order preference to "" (Ask), "first", or "second".
+func NormalizeGoFirstPref(pref string) string {
+	switch strings.ToLower(strings.TrimSpace(pref)) {
+	case "first", "1st", "go1st":
+		return "first"
+	case "second", "2nd", "go2nd":
+		return "second"
+	default:
+		return ""
+	}
+}
+
+// GoFirstPrefLabel returns a compact UI label for a deck's turn-order preference.
+func GoFirstPrefLabel(pref string) string {
+	switch NormalizeGoFirstPref(pref) {
+	case "first":
+		return "Go 1st"
+	case "second":
+		return "Go 2nd"
+	default:
+		return "Ask"
+	}
+}
+
+// SetGoFirstPref stores the default turn-order preference ("", "first", or "second") for a deck.
+func (o *DeckOrganizer) SetGoFirstPref(deckName, pref string) {
+	if o == nil || strings.TrimSpace(deckName) == "" {
+		return
+	}
+	meta := o.GetMeta(deckName)
+	meta.GoFirstPref = NormalizeGoFirstPref(pref)
+	o.Decks[deckName] = meta
+	o.normalize()
+}
+
+// CycleGoFirstPref cycles a deck's turn-order preference: Ask -> Go 1st -> Go 2nd -> Ask.
+func (o *DeckOrganizer) CycleGoFirstPref(deckName string) string {
+	if o == nil || strings.TrimSpace(deckName) == "" {
+		return ""
+	}
+	cur := NormalizeGoFirstPref(o.GetMeta(deckName).GoFirstPref)
+	next := "first"
+	switch cur {
+	case "first":
+		next = "second"
+	case "second":
+		next = ""
+	}
+	o.SetGoFirstPref(deckName, next)
+	return next
+}
+
+// SetBossBGM configures the designated Boss Monster card code and custom BGM track path for a deck.
+func (o *DeckOrganizer) SetBossBGM(deckName string, cardCode uint32, bgmPath string) {
+	if o == nil || strings.TrimSpace(deckName) == "" {
+		return
+	}
+	meta := o.GetMeta(deckName)
+	meta.BossCardCode = cardCode
+	meta.BossBGMPath = strings.TrimSpace(bgmPath)
+	o.Decks[deckName] = meta
+	o.normalize()
 }
 
 // RenameDeck transfers folder/tag/pin metadata when a deck is renamed.
