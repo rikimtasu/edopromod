@@ -510,7 +510,7 @@ func (a *App) renderHomeRecentMatches() {
 
 func (a *App) renderHomeQuickDecksAndReplays() {
 	ui.Dynamic(func() {
-		decks := a.Decks.Get()
+		decks := a.DeckNames.Get()
 		curDeck := a.SelectedDeck.Get()
 		replays := a.Replays.Get()
 
