@@ -56,6 +56,7 @@ type DuelLaunchConfig struct {
 	MasterRule           string
 	GoFirstMode          string // "rps", "first", "second"
 	NoShuffle            bool
+	PaceOverride         string        // Optional session-only pace override (e.g. duel.DuelPaceTurbo for Hand Test)
 	Core                 duel.CoreKind // CoreEDOPro (default) or CoreYGOPro
 	PlayerStartingHand   []uint32      // Practice: guaranteed opening hand cards for player
 	OpponentStartingHand []uint32      // Practice: guaranteed opening hand cards for opponent
@@ -243,14 +244,16 @@ type App struct {
 	DeckDirty           *ui.Signal[bool]
 
 	// Hand Test Settings Dialog (Vanilla EDOPro parity + Custom Starting Hand)
-	HandTestOpen      *ui.Signal[bool]
-	HandTestHand      *ui.Signal[string]
-	HandTestLP        *ui.Signal[string]
-	HandTestRule      *ui.Signal[string]
-	HandTestNoShuffle *ui.Signal[bool]
-	HandTestAutoOpp   *ui.Signal[bool]
-	HandTestStartHand *ui.Signal[[]uint32]
-	HandTestOppHand   *ui.Signal[[]uint32]
+	HandTestOpen        *ui.Signal[bool]
+	HandTestHand        *ui.Signal[string]
+	HandTestLP          *ui.Signal[string]
+	HandTestRule        *ui.Signal[string]
+	HandTestNoShuffle   *ui.Signal[bool]
+	HandTestTurbo       *ui.Signal[bool]
+	HandTestAutoOpp     *ui.Signal[bool]
+	HandTestStartFilter *ui.Signal[string]
+	HandTestStartHand   *ui.Signal[[]uint32]
+	HandTestOppHand     *ui.Signal[[]uint32]
 
 	// Deck File Dialogs
 	SaveAsOpen     *ui.Signal[bool]
@@ -288,6 +291,7 @@ type App struct {
 	SoloBotMode         *ui.Signal[string]
 	SoloBotDeck         *ui.Signal[string]
 	SoloBotArchetype    *ui.Signal[string]
+	SoloMetaRival       *ui.Signal[string]
 	SoloFormat          *ui.Signal[string]
 	SoloStartLP         *ui.Signal[string]
 	SoloTurnOrder       *ui.Signal[string]
@@ -678,7 +682,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		HandTestLP:          ui.NewSignal("8000"),
 		HandTestRule:        ui.NewSignal("MR5"),
 		HandTestNoShuffle:   ui.NewSignal(cfg.NoShuffleDeck),
+		HandTestTurbo:       ui.NewSignal(true),
 		HandTestAutoOpp:     ui.NewSignal(true),
+		HandTestStartFilter: ui.NewSignal(""),
 		HandTestStartHand:   newSliceSignal([]uint32{}),
 		HandTestOppHand:     newSliceSignal([]uint32{}),
 
@@ -714,6 +720,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloBotMode:         ui.NewSignal("Deck File"),
 		SoloBotDeck:         ui.NewSignal(botDeck),
 		SoloBotArchetype:    ui.NewSignal("Blue-Eyes"),
+		SoloMetaRival:       ui.NewSignal("Maliss @Ignister (OCG)"),
 		SoloFormat:          ui.NewSignal("ocg"),
 		SoloStartLP:         ui.NewSignal("8000"),
 		SoloTurnOrder:       ui.NewSignal("Go First"),

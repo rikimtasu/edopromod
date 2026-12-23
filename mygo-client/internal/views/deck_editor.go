@@ -1511,6 +1511,10 @@ func (a *App) launchConfiguredHandTest() {
 		botEngine = "edopbot"
 		botThinkMs = 200
 	}
+	paceOverride := ""
+	if a.HandTestTurbo != nil && a.HandTestTurbo.Get() {
+		paceOverride = duel.DuelPaceTurbo
+	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:                 mode,
 		Title:                title,
@@ -1523,6 +1527,7 @@ func (a *App) launchConfiguredHandTest() {
 		BotEngine:            botEngine,
 		BotThinkMs:           botThinkMs,
 		NoShuffle:            a.HandTestNoShuffle.Get(),
+		PaceOverride:         paceOverride,
 		PlayerStartingHand:   filterHandForDeck(d, a.HandTestStartHand.Get()),
 		OpponentStartingHand: oppHand,
 		InjectOpponentHand:   len(oppHand) > 0,
@@ -1569,7 +1574,10 @@ func (a *App) renderHandTestSettingsModal() {
 				formRow("No Shuffle Deck", func() {
 					ui.Switch(a.HandTestNoShuffle, "")
 				})
-				a.renderCustomHandPicker("Custom Starting Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 128)
+				formRow("Turbo Speed (Combo Drill)", func() {
+					ui.Switch(a.HandTestTurbo, "")
+				})
+				a.renderCustomHandPicker("Exact Opening Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 148)
 				a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
 				formRow("AI Auto-Pilot Opp Hand Traps", func() {
 					ui.Switch(a.HandTestAutoOpp, "")

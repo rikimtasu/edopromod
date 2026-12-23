@@ -226,9 +226,10 @@ const (
 	DuelPaceSlow   = "slow"
 	DuelPaceNormal = "normal"
 	DuelPaceFast   = "fast"
+	DuelPaceTurbo  = "turbo"
 )
 
-// PaceScaleForMode converts a persisted duel pace mode ("slow", "normal", "fast")
+// PaceScaleForMode converts a persisted duel pace mode ("slow", "normal", "fast", "turbo")
 // into a step-by-step action delay multiplier.
 func PaceScaleForMode(mode string) float64 {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -236,6 +237,8 @@ func PaceScaleForMode(mode string) float64 {
 		return 1.45
 	case DuelPaceFast:
 		return 0.45
+	case DuelPaceTurbo:
+		return 0.08
 	default:
 		return 1.0
 	}

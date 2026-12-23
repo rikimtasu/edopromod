@@ -73,12 +73,13 @@ func TestPacketActionDelayClassification(t *testing.T) {
 		t.Errorf("expected 0 delay for non-visible MsgConfirmCards, got %v", d)
 	}
 
-	// PaceScaleForMode ordering: slow > normal > fast > 0.
+	// PaceScaleForMode ordering: slow > normal > fast > turbo > 0.
 	if !(PaceScaleForMode(DuelPaceSlow) > PaceScaleForMode(DuelPaceNormal) &&
 		PaceScaleForMode(DuelPaceNormal) > PaceScaleForMode(DuelPaceFast) &&
-		PaceScaleForMode(DuelPaceFast) > 0) {
-		t.Errorf("invalid PaceScaleForMode ordering: slow=%v normal=%v fast=%v",
-			PaceScaleForMode(DuelPaceSlow), PaceScaleForMode(DuelPaceNormal), PaceScaleForMode(DuelPaceFast))
+		PaceScaleForMode(DuelPaceFast) > PaceScaleForMode(DuelPaceTurbo) &&
+		PaceScaleForMode(DuelPaceTurbo) > 0) {
+		t.Errorf("invalid PaceScaleForMode ordering: slow=%v normal=%v fast=%v turbo=%v",
+			PaceScaleForMode(DuelPaceSlow), PaceScaleForMode(DuelPaceNormal), PaceScaleForMode(DuelPaceFast), PaceScaleForMode(DuelPaceTurbo))
 	}
 }
 

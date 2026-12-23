@@ -360,7 +360,11 @@ func (dc *DuelController) wireSessionAudio(sess *duel.Session) {
 		}
 	}
 	if dc.App != nil && sess.Mode != "replay" {
-		sess.SetPaceScale(duel.PaceScaleForMode(dc.App.SetDuelPace.Get()))
+		paceMode := dc.App.SetDuelPace.Get()
+		if dc.LastConfig.PaceOverride != "" {
+			paceMode = dc.LastConfig.PaceOverride
+		}
+		sess.SetPaceScale(duel.PaceScaleForMode(paceMode))
 		delayOn := dc.App.SetFakeDelay != nil && dc.App.SetFakeDelay.Get()
 		sess.SetDelayChain(delayOn)
 		dc.DelayChain.Set(delayOn)
@@ -1076,6 +1080,7 @@ func (dc *DuelController) renderDuelSettingsModal() {
 					{duel.DuelPaceSlow, "Slow"},
 					{duel.DuelPaceNormal, "Normal"},
 					{duel.DuelPaceFast, "Fast"},
+					{duel.DuelPaceTurbo, "Turbo"},
 				}
 				for _, o := range opts {
 					opt := o
@@ -2505,6 +2510,8 @@ func (dc *DuelController) cycleDuelPace() {
 		next = duel.DuelPaceSlow
 	case duel.DuelPaceSlow:
 		next = duel.DuelPaceFast
+	case duel.DuelPaceFast:
+		next = duel.DuelPaceTurbo
 	default:
 		next = duel.DuelPaceNormal
 	}

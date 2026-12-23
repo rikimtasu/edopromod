@@ -2,9 +2,12 @@ package views
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
@@ -183,14 +186,27 @@ func (a *App) renderSoloBotForm() {
 								})
 							})
 							formRow(a.T("solo.bot_source"), func() {
-								ui.Select(a.SoloBotMode, []string{"Deck File", "AI Auto-Build"}).Style(ctrlW)
+								ui.Select(a.SoloBotMode, []string{"Meta Rival", "Deck File", "AI Auto-Build"}).Style(ctrlW)
 							})
 							ui.Dynamic(func() {
-								if a.SoloBotMode.Get() == "AI Auto-Build" {
+								switch a.SoloBotMode.Get() {
+								case "Meta Rival":
+									formRow("Meta Rival Preset", func() {
+										rivals := a.metaRivalOptions()
+										ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+											ui.Select(a.SoloMetaRival, rivals).Style(s.Width(s.Fill))
+											if _, isLocal := a.resolveMetaRival(a.SoloMetaRival.Get()); isLocal {
+												ui.Text("Offline preset (.ydk) · Instant launch").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
+											} else {
+												ui.Text("EDOPBot Auto-Build rival · Cached after 1st duel").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+											}
+										})
+									})
+								case "AI Auto-Build":
 									formRow(a.T("solo.bot_archetype"), func() {
 										ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(ctrlW)
 									})
-								} else {
+								default:
 									formRow(a.T("solo.bot_deck"), func() {
 										names := a.DeckNames.Get()
 										if len(names) == 0 {
@@ -578,7 +594,17 @@ func (a *App) startSoloDuel() {
 	botMode := "deck"
 	botPath := filepath.Join(data.DeckDir(a.Root), a.SoloBotDeck.Get()+".ydk")
 	botArch := ""
-	if a.SoloBotMode.Get() == "AI Auto-Build" {
+	switch a.SoloBotMode.Get() {
+	case "Meta Rival":
+		rivalVal, isLocal := a.resolveMetaRival(a.SoloMetaRival.Get())
+		if isLocal {
+			botMode = "deck"
+			botPath = rivalVal
+		} else {
+			botMode = "autobuild"
+			botArch = rivalVal
+		}
+	case "AI Auto-Build":
 		botMode = "autobuild"
 		botArch = a.SoloBotArchetype.Get()
 	}
@@ -825,12 +851,45 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 				ui.Text(title).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
 				ui.Text(fmt.Sprintf("%d/%d", len(sel), maxCards)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 			})
-			if len(sel) > 0 {
-				ui.Text("Clear").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(theme.ColorAccent))).OnClick(func() {
-					sig.Set([]uint32{})
-				})
-			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				if len(sel) < maxCards && deck != nil && len(deck.Main) > 0 {
+					ui.Text("Fill Random").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.Cursor(s.CursorPointer)).OnClick(func() {
+						remaining := make([]uint32, 0, len(deck.Main))
+						used := make(map[uint32]int, len(pickedCounts))
+						for k, v := range pickedCounts {
+							used[k] = v
+						}
+						for _, c := range deck.Main {
+							if used[c] > 0 {
+								used[c]--
+								continue
+							}
+							remaining = append(remaining, c)
+						}
+						next := append([]uint32(nil), sel...)
+						for i := len(remaining) - 1; i > 0; i-- {
+							j := int((uint64(i+1) * uint64(time.Now().UnixNano()+int64(i)*31)) % uint64(i+1))
+							remaining[i], remaining[j] = remaining[j], remaining[i]
+						}
+						for _, c := range remaining {
+							if len(next) >= maxCards {
+								break
+							}
+							next = append(next, c)
+						}
+						sig.Set(next)
+					})
+				}
+				if len(sel) > 0 {
+					ui.Text("Clear").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(theme.ColorAccent))).OnClick(func() {
+						sig.Set([]uint32{})
+					})
+				}
+			})
 		})
+		if a.HandTestStartFilter != nil {
+			ui.TextInput(a.HandTestStartFilter).Placeholder("Filter deck cards by name...").Style(s.Width(s.Fill), s.FontSize(theme.TypeXS))
+		}
 
 		// Selected guaranteed cards strip (click any thumbnail to remove)
 		if len(sel) > 0 {
@@ -875,10 +934,19 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 			return
 		}
 
+		filterQ := ""
+		if a.HandTestStartFilter != nil {
+			filterQ = strings.ToLower(strings.TrimSpace(a.HandTestStartFilter.Get()))
+		}
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(gridMaxH)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 				for _, g := range groups {
 					item := g
+					if filterQ != "" && a.DB != nil {
+						if c, ok := a.DB.Get(item.code); !ok || c == nil || !strings.Contains(strings.ToLower(c.Name), filterQ) {
+							continue
+						}
+					}
 					picked := pickedCounts[item.code]
 					canAdd := len(sel) < maxCards && picked < item.count
 					borderCol := theme.ColorBorder
@@ -990,4 +1058,76 @@ func defaultSoloBotEngine(root string) string {
 		return "EDOPBot"
 	}
 	return "Built-in AI"
+}
+
+type metaRivalArchetype struct {
+	Label     string
+	Archetype string
+}
+
+var builtInMetaRivalArchetypes = []metaRivalArchetype{
+	{Label: "Branded Despia (Auto-Build)", Archetype: "Branded"},
+	{Label: "Snake-Eye (Auto-Build)", Archetype: "Snake-Eye"},
+	{Label: "Fiendsmith (Auto-Build)", Archetype: "Fiendsmith"},
+	{Label: "Yubel (Auto-Build)", Archetype: "Yubel"},
+	{Label: "Tenpai Dragon (Auto-Build)", Archetype: "Tenpai"},
+	{Label: "Ryzeal (Auto-Build)", Archetype: "Ryzeal"},
+	{Label: "Maliss (Auto-Build)", Archetype: "Maliss"},
+	{Label: "Labrynth (Auto-Build)", Archetype: "Labrynth"},
+	{Label: "Kashtira (Auto-Build)", Archetype: "Kashtira"},
+	{Label: "Centur-Ion (Auto-Build)", Archetype: "Centur-Ion"},
+	{Label: "Blue-Eyes (Auto-Build)", Archetype: "Blue-Eyes"},
+	{Label: "Sky Striker (Auto-Build)", Archetype: "Sky Striker"},
+	{Label: "Swordsoul (Auto-Build)", Archetype: "Swordsoul"},
+	{Label: "Rescue-ACE (Auto-Build)", Archetype: "Rescue-ACE"},
+}
+
+func (a *App) localRivalDecks() map[string]string {
+	out := make(map[string]string)
+	rivalDir := filepath.Join(data.DeckDir(a.Root), "rivals")
+	entries, err := os.ReadDir(rivalDir)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".ydk") {
+			continue
+		}
+		name := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+		out[name] = filepath.Join(rivalDir, e.Name())
+	}
+	return out
+}
+
+func (a *App) metaRivalOptions() []string {
+	local := a.localRivalDecks()
+	var localNames []string
+	for name := range local {
+		localNames = append(localNames, name)
+	}
+	sort.Strings(localNames)
+	out := make([]string, 0, len(localNames)+len(builtInMetaRivalArchetypes))
+	out = append(out, localNames...)
+	for _, preset := range builtInMetaRivalArchetypes {
+		out = append(out, preset.Label)
+	}
+	return out
+}
+
+// resolveMetaRival returns either (localYDKPath, true) for offline bundled rivals
+// or (archetypeQuery, false) for EDOPBot Auto-Build rivals.
+func (a *App) resolveMetaRival(selection string) (string, bool) {
+	local := a.localRivalDecks()
+	if p, ok := local[selection]; ok {
+		return p, true
+	}
+	for _, preset := range builtInMetaRivalArchetypes {
+		if preset.Label == selection {
+			return preset.Archetype, false
+		}
+	}
+	for _, p := range local {
+		return p, true
+	}
+	return "Branded", false
 }

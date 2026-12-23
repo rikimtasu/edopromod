@@ -222,6 +222,7 @@ func (a *App) renderSettings() {
 											{duel.DuelPaceSlow, "Slow"},
 											{duel.DuelPaceNormal, "Normal"},
 											{duel.DuelPaceFast, "Fast"},
+											{duel.DuelPaceTurbo, "Turbo"},
 										} {
 											o := opt
 											if cur == o.id {
