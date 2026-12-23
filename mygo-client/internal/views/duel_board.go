@@ -1133,7 +1133,30 @@ func (dc *DuelController) renderDuelSettingsModal() {
 
 		ui.Divider()
 
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+			mode := ""
+			if dc.Session != nil {
+				mode = dc.Session.Mode
+			}
+			switch mode {
+			case "handtest":
+				ui.Button("Return to Deck Builder").Style(s.Padding(6, 14), s.FontSize(12)).OnClick(func() {
+					dc.SettingsOpen.Set(false)
+					dc.Leave()
+				})
+			case "puzzle":
+				ui.Button("Exit Puzzle").Style(s.Padding(6, 14), s.FontSize(12)).OnClick(func() {
+					dc.SettingsOpen.Set(false)
+					dc.Leave()
+				})
+			case "replay":
+				ui.Button("Exit Replay").Style(s.Padding(6, 14), s.FontSize(12)).OnClick(func() {
+					dc.SettingsOpen.Set(false)
+					dc.Leave()
+				})
+			default:
+				ui.Box()
+			}
 			ui.PrimaryButton("Done").Style(s.Padding(6, 18), s.FontSize(12)).OnClick(func() {
 				dc.SettingsOpen.Set(false)
 			})
@@ -3451,12 +3474,18 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 			s.Gap(theme.Sp3),
 		).Children(func() {
 			// Top-Left: Floating Translucent Opponent LP Pill
-			dc.renderFloatingLPPill(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, st.TurnPlayer == 1, false)
+			ui.Box().Style(s.Shrink(0)).Children(func() {
+				dc.renderFloatingLPPill(st.PlayerNames[1], st.LP[1], st.StartLP, theme.DuelCrimson, st.TurnPlayer == 1, false)
+			})
 
-			// Top-Right: Floating Translucent Controls Pill (Chain Mode + Timer + Mute + Settings + Mode Action)
+			// Top-Right: Floating Translucent Controls Pill (wraps cleanly so Exit/Decks never clips off-screen)
 			ui.Row().Style(
+				s.Shrink(1),
+				s.MinWidth(0),
+				s.Wrap(true),
+				s.Justify(s.End),
 				s.Align(s.Center),
-				s.Gap(6),
+				s.Gap(5),
 				s.Background(s.RGBA(12, 16, 26, 0.80)),
 				s.BorderWidth(1),
 				s.BorderColor(s.RGBA(212, 175, 95, 0.30)),
@@ -3593,7 +3622,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 					ui.Button(dc.App.T("duel.reset_hand")).Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
 						dc.Start(dc.LastConfig)
 					})
-					ui.PrimaryButton(dc.App.T("nav.decks")).Style(s.Padding(4, 9), s.FontSize(11)).OnClick(func() {
+					ui.PrimaryButton("← "+dc.App.T("nav.decks")).Style(s.Padding(4, 9), s.FontSize(11)).OnClick(func() {
 						dc.Leave()
 					})
 				case "puzzle":
