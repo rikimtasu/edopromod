@@ -79,11 +79,26 @@ func InstalledClientVersion(root string) string {
 	return version
 }
 
+func deriveWebReleaseLatestURL(apiURL string) string {
+	// Convert "...api.github.com/repos/<owner>/<repo>/releases/latest"
+	// into "...github.com/<owner>/<repo>/releases/latest".
+	const apiSeg = "api.github.com/repos/"
+	idx := strings.Index(apiURL, apiSeg)
+	if idx < 0 {
+		return ""
+	}
+	return apiURL[:idx] + "github.com/" + apiURL[idx+len(apiSeg):]
+}
+
 func CheckClientUpdate(ctx context.Context, currentVersion string, client *http.Client) (ClientUpdateCheck, error) {
+	return checkClientUpdate(ctx, currentVersion, DefaultClientReleaseAPI, deriveWebReleaseLatestURL(DefaultClientReleaseAPI), client)
+}
+
+func checkClientUpdate(ctx context.Context, currentVersion, apiURL, webLatestURL string, client *http.Client) (ClientUpdateCheck, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
-	url := strings.TrimSpace(DefaultClientReleaseAPI)
+	url := strings.TrimSpace(apiURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return ClientUpdateCheck{}, err
@@ -96,6 +111,13 @@ func CheckClientUpdate(ctx context.Context, currentVersion string, client *http.
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		// GitHub's unauthenticated REST API is rate-limited (60 req/hr per IP -> HTTP 403/429).
+		// Fall back to GitHub's web release endpoints which are not subject to the REST API limit.
+		if webLatestURL != "" && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
+			if fallback, fbErr := checkClientUpdateViaWeb(ctx, currentVersion, webLatestURL, client); fbErr == nil {
+				return fallback, nil
+			}
+		}
 		return ClientUpdateCheck{}, fmt.Errorf("check latest client release: HTTP %s", resp.Status)
 	}
 	var release ClientRelease
@@ -125,6 +147,77 @@ func CheckClientUpdate(ctx context.Context, currentVersion string, client *http.
 		return ClientUpdateCheck{}, fmt.Errorf("release %s has a manifest but no %s package", release.TagName, manifest.Package)
 	}
 	return ClientUpdateCheck{Version: release.TagName, Release: &release}, nil
+}
+
+// checkClientUpdateViaWeb checks for the latest release using GitHub's non-API web routes
+// (/releases/latest/download/client-update-<platform>.json and /releases/latest tag redirect),
+// avoiding unauthenticated api.github.com HTTP 403 rate limits.
+func checkClientUpdateViaWeb(ctx context.Context, currentVersion, webLatestURL string, client *http.Client) (ClientUpdateCheck, error) {
+	base := strings.TrimRight(strings.TrimSpace(webLatestURL), "/")
+	platform := clientUpdatePlatform()
+	manifestURL := base + "/download/client-update-" + platform + ".json"
+
+	if manifest, err := fetchClientManifest(ctx, client, manifestURL); err == nil {
+		if manifest.Schema != 1 || strings.TrimSpace(manifest.Version) == "" || manifest.Platform != platform {
+			return ClientUpdateCheck{}, fmt.Errorf("client update manifest does not match platform %s", platform)
+		}
+		rel := &ClientRelease{TagName: manifest.Version}
+		if CompareSemver(manifest.Version, currentVersion) <= 0 {
+			return ClientUpdateCheck{Version: manifest.Version, Release: rel}, nil
+		}
+		if strings.TrimSpace(manifest.Package) == "" {
+			return ClientUpdateCheck{Version: manifest.Version, Release: rel}, nil
+		}
+		pkgURL := base + "/download/" + manifest.Package
+		return ClientUpdateCheck{
+			Version:  manifest.Version,
+			Manifest: manifest,
+			Release:  rel,
+			AssetURL: pkgURL,
+		}, nil
+	}
+
+	// Fallback when the latest release does not attach an incremental manifest JSON:
+	// resolve /releases/latest redirect to /releases/tag/<tag>.
+	noRedirectClient := *client
+	noRedirectClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, base, nil)
+	if err != nil {
+		return ClientUpdateCheck{}, err
+	}
+	req.Header.Set("User-Agent", "EDOProMod-Client-Updater")
+	resp, err := noRedirectClient.Do(req)
+	if err != nil {
+		return ClientUpdateCheck{}, err
+	}
+	defer resp.Body.Close()
+
+	loc := resp.Header.Get("Location")
+	if loc == "" && resp.Request != nil && resp.Request.URL != nil {
+		loc = resp.Request.URL.String()
+	}
+	if tag := extractTagFromReleaseURL(loc); tag != "" {
+		return ClientUpdateCheck{
+			Version: tag,
+			Release: &ClientRelease{TagName: tag},
+		}, nil
+	}
+	return ClientUpdateCheck{}, fmt.Errorf("resolve latest release tag: HTTP %s", resp.Status)
+}
+
+func extractTagFromReleaseURL(raw string) string {
+	const marker = "/releases/tag/"
+	idx := strings.Index(raw, marker)
+	if idx < 0 {
+		return ""
+	}
+	tag := raw[idx+len(marker):]
+	if q := strings.IndexAny(tag, "?#/"); q >= 0 {
+		tag = tag[:q]
+	}
+	return strings.TrimSpace(tag)
 }
 
 func fetchClientManifest(ctx context.Context, client *http.Client, url string) (*ClientUpdateManifest, error) {
