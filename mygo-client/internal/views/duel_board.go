@@ -97,9 +97,10 @@ type DuelController struct {
 	zoneElements       map[duel.ZoneRef]ui.Element
 	ReplayCoachEnabled *ui.Signal[bool]
 
-	// Save Replay modal
+	// Save Replay & In-Match Settings modals
 	SaveReplayOpen *ui.Signal[bool]
 	SaveReplayName *ui.Signal[string]
+	SettingsOpen   *ui.Signal[bool]
 }
 
 // AttachDuelController wires the native GPU Duel Board into the App shell.
@@ -133,6 +134,7 @@ func AttachDuelController(app *App) *DuelController {
 		ReplayCoachEnabled: ui.NewSignal(true),
 		SaveReplayOpen:     ui.NewSignal(false),
 		SaveReplayName:     ui.NewSignal(""),
+		SettingsOpen:       ui.NewSignal(false),
 	}
 	dc.FX.SetLangProvider(func() string { return app.SetUILang.Get() })
 	dc.FX.SetPaceProvider(func() float64 { return duel.PaceScaleForMode(app.SetDuelPace.Get()) })
@@ -322,6 +324,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.ConfirmSurrender.Set(false)
 	dc.PileModalOpen.Set(false)
 	dc.SaveReplayOpen.Set(false)
+	dc.SettingsOpen.Set(false)
 	dc.AnnounceQuery.Set("")
 	dc.AnnounceMask = 0
 	dc.CounterAlloc = map[int]int{}
@@ -654,9 +657,10 @@ func (dc *DuelController) Render() {
 				// 4. Pile Viewer Modal (GY / Banished / Extra)
 				dc.renderPileModal()
 
-				// 5. Surrender Confirmation & Save Replay Modals
+				// 5. Surrender Confirmation, Save Replay & In-Match Settings Modals
 				dc.renderSurrenderConfirm()
 				dc.renderSaveReplayModal()
+				dc.renderDuelSettingsModal()
 			})
 		})
 	})
@@ -721,6 +725,177 @@ func (dc *DuelController) renderSaveReplayModal() {
 	})
 }
 
+func (dc *DuelController) renderDuelSettingsModal() {
+	ui.Dialog(dc.SettingsOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(440),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(10),
+			s.Padding(20),
+			s.Gap(12),
+		)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(theme.IconSettings).Style(s.Width(16), s.Height(16), s.TextColor(theme.MillenniumGoldBright))
+				ui.Text("Match Settings").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+			})
+			ui.Button("×").Style(s.Padding(2, 8), s.FontSize(13)).OnClick(func() {
+				dc.SettingsOpen.Set(false)
+			})
+		})
+
+		ui.Divider()
+
+		settingRow := func(label string, right func()) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+				ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(right)
+			})
+		}
+
+		// 1. 3D / 2D Field Mode
+		settingRow("Field Perspective", func() {
+			ui.Dynamic(func() {
+				is3D := dc.App.SetField3D.Get()
+				if is3D {
+					ui.PrimaryButton("3D Field").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {})
+					ui.Button("2D Field").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+						dc.App.SetField3D.Set(false)
+						dc.App.saveSettings()
+						dc.bump()
+					})
+				} else {
+					ui.Button("3D Field").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+						dc.App.SetField3D.Set(true)
+						dc.App.saveSettings()
+						dc.bump()
+					})
+					ui.PrimaryButton("2D Field").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {})
+				}
+			})
+		})
+
+		// 2. Field Spell Backdrop
+		settingRow("Field Spell Backdrop", func() {
+			ui.Dynamic(func() {
+				on := dc.App.SetFieldSpellBackdrop.Get()
+				lbl := "Off"
+				if on {
+					lbl = "On"
+				}
+				ui.Button(lbl).Style(s.Padding(4, 12), s.FontSize(11.5)).OnClick(func() {
+					dc.App.SetFieldSpellBackdrop.Set(!on)
+					dc.App.saveSettings()
+					dc.bump()
+				})
+			})
+		})
+
+		// 3. Custom Playmat
+		settingRow("Custom Playmat", func() {
+			ui.Dynamic(func() {
+				pm := dc.App.SetCustomPlaymat.Get()
+				ui.Button("Choose Image").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+					go func() {
+						if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(dc.App.Root, "textures")); ok && p != "" {
+							if dc.App.Art.SetCustomPlaymat(p) {
+								dc.App.uiDo(func() {
+									dc.App.SetCustomPlaymat.Set(p)
+									dc.App.saveSettings()
+									dc.bump()
+								})
+							}
+						}
+					}()
+				})
+				if pm != "" {
+					ui.Button("Reset").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+						dc.App.Art.SetCustomPlaymat("")
+						dc.App.SetCustomPlaymat.Set("")
+						dc.App.saveSettings()
+						dc.bump()
+					})
+				}
+			})
+		})
+
+		// 4. Duel Speed
+		settingRow("Duel Speed", func() {
+			ui.Dynamic(func() {
+				pace := dc.App.SetDuelPace.Get()
+				opts := []struct {
+					id, lbl string
+				}{
+					{duel.DuelPaceSlow, "Slow"},
+					{duel.DuelPaceNormal, "Normal"},
+					{duel.DuelPaceFast, "Fast"},
+				}
+				for _, o := range opts {
+					opt := o
+					if pace == opt.id {
+						ui.PrimaryButton(opt.lbl).Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {})
+					} else {
+						ui.Button(opt.lbl).Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {
+							dc.App.SetDuelPace.Set(opt.id)
+							dc.App.saveSettings()
+						})
+					}
+				}
+			})
+		})
+
+		// 5. Chain Buttons on Top HUD
+		settingRow("HUD Chain Buttons", func() {
+			ui.Dynamic(func() {
+				hidden := dc.App.SetHideChainButtons.Get()
+				lbl := "Shown"
+				if hidden {
+					lbl = "Hidden"
+				}
+				ui.Button(lbl).Style(s.Padding(4, 12), s.FontSize(11.5)).OnClick(func() {
+					dc.App.SetHideChainButtons.Set(!hidden)
+					dc.App.saveSettings()
+				})
+			})
+		})
+
+		// 6. Audio & Music
+		settingRow("Audio & BGM", func() {
+			ui.Dynamic(func() {
+				lbl := "Mute"
+				if dc.App.AudioMuted.Get() {
+					lbl = "Unmute"
+				}
+				ui.Button(lbl).Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+					dc.App.ToggleMute()
+				})
+			})
+			ui.Button(dc.App.T("nav.jukebox")).Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+				dc.SettingsOpen.Set(false)
+				dc.App.JukeboxOpen.Set(true)
+			})
+		})
+
+		// 7. Quick Zone / Pile Search Drawer
+		settingRow("Zone Search (GY / Banished / Extra)", func() {
+			ui.Button("Open Zones").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+				dc.SettingsOpen.Set(false)
+				dc.openLivePile(0, duel.PileZoneGrave)
+			})
+		})
+
+		ui.Divider()
+
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+			ui.PrimaryButton("Done").Style(s.Padding(6, 18), s.FontSize(12)).OnClick(func() {
+				dc.SettingsOpen.Set(false)
+			})
+		})
+	})
+}
+
 // renderPileModal is implemented in duel_pile_drawer.go (Live GY / Banished / Extra Quick-Search Drawer).
 
 func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
@@ -775,47 +950,8 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					}
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-					if mode != "replay" {
-						ui.Dynamic(func() {
-							pace := dc.App.SetDuelPace.Get()
-							lbl := "1x"
-							switch pace {
-							case duel.DuelPaceSlow:
-								lbl = "Slow"
-							case duel.DuelPaceFast:
-								lbl = "Fast"
-							}
-							ui.Button(lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-								dc.cycleDuelPace()
-							})
-						})
-					}
-					ui.Dynamic(func() {
-						lbl3D := "3D"
-						if !dc.App.SetField3D.Get() {
-							lbl3D = "2D"
-						}
-						ui.Button(lbl3D).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-							dc.App.SetField3D.Set(!dc.App.SetField3D.Get())
-							dc.App.saveSettings()
-							dc.bump()
-						})
-					})
-					ui.Button("Mat").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						go func() {
-							if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(dc.App.Root, "textures")); ok && p != "" {
-								if dc.App.Art.SetCustomPlaymat(p) {
-									dc.App.uiDo(func() {
-										dc.App.SetCustomPlaymat.Set(p)
-										dc.App.saveSettings()
-										dc.bump()
-									})
-								}
-							}
-						}()
-					})
-					ui.Button(dc.App.T("nav.jukebox")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						dc.App.JukeboxOpen.Set(!dc.App.JukeboxOpen.Get())
+					ui.Button(dc.App.T("nav.settings")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						dc.SettingsOpen.Set(true)
 					})
 					if mode == "handtest" {
 						ui.Button("Reset Hand").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -840,27 +976,26 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(74),
+		s.Height(60),
 		s.Shrink(0),
 		s.Background(theme.ColorSurface),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp2, theme.Sp4),
+		s.Padding(theme.Sp1, theme.Sp4),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Gap(theme.Sp3),
 	).Children(func() {
-		// Player 1 LP Gauge (flat Millennium Gold)
-		dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
-
-		// Center Controls: Always show clean Turn + Phase Rail in top HUD (replay controls live in the bottom dock)
-		dc.renderTurnPhaseRail(st)
-
-		// Right Controls: Opponent LP + Chain Mode + Mute + Mode Action
-		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+		// Balanced Matchup Cluster: P1 LP + Turn/Phase Rail + Opponent LP (no dead void between LP and Turn)
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+			dc.renderLPBlock(st.PlayerNames[0], st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, false, mode != "replay")
+			dc.renderTurnPhaseRail(st)
 			dc.renderLPBlock(st.PlayerNames[1], st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, false, false)
+		})
 
-			// Duel Chain Speed & Auto-Response Presets (Auto | On | Smart | Off)
+		// Right Controls: Chain Mode + Turn Timer + Mute + Settings + Mode Action
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+			// Duel Chain Auto-Response Presets (Auto | On | Smart | Off)
 			if mode != "replay" {
 				ui.Dynamic(func() {
 					if dc.App.SetHideChainButtons.Get() {
@@ -868,38 +1003,6 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					}
 					_ = dc.App.SetUILang.Get()
 					cm := dc.ChainMode.Get()
-					if dc.App.isCompact() {
-						lbl := dc.App.T("duel.chain_auto")
-						col := theme.TextSecondary
-						switch cm {
-						case duel.ChainModeOn:
-							lbl = dc.App.T("duel.chain_on")
-							col = theme.MillenniumGoldBright
-						case duel.ChainModeSmart:
-							lbl = dc.App.T("duel.chain_smart")
-							col = s.Hex("#3FA982")
-						case duel.ChainModeOff:
-							lbl = dc.App.T("duel.chain_off")
-							col = s.Hex("#E06666")
-						}
-						ui.Box().Style(
-							s.Padding(5, 8),
-							s.Radius(6),
-							s.Background(theme.BgSurface),
-							s.BorderWidth(1),
-							s.BorderColor(theme.BorderSubtle),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.BorderColor(theme.MillenniumGold)),
-						).OnClick(func() {
-							if dc.Session != nil {
-								dc.ChainMode.Set(dc.Session.CycleChainMode())
-							}
-						}).Children(func() {
-							ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(col))
-						})
-						return
-					}
-
 					presets := []struct {
 						id    string
 						label string
@@ -947,43 +1050,6 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 						}
 					})
 				})
-				ui.Dynamic(func() {
-					pace := dc.App.SetDuelPace.Get()
-					lbl := "Speed: Normal"
-					switch pace {
-					case duel.DuelPaceSlow:
-						lbl = "Speed: Slow"
-					case duel.DuelPaceFast:
-						lbl = "Speed: Fast"
-					}
-					ui.Button(lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						dc.cycleDuelPace()
-					})
-				})
-				ui.Dynamic(func() {
-					lbl3D := "3D Field"
-					if !dc.App.SetField3D.Get() {
-						lbl3D = "2D Field"
-					}
-					ui.Button(lbl3D).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						dc.App.SetField3D.Set(!dc.App.SetField3D.Get())
-						dc.App.saveSettings()
-						dc.bump()
-					})
-				})
-				ui.Button("Playmat").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-					go func() {
-						if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(dc.App.Root, "textures")); ok && p != "" {
-							if dc.App.Art.SetCustomPlaymat(p) {
-								dc.App.uiDo(func() {
-									dc.App.SetCustomPlaymat.Set(p)
-									dc.App.saveSettings()
-									dc.bump()
-								})
-							}
-						}
-					}()
-				})
 			}
 
 			// Online Turn Timer readout (STOC_TIME_LIMIT)
@@ -1001,31 +1067,6 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					ui.Text(fmt.Sprintf("%ds", sec)).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(tCol))
 				})
 			}
-
-			// Live local clock on top HUD
-			dc.App.renderClockPill()
-
-			// Quick GY / Banished / Extra Search Drawer button
-			ui.Button(dc.App.T("pile.drawer_btn")).Style(s.Padding(4, 8), s.FontSize(10.5)).OnClick(func() {
-				dc.openLivePile(0, duel.PileZoneGrave)
-			})
-
-			// Quick in-duel BGM Jukebox toggle
-			ui.Box().Style(
-				s.Padding(6, 8),
-				s.Radius(6),
-				s.Background(theme.BgSurface),
-				s.BorderWidth(1),
-				s.BorderColor(theme.BorderSubtle),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.BorderColor(theme.MillenniumGold)),
-			).OnClick(func() {
-				dc.App.JukeboxOpen.Set(!dc.App.JukeboxOpen.Get())
-			}).Children(func() {
-				ui.Icon(theme.IconMusic).Style(s.Width(15), s.Height(15), s.TextColor(theme.MillenniumGoldBright))
-			})
 
 			// Quick in-duel Audio Mute toggle
 			ui.Dynamic(func() {
@@ -1051,6 +1092,25 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 				}).Children(func() {
 					ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(icColor))
 				})
+			})
+
+			// In-Match Settings Modal trigger (houses 3D/2D field, playmat, speed, jukebox, zones, chain HUD)
+			ui.Row().Style(
+				s.Padding(5, 9),
+				s.Gap(5),
+				s.Radius(6),
+				s.Background(theme.BgSurface),
+				s.BorderWidth(1),
+				s.BorderColor(theme.BorderSubtle),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.BorderColor(theme.MillenniumGold)),
+			).OnClick(func() {
+				dc.SettingsOpen.Set(true)
+			}).Children(func() {
+				ui.Icon(theme.IconSettings).Style(s.Width(14), s.Height(14), s.TextColor(theme.MillenniumGoldBright))
+				ui.Text(dc.App.T("nav.settings")).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
 			})
 
 			switch mode {
@@ -1447,17 +1507,17 @@ func (dc *DuelController) duelScale() float32 {
 	if sz.Width < 720 || sz.Height <= 0 {
 		return 1.0
 	}
-	sw := sz.Width / 1440.0
-	sh := sz.Height / 900.0
+	sw := sz.Width / 1320.0
+	sh := sz.Height / 820.0
 	sc := sw
 	if sh < sc {
 		sc = sh
 	}
-	if sc < 0.92 {
-		sc = 0.92
+	if sc < 0.94 {
+		sc = 0.94
 	}
-	if sc > 1.34 {
-		sc = 1.34
+	if sc > 1.42 {
+		sc = 1.42
 	}
 	return sc
 }
@@ -1712,26 +1772,31 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 					s.Overflow(s.Clip),
 				}
 				if field3D {
-					persp := float32(760) * sc
-					tiltDeg := float32(34)
-					shiftY := float32(-10) * sc
+					persp := float32(840) * sc
+					tiltDeg := float32(25)
+					shiftY := float32(-30) * sc
 					if compact {
 						persp = 560
-						tiltDeg = 26
-						shiftY = -4
+						tiltDeg = 24
+						shiftY = -8
 					}
 					tableAttrs = append(tableAttrs,
 						s.Pose(s.Transform{
 							Perspective: persp,
 							RotateX:     tiltDeg,
 							OriginX:     s.Frac(0.5),
-							OriginY:     s.Frac(0.55),
+							OriginY:     s.Frac(0.48),
 							Y:           shiftY,
 						}),
 						s.Shadow(s.BoxShadow{Y: 26, Blur: 42, Spread: 6, Color: s.RGBA(0, 0, 0, 0.85)}),
 					)
 				} else {
+					shiftY := float32(-18) * sc
+					if compact {
+						shiftY = -6
+					}
 					tableAttrs = append(tableAttrs,
+						s.Pose(s.Transform{Y: shiftY}),
 						s.BorderWidth(1.5),
 						s.BorderColor(theme.ColorBorder),
 					)
@@ -3352,7 +3417,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 	if fullWidth {
 		sc = 1.0
 	}
-	railW := s.Width(370 * sc)
+	railW := s.Width(348 * sc)
 	borderEdge := s.BorderWidth(0, 1, 0, 0) // Right border: panel sits cleanly on the LEFT side (classic EDOPro!)
 	if fullWidth {
 		railW = s.Width(s.Fill)
@@ -3392,7 +3457,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 			dc.renderDuelCardHero(card, sc)
 		})
 
-		// 2. Classic EDOPro Tab Bar: Card | Log | LP | Deck | Chat
+		// 2. Classic EDOPro Tab Bar: Card | Log | LP | Deck (Chat is pinned & always visible below on desktop)
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
@@ -3411,16 +3476,20 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 				{"log", dc.App.T("duel.log")},
 				{"lp", "LP"},
 				{"tracker", "Deck"},
-				{"chat", dc.App.T("duel.chat")},
 			}
 			if fullWidth {
-				tabs = tabs[1:] // compact mobile sheet already shows inspector above tabs
+				// Compact mobile sheet already shows inspector above tabs, and includes Chat tab
+				tabs = append(tabs[1:], struct{ id, label string }{"chat", dc.App.T("duel.chat")})
 			}
 			for _, tab := range tabs {
 				tb := tab
 				ui.Dynamic(func() {
-					active := dc.RailTab.Get() == tb.id
-					if fullWidth && dc.RailTab.Get() == "info" && tb.id == "log" {
+					cur := dc.RailTab.Get()
+					if !fullWidth && cur == "chat" {
+						cur = "info"
+					}
+					active := cur == tb.id
+					if fullWidth && cur == "info" && tb.id == "log" {
 						active = true
 					}
 					bg := s.Transparent
@@ -3446,53 +3515,93 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 			}
 		})
 
-		// 3. Active Tab Content (Card Info / Clean Play Log / LP Graph / Deck Tracker / Chat)
-		ui.Dynamic(func() {
-			_ = dc.App.Art.Version.Get()
-			tab := dc.RailTab.Get()
-			if fullWidth && tab == "info" {
-				tab = "log"
-			}
-			switch tab {
-			case "info":
-				fc := dc.SelectedCard.Get()
-				var card *data.Card
-				if fc != nil && fc.Code != 0 && dc.App.GetDB() != nil {
-					card = dc.App.GetDB().Cards[fc.Code]
+		// 3. Active Tab Content (Card Info / Clean Play Log / LP Graph / Deck Tracker)
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Dynamic(func() {
+				_ = dc.App.Art.Version.Get()
+				tab := dc.RailTab.Get()
+				if fullWidth && tab == "info" {
+					tab = "log"
 				}
-				dc.renderDuelCardInfoTab(card, fc)
-			case "tracker":
-				dc.renderDeckTrackerTab(st)
-			case "chat":
-				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(6), s.MinHeight(0)).Children(func() {
-					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-							if len(st.Chat) == 0 {
-								ui.Text(dc.App.T("duel.no_messages")).Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
-								return
-							}
-							for _, m := range st.Chat {
-								ui.Text(m.Sender+": "+m.Text).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(theme.TextPrimary))
-							}
-						})
-					})
-					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						sendChat := func() {
-							txt := strings.TrimSpace(dc.ChatInput.Get())
-							if txt != "" && dc.Session != nil {
-								dc.ChatInput.Set("")
-								dc.Session.SendChat(txt)
-							}
-						}
-						ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("duel.chat_hint")).OnSubmit(sendChat).Style(s.Grow(1))
-						ui.Button(dc.App.T("common.send")).Style(s.Padding(5, 10), s.FontSize(11)).OnClick(sendChat)
-					})
-				})
-			case "lp":
-				dc.renderDuelLPGraph(st)
-			default:
-				dc.renderStructuredPlayLog(st)
-			}
+				if !fullWidth && tab == "chat" {
+					tab = "info"
+				}
+				switch tab {
+				case "info":
+					fc := dc.SelectedCard.Get()
+					var card *data.Card
+					if fc != nil && fc.Code != 0 && dc.App.GetDB() != nil {
+						card = dc.App.GetDB().Cards[fc.Code]
+					}
+					dc.renderDuelCardInfoTab(card, fc)
+				case "tracker":
+					dc.renderDeckTrackerTab(st)
+				case "chat":
+					dc.renderDuelChatBox(st, false)
+				case "lp":
+					dc.renderDuelLPGraph(st)
+				default:
+					dc.renderStructuredPlayLog(st)
+				}
+			})
+		})
+
+		// 4. Always-Visible Classic EDOPro Live Chat Dock at bottom of left sidebar
+		if !fullWidth {
+			dc.renderDuelChatBox(st, true)
+		}
+	})
+}
+
+func (dc *DuelController) renderDuelChatBox(st *duel.DuelState, pinned bool) {
+	sendChat := func() {
+		txt := strings.TrimSpace(dc.ChatInput.Get())
+		if txt != "" && dc.Session != nil {
+			dc.ChatInput.Set("")
+			dc.Session.SendChat(txt)
+		}
+	}
+	boxAttrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Gap(6),
+		s.MinHeight(0),
+	}
+	if pinned {
+		boxAttrs = append(boxAttrs,
+			s.Height(190),
+			s.Shrink(0),
+			s.Background(theme.ColorCanvas),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorBorder),
+			s.Radius(6),
+			s.Padding(theme.Sp2),
+		)
+	} else {
+		boxAttrs = append(boxAttrs, s.Grow(1))
+	}
+	ui.Column().Style(boxAttrs...).Children(func() {
+		if pinned {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
+				ui.Text(dc.App.T("duel.chat")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				if len(st.Chat) > 0 {
+					ui.Text(fmt.Sprintf("%d", len(st.Chat))).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+				}
+			})
+		}
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				if len(st.Chat) == 0 {
+					ui.Text(dc.App.T("duel.no_messages")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
+					return
+				}
+				for _, m := range st.Chat {
+					ui.Text(m.Sender+": "+m.Text).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(theme.TextPrimary))
+				}
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
+			ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("duel.chat_hint")).OnSubmit(sendChat).Style(s.Grow(1))
+			ui.Button(dc.App.T("common.send")).Style(s.Padding(4, 9), s.FontSize(11)).OnClick(sendChat)
 		})
 	})
 }
