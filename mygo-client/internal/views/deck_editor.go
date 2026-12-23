@@ -1498,20 +1498,36 @@ func (a *App) launchConfiguredHandTest() {
 		hand = 5
 	}
 	oppHand := append([]uint32(nil), a.HandTestOppHand.Get()...)
+	autoOpp := len(oppHand) > 0 && a.HandTestAutoOpp.Get()
+	mode := "handtest"
+	title := "Test Hand · " + d.Name
+	goFirst := ""
+	botEngine := ""
+	botThinkMs := 0
+	if autoOpp {
+		mode = "solo"
+		title = "Hand-Trap Sparring · " + d.Name
+		goFirst = "first"
+		botEngine = "edopbot"
+		botThinkMs = 200
+	}
 	a.LaunchDuel(DuelLaunchConfig{
-		Mode:                 "handtest",
-		Title:                "Test Hand · " + d.Name,
+		Mode:                 mode,
+		Title:                title,
 		PlayerName:           a.SetNickname.Get(),
 		PlayerDeck:           d.Clone(),
 		StartLP:              lp,
 		StartHand:            hand,
 		MasterRule:           a.HandTestRule.Get(),
+		GoFirstMode:          goFirst,
+		BotEngine:            botEngine,
+		BotThinkMs:           botThinkMs,
 		NoShuffle:            a.HandTestNoShuffle.Get(),
 		PlayerStartingHand:   filterHandForDeck(d, a.HandTestStartHand.Get()),
 		OpponentStartingHand: oppHand,
 		InjectOpponentHand:   len(oppHand) > 0,
 		PeekOpponentHand:     len(oppHand) > 0,
-		TakeOverOpponent:     len(oppHand) > 0,
+		TakeOverOpponent:     len(oppHand) > 0 && !autoOpp,
 	})
 }
 
@@ -1555,6 +1571,9 @@ func (a *App) renderHandTestSettingsModal() {
 				})
 				a.renderCustomHandPicker("Custom Starting Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 128)
 				a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
+				formRow("AI Auto-Pilot Opp Hand Traps", func() {
+					ui.Switch(a.HandTestAutoOpp, "")
+				})
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
 					ui.Button("Close").OnClick(func() { a.HandTestOpen.Set(false) })
 					ui.PrimaryButton("Start Test Hand").OnClick(func() {

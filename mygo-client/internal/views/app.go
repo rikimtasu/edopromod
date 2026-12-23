@@ -248,6 +248,7 @@ type App struct {
 	HandTestLP        *ui.Signal[string]
 	HandTestRule      *ui.Signal[string]
 	HandTestNoShuffle *ui.Signal[bool]
+	HandTestAutoOpp   *ui.Signal[bool]
 	HandTestStartHand *ui.Signal[[]uint32]
 	HandTestOppHand   *ui.Signal[[]uint32]
 
@@ -677,6 +678,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		HandTestLP:          ui.NewSignal("8000"),
 		HandTestRule:        ui.NewSignal("MR5"),
 		HandTestNoShuffle:   ui.NewSignal(cfg.NoShuffleDeck),
+		HandTestAutoOpp:     ui.NewSignal(true),
 		HandTestStartHand:   newSliceSignal([]uint32{}),
 		HandTestOppHand:     newSliceSignal([]uint32{}),
 
