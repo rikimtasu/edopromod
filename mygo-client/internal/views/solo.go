@@ -215,9 +215,19 @@ func (a *App) renderSoloBotForm() {
 						}
 					})
 					formRow(a.T("solo.format_order"), func() {
-						ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
-							ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md"}).Style(s.Grow(1), s.MinWidth(0))
-							ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
+						ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+								ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md", "goat", "edison"}).Style(s.Grow(1), s.MinWidth(0))
+								ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
+							})
+							ui.Dynamic(func() {
+								switch a.SoloFormat.Get() {
+								case "goat":
+									ui.Text("GOAT (2005): Master Rule 1 · 1st-turn draw · 1 Field Spell · Ignition Priority").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								case "edison":
+									ui.Text("Edison (2010): Master Rule 1 · 1st-turn draw · 1 Field Spell · TCG SEGOC").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								}
+							})
 						})
 					})
 					formRow(a.T("solo.starting_lp"), func() {

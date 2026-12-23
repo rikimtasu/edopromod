@@ -651,18 +651,33 @@ func (yd *YGOProDuel) Close() {
 // ygoDuelOptionsFromFlags translates EDOPro duel flags into Fluorohydride ygopro-core uint32 options.
 func ygoDuelOptionsFromFlags(flags uint64) uint32 {
 	var opts uint32
-	switch flags &^ (DUEL_PSEUDO_SHUFFLE | DUEL_ATTACK_FIRST_TRN) {
-	case DUEL_MODE_MR4:
-		opts = 4 << 16
-	case DUEL_MODE_MR3:
-		opts = 3 << 16
+	noShuffle := flags &^ DUEL_PSEUDO_SHUFFLE
+	goatFlags, _ := data.HostMasterRuleFlags("GOAT")
+	edisonFlags, _ := data.HostMasterRuleFlags("Edison")
+	mr1Flags, _ := data.HostMasterRuleFlags("MR1")
+	mr2Flags, _ := data.HostMasterRuleFlags("MR2")
+	isRetroPreset := false
+	switch noShuffle {
+	case mr1Flags, edisonFlags, goatFlags:
+		opts = 1 << 16
+		isRetroPreset = true
+	case mr2Flags:
+		opts = 2 << 16
+		isRetroPreset = true
 	default:
-		opts = ygoDefaultDuelOptions
+		switch flags &^ (DUEL_PSEUDO_SHUFFLE | DUEL_ATTACK_FIRST_TRN) {
+		case DUEL_MODE_MR4:
+			opts = 4 << 16
+		case DUEL_MODE_MR3:
+			opts = 3 << 16
+		default:
+			opts = ygoDefaultDuelOptions
+		}
 	}
 	if flags&DUEL_PSEUDO_SHUFFLE != 0 {
 		opts |= uint32(DUEL_PSEUDO_SHUFFLE)
 	}
-	if flags&DUEL_ATTACK_FIRST_TRN != 0 {
+	if !isRetroPreset && flags&DUEL_ATTACK_FIRST_TRN != 0 {
 		opts |= uint32(DUEL_ATTACK_FIRST_TRN)
 	}
 	return opts

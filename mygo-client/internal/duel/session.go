@@ -219,6 +219,21 @@ func StartLocalSolo(
 	}, onChange)
 }
 
+// SoloFormatDuelRules maps a Solo Duel format preset (ocg, tcg, md, goat, edison) to
+// its Master Rule (duelFlags, forbiddenTypes, duelRule).
+func SoloFormatDuelRules(format string) (uint64, uint32, uint8) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "goat":
+		f, forb := data.HostMasterRuleFlags("GOAT")
+		return f, forb, 1
+	case "edison":
+		f, forb := data.HostMasterRuleFlags("Edison")
+		return f, forb, 1
+	default:
+		return DUEL_MODE_MR5, 0, 5
+	}
+}
+
 // StartLocalSoloWithOptions boots a local Solo Duel using edopbot.exe (with automatic fallback to built-in AI).
 func StartLocalSoloWithOptions(
 	root string,
@@ -283,22 +298,30 @@ func StartLocalSoloWithOptions(
 		(opts.GoFirstMode == "" || opts.GoFirstMode == "first") &&
 		botDeck != nil && len(botDeck.Main) > 0
 
+	flags, forbiddenTypes, duelRule := SoloFormatDuelRules(opts.Format)
+	if opts.NoShuffle {
+		flags |= DUEL_PSEUDO_SHUFFLE
+	}
+
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		b, bErr := StartBotBridge(ctx, BotBridgeConfig{
-			Root:         root,
-			Core:         coreKind,
-			DB:           db,
-			Runner:       runner,
-			PlayerName:   opts.PlayerName,
-			BotDeckPath:  botDeckPath,
-			BotArchetype: botArch,
-			Format:       opts.Format,
-			StartLP:      opts.StartLP,
-			GoFirstMode:  opts.GoFirstMode,
-			NoShuffle:    opts.NoShuffle,
-			ThinkMs:      opts.BotThinkMs,
+			Root:           root,
+			Core:           coreKind,
+			DB:             db,
+			Runner:         runner,
+			PlayerName:     opts.PlayerName,
+			BotDeckPath:    botDeckPath,
+			BotArchetype:   botArch,
+			Format:         opts.Format,
+			StartLP:        opts.StartLP,
+			GoFirstMode:    opts.GoFirstMode,
+			NoShuffle:      opts.NoShuffle,
+			DuelFlags:      flags,
+			ForbiddenTypes: forbiddenTypes,
+			DuelRule:       duelRule,
+			ThinkMs:        opts.BotThinkMs,
 		})
 		cancel()
 		if bErr == nil && b != nil {
@@ -346,10 +369,6 @@ func StartLocalSoloWithOptions(
 		botDeck = playerDeck.Clone()
 	}
 
-	flags := DUEL_MODE_MR5
-	if opts.NoShuffle {
-		flags |= DUEL_PSEUDO_SHUFFLE
-	}
 	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
@@ -426,17 +445,20 @@ func StartLocalSoloWithOptions(
 		}
 		// Keep exact deck parity with ocgcore by passing -format none when using the pre-loaded deck file.
 		botCfg := BotBridgeConfig{
-			Root:        root,
-			Core:        coreKind,
-			DB:          db,
-			Runner:      runner,
-			PlayerName:  opts.PlayerName,
-			BotDeckPath: asyncDeckPath,
-			Format:      "none",
-			StartLP:     opts.StartLP,
-			GoFirstMode: "first",
-			NoShuffle:   opts.NoShuffle,
-			ThinkMs:     opts.BotThinkMs,
+			Root:           root,
+			Core:           coreKind,
+			DB:             db,
+			Runner:         runner,
+			PlayerName:     opts.PlayerName,
+			BotDeckPath:    asyncDeckPath,
+			Format:         "none",
+			StartLP:        opts.StartLP,
+			GoFirstMode:    "first",
+			NoShuffle:      opts.NoShuffle,
+			DuelFlags:      flags,
+			ForbiddenTypes: forbiddenTypes,
+			DuelRule:       duelRule,
+			ThinkMs:        opts.BotThinkMs,
 		}
 		// Start EDOPBot process FIRST so it boots concurrently while ocgcore deals Turn 1
 		// (and never deadlocks if Turn 1 Draw/Standby triggers a bot prompt).

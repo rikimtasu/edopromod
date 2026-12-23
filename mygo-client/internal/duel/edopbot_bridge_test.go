@@ -77,6 +77,42 @@ func TestEncodeHostInfoLayout(t *testing.T) {
 	}
 }
 
+func TestSoloFormatDuelRulesGOATAndEdison(t *testing.T) {
+	goatFlags, goatForb, goatRule := SoloFormatDuelRules("goat")
+	wantGoatFlags, wantGoatForb := data.HostMasterRuleFlags("GOAT")
+	if goatFlags != wantGoatFlags || goatForb != wantGoatForb || goatRule != 1 {
+		t.Fatalf("GOAT rules = (0x%x, 0x%x, %d), want (0x%x, 0x%x, 1)", goatFlags, goatForb, goatRule, wantGoatFlags, wantGoatForb)
+	}
+	edisonFlags, edisonForb, edisonRule := SoloFormatDuelRules("edison")
+	wantEdisonFlags, wantEdisonForb := data.HostMasterRuleFlags("Edison")
+	if edisonFlags != wantEdisonFlags || edisonForb != wantEdisonForb || edisonRule != 1 {
+		t.Fatalf("Edison rules = (0x%x, 0x%x, %d), want (0x%x, 0x%x, 1)", edisonFlags, edisonForb, edisonRule, wantEdisonFlags, wantEdisonForb)
+	}
+	if ygoOpts := ygoDuelOptionsFromFlags(goatFlags); ygoOpts != 1<<16 {
+		t.Fatalf("GOAT YGOPro options = 0x%x, want MR1 (0x%x)", ygoOpts, uint32(1<<16))
+	}
+	if ygoOpts := ygoDuelOptionsFromFlags(edisonFlags); ygoOpts != 1<<16 {
+		t.Fatalf("Edison YGOPro options = 0x%x, want MR1 (0x%x)", ygoOpts, uint32(1<<16))
+	}
+	buf := EncodeHostInfoWithRules(8000, false, goatFlags, goatForb, goatRule)
+	if buf[6] != 1 {
+		t.Fatalf("expected duel_rule=1 in HostInfo, got %d", buf[6])
+	}
+	gotHigh := uint64(binary.LittleEndian.Uint32(buf[20:24]))
+	gotLow := uint64(binary.LittleEndian.Uint32(buf[44:48]))
+	if (gotHigh<<32)|gotLow != goatFlags {
+		t.Fatalf("encoded HostInfo duel flags = 0x%x, want 0x%x", (gotHigh<<32)|gotLow, goatFlags)
+	}
+	args := BuildEdopbotArgs("127.0.0.1", 7911, "pw", BotBridgeConfig{
+		BotDeckPath: "deck/GoatControl.ydk",
+		Format:      "goat",
+	}, EdopbotPaths{})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-format none") {
+		t.Fatalf("expected -format none for retro deck file, got %q", joined)
+	}
+}
+
 func TestDecodeUpdateDeckSplitsExtra(t *testing.T) {
 	db := &data.CardDB{
 		Cards: map[uint32]*data.Card{

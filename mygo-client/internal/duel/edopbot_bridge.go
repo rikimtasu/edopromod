@@ -83,19 +83,22 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 
 // BotBridgeConfig configures an in-process loopback host + edopbot.exe sidecar.
 type BotBridgeConfig struct {
-	Root         string
-	Core         CoreKind
-	DB           *data.CardDB
-	Runner       *deckopt.Runner
-	PlayerName   string
-	BotDeckPath  string
-	BotArchetype string
-	Format       string
-	StartLP      int
-	GoFirstMode  string // "first", "second", "rps"
-	NoShuffle    bool
-	ThinkMs      int
-	OnLog        func(string)
+	Root           string
+	Core           CoreKind
+	DB             *data.CardDB
+	Runner         *deckopt.Runner
+	PlayerName     string
+	BotDeckPath    string
+	BotArchetype   string
+	Format         string
+	StartLP        int
+	GoFirstMode    string // "first", "second", "rps"
+	NoShuffle      bool
+	DuelFlags      uint64
+	ForbiddenTypes uint32
+	DuelRule       uint8
+	ThinkMs        int
+	OnLog          func(string)
 }
 
 // BuildEdopbotArgs constructs the exact edopbot CLI flags matching gframe/edopbot_manager.cpp.
@@ -104,9 +107,18 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	if thinkMs < 50 {
 		thinkMs = 400
 	}
-	format := strings.TrimSpace(cfg.Format)
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
 	if format == "" {
 		format = "ocg"
+	}
+	// Retro formats (GOAT / Edison) are enforced by ocgcore DuelFlags; pass "none" for deck files
+	// (so retro decks aren't rejected by modern banlists) or "tcg" for autobuild fallback.
+	if format == "goat" || format == "edison" {
+		if strings.TrimSpace(cfg.BotDeckPath) != "" && strings.TrimSpace(cfg.BotArchetype) == "" {
+			format = "none"
+		} else {
+			format = "tcg"
+		}
 	}
 	// When human chooses "second", tell edopbot to prefer going first upon winning RPS.
 	botGoFirst := cfg.GoFirstMode != "first"
@@ -165,38 +177,49 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	return args
 }
 
-// EncodeHostInfo encodes the 68-byte EDOPro HostInfo wire struct (matching gframe/network.h).
+// EncodeHostInfo encodes the 68-byte EDOPro HostInfo wire struct (matching gframe/network.h) with MR5 defaults.
 func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
+	return EncodeHostInfoWithRules(startLP, noShuffle, DUEL_MODE_MR5, 0, 5)
+}
+
+// EncodeHostInfoWithRules encodes the 68-byte EDOPro HostInfo wire struct with custom Master Rule flags.
+func EncodeHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, forbiddenTypes uint32, duelRule uint8) []byte {
 	if startLP == 0 {
 		startLP = 8000
+	}
+	if duelFlags == 0 {
+		duelFlags = DUEL_MODE_MR5
+	}
+	if duelRule == 0 {
+		duelRule = 5
 	}
 	buf := make([]byte, 68)
 	binary.LittleEndian.PutUint32(buf[0:4], 0) // lflist
 	buf[4] = 5                                 // rule: OCG/TCG
 	buf[5] = 0                                 // mode: single
-	buf[6] = 5                                 // duel_rule: MR5
+	buf[6] = duelRule                          // duel_rule: MR1..MR5
 	buf[7] = 1                                 // no_check_deck_content
 	if noShuffle {
 		buf[8] = 1
 	}
 	// bytes 9..11: struct alignment padding
 	binary.LittleEndian.PutUint32(buf[12:16], startLP)
-	buf[16] = 5                                  // start_hand
-	buf[17] = 1                                  // draw_count
-	binary.LittleEndian.PutUint16(buf[18:20], 0) // time_limit (unlimited in solo)
-	binary.LittleEndian.PutUint32(buf[20:24], 0) // duel_flag_high
-	binary.LittleEndian.PutUint32(buf[24:28], 0) // handshake
+	buf[16] = 5                                                      // start_hand
+	buf[17] = 1                                                      // draw_count
+	binary.LittleEndian.PutUint16(buf[18:20], 0)                     // time_limit (unlimited in solo)
+	binary.LittleEndian.PutUint32(buf[20:24], uint32(duelFlags>>32)) // duel_flag_high
+	binary.LittleEndian.PutUint32(buf[24:28], 0)                     // handshake
 	// ClientVersion: client 41.0, core 11.0
 	buf[28] = 41
 	buf[29] = 0
 	buf[30] = 11
 	buf[31] = 0
-	binary.LittleEndian.PutUint32(buf[32:36], 1)                     // team1
-	binary.LittleEndian.PutUint32(buf[36:40], 1)                     // team2
-	binary.LittleEndian.PutUint32(buf[40:44], 1)                     // best_of
-	binary.LittleEndian.PutUint32(buf[44:48], uint32(DUEL_MODE_MR5)) // duel_flag_low
-	binary.LittleEndian.PutUint32(buf[48:52], 0)                     // forbiddentypes
-	binary.LittleEndian.PutUint16(buf[52:54], 0)                     // extra_rules
+	binary.LittleEndian.PutUint32(buf[32:36], 1)                 // team1
+	binary.LittleEndian.PutUint32(buf[36:40], 1)                 // team2
+	binary.LittleEndian.PutUint32(buf[40:44], 1)                 // best_of
+	binary.LittleEndian.PutUint32(buf[44:48], uint32(duelFlags)) // duel_flag_low
+	binary.LittleEndian.PutUint32(buf[48:52], forbiddenTypes)    // forbiddentypes
+	binary.LittleEndian.PutUint16(buf[52:54], 0)                 // extra_rules
 	// DeckSizes: main 40..60, extra 0..15, side 0..15
 	binary.LittleEndian.PutUint16(buf[54:56], 40)
 	binary.LittleEndian.PutUint16(buf[56:58], 60)
@@ -207,16 +230,27 @@ func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
 	return buf
 }
 
-// EncodeClassicHostInfo encodes the 32-byte classic YGOPro HostInfo wire struct.
+// EncodeClassicHostInfo encodes the 32-byte classic YGOPro HostInfo wire struct with MR5 defaults.
 func EncodeClassicHostInfo(startLP uint32, noShuffle bool) []byte {
+	return EncodeClassicHostInfoWithRules(startLP, noShuffle, DUEL_MODE_MR5, 5)
+}
+
+// EncodeClassicHostInfoWithRules encodes the 32-byte classic YGOPro HostInfo wire struct with custom Master Rule flags.
+func EncodeClassicHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, duelRule uint8) []byte {
 	if startLP == 0 {
 		startLP = 8000
+	}
+	if duelFlags == 0 {
+		duelFlags = DUEL_MODE_MR5
+	}
+	if duelRule == 0 {
+		duelRule = 5
 	}
 	buf := make([]byte, 32)
 	binary.LittleEndian.PutUint32(buf[0:4], 0) // lflist
 	buf[4] = 5                                 // rule: OCG/TCG
 	buf[5] = 0                                 // mode: single
-	buf[6] = 5                                 // duel_rule: MR5
+	buf[6] = duelRule                          // duel_rule: MR1..MR5
 	buf[7] = 1                                 // no_check_deck_content
 	if noShuffle {
 		buf[8] = 1
@@ -225,7 +259,7 @@ func EncodeClassicHostInfo(startLP uint32, noShuffle bool) []byte {
 	buf[16] = 5 // start_hand
 	buf[17] = 1 // draw_count
 	binary.LittleEndian.PutUint16(buf[18:20], 0)
-	binary.LittleEndian.PutUint32(buf[20:24], uint32(DUEL_MODE_MR5))
+	binary.LittleEndian.PutUint32(buf[20:24], uint32(duelFlags))
 	return buf
 }
 
@@ -466,9 +500,9 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 			if startLP == 0 {
 				startLP = 8000
 			}
-			hostPayload := EncodeHostInfo(startLP, cfg.NoShuffle)
+			hostPayload := EncodeHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.ForbiddenTypes, cfg.DuelRule)
 			if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
-				hostPayload = EncodeClassicHostInfo(startLP, cfg.NoShuffle)
+				hostPayload = EncodeClassicHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.DuelRule)
 			}
 			if err := b.sendFrame(STOCJoinGame, hostPayload); err != nil {
 				return err

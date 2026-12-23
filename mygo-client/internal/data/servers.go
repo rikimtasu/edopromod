@@ -286,7 +286,7 @@ func AllowedCardsToRule(allowed string) uint8 {
 
 // MasterRuleOptions returns all selectable Master Rule & alternate format presets for room creation.
 func MasterRuleOptions() []string {
-	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "GOAT", "Speed", "Rush", "Custom"}
+	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "Edison", "GOAT", "Speed", "Rush", "Custom"}
 }
 
 // CustomDuelRule describes a single EDOPro Custom Rule bitmask checkbox.
@@ -389,6 +389,8 @@ func HostMasterRuleFlags(rule string) (uint64, uint32) {
 		return duelModeMR2, duelModeMR2Forb
 	case "MR1":
 		return duelModeMR1, duelModeMR1Forb
+	case "Edison":
+		return duelModeMR1 | duelTCGSegocNonPublic, duelModeMR1Forb
 	case "GOAT":
 		return duelModeGOAT, duelModeMR1Forb
 	case "Speed":
