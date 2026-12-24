@@ -1,13 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/theme"
 	"edopromod/mygo-client/internal/views"
 
 	"github.com/egoist/mygo"
@@ -24,6 +27,7 @@ func main() {
 		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 		_ = f.Close()
 	}
+	theme.RegisterFonts()
 	if handedOff, err := data.StartPendingClientUpdate(root); err != nil {
 		// Keep the current client available if the staged restart helper cannot start.
 	} else if handedOff {
@@ -31,10 +35,21 @@ func main() {
 	}
 	var win *mygo.Window
 	dispatch := func(fn func()) {
-		if win != nil {
-			win.Update(fn)
-		} else {
+		safeFn := func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if f, err := os.OpenFile(crashLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+						_, _ = fmt.Fprintf(f, "\n[%s] ui-dispatch panic: %v\n%s\n", time.Now().Format(time.RFC3339), r, debug.Stack())
+						_ = f.Close()
+					}
+				}
+			}()
 			fn()
+		}
+		if win != nil {
+			win.Update(safeFn)
+		} else {
+			safeFn()
 		}
 	}
 

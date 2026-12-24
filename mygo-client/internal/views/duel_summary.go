@@ -56,20 +56,20 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 			s.Justify(s.SpaceBetween),
 			s.Gap(12),
 		).Children(func() {
-			ui.Column().Style(s.Gap(3)).Children(func() {
-				ui.Text(outcomeText).Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(outcomeCol), s.LetterSpacing(1.2))
-				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Text(outcomeText).Style(s.FontSize(28), s.FontWeight(s.Bold), s.TextColor(outcomeCol), s.LetterSpacing(1.4))
+				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
 			})
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(14)).Children(func() {
-				ui.Column().Style(s.Align(s.End), s.Gap(1)).Children(func() {
-					ui.Text(sum.Players[0].Name).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
-					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
+			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
+				ui.Column().Style(s.Align(s.End), s.Gap(2)).Children(func() {
+					ui.Text(sum.Players[0].Name).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
 				})
-				ui.Text("vs").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-				ui.Column().Style(s.Align(s.Start), s.Gap(1)).Children(func() {
-					ui.Text(sum.Players[1].Name).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
-					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
+				ui.Text("vs").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+				ui.Column().Style(s.Align(s.Start), s.Gap(2)).Children(func() {
+					ui.Text(sum.Players[1].Name).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
 				})
 			})
 		})
@@ -105,11 +105,11 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 						col = s.Hex("#E06666")
 						lbl = dc.App.T("pile.opponent")
 					}
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-						ui.Text(lbl).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(col))
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+						ui.Text(lbl).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(col))
 						ui.Text(fmt.Sprintf("Deck %d · EX %d · Hand %d · GY %d · Ban %d",
 							pl.DeckLeft, pl.ExtraLeft, pl.HandLeft, pl.GraveCount, pl.BanishedCount,
-						)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+						)).Style(s.FontSize(13.5), s.TextColor(theme.InkSecondary))
 					})
 				}
 			})
@@ -149,14 +149,14 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 							dc.SelectedCard.Set(&duel.FieldCard{Code: mvp.Code, Con: mvp.Player})
 							dc.App.OpenCardArtLightbox(mvp.Code)
 						}).Children(func() {
-							ui.Image(dc.App.Art.Get(mvp.Code)).Fit(ui.Cover).Style(s.Width(40), s.Height(58), s.Radius(4), s.Shrink(0))
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Image(dc.App.Art.Get(mvp.Code)).Fit(ui.Cover).Style(s.Width(48), s.Height(70), s.Radius(4), s.Shrink(0))
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Text("★ "+dc.App.T("summary.mvp")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-									ui.Text("· "+who).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(whoCol))
+									ui.Text("★ "+dc.App.T("summary.mvp")).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+									ui.Text("· "+who).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(whoCol))
 								})
-								ui.Text(mvp.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-								ui.Text(dc.formatMVPCardActions(mvp)).Style(s.FontSize(10.5), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+								ui.Text(mvp.Name).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+								ui.Text(dc.formatMVPCardActions(mvp)).Style(s.FontSize(13.5), s.TextColor(theme.TextSecondary), s.SingleLine(true))
 							})
 						})
 					}
@@ -193,13 +193,13 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 							dc.SelectedCard.Set(&duel.FieldCard{Code: card.Code, Con: card.Player})
 							dc.App.OpenCardArtLightbox(card.Code)
 						}).Children(func() {
-							ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(28), s.Height(40), s.Radius(3), s.Shrink(0))
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+							ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(36), s.Height(52), s.Radius(3), s.Shrink(0))
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Text(card.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-									ui.Text(who).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(whoCol), s.Shrink(0))
+									ui.Text(card.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+									ui.Text(who).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(whoCol), s.Shrink(0))
 								})
-								ui.Text(dc.formatMVPCardActions(card)).Style(s.FontSize(10), s.TextColor(theme.InkMuted), s.SingleLine(true))
+								ui.Text(dc.formatMVPCardActions(card)).Style(s.FontSize(13), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 							})
 						})
 					}
@@ -232,21 +232,21 @@ func renderSummaryStatBar(label string, v0, v1 int, col0, col1 s.Color) {
 	if total > 0 {
 		p0 = float32(v0) / float32(total)
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text(fmt.Sprintf("%d", v0)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(col0))
-			ui.Text(label).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
-			ui.Text(fmt.Sprintf("%d", v1)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(col1))
+			ui.Text(fmt.Sprintf("%d", v0)).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(col0))
+			ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+			ui.Text(fmt.Sprintf("%d", v1)).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(col1))
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Overflow(s.Clip), s.Background(theme.ColorSurface)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Overflow(s.Clip), s.Background(theme.ColorSurface)).Children(func() {
 			if total == 0 {
 				return
 			}
 			if v0 > 0 {
-				ui.Box().Style(s.Grow(p0), s.Height(4), s.Background(col0))
+				ui.Box().Style(s.Grow(p0), s.Height(6), s.Background(col0))
 			}
 			if v1 > 0 {
-				ui.Box().Style(s.Grow(1-p0), s.Height(4), s.Background(col1))
+				ui.Box().Style(s.Grow(1-p0), s.Height(6), s.Background(col1))
 			}
 		})
 	})

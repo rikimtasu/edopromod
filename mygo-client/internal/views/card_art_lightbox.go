@@ -74,8 +74,8 @@ func (a *App) renderCardArtLightbox() {
 			s.Padding(theme.Sp3),
 			s.Gap(theme.Sp2),
 			s.Align(s.Center),
-			s.MaxWidth(1040),
-			s.MaxHeight(740),
+			s.MaxWidth(1140),
+			s.MaxHeight(780),
 			s.Overflow(s.Clip),
 			s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.72)}),
 		)
@@ -126,22 +126,37 @@ func (a *App) renderCardArtLightbox() {
 			bm = a.Art.GetFullArt(code)
 		}
 
-		var imgW, imgH float32
+		// Compute exact aspect-preserving dimensions from the bitmap's native pixel size
+		// so Full Art (1:1 or wide) and Full Card (~59:86) never stretch or distort when enlarged.
+		var maxW, maxH float32
 		if fullArt {
-			imgW, imgH = 440, 440
+			maxW, maxH = 460, 460
 			if zoomed {
-				imgW, imgH = 540, 540
+				maxW, maxH = 580, 580
 			}
 			if compact {
-				imgW, imgH = 290, 290
+				maxW, maxH = 300, 300
 			}
 		} else {
-			imgW, imgH = 360, 524
+			maxW, maxH = 380, 540
 			if zoomed {
-				imgW, imgH = 430, 626
+				maxW, maxH = 460, 650
 			}
 			if compact {
-				imgW, imgH = 260, 378
+				maxW, maxH = 260, 380
+			}
+		}
+		imgW, imgH := maxW, maxH
+		if bm != nil {
+			if bw, bh := bm.Size(); bw > 0 && bh > 0 {
+				aspect := float32(bw) / float32(bh)
+				if maxW/maxH > aspect {
+					imgH = maxH
+					imgW = maxH * aspect
+				} else {
+					imgW = maxW
+					imgH = maxW / aspect
+				}
 			}
 		}
 

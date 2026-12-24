@@ -1485,6 +1485,17 @@ func StartOnlineWithDispatch(
 			runOnUI(func() {
 				sess.mu.Lock()
 				defer sess.mu.Unlock()
+				defer func() {
+					if r := recover(); r != nil {
+						preview := payload
+						if len(preview) > 64 {
+							preview = preview[:64]
+						}
+						appendCrashLog("online OnGameMsg", fmt.Sprintf("panic=%v msgType=%d compat=%v len=%d hex=%x", r, msgType, compat, len(payload), preview))
+						st.LastBanner = fmt.Sprintf("Recovered from packet error (msg %d)", msgType)
+						st.AddLog(fmt.Sprintf("Recovered from packet panic (msg %d): %v", msgType, r))
+					}
+				}()
 				if sess.closed {
 					closed = true
 					return

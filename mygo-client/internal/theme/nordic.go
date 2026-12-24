@@ -113,8 +113,9 @@ var (
 	Purple = CatMauve
 )
 
-// NordicTheme returns the active mygo UI theme (now using Catppuccin Mocha).
+// NordicTheme returns the active mygo UI theme (Catppuccin Mocha + Chakra Petch Google Font).
 func NordicTheme() *ui.Theme {
+	RegisterFonts()
 	t := ui.DarkTheme()
 	t.Dark = true
 	t.Background = ColorCanvas
@@ -137,6 +138,7 @@ func NordicTheme() *ui.Theme {
 	t.Scrollbar = s.Hex("#585B70")
 	t.Radius = 6
 	t.FontSize = TypeMD
+	t.Font = UIFontFamily
 	t.Spacing = Sp1
 	return t
 }

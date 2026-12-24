@@ -469,6 +469,14 @@ func (c *NetClient) updateLobby(fn func(*LobbyState)) {
 }
 
 func (c *NetClient) readLoop() {
+	defer func() {
+		if r := recover(); r != nil {
+			appendCrashLog("NetClient.readLoop", fmt.Sprintf("panic=%v host=%s:%d srvpro=%v", r, c.Host, c.Port, c.IsSrvPro))
+			if !c.isClosed() && c.OnError != nil {
+				c.OnError(fmt.Errorf("network loop recovered from panic: %v", r))
+			}
+		}
+	}()
 	var hdr [2]byte
 	for {
 		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {

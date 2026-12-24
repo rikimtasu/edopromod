@@ -3037,22 +3037,30 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		if card.IsFaceUp() && card.Code != 0 {
 			bm = dc.App.Art.Get(card.Code)
 		}
-		w, h := float32(64)*scale, float32(90)*scale
-		if compact {
-			w, h = 38*scale, 56*scale
-		}
+		const cardAspect = float32(59.0 / 86.0)
 		isDefRotated := loc == duel.LocMZone && card.IsDefense()
+		var w, h float32
 		if isDefRotated {
-			// Ensure rotated defense card fits completely inside the zone without clipping.
-			maxW := slotW - 4
-			if maxW > 0 && h > maxW {
-				r := maxW / h
-				w *= r
-				h *= r
+			// Fill the zone square horizontally (rotated -90 deg: visual width = h, visual height = w).
+			h = slotW - 4
+			w = h * cardAspect
+			if maxH := slotH - 4; maxH > 0 && w > maxH {
+				w = maxH
+				h = w / cardAspect
+			}
+		} else {
+			// Fill the zone square vertically while keeping true card aspect ratio.
+			h = slotH - 4
+			w = h * cardAspect
+			if maxW := slotW - 4; maxW > 0 && w > maxW {
+				w = maxW
+				h = w / cardAspect
 			}
 		}
+		cardLeft := (slotW - w) * 0.5
+		cardTop := (slotH - h) * 0.5
 		renderCardBody := func() {
-			ui.Image(bm).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+			ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 			if knownMemCode != 0 {
 				// Known-Card Zone Memory ghost overlay: shows remembered card art cleanly inside the face-down back.
 				ui.Box().Style(
@@ -3063,29 +3071,27 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 					s.BorderWidth(1),
 					s.BorderColor(theme.DuelCyan.Alpha(0.85)),
 				).Children(func() {
-					ui.Image(dc.App.Art.Get(knownMemCode)).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Image(dc.App.Art.Get(knownMemCode)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		}
 		if isDefRotated {
-			// Use a horizontal outer wrapper matching the rotated footprint (h x w) without Overflow(Clip)
-			// on the rotated node so the full defense-position card is never cropped.
+			// Position at exact geometric center of the zone square so -90 deg rotation stays dead-center.
 			ui.Box().Style(
-				s.Width(h),
-				s.Height(w),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Children(func() {
-				ui.Box().Style(
-					s.Width(w),
-					s.Height(h),
-					s.Radius(3),
-					s.Rotate(-90),
-					s.Shadow(s.BoxShadow{Y: 4, Blur: 8, Color: s.RGBA(0, 0, 0, 0.72)}),
-				).Children(renderCardBody)
-			})
+				s.Position(s.Absolute),
+				s.Left(cardLeft),
+				s.Top(cardTop),
+				s.Width(w),
+				s.Height(h),
+				s.Radius(3),
+				s.Rotate(-90),
+				s.Shadow(s.BoxShadow{Y: 4, Blur: 8, Color: s.RGBA(0, 0, 0, 0.72)}),
+			).Children(renderCardBody)
 		} else {
 			ui.Box().Style(
+				s.Position(s.Absolute),
+				s.Left(cardLeft),
+				s.Top(cardTop),
 				s.Width(w),
 				s.Height(h),
 				s.Radius(3),
@@ -3102,7 +3108,13 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		if loc == duel.LocMZone && card.IsFaceUp() && cardMeta != nil && cardMeta.IsLink() {
 			markers := screenLinkMarkers(cardMeta.LinkMarkers(), con)
 			if markers != 0 {
-				ui.Box().IgnoreInput(true).Style(s.Width(w), s.Height(h)).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().IgnoreInput(true).Style(
+					s.Position(s.Absolute),
+					s.Left(cardLeft),
+					s.Top(cardTop),
+					s.Width(w),
+					s.Height(h),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
 					paintCardLinkArrows(p, r, markers)
 				})
 			}
