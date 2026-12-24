@@ -3179,13 +3179,15 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 	switch pr.Kind {
 	case PromptIdleCmd:
 		// Guard against repeating optional loops in fallback builtin AI.
+		me := st.mapPlayer(uint8(pr.Player))
 		if loopStep > 40 {
-			if pr.CanBP {
+			if pr.CanBP && botHasProfitableAttack(st, me) {
 				return intResp(6)
 			}
 			return intResp(7)
 		}
-		// Priority: Special Summon > Normal Summon (highest ATK) > Activate > Set S/T > Battle Phase > End Phase
+		myMonsterCount, maxMyATK := botFieldMonsterSummary(st, me)
+		// Priority: Special Summon (non-downgrade) > Activate (starters/extenders) > Normal Summon > Set S/T > Set Monster > Battle Phase (if profitable) > End Phase
 		bestIdx := -1
 		bestCat := -1
 		bestScore := int32(-1)
@@ -3199,11 +3201,19 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 			score := atk
 			switch a.Category {
 			case 1: // SpSummon
+				// Avoid blindly linking a stronger sole monster into a low-ATK Link-1 (e.g. Link Decoder)
+				// when it is a strict board downgrade with no search/extender text.
+				if a.Loc == LocExtra && atk <= 500 && myMonsterCount == 1 && maxMyATK >= atk+1000 && !botCardHasSummonValue(st, a.Code) {
+					continue
+				}
 				score += 5000
+			case 5: // Activate
+				score += 4800
+				if a.Loc == LocHand || a.Loc == LocGrave {
+					score += 400
+				}
 			case 0: // Normal Summon
 				score += 4000
-			case 5: // Activate
-				score += 2500
 			case 4: // Set Spell/Trap
 				score += 1200
 			case 3: // Set Monster
@@ -3220,17 +3230,28 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		if bestCat >= 0 {
 			return intResp(int32((bestIdx << 16) | bestCat))
 		}
-		if pr.CanBP {
+		if pr.CanBP && botHasProfitableAttack(st, me) {
 			return intResp(6) // Enter Battle Phase
 		}
 		return intResp(7) // End Phase
 
 	case PromptBattleCmd:
-		// Attack with first available attacker!
+		me := st.mapPlayer(uint8(pr.Player))
+		opp := 1 - (me & 0x1)
+		bestIdx := -1
+		bestScore := int32(-1)
 		for _, a := range pr.Actions {
-			if a.Category == 8 { // Attack
-				return intResp(int32((a.Index << 16) | 1))
+			if a.Category != 8 { // Attack
+				continue
 			}
+			myATK := botActionATK(st, a)
+			if ok, score := botCanAttackProfitably(st, opp, myATK); ok && score > bestScore {
+				bestScore = score
+				bestIdx = a.Index
+			}
+		}
+		if bestIdx >= 0 {
+			return intResp(int32((bestIdx << 16) | 1))
 		}
 		if pr.CanM2 {
 			return intResp(2) // Main Phase 2
@@ -3386,6 +3407,138 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 	return intResp(0)
 }
 
+func botFieldMonsterSummary(st *DuelState, con int) (count int, maxATK int32) {
+	if st == nil || con < 0 || con > 1 {
+		return 0, 0
+	}
+	for _, fc := range st.MZone[con] {
+		if fc == nil {
+			continue
+		}
+		count++
+		atk := fc.ATK
+		if atk <= 0 && st.DB != nil {
+			if c := st.DB.Cards[fc.Code]; c != nil && c.ATK > atk {
+				atk = c.ATK
+			}
+		}
+		if atk > maxATK {
+			maxATK = atk
+		}
+	}
+	return count, maxATK
+}
+
+func botCardHasSummonValue(st *DuelState, code uint32) bool {
+	if st == nil || st.DB == nil {
+		return false
+	}
+	c := st.DB.Cards[code]
+	if c == nil {
+		return false
+	}
+	low := strings.ToLower(c.DescEN)
+	if low == "" {
+		low = strings.ToLower(c.Desc)
+	}
+	return strings.Contains(low, "if this card is link summoned") ||
+		strings.Contains(low, "if this card is special summoned") ||
+		strings.Contains(low, "add 1 ")
+}
+
+func botActionATK(st *DuelState, a ActionOption) int32 {
+	if st != nil && a.Loc == LocMZone && a.Con >= 0 && a.Con <= 1 && a.Seq >= 0 && a.Seq < len(st.MZone[a.Con]) {
+		if fc := st.MZone[a.Con][a.Seq]; fc != nil && fc.ATK >= 0 {
+			return fc.ATK
+		}
+	}
+	if st != nil && st.DB != nil {
+		if c := st.DB.Cards[a.Code]; c != nil && c.ATK >= 0 {
+			return c.ATK
+		}
+	}
+	return 0
+}
+
+func botCanAttackProfitably(st *DuelState, opp int, myATK int32) (bool, int32) {
+	if st == nil || opp < 0 || opp > 1 || myATK <= 0 {
+		return false, 0
+	}
+	oppCount := 0
+	hasFaceUpATK := false
+	minFaceUpATK := int32(1 << 30)
+	hasFaceUpDEF := false
+	minFaceUpDEF := int32(1 << 30)
+	hasFaceDown := false
+	for _, fc := range st.MZone[opp] {
+		if fc == nil {
+			continue
+		}
+		oppCount++
+		if !fc.IsFaceUp() {
+			hasFaceDown = true
+			continue
+		}
+		if fc.IsDefense() {
+			hasFaceUpDEF = true
+			def := fc.DEF
+			if def < 0 {
+				def = 0
+			}
+			if def < minFaceUpDEF {
+				minFaceUpDEF = def
+			}
+		} else {
+			hasFaceUpATK = true
+			atk := fc.ATK
+			if atk < 0 {
+				atk = 0
+			}
+			if atk < minFaceUpATK {
+				minFaceUpATK = atk
+			}
+		}
+	}
+	if oppCount == 0 {
+		return true, 10000 + myATK
+	}
+	if hasFaceUpATK && myATK > minFaceUpATK {
+		return true, 6000 + (myATK - minFaceUpATK)
+	}
+	if hasFaceUpDEF && myATK > minFaceUpDEF {
+		return true, 4000 + (myATK - minFaceUpDEF)
+	}
+	if hasFaceDown && myATK >= 1500 {
+		return true, 2000 + myATK
+	}
+	if hasFaceUpATK && myATK == minFaceUpATK && myATK >= 2000 {
+		return true, 1500 + myATK
+	}
+	return false, 0
+}
+
+func botHasProfitableAttack(st *DuelState, me int) bool {
+	if st == nil || me < 0 || me > 1 {
+		return false
+	}
+	opp := 1 - (me & 0x1)
+	for _, fc := range st.MZone[me] {
+		if fc == nil || !fc.IsFaceUp() || fc.IsDefense() {
+			continue
+		}
+		atk := fc.ATK
+		if atk <= 0 && st.DB != nil {
+			if c := st.DB.Cards[fc.Code]; c != nil && c.ATK > 0 {
+				atk = c.ATK
+			}
+		}
+		if ok, _ := botCanAttackProfitably(st, opp, atk); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func isLingeringDrawHandtrapCode(code uint32) bool {
 	switch code {
 	case 23434538, // Maxx "C"
@@ -3412,15 +3565,17 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	if st == nil || len(pr.Cards) == 0 {
 		return -1
 	}
-	me := pr.Player
+	me := st.mapPlayer(uint8(pr.Player))
 	opp := 1 - (me & 0x1)
 	isOppTurn := st.TurnPlayer == opp
 	topIsOpp := false
+	topLoc := uint32(0)
 	topMentionsSS := false
 	if n := len(st.ChainStack); n > 0 {
 		top := st.ChainStack[n-1]
 		if top.Con == opp {
 			topIsOpp = true
+			topLoc = top.Loc
 			if st.DB != nil {
 				if c := st.DB.Cards[top.Code]; c != nil {
 					low := strings.ToLower(c.DescEN)
@@ -3461,9 +3616,14 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	if topIsOpp {
 		for i, ch := range pr.Cards {
 			switch ch.Code {
+			case 10045474, // Infinite Impermanence
+				97268402: // Effect Veiler
+				// On-field monster negates only stop an opponent's monster activating on the field
+				// (never waste them in response to a GY/Hand/Spell activation onto an idle body).
+				if topLoc == LocMZone && !alreadyChained(ch.Code) {
+					return i
+				}
 			case 14558127, // Ash Blossom & Joyous Spring
-				10045474, // Infinite Impermanence
-				97268402, // Effect Veiler
 				94145021, // Droll & Lock Bird
 				59438930, // Ghost Ogre & Snow Rabbit
 				73642296, // Ghost Belle & Haunted Mansion
