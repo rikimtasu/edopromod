@@ -183,9 +183,14 @@ func AttachDuelController(app *App) *DuelController {
 		dc.SettingsOpen.Set(true)
 	}
 	app.OnSurrenderDuel = func() {
-		if dc.Session != nil {
-			dc.ConfirmSurrender.Set(true)
+		if dc.Session == nil {
+			return
 		}
+		if dc.isSpectating() {
+			dc.Leave()
+			return
+		}
+		dc.ConfirmSurrender.Set(true)
 	}
 	app.OnExitDuel = func(goHome bool) {
 		dc.Leave()
@@ -194,7 +199,7 @@ func AttachDuelController(app *App) *DuelController {
 		}
 	}
 	app.IsDuelUnfinished = func() bool {
-		if dc.Session == nil || dc.Session.State == nil {
+		if dc.Session == nil || dc.Session.State == nil || dc.isSpectating() {
 			return false
 		}
 		m := dc.Session.Mode
@@ -216,6 +221,10 @@ func AttachDuelController(app *App) *DuelController {
 		dc.AutoPlace.Set(app.Config.AutoMonsterPlace || app.Config.AutoSTPlace)
 	}
 	return dc
+}
+
+func (dc *DuelController) isSpectating() bool {
+	return dc != nil && dc.Session != nil && dc.Session.Mode == "online" && dc.Session.Lobby.SelfSlot == 7
 }
 
 func (dc *DuelController) bump() {
@@ -1415,7 +1424,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					}
 					if mode == "handtest" || mode == "puzzle" || mode == "replay" {
 						ui.PrimaryButton(dc.App.T("duel.exit")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { dc.Leave() })
-					} else if st.Winner < 0 {
+					} else if st.Winner < 0 && !dc.isSpectating() {
 						ui.Button(dc.App.T("duel.surrender")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 							dc.ConfirmSurrender.Set(true)
 						})
@@ -1594,7 +1603,7 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					dc.Leave()
 				})
 			default:
-				if st.Winner < 0 {
+				if st.Winner < 0 && !dc.isSpectating() {
 					ui.Button(dc.App.T("duel.surrender")).Style(s.Padding(5, 11), s.FontSize(11.5)).OnClick(func() {
 						dc.ConfirmSurrender.Set(true)
 					})
@@ -2561,14 +2570,14 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 			if bm == nil {
 				return
 			}
-			// Size the card flash to fill nearly the full arena height while preserving the 59:86 Yu-Gi-Oh! card aspect ratio.
+			// Size the card flash to ~25% of the arena height while preserving the 59:86 Yu-Gi-Oh! card aspect ratio.
 			const cardAspect = float32(59.0 / 86.0)
-			ch := r.H * 0.88
-			if ch < 240 {
-				ch = 240
+			ch := r.H * 0.25
+			if ch < 160 {
+				ch = 160
 			}
 			cw := ch * cardAspect
-			if maxW := r.W * 0.86; maxW > 0 && cw > maxW {
+			if maxW := r.W * 0.5; maxW > 0 && cw > maxW {
 				cw = maxW
 				ch = cw / cardAspect
 			}
@@ -2579,11 +2588,11 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 				glowCol = theme.DuelViolet
 			}
 			p.Transform(scaleAround(cx, cy, scale), func() {
-				p.Fill(ui.Rect{X: cardR.X - 8, Y: cardR.Y - 8, W: cardR.W + 16, H: cardR.H + 16}, glowCol.Alpha(0.32*alpha), 14)
-				p.Clip(cardR, 10, func() {
+				p.Fill(ui.Rect{X: cardR.X - 5, Y: cardR.Y - 5, W: cardR.W + 10, H: cardR.H + 10}, glowCol.Alpha(0.32*alpha), 9)
+				p.Clip(cardR, 6, func() {
 					p.Image(bm, cardR, ui.Cover)
 				})
-				p.Border(cardR, glowCol.Alpha(0.85*alpha), 3, 10)
+				p.Border(cardR, glowCol.Alpha(0.85*alpha), 2, 6)
 			})
 			p.AnimationFrame()
 		})
@@ -3943,7 +3952,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 						dc.Leave()
 					})
 				default:
-					if st.Winner < 0 {
+					if st.Winner < 0 && !dc.isSpectating() {
 						ui.Button(dc.App.T("duel.surrender")).Style(s.Padding(5, 12), s.FontSize(12.5)).OnClick(func() {
 							dc.ConfirmSurrender.Set(true)
 						})
