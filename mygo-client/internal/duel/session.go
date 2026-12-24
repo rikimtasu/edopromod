@@ -69,18 +69,21 @@ type Session struct {
 	Mode        string   // "solo", "online", "handtest", "puzzle", "replay"
 	CoreKind    CoreKind // CoreEDOPro (default) or CoreYGOPro for local duels
 	State       *DuelState
-	native      DuelEngine
-	botBridge   *BotBridge
-	botReadyCh  chan struct{}
-	botPending  bool
-	asyncPump   bool
-	pumping     bool
-	stopCh      chan struct{}
-	paceScale   float64 // 0 = instant (headless/tests); >0 = live step-by-step action pacing multiplier
-	openingDone bool    // true once initial Turn-1 opening hands are dealt
-	netCli      *NetClient
-	closed      bool
-	onChange    func()
+	native          DuelEngine
+	botBridge       *BotBridge
+	playerBotBridge *BotBridge // EDOPBot sidecar driving LocalPlayer in CPU vs CPU mode
+	botReadyCh      chan struct{}
+	botPending      bool
+	asyncPump       bool
+	pumping         bool
+	stopCh          chan struct{}
+	paceScale       float64 // 0 = instant (headless/tests); >0 = live step-by-step action pacing multiplier
+	openingDone     bool    // true once initial Turn-1 opening hands are dealt
+	AutoPilot       bool    // Live CPU Take Over mode: AI automatically plays LocalPlayer's prompts (online & solo)
+	onlineBotStep   int     // per-phase loop guard counter for online AutoPilot
+	netCli          *NetClient
+	closed          bool
+	onChange        func()
 
 	// Chain prompt policy: "auto", "on", "smart", "off", plus Random Delay Chain, Hold A/S/Mouse, Auto-Reset, Blind Auto-Pick & Auto-Place
 	ChainMode             string
@@ -161,6 +164,7 @@ type SoloOptions struct {
 	TakeOverOpponent     bool     // start with manual opponent takeover enabled
 	DualControl          bool     // 左右互搏: control both Player 1 and Player 2 manually
 	PassOnlyWall         bool     // 木桩: opponent passively passes turns without interrupting
+	CPUvsCPU             bool     // Watch CPU vs CPU (EDOPBot vs EDOPBot with built-in AI fallback)
 	CasualAI             bool     // Staple-Trimmed Casual AI: strip competitive handtraps/floodgates from AI deck
 }
 
@@ -402,9 +406,18 @@ func StartLocalSoloWithOptions(
 		}
 	}
 
+	playerDisplayName := opts.PlayerName
 	botDisplayName := "EDOPBot"
 	useEDOPBot := opts.BotEngine != "builtin"
-	if opts.DualControl {
+	if opts.CPUvsCPU {
+		if useEDOPBot {
+			playerDisplayName = "EDOPBot P1"
+			botDisplayName = "EDOPBot P2"
+		} else {
+			playerDisplayName = "CPU P1"
+			botDisplayName = "CPU P2"
+		}
+	} else if opts.DualControl {
 		botDisplayName = "P2 (左右互搏)"
 	} else if opts.PassOnlyWall {
 		botDisplayName = "Practice Wall (木桩)"
@@ -413,11 +426,12 @@ func StartLocalSoloWithOptions(
 	} else if opts.CasualAI {
 		botDisplayName = "EDOPBot (Casual)"
 	}
-	st := NewDuelState(db, opts.Title, opts.PlayerName, botDisplayName, opts.StartLP)
+	st := NewDuelState(db, opts.Title, playerDisplayName, botDisplayName, opts.StartLP)
 
 	// Fast path: when human goes first and we already have both decks, boot ocgcore immediately (~15ms)
 	// and connect EDOPBot concurrently in the background while Turn 1 renders!
 	canInstantAsyncBot := useEDOPBot &&
+		!opts.CPUvsCPU &&
 		opts.AsyncPump &&
 		(opts.GoFirstMode == "" || opts.GoFirstMode == "first") &&
 		botDeck != nil && len(botDeck.Main) > 0
@@ -431,6 +445,8 @@ func StartLocalSoloWithOptions(
 	st.TakeOverOpponent = opts.TakeOverOpponent
 	st.DualControl = opts.DualControl
 	st.PassOnlyWall = opts.PassOnlyWall
+	st.CPUvsCPU = opts.CPUvsCPU
+	st.AutoPilot = opts.CPUvsCPU
 
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
@@ -473,6 +489,34 @@ func StartLocalSoloWithOptions(
 		}
 	}
 
+	var playerBridge *BotBridge
+	if opts.CPUvsCPU && useEDOPBot {
+		pDeckPath := writeTempBotDeck("solo_cpu_p1", playerDeck)
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		pb, pbErr := StartBotBridge(ctx, BotBridgeConfig{
+			Root:           root,
+			Core:           coreKind,
+			DB:             db,
+			Runner:         runner,
+			PlayerName:     botDisplayName,
+			BotDeckPath:    pDeckPath,
+			Format:         "none",
+			StartLP:        opts.StartLP,
+			GoFirstMode:    "first",
+			NoShuffle:      opts.NoShuffle,
+			DuelFlags:      flags,
+			ForbiddenTypes: forbiddenTypes,
+			DuelRule:       duelRule,
+			ThinkMs:        opts.BotThinkMs,
+		})
+		cancel()
+		if pbErr == nil && pb != nil {
+			playerBridge = pb
+		} else if pbErr != nil {
+			st.AddLog("EDOPBot P1 unavailable — using built-in AI")
+		}
+	}
+
 	// Fallback AI Auto-Build via deckopt.exe if edopbot didn't supply a deck
 	if botDeck == nil && botArch != "" && runner != nil && runner.Available() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -505,6 +549,9 @@ func StartLocalSoloWithOptions(
 		if bridge != nil {
 			bridge.Close()
 		}
+		if playerBridge != nil {
+			playerBridge.Close()
+		}
 		return nil, err
 	}
 	st.CompatMode = nd.CompatMode()
@@ -532,35 +579,45 @@ func StartLocalSoloWithOptions(
 	nd.AddDeck(playerTeam, dealPlayer)
 	nd.AddDeck(botTeam, dealBot)
 
+	var deck0, extra0, deck1, extra1 uint16
+	if playerTeam == 0 {
+		deck0, extra0 = uint16(len(dealPlayer.Main)), uint16(len(dealPlayer.Extra))
+		deck1, extra1 = uint16(len(dealBot.Main)), uint16(len(dealBot.Extra))
+	} else {
+		deck0, extra0 = uint16(len(dealBot.Main)), uint16(len(dealBot.Extra))
+		deck1, extra1 = uint16(len(dealPlayer.Main)), uint16(len(dealPlayer.Extra))
+	}
 	if bridge != nil {
-		var deck0, extra0, deck1, extra1 uint16
-		if playerTeam == 0 {
-			deck0, extra0 = uint16(len(dealPlayer.Main)), uint16(len(dealPlayer.Extra))
-			deck1, extra1 = uint16(len(dealBot.Main)), uint16(len(dealBot.Extra))
-		} else {
-			deck0, extra0 = uint16(len(dealBot.Main)), uint16(len(dealBot.Extra))
-			deck1, extra1 = uint16(len(dealPlayer.Main)), uint16(len(dealPlayer.Extra))
-		}
+		bridge.BotTeam = botTeam
+		bridge.PlayerTeam = playerTeam
 		_ = bridge.SendStartMsg(uint32(opts.StartLP), deck0, extra0, deck1, extra1)
 		_ = bridge.SendUpdateData(botTeam, uint8(LocExtra), nd.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
+	}
+	if playerBridge != nil {
+		playerBridge.BotTeam = playerTeam
+		playerBridge.PlayerTeam = botTeam
+		_ = playerBridge.SendStartMsg(uint32(opts.StartLP), deck0, extra0, deck1, extra1)
+		_ = playerBridge.SendUpdateData(playerTeam, uint8(LocExtra), nd.QueryLocationRaw(playerTeam, LocExtra, DefaultBotQueryFlags))
 	}
 
 	nd.Start()
 
 	sess := &Session{
-		Root:           root,
-		Mode:           "solo",
-		CoreKind:       coreKind,
-		State:          st,
-		native:         nd,
-		botBridge:      bridge,
-		asyncPump:      opts.AsyncPump,
-		stopCh:         make(chan struct{}),
-		paceScale:      opts.PaceScale,
-		onChange:       onChange,
-		ChainMode:      "auto",
-		AutoSaveReplay: true,
-		ActiveDeck:     playerDeck.Clone(),
+		Root:            root,
+		Mode:            "solo",
+		CoreKind:        coreKind,
+		State:           st,
+		native:          nd,
+		botBridge:       bridge,
+		playerBotBridge: playerBridge,
+		asyncPump:       opts.AsyncPump,
+		stopCh:          make(chan struct{}),
+		paceScale:       opts.PaceScale,
+		AutoPilot:       opts.CPUvsCPU,
+		onChange:        onChange,
+		ChainMode:       "auto",
+		AutoSaveReplay:  true,
+		ActiveDeck:      playerDeck.Clone(),
 	}
 	if canInstantAsyncBot {
 		sess.botPending = true
@@ -592,7 +649,7 @@ func StartLocalSoloWithOptions(
 		sess.pumpLocal()
 		return sess, nil
 	}
-	if (bridge != nil || playerTeam == 1) && sess.asyncPump {
+	if (bridge != nil || playerBridge != nil || opts.CPUvsCPU || playerTeam == 1) && sess.asyncPump {
 		go sess.pumpLocal()
 	} else {
 		sess.pumpLocal()
@@ -1345,24 +1402,52 @@ func StartOnlineWithDispatch(
 			}
 		},
 		OnSelectHand: func() {
+			var autoCli *NetClient
+			var stopCh chan struct{}
 			runOnUI(func() {
 				sess.mu.Lock()
 				st.CoinKnown = true
-				st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
+				if sess.AutoPilot && !sess.closed && sess.netCli != nil {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					st.AddLog("CPU Take Over: choosing RPS")
+					autoCli = sess.netCli
+					stopCh = sess.stopCh
+				} else {
+					st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
+				}
 				sess.mu.Unlock()
 			})
+			if autoCli != nil {
+				if sleepPaced(300*time.Millisecond, stopCh) {
+					_ = autoCli.SendHandResult(uint8(1 + rand.IntN(3)))
+				}
+			}
 			if onChange != nil {
 				onChange()
 			}
 		},
 		OnSelectTP: func() {
+			var autoCli *NetClient
+			var stopCh chan struct{}
 			runOnUI(func() {
 				sess.mu.Lock()
 				st.CoinKnown = true
 				st.WonCoin = true
-				st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
+				if sess.AutoPilot && !sess.closed && sess.netCli != nil {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					st.AddLog("CPU Take Over: going first")
+					autoCli = sess.netCli
+					stopCh = sess.stopCh
+				} else {
+					st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
+				}
 				sess.mu.Unlock()
 			})
+			if autoCli != nil {
+				if sleepPaced(300*time.Millisecond, stopCh) {
+					_ = autoCli.SendTPResult(true)
+				}
+			}
 			if onChange != nil {
 				onChange()
 			}
@@ -1409,6 +1494,9 @@ func StartOnlineWithDispatch(
 				needs, _ := st.ApplyMessage(msgType, payload, compat)
 				if msgType == MsgStart && sess.StartDuelChainMode != "" {
 					sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
+				}
+				if msgType == MsgNewTurn || msgType == MsgNewPhase {
+					sess.onlineBotStep = 0
 				}
 				if msgType == MsgNewPhase || msgType == MsgChainEnd {
 					sess.maybeAutoResetChainOnLocked()
@@ -1462,6 +1550,22 @@ func StartOnlineWithDispatch(
 					binary.LittleEndian.PutUint32(b[:], ^uint32(0))
 					autoResp = b[:]
 					autoCli = sess.netCli
+					return
+				}
+				// Online CPU Take Over (AutoPilot): let the local AI answer server prompts automatically for live testing.
+				if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && st.ActivePrompt.Kind != PromptRPS && st.ActivePrompt.Kind != PromptSelectTP {
+					resp := computeBotResponse(st, sess.onlineBotStep)
+					sess.onlineBotStep++
+					st.LastPrompt = st.ActivePrompt
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					autoResp = resp
+					autoCli = sess.netCli
+					if sess.paceScale > 0 {
+						chainDelay = time.Duration(float64(280*time.Millisecond) * sess.paceScale)
+						if chainDelay > 650*time.Millisecond {
+							chainDelay = 650 * time.Millisecond
+						}
+					}
 					return
 				}
 				if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
@@ -1814,6 +1918,91 @@ func (s *Session) SetTakeOverOpponent(on bool) bool {
 		}
 		return false
 	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return on
+}
+
+// IsAutoPilot reports whether CPU Take Over (Auto-Pilot) is currently driving the local player's prompts.
+func (s *Session) IsAutoPilot() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.AutoPilot
+}
+
+// SetAutoPilot toggles live CPU Take Over mode for the local player in Online, Solo, or Hand Test duels.
+// Turning it ON while a prompt is already active immediately computes and sends the AI's response.
+func (s *Session) SetAutoPilot(on bool) bool {
+	s.mu.Lock()
+	if s.closed || s.State == nil || (s.Mode != "online" && s.Mode != "solo" && s.Mode != "handtest") {
+		s.mu.Unlock()
+		return false
+	}
+	s.AutoPilot = on
+	s.State.AutoPilot = on
+	if on {
+		s.State.AddLog("CPU Take Over enabled")
+	} else {
+		s.State.AddLog("CPU Take Over disabled — manual control")
+	}
+
+	// If turning AutoPilot ON while an online prompt is already waiting, answer it right away.
+	if on && s.Mode == "online" && s.netCli != nil && s.State.ActivePrompt.Kind != PromptNone && s.State.ActivePrompt.Kind != PromptGameOver {
+		cli := s.netCli
+		kind := s.State.ActivePrompt.Kind
+		var resp []byte
+		switch kind {
+		case PromptRPS:
+			s.State.ActivePrompt = Prompt{Kind: PromptNone}
+		case PromptSelectTP:
+			s.State.ActivePrompt = Prompt{Kind: PromptNone}
+		default:
+			resp = computeBotResponse(s.State, s.onlineBotStep)
+			s.onlineBotStep++
+			s.State.LastPrompt = s.State.ActivePrompt
+			s.State.ActivePrompt = Prompt{Kind: PromptNone}
+			s.State.SelectedIdxs = map[int]bool{}
+		}
+		cb := s.onChange
+		s.mu.Unlock()
+		go func() {
+			switch kind {
+			case PromptRPS:
+				_ = cli.SendHandResult(uint8(1 + rand.IntN(3)))
+			case PromptSelectTP:
+				_ = cli.SendTPResult(true)
+			default:
+				if resp != nil {
+					_ = cli.SendResponse(resp)
+				}
+			}
+			if cb != nil {
+				cb()
+			}
+		}()
+		return true
+	}
+
+	// If turning AutoPilot ON in a local duel while paused on LocalPlayer's prompt, hand control to AI immediately.
+	if on && s.native != nil && !s.pumping && s.State.ActivePrompt.Kind != PromptNone && s.State.ActivePrompt.Player == s.State.LocalPlayer {
+		resp := computeBotResponse(s.State, 0)
+		s.State.LastPrompt = s.State.ActivePrompt
+		s.State.ActivePrompt = Prompt{Kind: PromptNone}
+		s.State.SelectedIdxs = map[int]bool{}
+		s.native.SetResponse(resp)
+		asyncBot := s.asyncPump
+		s.mu.Unlock()
+		if asyncBot {
+			go s.pumpLocal()
+		} else {
+			s.pumpLocal()
+		}
+		return true
+	}
+
 	cb := s.onChange
 	s.mu.Unlock()
 	if cb != nil {
@@ -2305,6 +2494,8 @@ func (s *Session) Close() {
 	pkts := append([]RawPacket(nil), s.Recorded...)
 	bridge := s.botBridge
 	s.botBridge = nil
+	pBridge := s.playerBotBridge
+	s.playerBotBridge = nil
 	if s.native != nil {
 		s.native.Close()
 		s.native = nil
@@ -2315,10 +2506,13 @@ func (s *Session) Close() {
 	}
 	s.mu.Unlock()
 
-	if bridge != nil || autoSave {
+	if bridge != nil || pBridge != nil || autoSave {
 		go func() {
 			if bridge != nil {
 				bridge.Close()
+			}
+			if pBridge != nil {
+				pBridge.Close()
 			}
 			if autoSave {
 				_ = SaveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts)
@@ -2413,7 +2607,11 @@ func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
 // pumpLocal steps ocgcore.dll until either the human player (LocalPlayer) has a prompt or the duel ends!
 // Any prompt targeting the Bot is answered automatically by our tactical MR5 AI (or passes in Hand Test).
 func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer int) {
-	b := s.botBridge
+	s.forwardToBridgeLocked(s.botBridge, pkt, isPrompt, promptPlayer)
+	s.forwardToBridgeLocked(s.playerBotBridge, pkt, isPrompt, promptPlayer)
+}
+
+func (s *Session) forwardToBridgeLocked(b *BotBridge, pkt RawPacket, isPrompt bool, promptPlayer int) {
 	if b == nil || b.IsClosed() || s.native == nil {
 		return
 	}
@@ -2439,10 +2637,17 @@ func (s *Session) forwardToBotLocked(pkt RawPacket, isPrompt bool, promptPlayer 
 		}
 	}
 
-	// Only send interactive prompts to edopbot when they target the bot's team
-	// and the human is not currently manually controlling the opponent.
-	if isPrompt && (promptPlayer != int(botTeam) || s.State.TakeOverOpponent) {
-		return
+	// Only send interactive prompts to a bridge when they target its team and it is currently active.
+	if isPrompt {
+		if promptPlayer != int(botTeam) {
+			return
+		}
+		if b == s.botBridge && s.State.TakeOverOpponent {
+			return
+		}
+		if b == s.playerBotBridge && !s.AutoPilot {
+			return
+		}
 	}
 	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
 		ht := pkt.Data[0]
@@ -2659,7 +2864,7 @@ func (s *Session) pumpLocal() {
 			break
 		}
 		if status == OCG_DUEL_STATUS_AWAITING && pendingPrompt {
-			humanPrompt := promptPlayer == s.State.LocalPlayer ||
+			humanPrompt := (promptPlayer == s.State.LocalPlayer && !s.AutoPilot) ||
 				(s.State.TakeOverOpponent && (s.Mode == "solo" || s.Mode == "handtest"))
 			if humanPrompt {
 				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
@@ -2752,16 +2957,28 @@ func (s *Session) pumpLocal() {
 			}
 			var resp []byte
 			thinkStart := time.Now()
-			if s.Mode == "handtest" || s.State.PassOnlyWall {
+			activeBridge := s.botBridge
+			thinkLabel := "EDOPBot is thinking..."
+			if promptPlayer == s.State.LocalPlayer {
+				activeBridge = s.playerBotBridge
+				if s.State.CPUvsCPU {
+					thinkLabel = "EDOPBot P1 is thinking..."
+				} else {
+					thinkLabel = "CPU Auto-Pilot..."
+				}
+			} else if s.State.CPUvsCPU {
+				thinkLabel = "EDOPBot P2 is thinking..."
+			}
+			if (s.Mode == "handtest" || s.State.PassOnlyWall) && promptPlayer != s.State.LocalPlayer {
 				resp = computePassDummyResponse(s.State)
 			} else if sawRetry {
 				// If ocgcore rejected edopbot's previous move, recover immediately with built-in AI.
 				resp = computeBotResponse(s.State, steps)
-			} else if s.botBridge != nil && !s.botBridge.IsClosed() {
-				bridge := s.botBridge
+			} else if activeBridge != nil && !activeBridge.IsClosed() {
+				bridge := activeBridge
 				cb := s.onChange
 				s.native.SyncFromCore(s.State)
-				s.State.LastBanner = "EDOPBot is thinking..."
+				s.State.LastBanner = thinkLabel
 				s.mu.Unlock()
 				if cb != nil {
 					cb()
@@ -2972,13 +3189,11 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		if n > len(pr.Cards) {
 			n = len(pr.Cards)
 		}
-		buf := make([]byte, 8+4*n)
-		binary.LittleEndian.PutUint32(buf[0:4], 0)
-		binary.LittleEndian.PutUint32(buf[4:8], uint32(n))
+		idxs := make([]int, n)
 		for i := 0; i < n; i++ {
-			binary.LittleEndian.PutUint32(buf[8+i*4:], uint32(i))
+			idxs[i] = i
 		}
-		return buf
+		return encodeCardSelection(idxs, st.CompatMode)
 
 	case PromptSelectUnselect:
 		if pr.Finishable {

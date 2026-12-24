@@ -65,6 +65,7 @@ type DuelLaunchConfig struct {
 	TakeOverOpponent     bool          // Practice: start with manual opponent takeover
 	DualControl          bool          // Practice: 左右互搏 (control both P1 and P2)
 	PassOnlyWall         bool          // Practice: 木桩 (passive pass-only opponent)
+	CPUvsCPU             bool          // Solo: watch CPU vs CPU (EDOPBot vs EDOPBot)
 	CasualAI             bool          // Staple-Trimmed Casual AI
 	TowerFloor           int           // >0 when challenging a PvE Tower floor
 	Puzzle               data.PuzzleEntry

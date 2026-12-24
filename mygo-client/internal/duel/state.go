@@ -364,6 +364,8 @@ type DuelState struct {
 	TakeOverOpponent bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
 	DualControl      bool // Practice mode: 左右互搏 (manual control of both P1 and P2)
 	PassOnlyWall     bool // Practice mode: 木桩 (opponent only passes/declines optional chains)
+	CPUvsCPU         bool // Solo mode: watch CPU vs CPU (EDOPBot vs EDOPBot / built-in AI)
+	AutoPilot        bool // Live CPU Take Over mode (online/solo): AI automatically plays local player's prompts
 	CompatMode       bool
 	IsSrvPro         bool
 	SrvProVersion    uint16

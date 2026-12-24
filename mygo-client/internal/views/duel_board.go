@@ -94,6 +94,7 @@ type DuelController struct {
 	holdWatchStop     chan struct{}
 	PeekOppHand       *ui.Signal[bool]
 	TakeOverOpp       *ui.Signal[bool]
+	AutoPilot         *ui.Signal[bool]
 
 	// Announce Card search input + multi-bit Announce mask + Counter allocation map + Sort order + Multi-zone Place selection
 	AnnounceQuery  *ui.Signal[string]
@@ -152,6 +153,7 @@ func AttachDuelController(app *App) *DuelController {
 		ChainHoldBadge:     ui.NewSignal(""),
 		PeekOppHand:        ui.NewSignal(false),
 		TakeOverOpp:        ui.NewSignal(false),
+		AutoPilot:          ui.NewSignal(false),
 		AnnounceQuery:      ui.NewSignal(""),
 		CounterAlloc:       map[int]int{},
 		FX:                 NewDuelFX(app.Art),
@@ -546,6 +548,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.ChainMode.Set("auto")
 	dc.PeekOppHand.Set(cfg.PeekOpponentHand)
 	dc.TakeOverOpp.Set(cfg.TakeOverOpponent)
+	dc.AutoPilot.Set(cfg.CPUvsCPU)
 
 	dbProfile := data.DBProfileEDOPro
 	if (cfg.Mode == "online" && cfg.IsSrvPro) || (cfg.Mode == "solo" && cfg.Core == duel.CoreYGOPro) {
@@ -683,6 +686,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		TakeOverOpponent:     cfg.TakeOverOpponent,
 		DualControl:          cfg.DualControl,
 		PassOnlyWall:         cfg.PassOnlyWall,
+		CPUvsCPU:             cfg.CPUvsCPU,
 		CasualAI:             cfg.CasualAI,
 	}
 
@@ -723,7 +727,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	}
 	// Instant-start path (~15-25ms): when human goes first and bot deck is already loaded or cached,
 	// boot ocgcore immediately on the first click while EDOPBot attaches asynchronously in the background.
-	canInstantStart := (cfg.GoFirstMode == "" || cfg.GoFirstMode == "first") &&
+	canInstantStart := !cfg.CPUvsCPU && (cfg.GoFirstMode == "" || cfg.GoFirstMode == "first") &&
 		(botDeck != nil || duel.HasCachedBotDeck(cfg.BotArchetype, cfg.Format))
 	if cfg.BotEngine != "builtin" && cfg.Core != duel.CoreYGOPro && dc.App.Dispatch != nil && !canInstantStart {
 		dc.App.SoloStatus.Set("Starting EDOPBot...")
@@ -1469,7 +1473,10 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 				})
 			}
 
-			// Practice mode toggles (Solo & Hand Test): Peek Opponent Hand / Take Over Opponent
+			// Live CPU Take Over toggle (Online & Solo / CPU vs CPU)
+			dc.renderAutoPilotToggle(true)
+
+			// Practice mode toggles (Hand Test): Peek Opponent Hand / Take Over Opponent
 			dc.renderPracticeHUDToggles(true)
 
 			// Online Turn Timer readout (STOC_TIME_LIMIT)
@@ -3654,7 +3661,10 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 					})
 				}
 
-				// Practice mode toggles (Solo & Hand Test): Peek Opponent Hand / Take Over Opponent
+				// Live CPU Take Over toggle (Online & Solo / CPU vs CPU)
+				dc.renderAutoPilotToggle(false)
+
+				// Practice mode toggles (Hand Test): Peek Opponent Hand / Take Over Opponent
 				dc.renderPracticeHUDToggles(false)
 
 				// Online Turn Timer readout (STOC_TIME_LIMIT)
@@ -3952,6 +3962,66 @@ func (dc *DuelController) renderDelayChainAndHoldPill(compact bool) {
 				ui.Text(lbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(fg))
 			})
 		}
+	})
+}
+
+func (dc *DuelController) renderAutoPilotToggle(compact bool) {
+	if dc.Session == nil || dc.Session.State == nil {
+		return
+	}
+	m := dc.Session.Mode
+	if m != "online" && m != "solo" {
+		return
+	}
+	// In online spectator mode (not seated as a player), hide CPU takeover.
+	if m == "online" && dc.Session.State.RevealAll {
+		return
+	}
+	isCPUvsCPU := dc.Session.State.CPUvsCPU
+	ui.Dynamic(func() {
+		on := dc.AutoPilot != nil && dc.AutoPilot.Get()
+		padV, padH := float32(4), float32(9)
+		fontSz := float32(12)
+		if compact {
+			padV, padH = 3, 7
+			fontSz = 10.5
+		}
+		bg := s.RGBA(10, 13, 22, 0.88)
+		fg := theme.InkMuted
+		bc := theme.ColorBorder
+		lbl := "CPU Auto"
+		if on {
+			bg = s.RGBA(14, 48, 66, 0.94)
+			fg = theme.DuelCyan
+			bc = theme.DuelCyan
+			if isCPUvsCPU {
+				lbl = "CPU vs CPU"
+			} else {
+				lbl = "CPU ON"
+			}
+		} else if isCPUvsCPU {
+			bg = s.RGBA(62, 46, 16, 0.92)
+			fg = theme.MillenniumGold
+			bc = theme.MillenniumGold
+			lbl = "Manual"
+		}
+		ui.Box().Style(
+			s.Padding(padV, padH),
+			s.Radius(6),
+			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(bc),
+			s.Cursor(s.CursorPointer),
+		).OnClick(func() {
+			if dc.Session != nil {
+				next := dc.Session.SetAutoPilot(!on)
+				if dc.AutoPilot != nil {
+					dc.AutoPilot.Set(next)
+				}
+			}
+		}).Children(func() {
+			ui.Text(lbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(fg))
+		})
 	})
 }
 

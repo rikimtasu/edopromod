@@ -248,9 +248,10 @@ func (a *App) renderSoloBotForm() {
 								})
 							})
 							formRow(a.T("solo.ai_engine"), func() {
-								engineOpts := []string{"EDOPBot", "Built-in AI", "Dual-Control (左右互搏)", "Pass-Only Wall (木桩)"}
+								engineOpts := []string{"EDOPBot", "CPU vs CPU (EDOPBot)", "Built-in AI", "Dual-Control (左右互搏)", "Pass-Only Wall (木桩)"}
 								ui.Dynamic(func() {
-									if a.SoloBotEngine.Get() == "EDOPBot" {
+									eng := a.SoloBotEngine.Get()
+									if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
 										ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
 											ui.Select(a.SoloBotEngine, engineOpts).Style(s.Grow(1), s.MinWidth(0))
 											ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(s.Grow(1), s.MinWidth(0))
@@ -640,7 +641,12 @@ func (a *App) startSoloDuel() {
 	botLabel := "EDOPBot"
 	dualControl := false
 	passOnlyWall := false
+	cpuVsCPU := false
 	switch a.SoloBotEngine.Get() {
+	case "CPU vs CPU (EDOPBot)":
+		botEngine = "edopbot"
+		botLabel = "CPU vs CPU"
+		cpuVsCPU = true
 	case "Built-in AI":
 		botEngine = "builtin"
 		botLabel = "Built-in AI"
@@ -693,6 +699,7 @@ func (a *App) startSoloDuel() {
 		TakeOverOpponent:     a.SoloTakeOverOpp.Get() || dualControl,
 		DualControl:          dualControl,
 		PassOnlyWall:         passOnlyWall,
+		CPUvsCPU:             cpuVsCPU,
 		CasualAI:             a.SoloCasualAI != nil && a.SoloCasualAI.Get(),
 	})
 }
