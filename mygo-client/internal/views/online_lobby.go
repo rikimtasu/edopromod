@@ -101,6 +101,31 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 				if slotCount > len(lb.Players) {
 					slotCount = len(lb.Players)
 				}
+				if lb.WaitingSide {
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Padding(theme.Sp4),
+						s.Radius(8),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorAccent),
+						s.Gap(theme.Sp2),
+					).Children(func() {
+						heading := dc.App.T("lobby.waiting_side")
+						if lb.IsMatch && lb.MatchGame > 1 {
+							heading = fmt.Sprintf("Game %d · %s", lb.MatchGame, heading)
+						}
+						ui.Text(heading).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						if lb.IsMatch {
+							ui.Text(fmt.Sprintf("Match Score: %s %d – %d %s", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
+								s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
+							)
+						}
+						ui.Text("Your side deck is submitted. The next game will begin automatically once your opponent finishes.").Style(
+							s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
+						)
+					})
+				} else {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 					for i := 0; i < slotCount; i++ {
 						slotIdx := i
@@ -155,6 +180,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 						})
 					}
 				})
+				}
 
 				openQuickEdit := func() {
 					if sess.ActiveDeck != nil {
@@ -349,6 +375,13 @@ func (dc *DuelController) renderSideDeckOverlay() {
 	}
 	deck := sess.ActiveDeck
 	db := dc.App.GetDB()
+	lb := sess.Lobby
+
+	// Snapshot Game 1 deck once so the user can Reset Side back cleanly and we can validate Bo-3 side counts.
+	if sess.BaseDeck == nil {
+		sess.BaseDeck = deck.Clone()
+	}
+	countMismatch := sess.BaseDeck != nil && (len(deck.Main) != len(sess.BaseDeck.Main) || len(deck.Extra) != len(sess.BaseDeck.Extra) || len(deck.Side) != len(sess.BaseDeck.Side))
 
 	ui.Box().Style(
 		s.Position(s.Absolute),
@@ -371,20 +404,45 @@ func (dc *DuelController) renderSideDeckOverlay() {
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
-					ui.Text(dc.App.T("lobby.side_decking")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text(fmt.Sprintf("%s: %d · %s: %d · %s: %d", dc.App.T("deck.main"), len(deck.Main), dc.App.T("deck.extra"), len(deck.Extra), dc.App.T("deck.side"), len(deck.Side))).Style(
-						s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
-					)
+					title := dc.App.T("lobby.side_decking")
+					if lb.MatchGame > 1 {
+						title = fmt.Sprintf("Game %d · %s (%d – %d)", lb.MatchGame, title, lb.MatchScore[0], lb.MatchScore[1])
+					}
+					ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					countText := fmt.Sprintf("%s: %d · %s: %d · %s: %d", dc.App.T("deck.main"), len(deck.Main), dc.App.T("deck.extra"), len(deck.Extra), dc.App.T("deck.side"), len(deck.Side))
+					countColor := theme.InkMuted
+					if sess.BaseDeck != nil {
+						countText = fmt.Sprintf("%s: %d/%d · %s: %d/%d · %s: %d/%d",
+							dc.App.T("deck.main"), len(deck.Main), len(sess.BaseDeck.Main),
+							dc.App.T("deck.extra"), len(deck.Extra), len(sess.BaseDeck.Extra),
+							dc.App.T("deck.side"), len(deck.Side), len(sess.BaseDeck.Side))
+						if countMismatch {
+							countColor = s.Hex("#FFB3B3")
+						}
+					}
+					ui.Text(countText).Style(s.FontSize(theme.TypeSM), s.TextColor(countColor))
 				})
 				ui.PrimaryButton(dc.App.T("lobby.confirm_side")).Style(s.Padding(theme.Sp2, theme.Sp4)).OnClick(func() {
+					if countMismatch {
+						dc.App.ShowToast("Main, Extra, and Side Deck counts must match Game 1 before confirming.")
+						return
+					}
 					sess.LobbyUpdateDeck(deck)
 					dc.bump()
 				})
 			})
 
-			// Snapshot Game 1 deck once so the user can Reset Side back cleanly in 1 click.
-			if sess.BaseDeck == nil {
-				sess.BaseDeck = deck.Clone()
+			if lb.DeckError != "" {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Padding(theme.Sp2, theme.Sp3),
+					s.Radius(6),
+					s.Background(s.RGBA(90, 20, 30, 0.38)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.DuelCrimson),
+				).Children(func() {
+					ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
+				})
 			}
 
 			// Quick 1-Click Matchup Side Plans from Deck Notes (auto-highlighting detected opponent archetype)

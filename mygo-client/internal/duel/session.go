@@ -1364,6 +1364,13 @@ func StartOnlineWithDispatch(
 				sess.mu.Lock()
 				fn(&sess.Lobby)
 				syncOnlinePlayerNames(st, &sess.Lobby, playerName)
+				// Clear previous game's GameOver prompt when transitioning into Bo-3 Side Decking or next-game DuelStart.
+				if sess.Lobby.SideDecking || sess.Lobby.WaitingSide || (!sess.Lobby.MatchEnded && sess.Lobby.StatusText == "Duel Started!") {
+					if st.ActivePrompt.Kind == PromptGameOver {
+						st.ActivePrompt = Prompt{Kind: PromptNone}
+					}
+					st.Winner = -1
+				}
 				sess.mu.Unlock()
 			})
 			if onChange != nil {
@@ -1435,6 +1442,7 @@ func StartOnlineWithDispatch(
 			var stopCh chan struct{}
 			runOnUI(func() {
 				sess.mu.Lock()
+				st.Winner = -1
 				st.CoinKnown = true
 				st.WonCoin = true
 				if sess.AutoPilot && !sess.closed && sess.netCli != nil {
@@ -1443,7 +1451,11 @@ func StartOnlineWithDispatch(
 					autoCli = sess.netCli
 					stopCh = sess.stopCh
 				} else {
-					st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: "You won RPS! Choose turn order:"}
+					title := "You won RPS! Choose turn order:"
+					if sess.Lobby.IsMatch && sess.Lobby.MatchGame > 1 {
+						title = fmt.Sprintf("Choose turn order for Game %d:", sess.Lobby.MatchGame)
+					}
+					st.ActivePrompt = Prompt{Kind: PromptSelectTP, Player: st.LocalPlayer, Title: title}
 				}
 				sess.mu.Unlock()
 			})
@@ -1507,8 +1519,18 @@ func StartOnlineWithDispatch(
 				st.LastVisual = 0
 				sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 				needs, _ := st.ApplyMessage(msgType, payload, compat)
-				if msgType == MsgStart && sess.StartDuelChainMode != "" {
-					sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
+				if msgType == MsgStart {
+					sess.openingDone = false
+					sess.onlineBotStep = 0
+					sess.onlineRetries = 0
+					st.CoinKnown = false
+					st.WonCoin = false
+					if sess.StartDuelChainMode != "" {
+						sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
+					}
+				}
+				if msgType == MsgWin && sess.Lobby.IsMatch && (st.Winner == 0 || st.Winner == 1) {
+					sess.Lobby.MatchScore[st.Winner]++
 				}
 				if msgType == MsgNewTurn || msgType == MsgNewPhase {
 					sess.onlineBotStep = 0

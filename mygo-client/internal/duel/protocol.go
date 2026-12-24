@@ -76,7 +76,11 @@ type LobbyState struct {
 	InLobby        bool
 	IsHost         bool
 	SelfSlot       int // 0..5 for duelist, 7 for spectator
+	IsMatch        bool
 	IsTag          bool
+	MatchGame      int    // 1-based game number in Bo-3 match
+	MatchScore     [2]int // [0]=local wins, [1]=opponent wins
+	MatchEnded     bool
 	PlayerCount    int
 	RoomID         uint32
 	Players        [6]string
@@ -513,6 +517,7 @@ func (c *NetClient) readLoop() {
 			if len(payload) >= 28 {
 				c.compatMode = c.IsSrvPro || binary.LittleEndian.Uint32(payload[24:28]) != 4043399681
 			}
+			isMatch := len(payload) >= 6 && payload[5] == 1
 			isTag := len(payload) >= 6 && payload[5] == 2
 			playerCount := 2
 			if len(payload) >= 6 {
@@ -535,7 +540,11 @@ func (c *NetClient) readLoop() {
 			}
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = true
+				ls.IsMatch = isMatch
 				ls.IsTag = isTag
+				ls.MatchGame = 1
+				ls.MatchScore = [2]int{}
+				ls.MatchEnded = false
 				ls.PlayerCount = playerCount
 				ls.SideDecking = false
 				ls.WaitingSide = false
@@ -615,11 +624,20 @@ func (c *NetClient) readLoop() {
 		case STOCChangeSide:
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
+				ls.IsMatch = true
+				ls.MatchEnded = false
+				if ls.MatchGame < 1 {
+					ls.MatchGame = 2
+				} else {
+					ls.MatchGame++
+				}
 				ls.SideDecking = true
 				ls.WaitingSide = false
 				ls.RematchPending = false
 				ls.WaitingRematch = false
-				ls.StatusText = "Side Decking for Next Game"
+				ls.DeckError = ""
+				ls.DeckErrorCard = 0
+				ls.StatusText = fmt.Sprintf("Side Decking for Game %d", ls.MatchGame)
 			})
 			if c.OnStatus != nil {
 				c.OnStatus("Side Decking for next match game...")
@@ -724,6 +742,12 @@ func (c *NetClient) readLoop() {
 				ls.WaitingSide = false
 				ls.RematchPending = false
 				ls.WaitingRematch = false
+				ls.DeckError = ""
+				ls.DeckErrorCard = 0
+				ls.MatchEnded = false
+				if ls.MatchGame < 1 {
+					ls.MatchGame = 1
+				}
 				ls.StatusText = "Duel Started!"
 			})
 			if c.OnStatus != nil {
@@ -747,6 +771,11 @@ func (c *NetClient) readLoop() {
 					ls.DeckError = msg
 					ls.DeckErrorCard = cardID
 					ls.StatusText = msg
+					// If side-decking submission was rejected, return to the Side Deck editor instead of staying stuck on WaitingSide.
+					if ls.WaitingSide {
+						ls.WaitingSide = false
+						ls.SideDecking = true
+					}
 					if ls.SelfSlot >= 0 && ls.SelfSlot < len(ls.Ready) {
 						ls.Ready[ls.SelfSlot] = false
 					}
@@ -763,6 +792,7 @@ func (c *NetClient) readLoop() {
 				ls.WaitingSide = false
 				ls.RematchPending = false
 				ls.WaitingRematch = false
+				ls.MatchEnded = true
 				ls.StatusText = "Match finished."
 			})
 			if c.OnStatus != nil {

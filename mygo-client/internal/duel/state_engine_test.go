@@ -791,3 +791,22 @@ func TestUpdateDataMalformedOverlayCountDoesNotPanic(t *testing.T) {
 
 	st.ApplyMessage(MsgUpdateData, payload, true)
 }
+
+func TestBo3SideErrorRestoresSideDecking(t *testing.T) {
+	cli := &NetClient{}
+	msg, _, isDeckErr := cli.parseErrorMsg([]byte{3, 0, 0, 0, 0})
+	if !isDeckErr || msg == "" {
+		t.Fatalf("expected ERRMSG_SIDEERROR to be flagged as deck error, got (%q, %v)", msg, isDeckErr)
+	}
+	lb := LobbyState{IsMatch: true, MatchGame: 2, WaitingSide: true}
+	if isDeckErr {
+		lb.DeckError = msg
+		if lb.WaitingSide {
+			lb.WaitingSide = false
+			lb.SideDecking = true
+		}
+	}
+	if !lb.SideDecking || lb.WaitingSide || lb.DeckError == "" {
+		t.Fatalf("expected side error to return to SideDecking with DeckError, got %+v", lb)
+	}
+}

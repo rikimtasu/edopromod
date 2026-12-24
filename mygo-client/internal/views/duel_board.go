@@ -6266,6 +6266,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 
 				case duel.PromptGameOver:
 					dc.renderPostDuelSummary(st)
+					if dc.Session != nil && dc.Session.Mode == "online" && dc.Session.Lobby.IsMatch && !dc.Session.Lobby.MatchEnded {
+						ui.Text(fmt.Sprintf("Best-of-3 match in progress (%d – %d) — waiting for Side Decking...", dc.Session.Lobby.MatchScore[0], dc.Session.Lobby.MatchScore[1])).Style(
+							s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent),
+						)
+					}
 					ui.Row().Style(
 						s.Width(s.Fill), s.Justify(s.Center), s.Gap(10), s.Wrap(true),
 						s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorBorder),
