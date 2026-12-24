@@ -36,6 +36,17 @@
                       "not_git_repo":  true,
                       "should_update":  false,
                       "should_read":  true
+                  },
+                  {
+                      "url":  "https://github.com/mycard/ygopro-database",
+                      "repo_name":  "Chinese Card Database (zh-CN)",
+                      "repo_path":  "./config/languages/zh-CN",
+                      "data_path":  ".",
+                      "is_language":  true,
+                      "language":  "zh-CN",
+                      "not_git_repo":  true,
+                      "should_update":  false,
+                      "should_read":  true
                   }
               ],
     "urls":  [

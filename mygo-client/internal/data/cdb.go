@@ -69,6 +69,7 @@ type Card struct {
 	Name           string
 	NameEN         string
 	NameJA         string
+	NameZH         string
 	NameCNNw       string
 	NameCNOfficial string
 	NameCNMD       string
@@ -77,6 +78,7 @@ type Card struct {
 	Desc           string
 	DescEN         string
 	DescJA         string
+	DescZH         string
 	Strings        [16]string
 	SearchFold      string
 	foldedNames     []string
@@ -89,6 +91,69 @@ type Card struct {
 	dnaInit         bool
 	defaultRole     CardRole
 	defaultRoleInit bool
+}
+
+// IsJapaneseLang reports whether a card language selector value refers to Japanese.
+func IsJapaneseLang(lang string) bool {
+	low := strings.ToLower(strings.TrimSpace(lang))
+	return strings.HasPrefix(low, "ja") || strings.Contains(low, "(ja)") || strings.Contains(low, "japanese")
+}
+
+// IsChineseLang reports whether a card language selector value refers to Chinese (zh-CN / zh-TW / zh).
+func IsChineseLang(lang string) bool {
+	low := strings.ToLower(strings.TrimSpace(lang))
+	return strings.HasPrefix(low, "zh") || strings.Contains(low, "(zh") || strings.Contains(low, "chinese") || strings.Contains(low, "中文")
+}
+
+// DisplayName returns the best localized card name for the selected card language.
+func (c *Card) DisplayName(lang string) string {
+	if c == nil {
+		return ""
+	}
+	if IsJapaneseLang(lang) && c.NameJA != "" {
+		return c.NameJA
+	}
+	if IsChineseLang(lang) {
+		if c.NameZH != "" {
+			return c.NameZH
+		}
+		if c.NameCNNw != "" {
+			return c.NameCNNw
+		}
+	}
+	if c.Name != "" {
+		return c.Name
+	}
+	if c.NameEN != "" {
+		return c.NameEN
+	}
+	if c.NameJA != "" {
+		return c.NameJA
+	}
+	return c.NameZH
+}
+
+// DisplayDesc returns the best localized card effect/flavor text for the selected card language.
+func (c *Card) DisplayDesc(lang string) string {
+	if c == nil {
+		return ""
+	}
+	if IsJapaneseLang(lang) && c.DescJA != "" {
+		return c.DescJA
+	}
+	if IsChineseLang(lang) && c.DescZH != "" {
+		return c.DescZH
+	}
+	if c.Desc != "" {
+		return c.Desc
+	}
+	if c.DescEN != "" {
+		return c.DescEN
+	}
+	if c.DescJA != "" {
+		return c.DescJA
+	}
+	return c.DescZH
 }
 
 func (c *Card) IsMonster() bool  { return c.Type&TypeMonster != 0 }
@@ -620,6 +685,10 @@ func ListLanguages(root string) []string {
 		switch code {
 		case "ja":
 			out = append(out, "Japanese (ja)")
+		case "zh-cn", "zh":
+			out = append(out, "Chinese (zh-CN)")
+		case "zh-tw":
+			out = append(out, "Chinese Traditional (zh-TW)")
 		default:
 			out = append(out, e.Name())
 		}
@@ -719,7 +788,7 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		c.DescEN = c.Desc
 	}
 
-	// 3. Overlay optional Japanese names & text from config/languages/ja/ for bidirectional JP/EN search (and display if selected)
+	// 3. Overlay optional Japanese and Chinese names & text for bidirectional EN/JP/CN search (and display if selected)
 	var jaFiles []string
 	jaCDB := filepath.Join(root, "config", "languages", "ja", "cards.cdb")
 	if fileExists(jaCDB) {
@@ -730,12 +799,35 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		jaFiles = append(jaFiles, matches...)
 	}
 	for _, jf := range jaFiles {
-		_ = db.loadCDB(jf, true)
+		_ = db.loadCDBOverlay(jf, "ja")
 	}
-	langLow := strings.ToLower(strings.TrimSpace(lang))
-	if strings.HasPrefix(langLow, "ja") || strings.Contains(langLow, "(ja)") {
+
+	var zhFiles []string
+	for _, cand := range []string{
+		filepath.Join(root, "config", "languages", "zh-CN", "cards.cdb"),
+		filepath.Join(root, "config", "languages", "zh", "cards.cdb"),
+	} {
+		if fileExists(cand) {
+			zhFiles = append(zhFiles, cand)
+		}
+	}
+	if matches, err := filepath.Glob(filepath.Join(root, "config", "languages", "zh-CN", "locales", "zh-CN", "*.cdb")); err == nil {
+		sort.Strings(matches)
+		zhFiles = append(zhFiles, matches...)
+	}
+	for _, zf := range zhFiles {
+		_ = db.loadCDBOverlay(zf, "zh")
+	}
+
+	if IsJapaneseLang(lang) {
+		db.loadStrings(filepath.Join(root, "config", "languages", "ja", "strings.conf"))
 		for _, jf := range jaFiles {
 			_ = db.loadCDB(jf, false)
+		}
+	} else if IsChineseLang(lang) {
+		db.loadStrings(filepath.Join(root, "config", "languages", "zh-CN", "strings.conf"))
+		for _, zf := range zhFiles {
+			_ = db.loadCDB(zf, false)
 		}
 	}
 
@@ -759,6 +851,9 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		}
 		if c.NameJA != "" && c.NameJA != c.Name {
 			parts = append(parts, c.NameJA)
+		}
+		if c.NameZH != "" && c.NameZH != c.Name {
+			parts = append(parts, c.NameZH)
 		}
 		for _, cn := range []string{c.NameCNNw, c.NameCNOfficial, c.NameCNMD} {
 			if cn != "" {
@@ -784,6 +879,9 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		}
 		if c.DescJA != "" && c.DescJA != c.Desc {
 			parts = append(parts, c.DescJA)
+		}
+		if c.DescZH != "" && c.DescZH != c.Desc {
+			parts = append(parts, c.DescZH)
 		}
 		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
 		parts = append(parts, db.ArchetypesOf(c)...)
@@ -837,35 +935,54 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	return db, nil
 }
 
-func (db *CardDB) loadCDB(path string, jaOnly bool) error {
+func (db *CardDB) loadCDBOverlay(path, targetLang string) error {
 	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	if jaOnly {
-		rows, err := conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id uint32
-			var name, desc string
-			if err := rows.Scan(&id, &name, &desc); err == nil {
-				if c, ok := db.Cards[id]; ok {
+	rows, err := conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uint32
+		var name, desc string
+		if err := rows.Scan(&id, &name, &desc); err == nil {
+			if c, ok := db.Cards[id]; ok {
+				switch targetLang {
+				case "ja":
 					if name != "" {
 						c.NameJA = name
 					}
 					if desc != "" {
 						c.DescJA = desc
 					}
+				case "zh":
+					if name != "" {
+						c.NameZH = name
+					}
+					if desc != "" {
+						c.DescZH = desc
+					}
 				}
 			}
 		}
-		return nil
 	}
+	return nil
+}
+
+func (db *CardDB) loadCDB(path string, jaOnly bool) error {
+	if jaOnly {
+		return db.loadCDBOverlay(path, "ja")
+	}
+	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
 
 	hasStrCols := true
 	rows, err := conn.Query(`

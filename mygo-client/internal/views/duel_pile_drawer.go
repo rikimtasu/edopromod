@@ -2,7 +2,6 @@ package views
 
 import (
 	"fmt"
-	"strings"
 
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
@@ -50,7 +49,7 @@ func (dc *DuelController) renderPileModal() {
 			player := dc.PilePlayer.Get()
 			query := dc.PileQuery.Get()
 			typeFilter := dc.PileType.Get()
-			useJA := strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja")
+			lang := dc.App.SetLanguage.Get()
 			db := dc.App.GetDB()
 
 			var st *duel.DuelState
@@ -169,10 +168,8 @@ func (dc *DuelController) renderPileModal() {
 							cardName = fmt.Sprintf("#%d", card.Code)
 							if db != nil {
 								if c := db.Cards[card.Code]; c != nil {
-									if useJA && c.NameJA != "" {
-										cardName = c.NameJA
-									} else if c.Name != "" {
-										cardName = c.Name
+									if dn := c.DisplayName(lang); dn != "" {
+										cardName = dn
 									}
 								}
 							}

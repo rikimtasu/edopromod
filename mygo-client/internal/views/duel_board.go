@@ -2584,15 +2584,16 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 			if hc == nil || hc.Code == 0 {
 				return
 			}
-			useJA := dc.App != nil && strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja")
+			lang := ""
+			if dc.App != nil {
+				lang = dc.App.SetLanguage.Get()
+			}
 			name := fmt.Sprintf("Card #%d", hc.Code)
 			meta := ""
 			if db := dc.App.GetDB(); db != nil {
 				if c := db.Cards[hc.Code]; c != nil {
-					if useJA && c.NameJA != "" {
-						name = c.NameJA
-					} else if c.Name != "" {
-						name = c.Name
+					if dn := c.DisplayName(lang); dn != "" {
+						name = dn
 					}
 					if c.IsMonster() {
 						atk, def := hc.ATK, hc.DEF
@@ -5596,20 +5597,15 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 							})
 							if db := dc.App.GetDB(); db != nil {
 								if c := db.Cards[pr.EffectCode]; c != nil {
-									descText := strings.TrimSpace(c.Desc)
-									if strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja") && c.DescJA != "" {
-										descText = strings.TrimSpace(c.DescJA)
-									}
+									lang := dc.App.SetLanguage.Get()
+									descText := strings.TrimSpace(c.DisplayDesc(lang))
 									ui.ScrollView().Style(
 										s.Grow(1), s.MinWidth(0), s.MaxHeight(168),
 										s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 										s.Radius(6), s.Padding(10, 12),
 									).Children(func() {
 										ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-											cName := c.Name
-											if strings.HasPrefix(strings.ToLower(dc.App.SetLanguage.Get()), "ja") && c.NameJA != "" {
-												cName = c.NameJA
-											}
+											cName := c.DisplayName(lang)
 											ui.Text(cName).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 											if descText != "" {
 												ui.Text(descText).Style(s.FontSize(11.5), s.TextColor(theme.TextSecondary))

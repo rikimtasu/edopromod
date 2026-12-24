@@ -88,7 +88,7 @@ func (a *App) renderCardArtLightbox() {
 		fullArt := a.ArtLightboxFullArt.Get()
 		zoomed := a.ArtLightboxZoom.Get()
 		compact := a.isCompact()
-		useJA := strings.HasPrefix(strings.ToLower(a.SetLanguage.Get()), "ja")
+		lang := a.SetLanguage.Get()
 
 		title := fmt.Sprintf("Card #%d", code)
 		subtitle := ""
@@ -98,19 +98,11 @@ func (a *App) renderCardArtLightbox() {
 		if db := a.GetDB(); db != nil {
 			if c := db.Cards[code]; c != nil {
 				card = c
-				if useJA && c.NameJA != "" {
-					title = c.NameJA
-				} else if c.Name != "" {
-					title = c.Name
-				} else if c.NameJA != "" {
-					title = c.NameJA
+				if name := c.DisplayName(lang); name != "" {
+					title = name
 				}
-				if useJA && c.DescJA != "" {
-					cardText = strings.TrimSpace(c.DescJA)
-				} else if c.Desc != "" {
-					cardText = strings.TrimSpace(c.Desc)
-				} else if c.DescJA != "" {
-					cardText = strings.TrimSpace(c.DescJA)
+				if desc := strings.TrimSpace(c.DisplayDesc(lang)); desc != "" {
+					cardText = desc
 				}
 				frameCol = cardFrameAccent(c.Type)
 				if c.IsMonster() {

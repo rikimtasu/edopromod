@@ -22,22 +22,29 @@ type BootstrapSources struct {
 	DeltaBagooskaZip string
 	LFListsZip       string
 	CardScriptsZip   string
-	PuzzlesZip       string
-	JapaneseCDBURL   string
-	DeltaRawBase     string
+	PuzzlesZip        string
+	JapaneseCDBURL    string
+	ChineseCDBURL     string
+	ChineseStringsURL string
+	DeltaRawBase      string
 }
 
 // DefaultBootstrapSources returns the official upstream asset URLs.
 func DefaultBootstrapSources() BootstrapSources {
+	jaURL := "https://raw.githubusercontent.com/mycard/ygopro-database/master/locales/ja-JP/cards.cdb"
+	zhURL := strings.Replace(jaURL, "ja-JP", "zh-CN", 1)
+	zhStrURL := strings.Replace(zhURL, "cards.cdb", "strings.conf", 1)
 	return BootstrapSources{
-		IgnisDistBase:    "https://raw.githubusercontent.com/ProjectIgnis/Distribution/master/",
-		BabelCDBBase:     "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/",
-		DeltaBagooskaZip: "https://codeload.github.com/ProjectIgnis/DeltaBagooska/zip/refs/heads/master",
-		LFListsZip:       "https://codeload.github.com/ProjectIgnis/LFLists/zip/refs/heads/master",
-		CardScriptsZip:   "https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
-		PuzzlesZip:       "https://codeload.github.com/ProjectIgnis/Puzzles/zip/refs/heads/master",
-		JapaneseCDBURL:   "https://raw.githubusercontent.com/mycard/ygopro-database/master/locales/ja-JP/cards.cdb",
-		DeltaRawBase:     "https://raw.githubusercontent.com/ProjectIgnis/DeltaBagooska/master/",
+		IgnisDistBase:     "https://raw.githubusercontent.com/ProjectIgnis/Distribution/master/",
+		BabelCDBBase:      "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/",
+		DeltaBagooskaZip:  "https://codeload.github.com/ProjectIgnis/DeltaBagooska/zip/refs/heads/master",
+		LFListsZip:        "https://codeload.github.com/ProjectIgnis/LFLists/zip/refs/heads/master",
+		CardScriptsZip:    "https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
+		PuzzlesZip:        "https://codeload.github.com/ProjectIgnis/Puzzles/zip/refs/heads/master",
+		JapaneseCDBURL:    jaURL,
+		ChineseCDBURL:     zhURL,
+		ChineseStringsURL: zhStrURL,
+		DeltaRawBase:      "https://raw.githubusercontent.com/ProjectIgnis/DeltaBagooska/master/",
 	}
 }
 
@@ -381,6 +388,44 @@ func BootstrapRuntimeAssets(ctx context.Context, root string, opts BootstrapOpti
 			}
 		}()
 	}
+	if src.ChineseCDBURL != "" {
+		stage2Wg.Add(1)
+		go func() {
+			defer stage2Wg.Done()
+			zhDest := filepath.Join(root, "config", "languages", "zh-CN", "cards.cdb")
+			zhEtag := filepath.Join(root, "config", "languages", "zh-CN", ".cards.cdb.etag")
+			upd, err := downloadFileWithEtag(ctx, client, src.ChineseCDBURL, zhDest, zhEtag)
+			if err != nil {
+				recordErr(fmt.Errorf("Chinese DB: %w", err))
+				return
+			}
+			if upd {
+				downloaded.Add(1)
+				stage2Mu.Lock()
+				stage2Updated = true
+				stage2Mu.Unlock()
+			}
+		}()
+	}
+	if src.ChineseStringsURL != "" {
+		stage2Wg.Add(1)
+		go func() {
+			defer stage2Wg.Done()
+			zhStrDest := filepath.Join(root, "config", "languages", "zh-CN", "strings.conf")
+			zhStrEtag := filepath.Join(root, "config", "languages", "zh-CN", ".strings.conf.etag")
+			upd, err := downloadFileWithEtag(ctx, client, src.ChineseStringsURL, zhStrDest, zhStrEtag)
+			if err != nil {
+				recordErr(fmt.Errorf("Chinese strings: %w", err))
+				return
+			}
+			if upd {
+				downloaded.Add(1)
+				stage2Mu.Lock()
+				stage2Updated = true
+				stage2Mu.Unlock()
+			}
+		}()
+	}
 	stage2Wg.Wait()
 
 	if stage2Updated && opts.OnExtrasReady != nil {
@@ -456,6 +501,7 @@ func ensureRuntimeDirs(root string) {
 	dirs := []string{
 		"config",
 		"config/languages/ja",
+		"config/languages/zh-CN",
 		"expansions",
 		"script",
 		"sound",
