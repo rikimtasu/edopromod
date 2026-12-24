@@ -6,6 +6,18 @@ import (
 	"sort"
 )
 
+var combU64 [67][67]uint64
+
+func init() {
+	for n := 0; n < len(combU64); n++ {
+		combU64[n][0] = 1
+		combU64[n][n] = 1
+		for k := 1; k < n; k++ {
+			combU64[n][k] = combU64[n-1][k-1] + combU64[n-1][k]
+		}
+	}
+}
+
 // logChoose computes ln(C(n, k)) using math.Lgamma for numerical stability.
 func logChoose(n, k int) float64 {
 	if k < 0 || k > n {
@@ -40,6 +52,17 @@ func HypergeomExact(deckSize, copies, handSize, want int) float64 {
 	}
 	if want < 0 || want > copies || want > handSize || handSize-want > deckSize-copies {
 		return 0
+	}
+	if deckSize < len(combU64) {
+		den := combU64[deckSize][handSize]
+		if den == 0 {
+			return 0
+		}
+		p := float64(combU64[copies][want]*combU64[deckSize-copies][handSize-want]) / float64(den)
+		if p > 1 {
+			return 1
+		}
+		return p
 	}
 	lp := logChoose(copies, want) + logChoose(deckSize-copies, handSize-want) - logChoose(deckSize, handSize)
 	p := math.Exp(lp)
@@ -462,9 +485,26 @@ type RoleConstraint struct {
 	Max  int
 }
 
+func cardRoleIdx(r CardRole) int {
+	switch r {
+	case RoleStarter:
+		return 0
+	case RoleExtender:
+		return 1
+	case RoleHandtrap:
+		return 2
+	case RoleBoardbreaker:
+		return 3
+	case RoleGarnet:
+		return 4
+	default:
+		return 5
+	}
+}
+
 // MultivariateComboProb computes the exact probability of drawing a hand of size `handSize`
 // from a deck of size `deckSize` partitioned by mutually exclusive `groupCounts` that satisfies
-// all `constraints` simultaneously, using exact dynamic programming over log-binomial weights.
+// all `constraints` simultaneously, using exact dynamic programming.
 func MultivariateComboProb(deckSize int, groupCounts map[CardRole]int, handSize int, constraints []RoleConstraint) float64 {
 	if deckSize <= 0 || handSize <= 0 {
 		return 0
@@ -473,43 +513,85 @@ func MultivariateComboProb(deckSize int, groupCounts map[CardRole]int, handSize 
 		handSize = deckSize
 	}
 
-	// Build constraint bounds per role (default [0, handSize]).
-	minReq := make(map[CardRole]int, len(AllCardRoles))
-	maxReq := make(map[CardRole]int, len(AllCardRoles))
-	for _, r := range AllCardRoles {
-		minReq[r] = 0
-		maxReq[r] = handSize
+	// Build constraint bounds per role (default [0, handSize]) on the stack.
+	var minReq [6]int
+	var maxReq [6]int
+	for i := range maxReq {
+		maxReq[i] = handSize
 	}
 	for _, c := range constraints {
-		if c.Min > minReq[c.Role] {
-			minReq[c.Role] = c.Min
+		i := cardRoleIdx(c.Role)
+		if c.Min > minReq[i] {
+			minReq[i] = c.Min
 		}
-		if c.Max >= 0 && c.Max < maxReq[c.Role] {
-			maxReq[c.Role] = c.Max
+		if c.Max >= 0 && c.Max < maxReq[i] {
+			maxReq[i] = c.Max
 		}
 	}
 
 	// Partition deckSize across the 5 named roles + RoleNone ("Other").
-	counts := make(map[CardRole]int, len(AllCardRoles))
+	var counts [6]int
 	namedTotal := 0
-	for _, r := range AllCardRoles {
-		if r == RoleNone {
-			continue
-		}
-		cnt := groupCounts[r]
+	for i := 0; i < 5; i++ {
+		cnt := groupCounts[AllCardRoles[i]]
 		if cnt < 0 {
 			cnt = 0
 		}
-		counts[r] = cnt
+		counts[i] = cnt
 		namedTotal += cnt
 	}
 	if namedTotal > deckSize {
 		return 0
 	}
-	counts[RoleNone] = deckSize - namedTotal
+	counts[5] = deckSize - namedTotal
 
-	// DP over total cards drawn so far: dp[s] = sum of ways C(n_1, k_1)*...*C(n_m, k_m)
-	// computed in scaled float64 normalized by C(deckSize, handSize) at the end (using log-sum-exp).
+	// Fast exact zero-allocation uint64 DP path for standard Yu-Gi-Oh! decks (deckSize <= 66, handSize <= 15).
+	if deckSize < len(combU64) && handSize <= 15 {
+		den := combU64[deckSize][handSize]
+		if den == 0 {
+			return 0
+		}
+		var dp, next [16]uint64
+		dp[0] = 1
+		for i := 0; i < 6; i++ {
+			n := counts[i]
+			lo := minReq[i]
+			hi := maxReq[i]
+			if hi > n {
+				hi = n
+			}
+			if hi > handSize {
+				hi = handSize
+			}
+			if lo > hi {
+				return 0
+			}
+			for j := 0; j <= handSize; j++ {
+				next[j] = 0
+			}
+			for drawn := 0; drawn <= handSize; drawn++ {
+				ways := dp[drawn]
+				if ways == 0 {
+					continue
+				}
+				maxK := hi
+				if handSize-drawn < maxK {
+					maxK = handSize - drawn
+				}
+				for k := lo; k <= maxK; k++ {
+					next[drawn+k] += ways * combU64[n][k]
+				}
+			}
+			dp = next
+		}
+		p := float64(dp[handSize]) / float64(den)
+		if p > 1 {
+			return 1
+		}
+		return p
+	}
+
+	// Fallback log-space DP for arbitrarily large decks or hands.
 	negInf := math.Inf(-1)
 	dp := make([]float64, handSize+1)
 	for i := range dp {
@@ -530,10 +612,10 @@ func MultivariateComboProb(deckSize int, groupCounts map[CardRole]int, handSize 
 		return a + math.Log1p(math.Exp(b-a))
 	}
 
-	for _, r := range AllCardRoles {
-		n := counts[r]
-		lo := minReq[r]
-		hi := maxReq[r]
+	for i := 0; i < 6; i++ {
+		n := counts[i]
+		lo := minReq[i]
+		hi := maxReq[i]
 		if hi > n {
 			hi = n
 		}
@@ -544,8 +626,8 @@ func MultivariateComboProb(deckSize int, groupCounts map[CardRole]int, handSize 
 			return 0
 		}
 		next := make([]float64, handSize+1)
-		for i := range next {
-			next[i] = negInf
+		for j := range next {
+			next[j] = negInf
 		}
 		for drawn := 0; drawn <= handSize; drawn++ {
 			if math.IsInf(dp[drawn], -1) {

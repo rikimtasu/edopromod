@@ -32,73 +32,173 @@ func MatchesAnnounceFilter(c *data.Card, opcodes []uint64) bool {
 	if len(opcodes) == 0 {
 		return true
 	}
-	stack := make([]int64, 0, 16)
-	pop := func() int64 {
-		if len(stack) == 0 {
-			return 0
-		}
-		v := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		return v
-	}
-	boolInt := func(b bool) int64 {
-		if b {
-			return 1
-		}
-		return 0
-	}
+	var stackBuf [32]int64
+	stack := stackBuf[:0]
 	for _, op := range opcodes {
 		switch op {
 		case opcodeAdd:
-			b, a := pop(), pop()
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
 			stack = append(stack, a+b)
 		case opcodeSub:
-			b, a := pop(), pop()
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
 			stack = append(stack, a-b)
 		case opcodeMul:
-			b, a := pop(), pop()
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
 			stack = append(stack, a*b)
 		case opcodeDiv:
-			b, a := pop(), pop()
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
 			if b == 0 {
 				stack = append(stack, 0)
 			} else {
 				stack = append(stack, a/b)
 			}
 		case opcodeAnd:
-			b, a := pop(), pop()
-			stack = append(stack, boolInt(a != 0 && b != 0))
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if a != 0 && b != 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeOr:
-			b, a := pop(), pop()
-			stack = append(stack, boolInt(a != 0 || b != 0))
+			var b, a int64
+			if n := len(stack); n > 0 {
+				b = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if a != 0 || b != 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeNeg:
-			a := pop()
+			var a int64
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
 			stack = append(stack, -a)
 		case opcodeNot:
-			a := pop()
-			stack = append(stack, boolInt(a == 0))
+			var a int64
+			if n := len(stack); n > 0 {
+				a = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if a == 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeIsCode:
-			target := uint32(pop())
-			stack = append(stack, boolInt(c.ID == target || (c.Alias != 0 && c.Alias == target)))
+			var v int64
+			if n := len(stack); n > 0 {
+				v = stack[n-1]
+				stack = stack[:n-1]
+			}
+			target := uint32(v)
+			if c.ID == target || (c.Alias != 0 && c.Alias == target) {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeIsSetcard:
-			target := uint16(pop())
+			var v int64
+			if n := len(stack); n > 0 {
+				v = stack[n-1]
+				stack = stack[:n-1]
+			}
+			target := uint16(v)
 			matched := false
-			for _, sc := range c.SetcodeList() {
-				if (sc&0xfff) == (target&0xfff) && (sc&target) == target {
+			scAll := c.Setcode
+			for i := 0; i < 4; i++ {
+				sc := uint16(scAll & 0xffff)
+				if sc != 0 && (sc&0xfff) == (target&0xfff) && (sc&target) == target {
 					matched = true
 					break
 				}
+				scAll >>= 16
 			}
-			stack = append(stack, boolInt(matched))
+			if matched {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeIsType:
-			mask := uint32(pop())
-			stack = append(stack, boolInt(c.Type&mask != 0))
+			var v int64
+			if n := len(stack); n > 0 {
+				v = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if c.Type&uint32(v) != 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeIsRace:
-			mask := uint32(pop())
-			stack = append(stack, boolInt(c.Race&mask != 0))
+			var v int64
+			if n := len(stack); n > 0 {
+				v = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if c.Race&uint32(v) != 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		case opcodeIsAttribute:
-			mask := uint32(pop())
-			stack = append(stack, boolInt(c.Attribute&mask != 0))
+			var v int64
+			if n := len(stack); n > 0 {
+				v = stack[n-1]
+				stack = stack[:n-1]
+			}
+			if c.Attribute&uint32(v) != 0 {
+				stack = append(stack, 1)
+			} else {
+				stack = append(stack, 0)
+			}
 		default:
 			stack = append(stack, int64(op))
 		}

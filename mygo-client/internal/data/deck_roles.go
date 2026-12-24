@@ -108,8 +108,13 @@ func InferDefaultCardRole(card *Card, db *CardDB) CardRole {
 	if card == nil {
 		return RoleNone
 	}
+	if card.defaultRoleInit {
+		return card.defaultRole
+	}
 	// Normal monsters in Main Deck are commonly engine bricks/garnets.
 	if card.Type&TypeNormal != 0 && card.Type&TypePendulum == 0 {
+		card.defaultRole = RoleGarnet
+		card.defaultRoleInit = true
 		return RoleGarnet
 	}
 	an := AnalyzeCard(card, db)
@@ -132,18 +137,22 @@ func InferDefaultCardRole(card *Card, db *CardDB) CardRole {
 			hasBreaker = true
 		}
 	}
+	var out CardRole
 	switch {
 	case hasHandTrap:
-		return RoleHandtrap
+		out = RoleHandtrap
 	case hasSearch || hasGYSetup:
-		return RoleStarter
+		out = RoleStarter
 	case hasSpecial:
-		return RoleExtender
+		out = RoleExtender
 	case hasBreaker && (card.IsSpell() || card.IsTrap()):
-		return RoleBoardbreaker
+		out = RoleBoardbreaker
 	default:
-		return RoleNone
+		out = RoleNone
 	}
+	card.defaultRole = out
+	card.defaultRoleInit = true
+	return out
 }
 
 // DeckRolesPath returns the JSON storage path under <root>/config/deck_roles.json.
@@ -200,4 +209,45 @@ func SaveDeckRoles(root, deckName string, roles map[uint32]CardRole) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o644)
+}
+
+// DeckRoleSummary aggregates copy counts across a Main Deck for the Deck Studio Ratio Strip.
+type DeckRoleSummary struct {
+	Total         int
+	Starters      int
+	Extenders     int
+	Handtraps     int
+	Boardbreakers int
+	Garnets       int
+	Other         int
+}
+
+// ComputeDeckRoleSummary counts effective roles (user override or inferred default) across Main Deck cards.
+func ComputeDeckRoleSummary(d *Deck, db *CardDB, overrides map[uint32]CardRole) DeckRoleSummary {
+	var sum DeckRoleSummary
+	if d == nil {
+		return sum
+	}
+	sum.Total = len(d.Main)
+	for _, code := range d.Main {
+		role, ok := overrides[code]
+		if !ok && db != nil {
+			role = InferDefaultCardRole(db.Cards[code], db)
+		}
+		switch role {
+		case RoleStarter:
+			sum.Starters++
+		case RoleExtender:
+			sum.Extenders++
+		case RoleHandtrap:
+			sum.Handtraps++
+		case RoleBoardbreaker:
+			sum.Boardbreakers++
+		case RoleGarnet:
+			sum.Garnets++
+		default:
+			sum.Other++
+		}
+	}
+	return sum
 }

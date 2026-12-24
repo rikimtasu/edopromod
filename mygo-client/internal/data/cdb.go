@@ -65,15 +65,30 @@ type Card struct {
 	LevelRaw   uint32
 	Race       uint32
 	Attribute  uint32
-	Category   uint32
-	Name       string
-	NameEN     string
-	NameJA     string
-	Desc       string
-	DescEN     string
-	DescJA     string
-	Strings    [16]string
-	SearchFold string
+	Category       uint32
+	Name           string
+	NameEN         string
+	NameJA         string
+	NameCNNw       string
+	NameCNOfficial string
+	NameCNMD       string
+	CNAliases      []string
+	ENAliases      []string
+	Desc           string
+	DescEN         string
+	DescJA         string
+	Strings        [16]string
+	SearchFold      string
+	foldedNames     []string
+	foldedAliases   []string
+	nameWords       []string
+	searchMetaInit  bool
+	dnaVec          [dnaDimCount]float64
+	dnaLockAttr     uint32
+	dnaLockRace     uint32
+	dnaInit         bool
+	defaultRole     CardRole
+	defaultRoleInit bool
 }
 
 func (c *Card) IsMonster() bool  { return c.Type&TypeMonster != 0 }
@@ -487,6 +502,12 @@ type CardDB struct {
 	Banlists       []*Banlist
 	BanlistNames   []string
 	BanlistsByHash map[uint32]*Banlist
+
+	trigramIndex   map[uint32][]uint32 // 3-byte SearchFold trigram -> sorted indices into Sorted
+	nameWordIndex  map[string][]uint32 // unique lowercase name word -> sorted indices into Sorted
+	nameWordsByLen map[int][]string    // word length -> deduplicated words across all cards
+	setcodeCards   map[uint16][]*Card  // setcode -> cards in Sorted having that setcode
+	indexBuiltLen  int
 }
 
 // ResolveDesc resolves an ocgcore / YGOPro effect or prompt description ID
@@ -530,6 +551,7 @@ type SearchFilter struct {
 	LimitOnly   int    // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
 	LinkMarkers uint32 // bitmask of required Link arrows (0=Any)
 	EffectMask  uint32 // bitmask of required Effect Category bits (0=Any)
+	CNStandard  string // "all" (default), "nw", "official", "md"
 }
 
 // EffectCategoryItem describes one YGOPro/EDOPro card effect category bit.
@@ -717,7 +739,11 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		}
 	}
 
-	// 4. Build sorted slice & cross-language search fold strings (active display + English + Japanese name & text)
+	// 3b. Enrich with Tri-Standard Chinese names (NW / Official CN / MD) & English shorthand aliases
+	db.loadTriStandardCNNames(root)
+	db.loadEnglishAliases()
+
+	// 4. Build sorted slice & cross-language search fold strings (active display + EN + JA + Tri-Standard CN)
 	db.Sorted = make([]*Card, 0, len(db.Cards))
 	for _, c := range db.Cards {
 		if c.Type&TypeToken != 0 {
@@ -734,6 +760,24 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		if c.NameJA != "" && c.NameJA != c.Name {
 			parts = append(parts, c.NameJA)
 		}
+		for _, cn := range []string{c.NameCNNw, c.NameCNOfficial, c.NameCNMD} {
+			if cn != "" {
+				parts = append(parts, cn)
+				if folded := FoldChineseQuery(cn); folded != strings.ToLower(cn) {
+					parts = append(parts, folded)
+				}
+			}
+		}
+		for _, al := range c.CNAliases {
+			if al != "" {
+				parts = append(parts, FoldChineseQuery(al))
+			}
+		}
+		for _, al := range c.ENAliases {
+			if al != "" {
+				parts = append(parts, strings.ToLower(al))
+			}
+		}
 		parts = append(parts, c.Desc)
 		if c.DescEN != "" && c.DescEN != c.Desc {
 			parts = append(parts, c.DescEN)
@@ -743,12 +787,14 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		}
 		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
 		parts = append(parts, db.ArchetypesOf(c)...)
-		c.SearchFold = strings.ToLower(strings.Join(parts, " "))
+		c.SearchFold = FoldChineseQuery(strings.Join(parts, " "))
+		c.initSearchMeta()
 		db.Sorted = append(db.Sorted, c)
 	}
 	sort.Slice(db.Sorted, func(i, j int) bool {
 		return db.Sorted[i].Name < db.Sorted[j].Name
 	})
+	db.BuildSearchIndex()
 
 	// 5. Sorted unique archetype names
 	seenArch := make(map[string]struct{}, len(db.Setnames))
@@ -898,6 +944,28 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 		}
 	}
 	return nil
+}
+
+func readCDBNamesOnly(path string) (map[uint32]string, error) {
+	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	rows, err := conn.Query(`SELECT id, COALESCE(name, '') FROM texts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[uint32]string, 1024)
+	for rows.Next() {
+		var id uint32
+		var name string
+		if rows.Scan(&id, &name) == nil && name != "" {
+			out[id] = name
+		}
+	}
+	return out, nil
 }
 
 func (db *CardDB) loadStrings(path string) {
@@ -1109,194 +1177,566 @@ func (db *CardDB) ArchetypesOf(c *Card) []string {
 	return out
 }
 
-// Filter searches the card pool instantaneously (typically <3ms across 14,800+ cards).
+// BuildSearchIndex builds the trigram and unique-word inverted indexes over db.Sorted
+// for sub-millisecond substring and typo-tolerant fuzzy searches.
+func (db *CardDB) BuildSearchIndex() {
+	if db == nil {
+		return
+	}
+	n := len(db.Sorted)
+	trigrams := make(map[uint32][]uint32, 16384)
+	nameWords := make(map[string][]uint32, 8192)
+	setcodeCards := make(map[uint16][]*Card, 1024)
+	lastSeenTri := make(map[uint32]uint32, 16384)
+
+	for idx, c := range db.Sorted {
+		if c == nil {
+			continue
+		}
+		if !c.searchMetaInit {
+			c.initSearchMeta()
+		}
+		if c.Setcode != 0 && c.Type&TypeToken == 0 {
+			sc := c.Setcode
+			for i := 0; i < 4; i++ {
+				v := uint16(sc & 0xffff)
+				if v != 0 {
+					setcodeCards[v] = append(setcodeCards[v], c)
+				}
+				sc >>= 16
+			}
+		}
+		stamp := uint32(idx + 1)
+		pos := uint32(idx)
+		s := c.SearchFold
+		if len(s) >= 3 {
+			for i := 0; i <= len(s)-3; i++ {
+				key := uint32(s[i])<<16 | uint32(s[i+1])<<8 | uint32(s[i+2])
+				if lastSeenTri[key] != stamp {
+					lastSeenTri[key] = stamp
+					trigrams[key] = append(trigrams[key], pos)
+				}
+			}
+		}
+		for _, w := range c.nameWords {
+			list := nameWords[w]
+			if len(list) == 0 || list[len(list)-1] != pos {
+				nameWords[w] = append(list, pos)
+			}
+		}
+	}
+
+	wordsByLen := make(map[int][]string, 32)
+	for w := range nameWords {
+		wordsByLen[len(w)] = append(wordsByLen[len(w)], w)
+	}
+
+	db.trigramIndex = trigrams
+	db.nameWordIndex = nameWords
+	db.nameWordsByLen = wordsByLen
+	db.setcodeCards = setcodeCards
+	db.indexBuiltLen = n
+}
+
+func (db *CardDB) ensureSearchIndex() {
+	if db.trigramIndex == nil || db.indexBuiltLen != len(db.Sorted) {
+		db.BuildSearchIndex()
+	}
+}
+
+func intersectPostingLists(a, b []uint32) []uint32 {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	out := make([]uint32, 0, len(a))
+	if len(a)*8 < len(b) {
+		lo := 0
+		for _, v := range a {
+			l, r := lo, len(b)
+			for l < r {
+				m := int(uint(l+r) >> 1)
+				if b[m] < v {
+					l = m + 1
+				} else {
+					r = m
+				}
+			}
+			lo = l
+			if lo >= len(b) {
+				break
+			}
+			if b[lo] == v {
+				out = append(out, v)
+				lo++
+			}
+		}
+		return out
+	}
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		va, vb := a[i], b[j]
+		if va == vb {
+			out = append(out, va)
+			i++
+			j++
+		} else if va < vb {
+			i++
+		} else {
+			j++
+		}
+	}
+	return out
+}
+
+// trigramCandidates returns sorted indices into db.Sorted that contain the rarest 3-byte
+// trigrams of every token with len >= 3. The second return value is false if no token has len >= 3.
+func (db *CardDB) trigramCandidates(tokens []string) ([]uint32, bool) {
+	var lists [][]uint32
+	for _, tok := range tokens {
+		if len(tok) < 3 {
+			continue
+		}
+		var best1, best2 []uint32
+		best1Key := uint32(0xffffffff)
+		for i := 0; i <= len(tok)-3; i++ {
+			key := uint32(tok[i])<<16 | uint32(tok[i+1])<<8 | uint32(tok[i+2])
+			pl := db.trigramIndex[key]
+			if len(pl) == 0 {
+				return nil, true
+			}
+			if best1 == nil || len(pl) < len(best1) {
+				if best1 != nil && key != best1Key {
+					best2 = best1
+				}
+				best1 = pl
+				best1Key = key
+			} else if key != best1Key && (best2 == nil || len(pl) < len(best2)) {
+				best2 = pl
+			}
+		}
+		if best1 != nil {
+			lists = append(lists, best1)
+		}
+		if best2 != nil {
+			lists = append(lists, best2)
+		}
+	}
+	if len(lists) == 0 {
+		return nil, false
+	}
+	sort.Slice(lists, func(i, j int) bool {
+		return len(lists[i]) < len(lists[j])
+	})
+	cur := lists[0]
+	for i := 1; i < len(lists) && len(cur) > 0; i++ {
+		cur = intersectPostingLists(cur, lists[i])
+	}
+	return cur, true
+}
+
+// fuzzyCandidates gathers sorted indices into db.Sorted whose name words or SearchFold
+// could fuzzy-match the longest query token, using the deduplicated nameWordsByLen index.
+func (db *CardDB) fuzzyCandidates(tokens []string) []uint32 {
+	if len(tokens) == 0 {
+		return nil
+	}
+	pivot := tokens[0]
+	for _, t := range tokens[1:] {
+		if len(t) > len(pivot) {
+			pivot = t
+		}
+	}
+	maxDist := 1
+	if len(pivot) >= 7 {
+		maxDist = 2
+	}
+	minL := len(pivot) - maxDist
+	if minL < 1 {
+		minL = 1
+	}
+	maxL := len(pivot) + maxDist
+
+	var matchedLists [][]uint32
+	if exact, ok := db.trigramCandidates([]string{pivot}); ok && len(exact) > 0 {
+		matchedLists = append(matchedLists, exact)
+	}
+	for l := minL; l <= maxL; l++ {
+		for _, w := range db.nameWordsByLen[l] {
+			if damerauLevenshtein(pivot, w, maxDist) <= maxDist {
+				if pl := db.nameWordIndex[w]; len(pl) > 0 {
+					matchedLists = append(matchedLists, pl)
+				}
+			}
+		}
+	}
+	if len(matchedLists) == 0 {
+		return nil
+	}
+	if len(matchedLists) == 1 {
+		return matchedLists[0]
+	}
+	total := 0
+	for _, pl := range matchedLists {
+		total += len(pl)
+	}
+	seen := make(map[uint32]struct{}, total)
+	out := make([]uint32, 0, total)
+	for _, pl := range matchedLists {
+		for _, idx := range pl {
+			if _, ok := seen[idx]; !ok {
+				seen[idx] = struct{}{}
+				out = append(out, idx)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func matchesNonTextFilters(c *Card, f SearchFilter, ops ParsedSearchOperators) bool {
+	switch f.Category {
+	case "Monster":
+		if !c.IsMonster() || c.IsExtra() {
+			return false
+		}
+	case "Extra":
+		if !c.IsExtra() {
+			return false
+		}
+	case "Spell":
+		if !c.IsSpell() {
+			return false
+		}
+	case "Trap":
+		if !c.IsTrap() {
+			return false
+		}
+	case "Normal":
+		if !c.IsMonster() || c.Type&TypeNormal == 0 {
+			return false
+		}
+	case "Effect":
+		if !c.IsMonster() || c.Type&TypeEffect == 0 {
+			return false
+		}
+	case "Fusion":
+		if c.Type&TypeFusion == 0 {
+			return false
+		}
+	case "Ritual":
+		if c.Type&TypeRitual == 0 {
+			return false
+		}
+	case "Synchro":
+		if c.Type&TypeSynchro == 0 {
+			return false
+		}
+	case "Xyz":
+		if c.Type&TypeXyz == 0 {
+			return false
+		}
+	case "Link":
+		if c.Type&TypeLink == 0 {
+			return false
+		}
+	case "Pendulum":
+		if !c.IsPendulum() {
+			return false
+		}
+	case "Tuner":
+		if c.Type&TypeTuner == 0 {
+			return false
+		}
+	}
+	if f.Attribute != "" && f.Attribute != "All" {
+		if c.AttributeName() != f.Attribute {
+			return false
+		}
+	}
+	if f.Race != "" && f.Race != "All" {
+		if c.RaceName() != f.Race {
+			return false
+		}
+	}
+	if f.Level >= 0 {
+		if !c.IsMonster() || int(c.Level()) != f.Level {
+			return false
+		}
+	}
+	if f.Scale >= 0 {
+		if !c.IsPendulum() || int(c.LScale()) != f.Scale {
+			return false
+		}
+	}
+	if f.ATKMin >= 0 && (!c.IsMonster() || int(c.ATK) < f.ATKMin) {
+		return false
+	}
+	if f.ATKMax >= 0 && (!c.IsMonster() || c.ATK < 0 || int(c.ATK) > f.ATKMax) {
+		return false
+	}
+	if f.DEFMin >= 0 && (!c.IsMonster() || c.IsLink() || int(c.DEF) < f.DEFMin) {
+		return false
+	}
+	if f.DEFMax >= 0 && (!c.IsMonster() || c.IsLink() || c.DEF < 0 || int(c.DEF) > f.DEFMax) {
+		return false
+	}
+	if f.LimitOnly >= 0 && f.Banlist != nil {
+		if f.Banlist.LimitOf(c) != f.LimitOnly {
+			return false
+		}
+	}
+	if f.LinkMarkers != 0 {
+		if !c.IsLink() || (uint32(c.DEF)&f.LinkMarkers) != f.LinkMarkers {
+			return false
+		}
+	}
+	if f.EffectMask != 0 {
+		if (c.Category & f.EffectMask) == 0 {
+			return false
+		}
+	}
+	if ops.HasAny() && !ops.Match(c) {
+		return false
+	}
+	return true
+}
+
+// Filter searches the card pool instantaneously (sub-millisecond across 14,800+ cards).
 func (db *CardDB) Filter(f SearchFilter, maxResults int) []*Card {
 	if db == nil {
 		return nil
 	}
-	q := strings.TrimSpace(strings.ToLower(f.Query))
+	cleanQ, ops := ParseSearchOperators(f.Query)
+	q := FoldChineseQuery(cleanQ)
+	cnStd := NormalizeCNStandard(f.CNStandard)
 	var tokens []string
+	canFuzzy := false
 	if q != "" {
 		tokens = strings.FieldsFunc(q, func(r rune) bool { return unicode.IsSpace(r) })
+		canFuzzy = true
+		for _, tok := range tokens {
+			if len(tok) < 4 || hasCJK(tok) {
+				canFuzzy = false
+				break
+			}
+		}
+	}
+	qHasCJK := cnStd != CNStandardAll && hasCJK(q)
+
+	sortCards := func(list []*Card) {
+		if len(list) <= 1 {
+			return
+		}
+		sort.Slice(list, func(i, j int) bool {
+			a, b := list[i], list[j]
+			switch f.SortBy {
+			case "ATK":
+				if a.ATK != b.ATK {
+					return a.ATK > b.ATK
+				}
+			case "DEF":
+				if a.DEF != b.DEF {
+					return a.DEF > b.DEF
+				}
+			case "Level":
+				if a.Level() != b.Level() {
+					return a.Level() > b.Level()
+				}
+			case "ID":
+				return a.ID > b.ID
+			}
+			return a.Name < b.Name
+		})
+	}
+
+	if len(tokens) > 0 {
+		db.ensureSearchIndex()
+		var buckets [5][]*Card
+		tryAddExact := func(c *Card) {
+			if !matchesNonTextFilters(c, f, ops) {
+				return
+			}
+			for _, tok := range tokens {
+				if !strings.Contains(c.SearchFold, tok) {
+					return
+				}
+			}
+			if qHasCJK && !c.matchesCNStandard(q, cnStd) {
+				return
+			}
+			rank := c.searchRank(q)
+			buckets[rank] = append(buckets[rank], c)
+		}
+
+		if cands, indexed := db.trigramCandidates(tokens); indexed {
+			for _, idx := range cands {
+				tryAddExact(db.Sorted[idx])
+			}
+		} else {
+			for _, c := range db.Sorted {
+				tryAddExact(c)
+			}
+		}
+
+		total := len(buckets[0]) + len(buckets[1]) + len(buckets[2]) + len(buckets[3]) + len(buckets[4])
+		if total == 0 && canFuzzy {
+			for _, idx := range db.fuzzyCandidates(tokens) {
+				c := db.Sorted[idx]
+				if !matchesNonTextFilters(c, f, ops) {
+					continue
+				}
+				if len(tokens) > 1 && !fuzzyMatchCardName(c, tokens) {
+					continue
+				}
+				if qHasCJK && !c.matchesCNStandard(q, cnStd) {
+					continue
+				}
+				rank := c.searchRank(q)
+				buckets[rank] = append(buckets[rank], c)
+			}
+			total = len(buckets[0]) + len(buckets[1]) + len(buckets[2]) + len(buckets[3]) + len(buckets[4])
+		}
+
+		capOut := total
+		if maxResults > 0 && capOut > maxResults {
+			capOut = maxResults
+		}
+		out := make([]*Card, 0, capOut)
+		for r := 0; r < 5; r++ {
+			b := buckets[r]
+			if len(b) == 0 {
+				continue
+			}
+			if f.SortBy != "" && f.SortBy != "Name" {
+				sortCards(b)
+			} else if !isSortedByName(b) {
+				sortCards(b)
+			}
+			if maxResults > 0 && len(out)+len(b) >= maxResults {
+				out = append(out, b[:maxResults-len(out)]...)
+				break
+			}
+			out = append(out, b...)
+		}
+		return out
 	}
 
 	out := make([]*Card, 0, 256)
 	for _, c := range db.Sorted {
-		switch f.Category {
-		case "Monster":
-			if !c.IsMonster() || c.IsExtra() {
-				continue
-			}
-		case "Extra":
-			if !c.IsExtra() {
-				continue
-			}
-		case "Spell":
-			if !c.IsSpell() {
-				continue
-			}
-		case "Trap":
-			if !c.IsTrap() {
-				continue
-			}
-		case "Normal":
-			if !c.IsMonster() || c.Type&TypeNormal == 0 {
-				continue
-			}
-		case "Effect":
-			if !c.IsMonster() || c.Type&TypeEffect == 0 {
-				continue
-			}
-		case "Fusion":
-			if c.Type&TypeFusion == 0 {
-				continue
-			}
-		case "Ritual":
-			if c.Type&TypeRitual == 0 {
-				continue
-			}
-		case "Synchro":
-			if c.Type&TypeSynchro == 0 {
-				continue
-			}
-		case "Xyz":
-			if c.Type&TypeXyz == 0 {
-				continue
-			}
-		case "Link":
-			if c.Type&TypeLink == 0 {
-				continue
-			}
-		case "Pendulum":
-			if !c.IsPendulum() {
-				continue
-			}
-		case "Tuner":
-			if c.Type&TypeTuner == 0 {
-				continue
-			}
-		}
-
-		if f.Attribute != "" && f.Attribute != "All" {
-			if c.AttributeName() != f.Attribute {
-				continue
-			}
-		}
-
-		if f.Race != "" && f.Race != "All" {
-			if c.RaceName() != f.Race {
-				continue
-			}
-		}
-
-		if f.Level >= 0 {
-			if !c.IsMonster() || int(c.Level()) != f.Level {
-				continue
-			}
-		}
-
-		if f.Scale >= 0 {
-			if !c.IsPendulum() || int(c.LScale()) != f.Scale {
-				continue
-			}
-		}
-
-		if f.ATKMin >= 0 && (!c.IsMonster() || int(c.ATK) < f.ATKMin) {
+		if !matchesNonTextFilters(c, f, ops) {
 			continue
 		}
-		if f.ATKMax >= 0 && (!c.IsMonster() || c.ATK < 0 || int(c.ATK) > f.ATKMax) {
-			continue
-		}
-		if f.DEFMin >= 0 && (!c.IsMonster() || c.IsLink() || int(c.DEF) < f.DEFMin) {
-			continue
-		}
-		if f.DEFMax >= 0 && (!c.IsMonster() || c.IsLink() || c.DEF < 0 || int(c.DEF) > f.DEFMax) {
-			continue
-		}
-
-		if f.LimitOnly >= 0 && f.Banlist != nil {
-			if f.Banlist.LimitOf(c) != f.LimitOnly {
-				continue
-			}
-		}
-
-		if f.LinkMarkers != 0 {
-			if !c.IsLink() || (uint32(c.DEF)&f.LinkMarkers) != f.LinkMarkers {
-				continue
-			}
-		}
-
-		if f.EffectMask != 0 {
-			if (c.Category & f.EffectMask) == 0 {
-				continue
-			}
-		}
-
-		if len(tokens) > 0 {
-			matched := true
-			for _, tok := range tokens {
-				if !strings.Contains(c.SearchFold, tok) {
-					matched = false
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-
 		out = append(out, c)
 	}
-
-	// Sort results: prioritize exact/prefix/substring name matches across active, English, and Japanese names.
-	matchRank := func(c *Card) int {
-		names := [3]string{c.Name, c.NameEN, c.NameJA}
-		best := 3
-		for _, raw := range names {
-			if raw == "" {
-				continue
-			}
-			n := strings.ToLower(raw)
-			if n == q {
-				return 0
-			}
-			if best > 1 && strings.HasPrefix(n, q) {
-				best = 1
-			} else if best > 2 && strings.Contains(n, q) {
-				best = 2
-			}
-		}
-		return best
+	if (f.SortBy != "" && f.SortBy != "Name") || !isSortedByName(out) {
+		sortCards(out)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if q != "" {
-			ra, rb := matchRank(a), matchRank(b)
-			if ra != rb {
-				return ra < rb
-			}
-		}
-		switch f.SortBy {
-		case "ATK":
-			if a.ATK != b.ATK {
-				return a.ATK > b.ATK
-			}
-		case "DEF":
-			if a.DEF != b.DEF {
-				return a.DEF > b.DEF
-			}
-		case "Level":
-			if a.Level() != b.Level() {
-				return a.Level() > b.Level()
-			}
-		case "ID":
-			return a.ID > b.ID
-		}
-		return a.Name < b.Name
-	})
-
 	if maxResults > 0 && len(out) > maxResults {
 		out = out[:maxResults]
 	}
 	return out
+}
+
+func isSortedByName(list []*Card) bool {
+	for i := 1; i < len(list); i++ {
+		if list[i-1].Name > list[i].Name {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Card) initSearchMeta() {
+	if c == nil || c.searchMetaInit {
+		return
+	}
+	c.searchMetaInit = true
+	rawNames := [6]string{c.Name, c.NameEN, c.NameJA, c.NameCNNw, c.NameCNOfficial, c.NameCNMD}
+	names := make([]string, 0, 4)
+	for _, raw := range rawNames {
+		if raw == "" {
+			continue
+		}
+		n := FoldChineseQuery(raw)
+		if n == "" {
+			continue
+		}
+		dup := false
+		for _, prev := range names {
+			if prev == n {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			names = append(names, n)
+		}
+	}
+	c.foldedNames = names
+
+	if len(c.CNAliases) > 0 || len(c.ENAliases) > 0 {
+		aliases := make([]string, 0, len(c.CNAliases)+len(c.ENAliases))
+		for _, al := range c.CNAliases {
+			if al != "" {
+				aliases = append(aliases, FoldChineseQuery(al))
+			}
+		}
+		for _, al := range c.ENAliases {
+			if al != "" {
+				aliases = append(aliases, strings.ToLower(al))
+			}
+		}
+		c.foldedAliases = aliases
+	}
+
+	name := c.NameEN
+	if name == "" {
+		name = c.Name
+	}
+	if name != "" {
+		rawWords := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		if len(rawWords) > 0 {
+			words := make([]string, 0, len(rawWords))
+			for _, w := range rawWords {
+				if len(w) >= 3 {
+					words = append(words, w)
+				}
+			}
+			c.nameWords = words
+		}
+	}
+}
+
+func (c *Card) searchRank(q string) int {
+	if !c.searchMetaInit {
+		c.initSearchMeta()
+	}
+	best := 4
+	for _, n := range c.foldedNames {
+		if n == q {
+			return 0
+		}
+		if best > 1 && strings.HasPrefix(n, q) {
+			best = 1
+		} else if best > 2 && strings.Contains(n, q) {
+			best = 2
+		}
+	}
+	for _, n := range c.foldedAliases {
+		if n == q {
+			return 0
+		}
+		if best > 1 && strings.HasPrefix(n, q) {
+			best = 1
+		}
+	}
+	if best == 4 && strings.Contains(c.SearchFold, q) {
+		best = 3
+	}
+	return best
 }
