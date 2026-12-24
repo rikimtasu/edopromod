@@ -1109,20 +1109,24 @@ type metaRivalArchetype struct {
 }
 
 var builtInMetaRivalArchetypes = []metaRivalArchetype{
-	{Label: "Branded Despia (Auto-Build)", Archetype: "Branded"},
-	{Label: "Snake-Eye (Auto-Build)", Archetype: "Snake-Eye"},
-	{Label: "Fiendsmith (Auto-Build)", Archetype: "Fiendsmith"},
-	{Label: "Yubel (Auto-Build)", Archetype: "Yubel"},
-	{Label: "Tenpai Dragon (Auto-Build)", Archetype: "Tenpai"},
-	{Label: "Ryzeal (Auto-Build)", Archetype: "Ryzeal"},
+	{Label: "Elfnote (Auto-Build)", Archetype: "Elfnote"},
+	{Label: "Angelechy (Auto-Build)", Archetype: "Angelechy"},
+	{Label: "Kewl Tune (Auto-Build)", Archetype: "Kewl Tune"},
+	{Label: "Dracotail (Auto-Build)", Archetype: "Dracotail"},
+	{Label: "Yummy (Auto-Build)", Archetype: "Yummy"},
+	{Label: "Artmage (Auto-Build)", Archetype: "Artmage"},
+	{Label: "Sacred Beast (Auto-Build)", Archetype: "Sacred Beast"},
+	{Label: "Unchained (Auto-Build)", Archetype: "Unchained"},
 	{Label: "Maliss (Auto-Build)", Archetype: "Maliss"},
+	{Label: "Mitsurugi (Auto-Build)", Archetype: "Mitsurugi"},
+	{Label: "Ryzeal (Auto-Build)", Archetype: "Ryzeal"},
+	{Label: "Sky Striker (Auto-Build)", Archetype: "Sky Striker"},
+	{Label: "Branded Despia (Auto-Build)", Archetype: "Branded"},
+	{Label: "Blue-Eyes (Auto-Build)", Archetype: "Blue-Eyes"},
+	{Label: "Fiendsmith (Auto-Build)", Archetype: "Fiendsmith"},
+	{Label: "Tenpai Dragon (Auto-Build)", Archetype: "Tenpai"},
 	{Label: "Labrynth (Auto-Build)", Archetype: "Labrynth"},
 	{Label: "Kashtira (Auto-Build)", Archetype: "Kashtira"},
-	{Label: "Centur-Ion (Auto-Build)", Archetype: "Centur-Ion"},
-	{Label: "Blue-Eyes (Auto-Build)", Archetype: "Blue-Eyes"},
-	{Label: "Sky Striker (Auto-Build)", Archetype: "Sky Striker"},
-	{Label: "Swordsoul (Auto-Build)", Archetype: "Swordsoul"},
-	{Label: "Rescue-ACE (Auto-Build)", Archetype: "Rescue-ACE"},
 }
 
 func (a *App) localRivalDecks() map[string]string {

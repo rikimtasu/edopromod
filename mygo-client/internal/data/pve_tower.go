@@ -31,19 +31,19 @@ type PvETowerProgress struct {
 	UpdatedAt      string         `json:"updated_at,omitempty"`
 }
 
-// DefaultPvETowerFloors returns the 10-floor themed PvE Tower gauntlet.
+// DefaultPvETowerFloors returns the 10-floor themed PvE Tower gauntlet updated for the current meta.
 func DefaultPvETowerFloors() []PvETowerFloor {
 	return []PvETowerFloor{
-		{Floor: 1, Title: "Blue-Eyes Citadel", TitleCN: "青眼圣殿", Theme: "Blue-Eyes", RivalPreset: "Blue-Eyes", Archetype: "Blue-Eyes", ThinkMs: 100, CasualTrim: true, Tier: "Casual", Description: "Staple-trimmed Blue-Eyes warm-up duel."},
-		{Floor: 2, Title: "Dark Magician Sanctum", TitleCN: "黑魔导圣域", Theme: "Dark Magician", RivalPreset: "Dark Magician", Archetype: "Dark Magician", ThinkMs: 100, CasualTrim: true, Tier: "Casual", Description: "Staple-trimmed spellcaster control."},
-		{Floor: 3, Title: "Sky Striker Hangar", TitleCN: "闪刀机库", Theme: "Sky Striker", RivalPreset: "Sky Striker", Archetype: "Sky Striker", ThinkMs: 200, CasualTrim: true, Tier: "Casual", Description: "Spell-focused tempo & resource recursion."},
-		{Floor: 4, Title: "Swordsoul Summit", TitleCN: "相剑之巅", Theme: "Swordsoul", RivalPreset: "Swordsoul", Archetype: "Swordsoul", ThinkMs: 300, CasualTrim: false, Tier: "Standard", Description: "Consistent Synchro midrange boards."},
-		{Floor: 5, Title: "Branded Abyss", TitleCN: "烙印深渊", Theme: "Branded Despia", RivalPreset: "Branded Despia", Archetype: "Branded", ThinkMs: 400, CasualTrim: false, Tier: "Standard", Description: "Layered Fusion disruptions & end-phase recursion."},
-		{Floor: 6, Title: "Labrynth Keep", TitleCN: "白银城要塞", Theme: "Labrynth", RivalPreset: "Labrynth", Archetype: "Labrynth", ThinkMs: 400, CasualTrim: false, Tier: "Standard", Description: "Trap-heavy grind game and hand disruption."},
-		{Floor: 7, Title: "Kashtira Fortress", TitleCN: "俱舍怒威要塞", Theme: "Kashtira", RivalPreset: "Kashtira", Archetype: "Kashtira", ThinkMs: 600, CasualTrim: false, Tier: "Strong", Description: "Face-down banishing and zone pressure."},
-		{Floor: 8, Title: "Tearlaments Maelstrom", TitleCN: "珠泪漩涡", Theme: "Tearlaments", RivalPreset: "Tearlaments", Archetype: "Tearlaments", ThinkMs: 800, CasualTrim: false, Tier: "Strong", Description: "Explosive mill chains on both turns."},
-		{Floor: 9, Title: "Tenpai Dragon Crucible", TitleCN: "天杯龙试炼", Theme: "Tenpai Dragon", RivalPreset: "Tenpai Dragon", Archetype: "Tenpai Dragon", ThinkMs: 1000, CasualTrim: false, GoSecond: true, Tier: "Boss", Description: "Going-2nd OTK Dragon gauntlet boss."},
-		{Floor: 10, Title: "Snake-Eye Fiendsmith Apex", TitleCN: "蛇眼刻魔顶点", Theme: "Snake-Eye", RivalPreset: "Snake-Eye", Archetype: "Snake-Eye", ThinkMs: 1200, CasualTrim: false, Tier: "Boss", Description: "Full-power meta apex boss encounter."},
+		{Floor: 1, Title: "Blue-Eyes Citadel", TitleCN: "青眼圣殿", Theme: "Blue-Eyes", RivalPreset: "Blue-Eyes", Archetype: "Blue-Eyes", ThinkMs: 100, CasualTrim: true, Tier: "Casual", Description: "Staple-trimmed modern Blue-Eyes warm-up duel."},
+		{Floor: 2, Title: "Sky Striker Hangar", TitleCN: "闪刀机库", Theme: "Sky Striker", RivalPreset: "Sky Striker", Archetype: "Sky Striker", ThinkMs: 150, CasualTrim: true, Tier: "Casual", Description: "WCQ-winning Spell tempo & resource recursion (staple-trimmed)."},
+		{Floor: 3, Title: "Unchained Abyss", TitleCN: "破械深渊", Theme: "Unchained", RivalPreset: "Unchained", Archetype: "Unchained", ThinkMs: 200, CasualTrim: true, Tier: "Casual", Description: "Destruction-triggered Fiend Link recursion (staple-trimmed)."},
+		{Floor: 4, Title: "Sacred Beast Sanctum", TitleCN: "三幻魔圣域", Theme: "Sacred Beast", RivalPreset: "Sacred Beast", Archetype: "Sacred Beast", ThinkMs: 300, CasualTrim: false, Tier: "Standard", Description: "Explosive Sacred Beast draw & boss-monster pressure."},
+		{Floor: 5, Title: "Maliss Cyberse Core", TitleCN: "码丽丝核心", Theme: "Maliss", RivalPreset: "Maliss", Archetype: "Maliss", ThinkMs: 400, CasualTrim: false, Tier: "Standard", Description: "Banish-zone Cyberse Link combos & trap disruption."},
+		{Floor: 6, Title: "Yummy Wonderland", TitleCN: "美味兽乐园", Theme: "Yummy", RivalPreset: "Yummy", Archetype: "Yummy", ThinkMs: 500, CasualTrim: false, Tier: "Standard", Description: "Compact Synchro/Link midrange engine with layered quick disruptions."},
+		{Floor: 7, Title: "Dracotail Crucible", TitleCN: "星辰龙尾试炼", Theme: "Dracotail", RivalPreset: "Dracotail", Archetype: "Dracotail", ThinkMs: 650, CasualTrim: false, Tier: "Strong", Description: "High-ceiling Fusion recursion and relentless board pressure."},
+		{Floor: 8, Title: "Kewl Tune Arena", TitleCN: "酷乐调律竞技场", Theme: "Kewl Tune", RivalPreset: "Kewl Tune", Archetype: "Kewl Tune", ThinkMs: 800, CasualTrim: false, Tier: "Strong", Description: "Premier combo consistency with adaptable Extra Deck endboards."},
+		{Floor: 9, Title: "Angelechy Sanctuary", TitleCN: "天使圣域", Theme: "Angelechy", RivalPreset: "Angelechy", Archetype: "Angelechy", ThinkMs: 1000, CasualTrim: false, Tier: "Boss", Description: "Top-tier ladder & tournament boss with resilient follow-up."},
+		{Floor: 10, Title: "Elfnote Apex", TitleCN: "精灵音律顶点", Theme: "Elfnote", RivalPreset: "Elfnote", Archetype: "Elfnote", ThinkMs: 1200, CasualTrim: false, Tier: "Boss", Description: "Full-power current meta apex boss encounter."},
 	}
 }
 

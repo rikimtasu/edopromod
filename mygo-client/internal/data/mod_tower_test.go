@@ -52,4 +52,17 @@ func TestPvETowerProgressPersistence(t *testing.T) {
 	if !reloaded.ClearedFloors[3] || reloaded.HighestCleared != 3 {
 		t.Fatalf("reloaded progress mismatch: %+v", reloaded)
 	}
+	prevThink := 0
+	for i, f := range floors {
+		if f.Floor != i+1 {
+			t.Fatalf("floor[%d].Floor = %d, want %d", i, f.Floor, i+1)
+		}
+		if f.Title == "" || f.TitleCN == "" || f.Archetype == "" || f.Tier == "" {
+			t.Fatalf("floor %d has incomplete metadata: %+v", f.Floor, f)
+		}
+		if f.ThinkMs < prevThink || f.ThinkMs <= 0 {
+			t.Fatalf("floor %d ThinkMs=%d should be non-decreasing from %d", f.Floor, f.ThinkMs, prevThink)
+		}
+		prevThink = f.ThinkMs
+	}
 }
