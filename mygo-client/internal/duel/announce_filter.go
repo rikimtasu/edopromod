@@ -553,18 +553,28 @@ func (s *DuelState) parseNativeTLVCard(player int, loc uint32, seq int, buf []by
 			}
 		case qOverlay:
 			if len(dataBuf) >= 4 {
-				oc := int(binary.LittleEndian.Uint32(dataBuf[0:4]))
+				rawCount := binary.LittleEndian.Uint32(dataBuf[0:4])
+				maxCount := uint32((len(dataBuf) - 4) / 4)
+				if rawCount > maxCount {
+					rawCount = maxCount
+				}
+				oc := int(rawCount)
 				ov := make([]uint32, 0, oc)
-				for oi := 0; oi < oc && 4+(oi+1)*4 <= len(dataBuf); oi++ {
+				for oi := 0; oi < oc; oi++ {
 					ov = append(ov, binary.LittleEndian.Uint32(dataBuf[4+oi*4:]))
 				}
 				fc.Overlays = ov
 			}
 		case qCounters:
 			if len(dataBuf) >= 4 {
-				cc := int(binary.LittleEndian.Uint32(dataBuf[0:4]))
+				rawCount := binary.LittleEndian.Uint32(dataBuf[0:4])
+				maxCount := uint32((len(dataBuf) - 4) / 4)
+				if rawCount > maxCount {
+					rawCount = maxCount
+				}
+				cc := int(rawCount)
 				total := 0
-				for ci := 0; ci < cc && 4+(ci+1)*4 <= len(dataBuf); ci++ {
+				for ci := 0; ci < cc; ci++ {
 					v := binary.LittleEndian.Uint32(dataBuf[4+ci*4:])
 					total += int(v >> 16)
 				}
@@ -666,13 +676,20 @@ func (s *DuelState) parseCompatQueryCard(player int, loc uint32, seq int, buf []
 		_ = r.u32()
 	}
 	if flags&0x8000 != 0 { // QUERY_TARGET_CARD
-		tc := int(r.u32())
-		for i := 0; i < tc; i++ {
+		rawCount := r.u32()
+		if maxCount := uint32(r.rem() / 4); rawCount > maxCount {
+			rawCount = maxCount
+		}
+		for i := uint32(0); i < rawCount; i++ {
 			_ = r.u32()
 		}
 	}
 	if flags&0x10000 != 0 { // QUERY_OVERLAY_CARD
-		oc := int(r.u32())
+		rawCount := r.u32()
+		if maxCount := uint32(r.rem() / 4); rawCount > maxCount {
+			rawCount = maxCount
+		}
+		oc := int(rawCount)
 		ov := make([]uint32, 0, oc)
 		for i := 0; i < oc; i++ {
 			ov = append(ov, r.u32())
@@ -680,9 +697,12 @@ func (s *DuelState) parseCompatQueryCard(player int, loc uint32, seq int, buf []
 		fc.Overlays = ov
 	}
 	if flags&0x20000 != 0 { // QUERY_COUNTERS
-		cc := int(r.u32())
+		rawCount := r.u32()
+		if maxCount := uint32(r.rem() / 4); rawCount > maxCount {
+			rawCount = maxCount
+		}
 		total := 0
-		for i := 0; i < cc; i++ {
+		for i := uint32(0); i < rawCount; i++ {
 			v := r.u32()
 			total += int(v >> 16)
 		}

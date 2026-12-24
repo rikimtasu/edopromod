@@ -2450,7 +2450,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			code := r.u32()
 			con := s.mapPlayer(r.u8())
 			loc := uint32(r.u8())
-			seq := int(r.u8())
+			seq := r.seq(compat)
 			pr.Actions = append(pr.Actions, ActionOption{
 				Category: 2, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Change Position",
 			})
@@ -2539,7 +2539,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			code := r.u32()
 			con := s.mapPlayer(r.u8())
 			loc := uint32(r.u8())
-			seq := int(r.u8())
+			seq := r.seq(compat)
 			_ = r.u8() // direct attack flag
 			pr.Actions = append(pr.Actions, ActionOption{
 				Category: 8, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Attack",
@@ -2608,30 +2608,18 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		return true, rp
 
 	case MsgSelectChain:
-		rp := int(r.u8())
-		var cnt int
-		var speCount uint8
-		var forced bool
-		srvProWire := compat && s.IsSrvPro
-		srvPro1361 := srvProWire && s.SrvProVersion >= SrvProWireV1361
-		if srvProWire {
-			speCount = r.u8()
-			forced = r.u8() != 0
-			_ = r.u32()
-			_ = r.u32()
-			cnt = int(r.u8())
-		} else if compat {
-			cnt = int(r.u8())
-			speCount = r.u8()
-			_ = r.u32()
-			_ = r.u32()
-		} else {
-			speCount = r.u8()
-			forced = r.u8() != 0
-			_ = r.u32()
-			_ = r.u32()
-			cnt = int(r.u32())
+		if compat {
+			pr, rp := s.parseCompatSelectChain(data)
+			s.ActivePrompt = pr
+			s.SelectedIdxs = map[int]bool{}
+			return true, rp
 		}
+		rp := int(r.u8())
+		speCount := r.u8()
+		forced := r.u8() != 0
+		_ = r.u32()
+		_ = r.u32()
+		cnt := r.count(false)
 		pr := Prompt{
 			Kind:       PromptSelectChain,
 			Player:     rp,
@@ -2641,24 +2629,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			SpeCount:   speCount,
 		}
 		for i := 0; i < cnt; i++ {
-			var clientMode uint8
-			if srvProWire {
-				if srvPro1361 {
-					clientMode = r.u8() // effect description type, introduced in 1.36.1
-				}
-			} else if compat {
-				clientMode = r.u8()
-				if r.u8() != 0 {
-					pr.Forced = true
-					pr.Cancelable = false
-				}
-			}
 			code := r.u32()
-			wl := r.readLoc(compat)
-			desc := r.desc(compat)
-			if !compat {
-				clientMode = r.u8() // client mode
-			}
+			wl := r.readLoc(false)
+			desc := r.desc(false)
+			clientMode := r.u8() // client mode
 			pr.Cards = append(pr.Cards, CardChoice{
 				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc, DescText: s.ResolveDesc(desc), ClientMode: clientMode,
 			})
@@ -3325,4 +3299,137 @@ func formatRaceMask(mask uint64) string {
 		}
 	}
 	return strings.Join(out, " / ")
+}
+
+func isValidClassicChainLoc(loc uint8) bool {
+	base := loc &^ uint8(LocOverlay)
+	return base != 0 && base <= uint8(LocExtra) && (base&(base-1)) == 0
+}
+
+// parseCompatSelectChain decodes classic YGOPro / SrvPro MSG_SELECT_CHAIN across all wire variants:
+//   - Layout 1 (standard upstream Fluorohydride / YGOPro 233 / KoishiPro): 11B header [pid, cnt, spe, h0, h1] + cnt*(14B or 15B)
+//   - Layout 2 (SrvPro 0x1351/0x1361 fork): 12B header [pid, spe, forced, h0, h1, cnt] + cnt*(12B/13B/14B/15B)
+//   - Layout 3 (legacy pre-2020 Fluorohydride): 12B header [pid, cnt, spe, forced, h0, h1] + cnt*(12B/13B/14B/15B)
+func (s *DuelState) parseCompatSelectChain(body []byte) (Prompt, int) {
+	rp := 0
+	if len(body) > 0 {
+		rp = int(body[0])
+	}
+	makePrompt := func(speCount uint8, forced bool, cards []CardChoice) Prompt {
+		return Prompt{
+			Kind:       PromptSelectChain,
+			Player:     rp,
+			Title:      "Activate a card effect in Chain?",
+			Cancelable: !forced,
+			Forced:     forced,
+			SpeCount:   speCount,
+			Cards:      cards,
+		}
+	}
+	if len(body) < 11 {
+		return makePrompt(0, false, nil), rp
+	}
+
+	parseEntries := func(entries []byte, cnt int, entrySize int, headerForced bool) ([]CardChoice, bool, bool) {
+		r := &byteReader{b: entries}
+		cards := make([]CardChoice, 0, cnt)
+		forcedAny := headerForced
+		for i := 0; i < cnt; i++ {
+			var clientMode uint8
+			switch entrySize {
+			case 12:
+				// Legacy 12B: code(4), loc(4), desc(4)
+			case 13:
+				// Classic 13B: flag(1), code(4), loc(4), desc(4)
+				clientMode = r.u8()
+			case 14, 15:
+				// Standard Fluorohydride 14B/15B: flag(1), forced(1), code(4), loc(4), desc(4)[, mode(1)]
+				clientMode = r.u8()
+				f := r.u8()
+				if f > 1 {
+					return nil, false, false
+				}
+				if f != 0 {
+					forcedAny = true
+				}
+			default:
+				return nil, false, false
+			}
+			code := r.u32()
+			wl := r.readLoc(true)
+			if wl.con > 1 || !isValidClassicChainLoc(wl.loc) {
+				return nil, false, false
+			}
+			desc := r.desc(true)
+			if entrySize == 15 {
+				if mode := r.u8(); mode != 0 {
+					clientMode = mode
+				}
+			}
+			cards = append(cards, CardChoice{
+				Index:      i,
+				Code:       code,
+				Con:        s.mapPlayer(wl.con),
+				Loc:        uint32(wl.loc),
+				Seq:        int(wl.seq),
+				Pos:        wl.pos,
+				Desc:       desc,
+				DescText:   s.ResolveDesc(desc),
+				ClientMode: clientMode,
+			})
+		}
+		return cards, forcedAny, true
+	}
+
+	// 1. Standard upstream Fluorohydride / ygopro-core / YGOPro 233 SrvPro:
+	//    [u8 pid][u8 cnt][u8 spe][u32 h0][u32 h1] (11 bytes) + cnt * (14 or 15 bytes)
+	{
+		cnt := int(body[1])
+		spe := body[2]
+		rem := len(body) - 11
+		if cnt == 0 && rem == 0 {
+			return makePrompt(spe, false, nil), rp
+		}
+		if cnt > 0 && (rem == cnt*14 || rem == cnt*15) {
+			if cards, forcedAny, ok := parseEntries(body[11:], cnt, rem/cnt, false); ok {
+				return makePrompt(spe, forcedAny, cards), rp
+			}
+		}
+	}
+
+	// 2. 12-byte header layout B (SrvPro 0x1351/0x1361 fork):
+	//    [u8 pid][u8 spe][u8 forced][u32 h0][u32 h1][u8 cnt] (12 bytes) + cnt * (12/13/14/15 bytes)
+	if len(body) >= 12 && body[2] <= 1 {
+		spe := body[1]
+		forced := body[2] != 0
+		cnt := int(body[11])
+		rem := len(body) - 12
+		if cnt == 0 && rem == 0 {
+			return makePrompt(spe, forced, nil), rp
+		}
+		if cnt > 0 && (rem == cnt*12 || rem == cnt*13 || rem == cnt*14 || rem == cnt*15) {
+			if cards, forcedAny, ok := parseEntries(body[12:], cnt, rem/cnt, forced); ok {
+				return makePrompt(spe, forcedAny, cards), rp
+			}
+		}
+	}
+
+	// 3. 12-byte legacy pre-2020 Fluorohydride header:
+	//    [u8 pid][u8 cnt][u8 spe][u8 forced][u32 h0][u32 h1] (12 bytes) + cnt * (12/13/14/15 bytes)
+	if len(body) >= 12 && body[3] <= 1 {
+		cnt := int(body[1])
+		spe := body[2]
+		forced := body[3] != 0
+		rem := len(body) - 12
+		if cnt == 0 && rem == 0 {
+			return makePrompt(spe, forced, nil), rp
+		}
+		if cnt > 0 && (rem == cnt*12 || rem == cnt*13 || rem == cnt*14 || rem == cnt*15) {
+			if cards, forcedAny, ok := parseEntries(body[12:], cnt, rem/cnt, forced); ok {
+				return makePrompt(spe, forcedAny, cards), rp
+			}
+		}
+	}
+
+	return makePrompt(0, false, nil), rp
 }

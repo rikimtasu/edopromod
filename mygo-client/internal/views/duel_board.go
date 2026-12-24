@@ -843,6 +843,18 @@ func (dc *DuelController) Render() {
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
+			defer func() {
+				if r := recover(); r != nil {
+					root := ""
+					if dc.App != nil {
+						root = dc.App.Root
+					}
+					duel.LogCrash(root, "DuelController.Render", r)
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Background(theme.ColorCanvas)).Children(func() {
+						ui.Text(fmt.Sprintf("Recovered from duel render error: %v", r)).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.TextPrimary))
+					})
+				}
+			}()
 			_ = dc.Version.Get()
 			_ = dc.App.Art.Version.Get()
 			if dc.Session == nil || dc.Session.State == nil {
@@ -5045,9 +5057,16 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
 			handEl.Children(func() {
 				ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				if len(actions) > 0 {
-					actLbl := shortActionLabel(actions[0].Label)
+					primaryAct := actions[0]
+					for _, a := range actions {
+						if a.Category == 5 || a.Category == 0 || a.Category == 1 {
+							primaryAct = a
+							break
+						}
+					}
+					actLbl := shortActionLabel(primaryAct.Label)
 					if compact && len(actLbl) > 4 {
-						switch actions[0].Label {
+						switch primaryAct.Label {
 						case "Normal Summon", "Special Summon":
 							actLbl = "PLAY"
 						case "Activate Effect":

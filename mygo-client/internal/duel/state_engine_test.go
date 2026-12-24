@@ -648,3 +648,146 @@ func TestSrvPro1351SelectSumWithoutModeByte(t *testing.T) {
 		t.Fatalf("unexpected pre-1361 SrvPro sum prompt: %+v", got)
 	}
 }
+
+func TestSrvProFluorohydrideQuickPlaySelectChainLayout(t *testing.T) {
+	// Standard upstream Fluorohydride / YGOPro 233 SrvPro sends 11B header
+	// [pid, cnt, spe, h0, h1] + 14B entries [flag, forced, code, 4B loc, desc].
+	// Previously, state.go hardcoded 12B header B when IsSrvPro=true, which read
+	// entry 0's flag=0 as cnt=0 and silently skipped Quick-Play Spell chains!
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	st.IsSrvPro = true
+	st.SrvProVersion = 0x1361
+
+	const quickPlayCode uint32 = 24224830 // Called by the Grave
+	payload := []byte{0, 1, 1}            // pid=0, cnt=1, spe=1
+	payload = append(payload, make([]byte, 8)...)
+	payload = append(payload, 0, 0) // flag=0 (normal activation), forced=0
+	var word [4]byte
+	binary.LittleEndian.PutUint32(word[:], quickPlayCode)
+	payload = append(payload, word[:]...)
+	packedLoc := uint32(0) | uint32(LocHand)<<8 | uint32(2)<<16 | uint32(PosFaceUpAttack)<<24
+	binary.LittleEndian.PutUint32(word[:], packedLoc)
+	payload = append(payload, word[:]...)
+	binary.LittleEndian.PutUint32(word[:], 0)
+	payload = append(payload, word[:]...)
+
+	needsResponse, player := st.ApplyMessage(MsgSelectChain, payload, true)
+	if !needsResponse || player != 0 {
+		t.Fatalf("select-chain result = (%t, %d), want prompt for player 0", needsResponse, player)
+	}
+	pr := st.ActivePrompt
+	if pr.SpeCount != 1 || pr.Forced || !pr.Cancelable || len(pr.Cards) != 1 {
+		t.Fatalf("unexpected Fluorohydride SrvPro chain prompt: %+v", pr)
+	}
+	if pr.Cards[0].Code != quickPlayCode || pr.Cards[0].Loc != LocHand || pr.Cards[0].Seq != 2 {
+		t.Fatalf("incorrect Quick-Play chain card: %+v", pr.Cards[0])
+	}
+}
+
+func TestEDOProIdleCmdRepositionAndQuickPlayActivate(t *testing.T) {
+	// Native EDOPro (!compat) uses 32-bit seq for Reposition (cat 2).
+	// Regression test ensuring a repositionable monster does not misalign
+	// subsequent Set Spell/Trap (cat 4) and Quick-Play Spell Activate (cat 5).
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	var b []byte
+	putU32 := func(v uint32) {
+		var w [4]byte
+		binary.LittleEndian.PutUint32(w[:], v)
+		b = append(b, w[:]...)
+	}
+	putU64 := func(v uint64) {
+		var w [8]byte
+		binary.LittleEndian.PutUint64(w[:], v)
+		b = append(b, w[:]...)
+	}
+	b = append(b, 0) // player 0
+	putU32(0)        // cat 0: Normal Summon
+	putU32(0)        // cat 1: Special Summon
+	putU32(1)        // cat 2: Reposition (1 monster)
+	putU32(89631139) // Blue-Eyes White Dragon
+	b = append(b, 0, byte(LocMZone))
+	putU32(2) // 32-bit seq=2
+	putU32(0) // cat 3: Set Monster
+	putU32(1) // cat 4: Set Spell/Trap (Quick-Play in hand seq 1)
+	putU32(24224830)
+	b = append(b, 0, byte(LocHand))
+	putU32(1)
+	putU32(1) // cat 5: Activate (Quick-Play in hand seq 1)
+	putU32(24224830)
+	b = append(b, 0, byte(LocHand))
+	putU32(1)
+	putU64(0)       // 64-bit desc
+	b = append(b, 0) // client mode
+	b = append(b, 1, 1, 0) // CanBP=1, CanEP=1, CanShuffle=0
+
+	needs, player := st.ApplyMessage(MsgSelectIdleCmd, b, false)
+	if !needs || player != 0 {
+		t.Fatalf("idle cmd result = (%t, %d), want (true, 0)", needs, player)
+	}
+	acts := st.ActionsForCard(0, LocHand, 1)
+	if len(acts) != 2 {
+		t.Fatalf("expected 2 actions (Set + Activate) for Quick-Play Spell, got %+v", acts)
+	}
+	if acts[0].Category != 4 || acts[1].Category != 5 || !st.ActivePrompt.CanBP || !st.ActivePrompt.CanEP {
+		t.Fatalf("misaligned EDOPro IdleCmd after Reposition: acts=%+v prompt=%+v", acts, st.ActivePrompt)
+	}
+}
+
+func TestEDOProBattleCmdAttackableSeqWidth(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	var b []byte
+	putU32 := func(v uint32) {
+		var w [4]byte
+		binary.LittleEndian.PutUint32(w[:], v)
+		b = append(b, w[:]...)
+	}
+	putU64 := func(v uint64) {
+		var w [8]byte
+		binary.LittleEndian.PutUint64(w[:], v)
+		b = append(b, w[:]...)
+	}
+	b = append(b, 0) // player 0
+	putU32(1)        // Activatable: Quick-Play Spell in hand seq 0
+	putU32(24224830)
+	b = append(b, 0, byte(LocHand))
+	putU32(0)
+	putU64(0)
+	b = append(b, 0) // client mode
+	putU32(2)        // Attackable: 2 monsters with 32-bit seq
+	putU32(89631139)
+	b = append(b, 0, byte(LocMZone))
+	putU32(1)
+	b = append(b, 1) // direct attack flag
+	putU32(46986414)
+	b = append(b, 0, byte(LocMZone))
+	putU32(3)
+	b = append(b, 0)
+	b = append(b, 1, 1) // CanM2=1, CanEP=1
+
+	needs, _ := st.ApplyMessage(MsgSelectBattleCmd, b, false)
+	if !needs {
+		t.Fatalf("expected MsgSelectBattleCmd to request response")
+	}
+	if !st.ActivePrompt.CanM2 || !st.ActivePrompt.CanEP {
+		t.Fatalf("misaligned EDOPro BattleCmd flags: CanM2=%v CanEP=%v", st.ActivePrompt.CanM2, st.ActivePrompt.CanEP)
+	}
+	if got := st.ActionsForCard(0, LocMZone, 3); len(got) != 1 || got[0].Category != 8 {
+		t.Fatalf("expected 2nd attackable monster at seq 3, got %+v", got)
+	}
+}
+
+func TestUpdateDataMalformedOverlayCountDoesNotPanic(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	// Compat query block with QUERY_OVERLAY_CARD (0x10000) claiming 0xFFFFFFFF overlays.
+	var payload []byte
+	payload = append(payload, 0, byte(LocMZone))
+	var w [4]byte
+	binary.LittleEndian.PutUint32(w[:], 12) // blockLen=12 (len+flags+oc)
+	payload = append(payload, w[:]...)
+	binary.LittleEndian.PutUint32(w[:], 0x10000) // QUERY_OVERLAY_CARD
+	payload = append(payload, w[:]...)
+	binary.LittleEndian.PutUint32(w[:], 0xFFFFFFFF) // malformed huge overlay count
+	payload = append(payload, w[:]...)
+
+	st.ApplyMessage(MsgUpdateData, payload, true)
+}

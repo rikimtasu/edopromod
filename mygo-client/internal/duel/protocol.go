@@ -93,6 +93,7 @@ type LobbyState struct {
 
 // NetClient implements the YGOPro / EDOPro / SrvPro TCP duel protocol in pure Go.
 type NetClient struct {
+	Root          string
 	Host          string
 	Port          int
 	WSURL         string // Optional ws:// or wss:// URL (auto-detected if Host starts with ws:// or wss://)
@@ -471,7 +472,7 @@ func (c *NetClient) updateLobby(fn func(*LobbyState)) {
 func (c *NetClient) readLoop() {
 	defer func() {
 		if r := recover(); r != nil {
-			appendCrashLog("NetClient.readLoop", fmt.Sprintf("panic=%v host=%s:%d srvpro=%v", r, c.Host, c.Port, c.IsSrvPro))
+			LogCrash(c.Root, fmt.Sprintf("NetClient.readLoop host=%s:%d srvpro=%v", c.Host, c.Port, c.IsSrvPro), r)
 			if !c.isClosed() && c.OnError != nil {
 				c.OnError(fmt.Errorf("network loop recovered from panic: %v", r))
 			}

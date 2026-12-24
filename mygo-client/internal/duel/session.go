@@ -1306,6 +1306,7 @@ func StartOnlineWithDispatch(
 	st.LastBanner = fmt.Sprintf("Connecting to %s:%d (%s)...", host, port, pass)
 
 	sess := &Session{
+		Root:       data.ResolveRuntimeRoot(),
 		Mode:       "online",
 		State:      st,
 		stopCh:     make(chan struct{}),
@@ -1335,6 +1336,7 @@ func StartOnlineWithDispatch(
 	}
 
 	cli := &NetClient{
+		Root:          sess.Root,
 		Host:          host,
 		Port:          port,
 		GameID:        gameID,
@@ -1491,7 +1493,7 @@ func StartOnlineWithDispatch(
 						if len(preview) > 64 {
 							preview = preview[:64]
 						}
-						appendCrashLog("online OnGameMsg", fmt.Sprintf("panic=%v msgType=%d compat=%v len=%d hex=%x", r, msgType, compat, len(payload), preview))
+						LogCrash(sess.Root, fmt.Sprintf("online OnGameMsg msgType=%d compat=%v len=%d hex=%x", msgType, compat, len(payload), preview), r)
 						st.LastBanner = fmt.Sprintf("Recovered from packet error (msg %d)", msgType)
 						st.AddLog(fmt.Sprintf("Recovered from packet panic (msg %d): %v", msgType, r))
 					}
@@ -3438,7 +3440,15 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	return -1
 }
 
+// LogCrash appends a recovered panic and stack trace to <root>/client-crash.log.
+func LogCrash(root, context string, panicVal any) {
+	appendCrashLog(root, fmt.Sprintf("%s panic=%v\n%s", context, panicVal, debug.Stack()))
+}
+
 func appendCrashLog(root, msg string) {
+	if root == "" {
+		root = data.ResolveRuntimeRoot()
+	}
 	if root == "" {
 		return
 	}
