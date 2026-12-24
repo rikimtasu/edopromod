@@ -1948,6 +1948,15 @@ func (a *App) View() {
 		}
 	})
 
+	// Persist player nickname immediately whenever edited (Servers bar or Settings) so it survives exit.
+	ui.Effect(func() {
+		nick := strings.TrimSpace(a.SetNickname.Get())
+		if a.Config != nil && nick != "" && a.Config.Nickname != nick {
+			a.Config.Nickname = nick
+			_ = a.Config.Save()
+		}
+	})
+
 	// Persist UI language selection immediately when switched, and sync card database language
 	// to the matching installed pack (English / Chinese (zh-CN) / Japanese (ja)) when the user switches UI language.
 	lastUILangCode := i18n.NormalizeCode(a.SetUILang.Get())

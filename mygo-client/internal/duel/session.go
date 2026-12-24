@@ -2978,7 +2978,8 @@ func (s *Session) pumpLocal() {
 			// otherwise wait cleanly for EDOPBot to attach before taking its turn.
 			if s.Mode != "handtest" && !sawRetry && s.botBridge == nil && s.botPending && s.botReadyCh != nil {
 				if s.State.Turn <= 1 && s.State.TurnPlayer == s.State.LocalPlayer &&
-					s.State.ActivePrompt.Kind == PromptSelectChain && !s.State.ActivePrompt.Forced {
+					s.State.ActivePrompt.Kind == PromptSelectChain && !s.State.ActivePrompt.Forced &&
+					!promptHasPriorityHandtrap(s.State.ActivePrompt) {
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
 					s.native.SetResponseInt(-1)
 					continue
@@ -3183,7 +3184,10 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		if pr.Forced && len(pr.Cards) > 0 {
 			return intResp(0)
 		}
-		return intResp(-1) // Decline optional chains unless forced
+		if idx := pickSmartChainIndex(st, pr); idx >= 0 {
+			return intResp(int32(idx))
+		}
+		return intResp(-1)
 
 	case PromptSelectYesNo, PromptSelectEffectYN:
 		// Prevent infinite optional-trigger loops when a card repeatedly prompts within one pump cycle.
@@ -3323,6 +3327,115 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return encodeSortResponse(nil, true)
 	}
 	return intResp(0)
+}
+
+func isLingeringDrawHandtrapCode(code uint32) bool {
+	switch code {
+	case 23434538, // Maxx "C"
+		42141493, // Mulcharmy Fuwalos
+		84192580, // Mulcharmy Purulia
+		87126721: // Mulcharmy Meowls
+		return true
+	}
+	return false
+}
+
+func promptHasPriorityHandtrap(pr Prompt) bool {
+	for _, ch := range pr.Cards {
+		if isLingeringDrawHandtrapCode(ch.Code) || ch.Code == 91800273 || ch.Code == 14558127 {
+			return true
+		}
+	}
+	return false
+}
+
+// pickSmartChainIndex selects a high-value optional chain response (Maxx "C", Mulcharmies,
+// Ash Blossom, Imperm, Veiler, Droll, Shifter, Nibiru, etc.) for the built-in AI / AutoPilot fallback.
+func pickSmartChainIndex(st *DuelState, pr Prompt) int {
+	if st == nil || len(pr.Cards) == 0 {
+		return -1
+	}
+	me := pr.Player
+	opp := 1 - (me & 0x1)
+	isOppTurn := st.TurnPlayer == opp
+	topIsOpp := false
+	topMentionsSS := false
+	if n := len(st.ChainStack); n > 0 {
+		top := st.ChainStack[n-1]
+		if top.Con == opp {
+			topIsOpp = true
+			if st.DB != nil {
+				if c := st.DB.Cards[top.Code]; c != nil {
+					low := strings.ToLower(c.DescEN)
+					if low == "" {
+						low = strings.ToLower(c.Desc)
+					}
+					topMentionsSS = strings.Contains(low, "special summon")
+				}
+			}
+		}
+	}
+
+	alreadyChained := func(code uint32) bool {
+		for _, cl := range st.ChainStack {
+			if cl.Con == me && cl.Code == code {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Lingering draw handtraps (Maxx "C", Mulcharmy Fuwalos/Purulia/Meowls):
+	// fire immediately in response to opponent's Special Summon effect, or proactively
+	// during opponent's Standby Phase / Main Phase 1 (never End Phase or own empty chain).
+	for i, ch := range pr.Cards {
+		if !isLingeringDrawHandtrapCode(ch.Code) || alreadyChained(ch.Code) {
+			continue
+		}
+		if topIsOpp && (topMentionsSS || (isOppTurn && st.Phase != PhaseEnd)) {
+			return i
+		}
+		if isOppTurn && (st.Phase == PhaseStandby || st.Phase == PhaseMain1) {
+			return i
+		}
+	}
+
+	// 2. Reactive negates & disruptions when opponent has a chain link on the stack.
+	if topIsOpp {
+		for i, ch := range pr.Cards {
+			switch ch.Code {
+			case 14558127, // Ash Blossom & Joyous Spring
+				10045474, // Infinite Impermanence
+				97268402, // Effect Veiler
+				94145021, // Droll & Lock Bird
+				59438930, // Ghost Ogre & Snow Rabbit
+				73642296, // Ghost Belle & Haunted Mansion
+				24224830, // Called by the Grave
+				65681983, // Crossout Designator
+				40366667, // Dominus Impulse
+				97045737, // Dominus Purge
+				41420027, // Solemn Judgment
+				40605147: // Solemn Strike
+				if !alreadyChained(ch.Code) {
+					return i
+				}
+			}
+		}
+	}
+
+	// 3. Proactive turn-wide floodgates / board wipes on opponent's turn (Dimension Shifter, Nibiru).
+	if isOppTurn && st.Phase != PhaseEnd {
+		for i, ch := range pr.Cards {
+			if ch.Code == 91800273 && (st.Phase == PhaseStandby || st.Phase == PhaseMain1) && !alreadyChained(ch.Code) {
+				return i
+			}
+			if ch.Code == 27204311 && (st.Phase == PhaseMain1 || st.Phase == PhaseBattleSt || st.Phase == PhaseBattle) {
+				return i
+			}
+		}
+	}
+
+	return -1
 }
 
 func appendCrashLog(root, msg string) {
