@@ -35,6 +35,7 @@ func (a *App) closeAnyOverlayModal() bool {
 		a.DeckOrgOpen,
 		a.SnapshotsOpen,
 		a.JukeboxOpen,
+		a.FullSettingsOpen,
 	}
 	closed := false
 	if (a.ArtLightboxOpen != nil && a.ArtLightboxOpen.Get()) || (a.ArtLightboxCode != nil && a.ArtLightboxCode.Get() != 0) {
@@ -112,12 +113,19 @@ func (a *App) renderEscMenuModal() {
 
 		ui.Button("Settings").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 			a.EscMenuOpen.Set(false)
-			if inMatch && a.OnOpenDuelSettings != nil {
-				a.OnOpenDuelSettings()
+			if inMatch && a.FullSettingsOpen != nil {
+				a.FullSettingsOpen.Set(true)
 				return
 			}
 			a.SwitchTab(TabSettings)
 		})
+
+		if inMatch && a.OnOpenDuelSettings != nil {
+			ui.Button("Quick Match Settings").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+				a.EscMenuOpen.Set(false)
+				a.OnOpenDuelSettings()
+			})
+		}
 
 		if inMatch {
 			if unfinished && a.OnSurrenderDuel != nil {
@@ -160,5 +168,41 @@ func (a *App) renderEscMenuModal() {
 				a.Exit()
 			})
 		}
+	})
+}
+
+func (a *App) renderFullSettingsModal() {
+	if a.FullSettingsOpen == nil {
+		return
+	}
+	ui.Dialog(a.FullSettingsOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Width(s.Fill),
+			s.MaxWidth(1040),
+			s.Height(760),
+			s.Background(theme.BgSurface),
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.BorderGold),
+			s.Radius(12),
+			s.Padding(16),
+			s.Gap(10),
+			s.Overflow(s.Clip),
+		)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(theme.IconSettings).Style(s.Width(16), s.Height(16), s.TextColor(theme.MillenniumGoldBright))
+				ui.Text(a.T("nav.settings")).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+			})
+			ui.Button("×").Style(s.Padding(2, 10), s.FontSize(14)).OnClick(func() {
+				a.FullSettingsOpen.Set(false)
+			})
+		})
+
+		ui.Divider()
+
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			a.renderSettings()
+		})
 	})
 }

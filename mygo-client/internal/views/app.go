@@ -484,6 +484,7 @@ type App struct {
 
 	// Global ESC System / Pause Menu
 	EscMenuOpen        *ui.Signal[bool]
+	FullSettingsOpen   *ui.Signal[bool]
 	OnOpenDuelSettings func()
 	OnSurrenderDuel    func()
 	OnExitDuel         func(goHome bool)
@@ -887,6 +888,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIConstraint:         ui.NewSignal(string(data.ConstraintNone)),
 		DeckAIHybridRank:         ui.NewSignal(0),
 		EscMenuOpen:              ui.NewSignal(false),
+		FullSettingsOpen:         ui.NewSignal(false),
 		DeckAIPending:            ui.NewSignal[*data.Deck](nil),
 		DeckAIPendingName:        ui.NewSignal(""),
 		DeckAIDiff:               ui.NewSignal[*data.DeckBuildDiffReport](nil),
@@ -2125,6 +2127,7 @@ func (a *App) View() {
 		a.renderJukeboxModal()
 		a.renderCardArtLightbox()
 		a.renderEscMenuModal()
+		a.renderFullSettingsModal()
 		a.renderSyncBanner()
 		a.renderToast()
 		a.renderFPSOverlay()

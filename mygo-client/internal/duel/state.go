@@ -416,6 +416,12 @@ type DuelState struct {
 	ImpermColumns    [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
 	LastNegateBanner string            // transient source-of-negation ping shown on duel field
 	LastNegateAt     time.Time         // timestamp for LastNegateBanner fadeout
+	LastDiceResults  []int             // transient dice roll results shown on duel field
+	LastDicePlayer   int               // 0=local, 1=opponent
+	LastDiceAt       time.Time         // timestamp for LastDiceResults display
+	LastCoinResults  []bool            // transient coin toss results (true=Heads, false=Tails)
+	LastCoinPlayer   int               // 0=local, 1=opponent
+	LastCoinAt       time.Time         // timestamp for LastCoinResults display
 	MutedPromptCodes   map[uint32]bool // card codes auto-passed for optional chains this turn
 	SelfChainBlacklist map[uint32]bool // card codes auto-passed when chaining to own chain links
 	TurnTimer        [2]int            // seconds remaining per player from STOC_TIME_LIMIT
@@ -1421,6 +1427,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.UsedThisTurn = nil
 		s.ActiveTurnLocks = nil
 		s.MutedPromptCodes = nil
+		s.LastDiceResults = nil
+		s.LastDiceAt = time.Time{}
+		s.LastCoinResults = nil
+		s.LastCoinAt = time.Time{}
 		s.LogEntries = nil
 		s.Turn = 0
 		s.Winner = -1
@@ -2175,13 +2185,19 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		p := s.mapPlayer(r.u8())
 		cnt := int(r.u8())
 		res := make([]string, 0, cnt)
+		bools := make([]bool, 0, cnt)
 		for i := 0; i < cnt; i++ {
-			if r.u8() != 0 {
+			isHeads := r.u8() != 0
+			bools = append(bools, isHeads)
+			if isHeads {
 				res = append(res, "Heads")
 			} else {
 				res = append(res, "Tails")
 			}
 		}
+		s.LastCoinResults = bools
+		s.LastCoinPlayer = p
+		s.LastCoinAt = time.Now()
 		s.AddLog(fmt.Sprintf("%s tossed coin: %v", s.PlayerNames[p], res))
 		s.emitAudio("coinflip", "")
 
@@ -2192,6 +2208,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		for i := 0; i < cnt; i++ {
 			res = append(res, int(r.u8()))
 		}
+		s.LastDiceResults = res
+		s.LastDicePlayer = p
+		s.LastDiceAt = time.Now()
 		s.AddLog(fmt.Sprintf("%s rolled dice: %v", s.PlayerNames[p], res))
 		s.emitAudio("diceroll", "")
 

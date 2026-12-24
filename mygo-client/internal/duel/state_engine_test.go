@@ -810,3 +810,17 @@ func TestBo3SideErrorRestoresSideDecking(t *testing.T) {
 		t.Fatalf("expected side error to return to SideDecking with DeckError, got %+v", lb)
 	}
 }
+
+func TestMsgTossDiceAndCoinPopulateVisualState(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "Test", "You", "Opp", 8000)
+	// Player 0 rolls two dice: 6 and 1
+	st.ApplyMessage(MsgTossDice, []byte{0, 2, 6, 1}, false)
+	if len(st.LastDiceResults) != 2 || st.LastDiceResults[0] != 6 || st.LastDiceResults[1] != 1 || st.LastDicePlayer != 0 || st.LastDiceAt.IsZero() {
+		t.Fatalf("unexpected dice visual state: results=%v player=%d at=%v", st.LastDiceResults, st.LastDicePlayer, st.LastDiceAt)
+	}
+	// Player 1 tosses two coins: Heads (1), Tails (0)
+	st.ApplyMessage(MsgTossCoin, []byte{1, 2, 1, 0}, false)
+	if len(st.LastCoinResults) != 2 || !st.LastCoinResults[0] || st.LastCoinResults[1] || st.LastCoinPlayer != 1 || st.LastCoinAt.IsZero() {
+		t.Fatalf("unexpected coin visual state: results=%v player=%d at=%v", st.LastCoinResults, st.LastCoinPlayer, st.LastCoinAt)
+	}
+}

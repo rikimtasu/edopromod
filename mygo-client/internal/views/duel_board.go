@@ -820,6 +820,10 @@ func (dc *DuelController) Render() {
 		})
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if dc.App.FullSettingsOpen != nil && dc.App.FullSettingsOpen.Get() {
+			dc.App.FullSettingsOpen.Set(false)
+			return
+		}
 		if dc.PileModalOpen.Get() || dc.SaveReplayOpen.Get() || dc.SavePuzzleOpen.Get() || dc.SettingsOpen.Get() || dc.ConfirmSurrender.Get() {
 			dc.PileModalOpen.Set(false)
 			dc.SaveReplayOpen.Set(false)
@@ -1320,7 +1324,14 @@ func (dc *DuelController) renderDuelSettingsModal() {
 					dc.Leave()
 				})
 			default:
-				ui.Box()
+				if dc.App != nil && dc.App.FullSettingsOpen != nil {
+					ui.Button("Full Settings").Style(s.Padding(6, 14), s.FontSize(12)).OnClick(func() {
+						dc.SettingsOpen.Set(false)
+						dc.App.FullSettingsOpen.Set(true)
+					})
+				} else {
+					ui.Box()
+				}
 			}
 			ui.PrimaryButton("Done").Style(s.Padding(6, 18), s.FontSize(12)).OnClick(func() {
 				dc.SettingsOpen.Set(false)
@@ -2585,6 +2596,141 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 				s.Padding(5, 12),
 			).Children(func() {
 				ui.Text("⛔ "+st.LastNegateBanner).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Hex("#FFD6DC")))
+			})
+		})
+	}
+
+	// 2.5. Transient Dice Roll Visual Overlay (animated 6-sided dice pips, click-through)
+	const diceDur = 2600 * time.Millisecond
+	if len(st.LastDiceResults) > 0 && !st.LastDiceAt.IsZero() && time.Since(st.LastDiceAt) < diceDur {
+		diceVals := append([]int(nil), st.LastDiceResults...)
+		diceAt := st.LastDiceAt
+		roller := st.PlayerNames[0]
+		if st.LastDicePlayer == 1 {
+			roller = st.PlayerNames[1]
+		}
+		ui.Box().IgnoreInput(true).Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			elapsed := time.Since(diceAt)
+			if elapsed >= diceDur {
+				return
+			}
+			t := float32(elapsed) / float32(diceDur)
+			alpha := float32(1.0)
+			scale := float32(1.0)
+			if !suppressFX {
+				if t < 0.12 {
+					k := t / 0.12
+					scale = 0.72 + 0.32*k
+					alpha = k
+				} else if t < 0.20 {
+					k := (t - 0.12) / 0.08
+					scale = 1.04 - 0.04*k
+				} else if t > 0.82 {
+					k := (t - 0.82) / 0.18
+					alpha = 1.0 - k
+				}
+			} else if t > 0.85 {
+				alpha = 1.0 - (t-0.85)/0.15
+			}
+			dieSize := float32(66)
+			gap := float32(14)
+			totalW := float32(len(diceVals))*dieSize + float32(maxInt(0, len(diceVals)-1))*gap
+			panelW := totalW + 44
+			if panelW < 220 {
+				panelW = 220
+			}
+			panelH := float32(126)
+			cx, cy := r.X+r.W*0.5, r.Y+r.H*0.44
+			panelR := ui.Rect{X: cx - panelW*0.5, Y: cy - panelH*0.5, W: panelW, H: panelH}
+			p.Transform(scaleAround(cx, cy, scale), func() {
+				p.Fill(panelR, s.RGBA(12, 16, 28, 0.92*alpha), 12)
+				p.Border(panelR, theme.MillenniumGoldBright.Alpha(0.85*alpha), 2, 12)
+				startX := cx - totalW*0.5
+				dieY := panelR.Y + 36
+				rolling := !suppressFX && elapsed < 420*time.Millisecond
+				for i, v := range diceVals {
+					face := v
+					if rolling {
+						face = int((elapsed.Milliseconds()/60+int64(i*2+1))%6) + 1
+					}
+					dr := ui.Rect{X: startX + float32(i)*(dieSize+gap), Y: dieY, W: dieSize, H: dieSize}
+					paintSixSidedDie(p, dr, face, alpha)
+				}
+			})
+			p.AnimationFrame()
+		})
+		// Crisp header & numeric readout layered over the painted dice card
+		nums := make([]string, len(diceVals))
+		for i, v := range diceVals {
+			nums[i] = fmt.Sprintf("%d", v)
+		}
+		ui.Box().IgnoreInput(true).Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Y(-104),
+		).Children(func() {
+			ui.Box().Style(
+				s.Background(s.RGBA(12, 16, 28, 0.92)),
+				s.BorderWidth(1),
+				s.BorderColor(theme.MillenniumGold.Alpha(0.8)),
+				s.Radius(6),
+				s.Padding(3, 12),
+			).Children(func() {
+				ui.Text(fmt.Sprintf("%s rolled %s", roller, strings.Join(nums, ", "))).Style(
+					s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright),
+				)
+			})
+		})
+	}
+
+	// 2.6. Transient Coin Toss Visual Overlay (click-through)
+	const coinDur = 2400 * time.Millisecond
+	if len(st.LastCoinResults) > 0 && !st.LastCoinAt.IsZero() && time.Since(st.LastCoinAt) < coinDur {
+		coins := append([]bool(nil), st.LastCoinResults...)
+		roller := st.PlayerNames[0]
+		if st.LastCoinPlayer == 1 {
+			roller = st.PlayerNames[1]
+		}
+		ui.Box().IgnoreInput(true).Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Column().Style(
+				s.Background(s.RGBA(12, 16, 28, 0.92)),
+				s.BorderWidth(1.5),
+				s.BorderColor(theme.MillenniumGoldBright),
+				s.Radius(10),
+				s.Padding(10, 18),
+				s.Align(s.Center),
+				s.Gap(8),
+			).Children(func() {
+				ui.Text(roller+" Coin Toss").Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				ui.Row().Style(s.Gap(8), s.Justify(s.Center)).Children(func() {
+					for _, heads := range coins {
+						lbl := "TAILS"
+						bg := s.RGBA(55, 64, 84, 0.95)
+						bd := s.Hex("#B8C4DC")
+						if heads {
+							lbl = "HEADS"
+							bg = s.RGBA(130, 96, 24, 0.95)
+							bd = theme.MillenniumGoldBright
+						}
+						ui.Box().Style(
+							s.Width(54), s.Height(54), s.Radius(27),
+							s.Background(bg), s.BorderWidth(2), s.BorderColor(bd),
+							s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Text(lbl).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						})
+					}
+				})
 			})
 		})
 	}
@@ -6862,4 +7008,51 @@ func pickActionForDrop(st *duel.DuelState, drag *duelCardDrag, target *duel.Zone
 		return a, true
 	}
 	return actions[0], true
+}
+
+// paintSixSidedDie paints a crisp 6-sided ivory/gold die with standard pip layouts for faces 1..6.
+func paintSixSidedDie(p *ui.Painter, r ui.Rect, face int, alpha float32) {
+	if face < 1 {
+		face = 1
+	} else if face > 6 {
+		face = ((face - 1) % 6) + 1
+	}
+	// Outer drop shadow + ivory die body + gold bevel border
+	p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 4, W: r.W, H: r.H}, s.RGBA(0, 0, 0, 0.45*alpha), 12)
+	p.FillGradient(r, ui.LinearGradient{
+		From: s.RGBA(250, 246, 236, 0.98*alpha),
+		To:   s.RGBA(218, 206, 184, 0.98*alpha),
+	}, 12)
+	p.Border(r, theme.MillenniumGoldBright.Alpha(0.95*alpha), 2, 12)
+
+	// Pip grid positions in normalized coordinates (0.25, 0.50, 0.75)
+	type pt struct{ x, y float32 }
+	var pips []pt
+	switch face {
+	case 1:
+		pips = []pt{{0.5, 0.5}}
+	case 2:
+		pips = []pt{{0.26, 0.26}, {0.74, 0.74}}
+	case 3:
+		pips = []pt{{0.26, 0.26}, {0.5, 0.5}, {0.74, 0.74}}
+	case 4:
+		pips = []pt{{0.26, 0.26}, {0.74, 0.26}, {0.26, 0.74}, {0.74, 0.74}}
+	case 5:
+		pips = []pt{{0.26, 0.26}, {0.74, 0.26}, {0.5, 0.5}, {0.26, 0.74}, {0.74, 0.74}}
+	case 6:
+		pips = []pt{{0.26, 0.24}, {0.74, 0.24}, {0.26, 0.5}, {0.74, 0.5}, {0.26, 0.76}, {0.74, 0.76}}
+	}
+	pipCol := s.RGBA(28, 32, 46, 0.96*alpha)
+	if face == 1 {
+		pipCol = s.RGBA(190, 36, 48, 0.98*alpha) // classic crimson center pip for 1
+	}
+	pipD := r.W * 0.175
+	if face == 1 {
+		pipD = r.W * 0.23
+	}
+	for _, pt := range pips {
+		px := r.X + r.W*pt.x - pipD*0.5
+		py := r.Y + r.H*pt.y - pipD*0.5
+		p.Fill(ui.Rect{X: px, Y: py, W: pipD, H: pipD}, pipCol, pipD*0.5)
+	}
 }
