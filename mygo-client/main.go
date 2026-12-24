@@ -27,6 +27,14 @@ func main() {
 		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 		_ = f.Close()
 	}
+	installNativeCrashLogger(crashLogPath)
+	if os.Getenv("EDOPROMOD_ONLINE_TRACE") == "1" {
+		tracePath := filepath.Join(root, "online-trace.log")
+		if info, err := os.Stat(tracePath); err == nil && info.Size() > 0 {
+			_ = os.Rename(tracePath, filepath.Join(root, "online-trace.prev.log"))
+		}
+		_ = os.WriteFile(tracePath, nil, 0o644)
+	}
 	theme.RegisterFonts()
 	if handedOff, err := data.StartPendingClientUpdate(root); err != nil {
 		// Keep the current client available if the staged restart helper cannot start.

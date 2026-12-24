@@ -503,6 +503,7 @@ func (c *NetClient) readLoop() {
 		}
 		proto := body[0]
 		payload := body[1:]
+		TraceOnline(c.Root, "STOC proto=0x%02x len=%d compat=%v", proto, len(payload), c.IsSrvPro || c.compatMode)
 
 		switch proto {
 		case STOCCreateGame:

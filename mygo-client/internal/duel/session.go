@@ -1318,6 +1318,7 @@ func StartOnlineWithDispatch(
 			StatusText: fmt.Sprintf("Connecting to %s:%d...", host, port),
 		},
 	}
+	TraceOnline(sess.Root, "StartOnline host=%s:%d gameID=%d pass=%q srvpro=%v", host, port, gameID, pass, isSrvPro)
 
 	runOnUI := func(fn func()) {
 		if uiDispatch == nil {
@@ -1519,6 +1520,11 @@ func StartOnlineWithDispatch(
 				stopCh = sess.stopCh
 				st.CompatMode = compat
 				st.LastVisual = 0
+				preview := payload
+				if len(preview) > 24 {
+					preview = preview[:24]
+				}
+				TraceOnline(sess.Root, "GameMsg msg=%d compat=%v slot=%d len=%d hex=%x", msgType, compat, sess.Lobby.SelfSlot, len(payload), preview)
 				sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 				needs, _ := st.ApplyMessage(msgType, payload, compat)
 				if msgType == MsgStart {
@@ -3470,6 +3476,25 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 // LogCrash appends a recovered panic and stack trace to <root>/client-crash.log.
 func LogCrash(root, context string, panicVal any) {
 	appendCrashLog(root, fmt.Sprintf("%s panic=%v\n%s", context, panicVal, debug.Stack()))
+}
+
+// TraceOnline appends a flushed diagnostic line to <root>/online-trace.log when EDOPROMOD_ONLINE_TRACE=1.
+func TraceOnline(root, format string, args ...any) {
+	if os.Getenv("EDOPROMOD_ONLINE_TRACE") != "1" {
+		return
+	}
+	if root == "" {
+		root = data.ResolveRuntimeRoot()
+	}
+	if root == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(root, "online-trace.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(f, "[%s] %s\n", time.Now().Format("15:04:05.000"), fmt.Sprintf(format, args...))
+	_ = f.Close()
 }
 
 func appendCrashLog(root, msg string) {

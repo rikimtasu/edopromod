@@ -2561,7 +2561,17 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 			if bm == nil {
 				return
 			}
-			cw, ch := float32(142), float32(206)
+			// Size the card flash to fill nearly the full arena height while preserving the 59:86 Yu-Gi-Oh! card aspect ratio.
+			const cardAspect = float32(59.0 / 86.0)
+			ch := r.H * 0.88
+			if ch < 240 {
+				ch = 240
+			}
+			cw := ch * cardAspect
+			if maxW := r.W * 0.86; maxW > 0 && cw > maxW {
+				cw = maxW
+				ch = cw / cardAspect
+			}
 			cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
 			cardR := ui.Rect{X: cx - cw*0.5, Y: cy - ch*0.5, W: cw, H: ch}
 			glowCol := theme.MillenniumGoldBright
@@ -2569,11 +2579,11 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 				glowCol = theme.DuelViolet
 			}
 			p.Transform(scaleAround(cx, cy, scale), func() {
-				p.Fill(ui.Rect{X: cardR.X - 4, Y: cardR.Y - 4, W: cardR.W + 8, H: cardR.H + 8}, glowCol.Alpha(0.32*alpha), 8)
-				p.Clip(cardR, 5, func() {
+				p.Fill(ui.Rect{X: cardR.X - 8, Y: cardR.Y - 8, W: cardR.W + 16, H: cardR.H + 16}, glowCol.Alpha(0.32*alpha), 14)
+				p.Clip(cardR, 10, func() {
 					p.Image(bm, cardR, ui.Cover)
 				})
-				p.Border(cardR, glowCol.Alpha(0.85*alpha), 2, 5)
+				p.Border(cardR, glowCol.Alpha(0.85*alpha), 3, 10)
 			})
 			p.AnimationFrame()
 		})
