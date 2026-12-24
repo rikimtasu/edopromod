@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -81,6 +82,7 @@ type Session struct {
 	openingDone     bool    // true once initial Turn-1 opening hands are dealt
 	AutoPilot       bool    // Live CPU Take Over mode: AI automatically plays LocalPlayer's prompts (online & solo)
 	onlineBotStep   int     // per-phase loop guard counter for online AutoPilot
+	onlineRetries   int     // consecutive MsgRetry counter to auto-pause online AutoPilot if server rejects moves
 	netCli          *NetClient
 	closed          bool
 	onChange        func()
@@ -1497,6 +1499,12 @@ func StartOnlineWithDispatch(
 				}
 				if msgType == MsgNewTurn || msgType == MsgNewPhase {
 					sess.onlineBotStep = 0
+					sess.onlineRetries = 0
+				}
+				if msgType == MsgRetry {
+					sess.onlineRetries++
+				} else if needs {
+					sess.onlineRetries = 0
 				}
 				if msgType == MsgNewPhase || msgType == MsgChainEnd {
 					sess.maybeAutoResetChainOnLocked()
@@ -1554,7 +1562,22 @@ func StartOnlineWithDispatch(
 				}
 				// Online CPU Take Over (AutoPilot): let the local AI answer server prompts automatically for live testing.
 				if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && st.ActivePrompt.Kind != PromptRPS && st.ActivePrompt.Kind != PromptSelectTP {
-					resp := computeBotResponse(st, sess.onlineBotStep)
+					if sess.onlineRetries >= 3 {
+						sess.AutoPilot = false
+						st.AutoPilot = false
+						sess.onlineRetries = 0
+						st.LastBanner = "CPU Take Over paused (server rejected move) — pick manually"
+						st.AddLog(st.LastBanner)
+						return
+					}
+					resp, panicked := safeComputeBotResponse(sess.Root, st, sess.onlineBotStep)
+					if panicked {
+						sess.AutoPilot = false
+						st.AutoPilot = false
+						st.LastBanner = "CPU Take Over paused after error — pick manually"
+						st.AddLog(st.LastBanner)
+						return
+					}
 					sess.onlineBotStep++
 					st.LastPrompt = st.ActivePrompt
 					st.ActivePrompt = Prompt{Kind: PromptNone}
@@ -1960,7 +1983,14 @@ func (s *Session) SetAutoPilot(on bool) bool {
 		case PromptSelectTP:
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
 		default:
-			resp = computeBotResponse(s.State, s.onlineBotStep)
+			var panicked bool
+			resp, panicked = safeComputeBotResponse(s.Root, s.State, s.onlineBotStep)
+			if panicked {
+				s.AutoPilot = false
+				s.State.AutoPilot = false
+				s.mu.Unlock()
+				return false
+			}
 			s.onlineBotStep++
 			s.State.LastPrompt = s.State.ActivePrompt
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
@@ -1969,6 +1999,11 @@ func (s *Session) SetAutoPilot(on bool) bool {
 		cb := s.onChange
 		s.mu.Unlock()
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					appendCrashLog(s.Root, fmt.Sprintf("SetAutoPilot goroutine panic: %v\n%s", r, debug.Stack()))
+				}
+			}()
 			switch kind {
 			case PromptRPS:
 				_ = cli.SendHandResult(uint8(1 + rand.IntN(3)))
@@ -3192,6 +3227,9 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		if n <= 0 && pr.Cancelable {
 			return intResp(-1)
 		}
+		if n < 0 {
+			n = 0
+		}
 		if n > len(pr.Cards) {
 			n = len(pr.Cards)
 		}
@@ -3246,6 +3284,9 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 
 	case PromptAnnounceRace:
 		mask := pickLowestBits(pr.AvailMask, pr.Min)
+		if st.CompatMode {
+			return intResp(int32(mask))
+		}
 		var b [8]byte
 		binary.LittleEndian.PutUint64(b[:], mask)
 		return b[:]
@@ -3271,6 +3312,31 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return encodeSortResponse(nil, true)
 	}
 	return intResp(0)
+}
+
+func appendCrashLog(root, msg string) {
+	if root == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(root, "client-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "[%s] %s\n", time.Now().Format(time.RFC3339), msg)
+}
+
+func safeComputeBotResponse(root string, st *DuelState, loopStep int) (resp []byte, panicked bool) {
+	if st == nil {
+		return nil, true
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+			appendCrashLog(root, fmt.Sprintf("AutoPilot computeBotResponse panic (prompt=%v): %v\n%s", st.ActivePrompt.Kind, r, debug.Stack()))
+		}
+	}()
+	return computeBotResponse(st, loopStep), false
 }
 
 func pickLowestBits(avail uint64, count int) uint64 {

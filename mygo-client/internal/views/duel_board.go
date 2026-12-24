@@ -239,6 +239,9 @@ func (dc *DuelController) bump() {
 				dc.ActivatingCode = 0
 				dc.ActivatingSource = nil
 			}
+			if dc.AutoPilot != nil && dc.AutoPilot.Get() != st.AutoPilot {
+				dc.AutoPilot.Set(st.AutoPilot)
+			}
 		}
 		dc.Version.Set(dc.Version.Get() + 1)
 		if dc.Session != nil && dc.Session.State != nil {

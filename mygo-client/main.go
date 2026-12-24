@@ -16,7 +16,11 @@ import (
 
 func main() {
 	root := data.ResolveRuntimeRoot()
-	if f, err := os.OpenFile(filepath.Join(root, "client-crash.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+	crashLogPath := filepath.Join(root, "client-crash.log")
+	if info, err := os.Stat(crashLogPath); err == nil && info.Size() > 0 {
+		_ = os.Rename(crashLogPath, filepath.Join(root, "client-crash.prev.log"))
+	}
+	if f, err := os.OpenFile(crashLogPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
 		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 		_ = f.Close()
 	}
