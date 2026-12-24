@@ -33,6 +33,10 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		dc.renderRematchOverlay(lb)
 		return
 	}
+	if dc.QuickDeckOpen != nil && dc.QuickDeckOpen.Get() {
+		dc.renderQuickDeckEditOverlay(lb)
+		return
+	}
 
 	compact := dc.App.isCompact()
 	ui.Box().Style(
@@ -152,6 +156,59 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					}
 				})
 
+				openQuickEdit := func() {
+					if sess.ActiveDeck != nil {
+						dc.QuickDeckDraft = sess.ActiveDeck.Clone()
+					} else {
+						nm := dc.App.SelectedDeck.Get()
+						if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
+							dc.QuickDeckDraft = d
+						} else {
+							dc.QuickDeckDraft = &data.Deck{Name: nm}
+						}
+					}
+					dc.QuickDeckQuery.Set("")
+					dc.QuickDeckOpen.Set(true)
+					dc.bump()
+				}
+
+				if lb.DeckError != "" && !lb.WaitingSide {
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Padding(theme.Sp2, theme.Sp3),
+						s.Radius(6),
+						s.Background(s.RGBA(90, 20, 30, 0.38)),
+						s.BorderWidth(1),
+						s.BorderColor(theme.DuelCrimson),
+						s.Gap(theme.Sp2),
+					).Children(func() {
+						ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
+						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							ui.PrimaryButton("Quick Deck Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
+							if lb.DeckErrorCard != 0 && sess.ActiveDeck != nil {
+								copies := countCardInDeck(sess.ActiveDeck, lb.DeckErrorCard)
+								if copies > 0 {
+									ui.Button("Remove 1x").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										d := sess.ActiveDeck.Clone()
+										if removeOneFromDeck(d, lb.DeckErrorCard) {
+											sess.LobbyUpdateDeck(d)
+											dc.App.ShowToast("Removed 1 copy and resent deck")
+										}
+									})
+								}
+								if copies > 1 {
+									ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										d := sess.ActiveDeck.Clone()
+										removeAllFromDeck(d, lb.DeckErrorCard)
+										sess.LobbyUpdateDeck(d)
+										dc.App.ShowToast("Removed offending card and resent deck")
+									})
+								}
+							}
+						})
+					})
+				}
+
 				if !lb.WaitingSide {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 						ui.Text(dc.App.T("deck.tab_deck")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
@@ -169,6 +226,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								dc.App.ShowToast("Sent deck: " + nm)
 							}
 						})
+						ui.Button("Quick Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(openQuickEdit)
 					})
 				}
 
@@ -438,6 +496,298 @@ func (dc *DuelController) renderSideSection(title string, ids []uint32, onSwap f
 				).OnClick(func() {
 					dc.SelectedCard.Set(&duel.FieldCard{Code: code})
 					onSwap(idx, code)
+				}).Children(func() {
+					ui.Image(dc.App.Art.Get(code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
+			}
+		})
+	})
+}
+
+func countCardInDeck(d *data.Deck, code uint32) int {
+	if d == nil || code == 0 {
+		return 0
+	}
+	n := 0
+	for _, id := range d.Main {
+		if id == code {
+			n++
+		}
+	}
+	for _, id := range d.Extra {
+		if id == code {
+			n++
+		}
+	}
+	for _, id := range d.Side {
+		if id == code {
+			n++
+		}
+	}
+	return n
+}
+
+func removeOneFromDeck(d *data.Deck, code uint32) bool {
+	if d == nil || code == 0 {
+		return false
+	}
+	for i, id := range d.Main {
+		if id == code {
+			d.RemoveAt("main", i)
+			return true
+		}
+	}
+	for i, id := range d.Extra {
+		if id == code {
+			d.RemoveAt("extra", i)
+			return true
+		}
+	}
+	for i, id := range d.Side {
+		if id == code {
+			d.RemoveAt("side", i)
+			return true
+		}
+	}
+	return false
+}
+
+func removeAllFromDeck(d *data.Deck, code uint32) int {
+	removed := 0
+	for removeOneFromDeck(d, code) {
+		removed++
+	}
+	return removed
+}
+
+// renderQuickDeckEditOverlay lets a player fix a rejected deck (banlist, OCG/TCG-only, count mismatch)
+// directly inside the Online Waiting Room without leaving the room.
+func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
+	sess := dc.Session
+	if sess == nil {
+		return
+	}
+	if dc.QuickDeckDraft == nil {
+		if sess.ActiveDeck != nil {
+			dc.QuickDeckDraft = sess.ActiveDeck.Clone()
+		} else {
+			dc.QuickDeckDraft = &data.Deck{Name: dc.App.SelectedDeck.Get()}
+		}
+	}
+	deck := dc.QuickDeckDraft
+	db := dc.App.GetDB()
+	compact := dc.App.isCompact()
+
+	ui.Box().Style(
+		s.Position(s.Absolute),
+		s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+		s.Background(theme.ScrimOverlay),
+		s.Padding(theme.Sp3),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+	).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.MaxWidth(1120),
+			s.MaxHeight(720),
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(1),
+			s.BorderColor(theme.AccentBorder),
+			s.Radius(10),
+			s.Padding(theme.Sp3),
+			s.Gap(theme.Sp2),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
+		).Children(func() {
+			// Header: Title, live counts, Apply/Save/Cancel
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					title := "Quick Deck Edit"
+					if deck.Name != "" {
+						title += " · " + deck.Name
+					}
+					ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					mainCol := theme.InkMuted
+					if len(deck.Main) < 40 || len(deck.Main) > 60 {
+						mainCol = theme.DuelCrimson
+					}
+					ui.Text(fmt.Sprintf("Main: %d · Extra: %d · Side: %d  (Click any deck card to remove 1 copy)", len(deck.Main), len(deck.Extra), len(deck.Side))).Style(
+						s.FontSize(theme.TypeXS), s.TextColor(mainCol),
+					)
+				})
+				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+					ui.PrimaryButton("Apply & Send").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						sess.LobbyUpdateDeck(deck)
+						dc.QuickDeckOpen.Set(false)
+						dc.App.ShowToast("Updated deck sent to room")
+						dc.bump()
+					})
+					if deck.Path != "" {
+						ui.Button("Save .ydk & Send").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							if err := data.SaveDeck(deck); err != nil {
+								dc.App.ShowToast("Save failed: " + err.Error())
+								return
+							}
+							sess.LobbyUpdateDeck(deck)
+							dc.QuickDeckOpen.Set(false)
+							dc.App.ShowToast("Saved .ydk and sent deck to room")
+							dc.bump()
+						})
+					}
+					ui.Button("Cancel").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						dc.QuickDeckOpen.Set(false)
+						dc.bump()
+					})
+				})
+			})
+
+			// Active room rejection banner inside quick editor
+			if lb.DeckError != "" {
+				ui.Row().Style(
+					s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween),
+					s.Padding(theme.Sp1, theme.Sp3), s.Radius(6),
+					s.Background(s.RGBA(90, 20, 30, 0.38)), s.BorderWidth(1), s.BorderColor(theme.DuelCrimson),
+					s.Gap(theme.Sp2),
+				).Children(func() {
+					ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
+					if lb.DeckErrorCard != 0 {
+						if copies := countCardInDeck(deck, lb.DeckErrorCard); copies > 0 {
+							ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+								removeAllFromDeck(deck, lb.DeckErrorCard)
+								dc.bump()
+							})
+						}
+					}
+				})
+			}
+
+			// Main body: Left = Deck Grid (click to remove), Right = Quick Card Search (add replacement)
+			bodyDir := s.Horizontal
+			if compact {
+				bodyDir = s.Vertical
+			}
+			ui.Box().Style(s.Direction(bodyDir), s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(theme.Sp3)).Children(func() {
+				// Left: Current Deck Main / Extra / Side
+				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Height(520)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+						dc.renderQuickDeckSection("Main Deck", deck.Main, lb.DeckErrorCard, func(idx int) {
+							deck.RemoveAt("main", idx)
+							dc.bump()
+						})
+						dc.renderQuickDeckSection("Extra Deck", deck.Extra, lb.DeckErrorCard, func(idx int) {
+							deck.RemoveAt("extra", idx)
+							dc.bump()
+						})
+						dc.renderQuickDeckSection("Side Deck", deck.Side, lb.DeckErrorCard, func(idx int) {
+							deck.RemoveAt("side", idx)
+							dc.bump()
+						})
+					})
+				})
+
+				// Right: Live Card Search to add legal replacements
+				searchW := s.Width(320)
+				searchH := s.Height(520)
+				if compact {
+					searchW = s.Width(s.Fill)
+					searchH = s.Height(220)
+				}
+				ui.Column().Style(
+					searchW, searchH, s.Shrink(0),
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+					s.Radius(6), s.Padding(theme.Sp2), s.Gap(theme.Sp2),
+				).Children(func() {
+					ui.Text("Add Card").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.TextInput(dc.QuickDeckQuery).Placeholder("Search card name...").Style(s.Width(s.Fill))
+					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+						ui.Dynamic(func() {
+							q := strings.ToLower(strings.TrimSpace(dc.QuickDeckQuery.Get()))
+							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
+								if db == nil {
+									ui.Text("Card database loading...").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									return
+								}
+								if q == "" {
+									ui.Text("Type a card name to add replacements.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									return
+								}
+								shown := 0
+								for _, c := range db.Sorted {
+									if c == nil || !strings.Contains(strings.ToLower(c.Name), q) {
+										continue
+									}
+									card := c
+									shown++
+									ui.Row().Style(
+										s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+										s.Padding(3, 5), s.Radius(4),
+										s.Background(theme.ColorSurface), s.Gap(theme.Sp1),
+									).Children(func() {
+										ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+											ui.Box().Style(s.Width(26), s.Height(38), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
+												ui.Image(dc.App.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											})
+											ui.Text(card.Name).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk), s.Grow(1), s.MinWidth(0))
+										})
+										ui.Row().Style(s.Shrink(0), s.Gap(3)).Children(func() {
+											addLbl := "+M"
+											if card.IsExtra() {
+												addLbl = "+E"
+											}
+											ui.Button(addLbl).Style(s.Padding(2, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+												if card.IsExtra() {
+													if len(deck.Extra) < 15 {
+														deck.Extra = append(deck.Extra, card.ID)
+													}
+												} else if len(deck.Main) < 60 {
+													deck.Main = append(deck.Main, card.ID)
+												}
+												dc.bump()
+											})
+											ui.Button("+S").Style(s.Padding(2, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+												if len(deck.Side) < 15 {
+													deck.Side = append(deck.Side, card.ID)
+												}
+												dc.bump()
+											})
+										})
+									})
+									if shown >= 24 {
+										break
+									}
+								}
+								if shown == 0 {
+									ui.Text("No matching cards.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								}
+							})
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func (dc *DuelController) renderQuickDeckSection(title string, ids []uint32, errCard uint32, onRemove func(idx int)) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
+		ui.Text(fmt.Sprintf("%s (%d)", title, len(ids))).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
+			for i, id := range ids {
+				idx := i
+				code := id
+				borderCol := theme.ColorBorder
+				borderW := float32(1)
+				if errCard != 0 && code == errCard {
+					borderCol = theme.DuelCrimson
+					borderW = 2
+				}
+				ui.Box().Style(
+					s.Width(50), s.Height(72), s.Radius(4), s.Overflow(s.Clip),
+					s.BorderWidth(borderW), s.BorderColor(borderCol),
+					s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.DuelCrimson)),
+				).OnClick(func() {
+					dc.SelectedCard.Set(&duel.FieldCard{Code: code})
+					onRemove(idx)
 				}).Children(func() {
 					ui.Image(dc.App.Art.Get(code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})

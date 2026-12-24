@@ -87,6 +87,8 @@ type LobbyState struct {
 	RematchPending bool
 	WaitingRematch bool
 	StatusText     string
+	DeckError      string
+	DeckErrorCard  uint32
 }
 
 // NetClient implements the YGOPro / EDOPro / SrvPro TCP duel protocol in pure Go.
@@ -730,8 +732,19 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCErrorMsg:
+			msg, cardID, isDeckErr := c.parseErrorMsg(payload)
+			if isDeckErr {
+				c.updateLobby(func(ls *LobbyState) {
+					ls.DeckError = msg
+					ls.DeckErrorCard = cardID
+					ls.StatusText = msg
+					if ls.SelfSlot >= 0 && ls.SelfSlot < len(ls.Ready) {
+						ls.Ready[ls.SelfSlot] = false
+					}
+				})
+			}
 			if c.OnStatus != nil {
-				c.OnStatus(c.formatErrorMsg(payload))
+				c.OnStatus(msg)
 			}
 
 		case STOCDuelEnd:
@@ -798,8 +811,13 @@ func encodeUTF16Fixed(s string, codeUnits int) []byte {
 
 // formatErrorMsg decodes YGOPro/EDOPro STOC_ERROR_MSG payloads (deck errors, card IDs, version mismatches).
 func (c *NetClient) formatErrorMsg(payload []byte) string {
+	msg, _, _ := c.parseErrorMsg(payload)
+	return msg
+}
+
+func (c *NetClient) parseErrorMsg(payload []byte) (string, uint32, bool) {
 	if len(payload) == 0 {
-		return "Server rejected request"
+		return "Server rejected request", 0, false
 	}
 	errType := payload[0]
 	var param uint32
@@ -812,13 +830,13 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 	case 1: // ERRMSG_JOINERROR
 		switch param {
 		case 0:
-			return "Join failed: room unavailable"
+			return "Join failed: room unavailable", 0, false
 		case 1:
-			return "Join failed: incorrect password"
+			return "Join failed: incorrect password", 0, false
 		case 2:
-			return "Join failed: server refused the connection"
+			return "Join failed: server refused the connection", 0, false
 		default:
-			return fmt.Sprintf("Join failed (code %d)", param)
+			return fmt.Sprintf("Join failed (code %d)", param), 0, false
 		}
 	case 2: // ERRMSG_DECKERROR
 		if len(payload) >= 24 {
@@ -832,32 +850,31 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 				code := binary.LittleEndian.Uint32(payload[20:24])
 				if reason == 6 || reason == 7 || reason == 8 {
 					zone := map[uint32]string{6: "Main", 7: "Extra", 8: "Side"}[reason]
-					return fmt.Sprintf("Deck rejected: %s Deck has %d cards, expected %d–%d", zone, count, minimum, maximum)
+					return fmt.Sprintf("Deck rejected: %s Deck has %d cards, expected %d–%d", zone, count, minimum, maximum), 0, true
 				}
-				param = code
 				switch reason {
 				case 1:
-					return fmt.Sprintf("Deck rejected: %s violates the room banlist", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: %s violates the room banlist", c.cardLabel(code)), code, true
 				case 2:
-					return fmt.Sprintf("Deck rejected: %s is OCG-only", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: %s is OCG-only", c.cardLabel(code)), code, true
 				case 3:
-					return fmt.Sprintf("Deck rejected: %s is TCG-only", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: %s is TCG-only", c.cardLabel(code)), code, true
 				case 4:
-					return fmt.Sprintf("Deck rejected: unknown card %s", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: unknown card %s", c.cardLabel(code)), code, true
 				case 5:
-					return fmt.Sprintf("Deck rejected: too many copies of %s", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: too many copies of %s", c.cardLabel(code)), code, true
 				case 9:
-					return fmt.Sprintf("Deck rejected: %s is a forbidden card type", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: %s is a forbidden card type", c.cardLabel(code)), code, true
 				case 10:
-					return fmt.Sprintf("Deck rejected: %s is unofficial", c.cardLabel(code))
+					return fmt.Sprintf("Deck rejected: %s is unofficial", c.cardLabel(code)), code, true
 				case 11:
-					return "Deck rejected: invalid deck size"
+					return "Deck rejected: invalid deck size", 0, true
 				case 12:
-					return "Deck rejected: too many Legend cards"
+					return "Deck rejected: too many Legend cards", 0, true
 				case 13:
-					return "Deck rejected: too many Skill cards"
+					return "Deck rejected: too many Skill cards", 0, true
 				default:
-					return fmt.Sprintf("Deck rejected (reason %d)", reason)
+					return fmt.Sprintf("Deck rejected (reason %d)", reason), code, true
 				}
 			}
 		}
@@ -866,35 +883,35 @@ func (c *NetClient) formatErrorMsg(payload []byte) string {
 		cardLabel := c.cardLabel(cardID)
 		switch reason {
 		case 1:
-			return fmt.Sprintf("Deck rejected: %s violates the room banlist", cardLabel)
+			return fmt.Sprintf("Deck rejected: %s violates the room banlist", cardLabel), cardID, true
 		case 2:
-			return fmt.Sprintf("Deck rejected: %s is OCG-only", cardLabel)
+			return fmt.Sprintf("Deck rejected: %s is OCG-only", cardLabel), cardID, true
 		case 3:
-			return fmt.Sprintf("Deck rejected: %s is TCG-only", cardLabel)
+			return fmt.Sprintf("Deck rejected: %s is TCG-only", cardLabel), cardID, true
 		case 4:
-			return fmt.Sprintf("Deck rejected: unknown card %s", cardLabel)
+			return fmt.Sprintf("Deck rejected: unknown card %s", cardLabel), cardID, true
 		case 5:
-			return fmt.Sprintf("Deck rejected: too many copies of %s", cardLabel)
+			return fmt.Sprintf("Deck rejected: too many copies of %s", cardLabel), cardID, true
 		case 6:
-			return "Deck rejected: invalid Main Deck card count"
+			return "Deck rejected: invalid Main Deck card count", 0, true
 		case 7:
-			return "Deck rejected: invalid Extra Deck card count"
+			return "Deck rejected: invalid Extra Deck card count", 0, true
 		case 8:
-			return "Deck rejected: invalid Side Deck card count"
+			return "Deck rejected: invalid Side Deck card count", 0, true
 		case 9:
-			return fmt.Sprintf("Deck rejected: %s is a forbidden card type", cardLabel)
+			return fmt.Sprintf("Deck rejected: %s is a forbidden card type", cardLabel), cardID, true
 		default:
 			if cardID != 0 {
-				return fmt.Sprintf("Deck rejected: invalid card %s (reason %d)", cardLabel, reason)
+				return fmt.Sprintf("Deck rejected: invalid card %s (reason %d)", cardLabel, reason), cardID, true
 			}
-			return fmt.Sprintf("Deck rejected (code 0x%x)", param)
+			return fmt.Sprintf("Deck rejected (code 0x%x)", param), 0, true
 		}
 	case 3: // ERRMSG_SIDEERROR
-		return "Side Deck rejected: Main/Extra/Side counts must match the original deck"
+		return "Side Deck rejected: Main/Extra/Side counts must match the original deck", 0, true
 	case 4, 5: // ERRMSG_VERERROR / ERRMSG_VERERROR2
-		return fmt.Sprintf("Client version mismatch (server expects 0x%x)", param)
+		return fmt.Sprintf("Client version mismatch (server expects 0x%x)", param), 0, false
 	default:
-		return fmt.Sprintf("Server rejected request (error %d, code 0x%x)", errType, param)
+		return fmt.Sprintf("Server rejected request (error %d, code 0x%x)", errType, param), 0, false
 	}
 }
 

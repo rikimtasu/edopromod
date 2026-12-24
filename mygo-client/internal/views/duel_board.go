@@ -108,12 +108,15 @@ type DuelController struct {
 	zoneElements       map[duel.ZoneRef]ui.Element
 	ReplayCoachEnabled *ui.Signal[bool]
 
-	// Save Replay, Save Puzzle & In-Match Settings modals
+	// Save Replay, Save Puzzle, Quick Lobby Deck Edit & In-Match Settings modals
 	SaveReplayOpen *ui.Signal[bool]
 	SaveReplayName *ui.Signal[string]
 	SavePuzzleOpen *ui.Signal[bool]
 	SavePuzzleName *ui.Signal[string]
 	SavePuzzleDesc *ui.Signal[string]
+	QuickDeckOpen  *ui.Signal[bool]
+	QuickDeckQuery *ui.Signal[string]
+	QuickDeckDraft *data.Deck
 	SettingsOpen   *ui.Signal[bool]
 
 	// Per-duel one-shot triggers (Custom Boss BGM & Auto Go 1st/2nd)
@@ -163,6 +166,8 @@ func AttachDuelController(app *App) *DuelController {
 		SavePuzzleOpen:     ui.NewSignal(false),
 		SavePuzzleName:     ui.NewSignal(""),
 		SavePuzzleDesc:     ui.NewSignal("Win this turn from the captured board state."),
+		QuickDeckOpen:      ui.NewSignal(false),
+		QuickDeckQuery:     ui.NewSignal(""),
 		SettingsOpen:       ui.NewSignal(false),
 	}
 	dc.FX.SetLangProvider(func() string { return app.SetUILang.Get() })
@@ -540,6 +545,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.ConfirmSurrender.Set(false)
 	dc.PileModalOpen.Set(false)
 	dc.SaveReplayOpen.Set(false)
+	dc.QuickDeckOpen.Set(false)
+	dc.QuickDeckQuery.Set("")
+	dc.QuickDeckDraft = nil
 	dc.SettingsOpen.Set(false)
 	dc.AnnounceQuery.Set("")
 	dc.AnnounceMask = 0

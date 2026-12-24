@@ -2280,6 +2280,10 @@ func (s *Session) LobbySetReady(ready bool) {
 	s.mu.Lock()
 	cli := s.netCli
 	deck := s.ActiveDeck
+	if ready {
+		s.Lobby.DeckError = ""
+		s.Lobby.DeckErrorCard = 0
+	}
 	s.mu.Unlock()
 	if cli == nil {
 		return
@@ -2300,6 +2304,8 @@ func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	}
 	s.mu.Lock()
 	s.ActiveDeck = d.Clone()
+	s.Lobby.DeckError = ""
+	s.Lobby.DeckErrorCard = 0
 	cli := s.netCli
 	wasSide := s.Lobby.SideDecking
 	if wasSide {
