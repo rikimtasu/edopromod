@@ -11,6 +11,7 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -47,7 +48,11 @@ func (a *App) renderSolo() {
 						if prog := a.TowerProgress.Get(); prog != nil {
 							cleared = len(prog.ClearedFloors)
 						}
-						label = fmt.Sprintf("PvE Tower · 爬塔 (%d/10)", cleared)
+						if i18n.NormalizeCode(a.SetUILang.Get()) == "zh" {
+							label = fmt.Sprintf("PvE 爬塔 (%d/10)", cleared)
+						} else {
+							label = fmt.Sprintf("PvE Tower (%d/10)", cleared)
+						}
 					} else if m.id == "Puzzles" {
 						label = a.T("solo.puzzles")
 						if n := len(a.Puzzles.Get()); n > 0 {

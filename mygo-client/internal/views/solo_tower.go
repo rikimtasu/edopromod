@@ -7,6 +7,7 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -16,6 +17,7 @@ import (
 func (a *App) renderPvETower() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
+			isZH := i18n.NormalizeCode(a.SetUILang.Get()) == "zh"
 			compact := a.isCompact()
 			pad := theme.Sp4
 			if compact {
@@ -49,7 +51,11 @@ func (a *App) renderPvETower() {
 					s.Gap(theme.Sp3),
 				).Children(func() {
 					ui.Column().Style(s.Gap(4)).Children(func() {
-						ui.Text("PvE Tower · 主题爬塔").Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						towerTitle := "PvE Tower"
+						if isZH {
+							towerTitle = "PvE 主题爬塔"
+						}
+						ui.Text(towerTitle).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						ui.Text(fmt.Sprintf("Cleared %d / %d floors · Highest Floor: %d · Total Wins: %d", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
 							s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary),
 						)
@@ -130,12 +136,20 @@ func (a *App) renderPvETower() {
 									).Children(func() {
 										ui.Text(fmt.Sprintf("F%d", floor.Floor)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(badgeCol))
 									})
-									ui.Text(floor.Title).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									floorTitle := floor.Title
+									if isZH && floor.TitleCN != "" {
+										floorTitle = floor.TitleCN
+									}
+									ui.Text(floorTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Text(statusLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(badgeCol))
 							})
 
-							ui.Text(floor.TitleCN+" · "+floor.Theme).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+							floorSub := floor.Theme
+							if isZH && floor.TitleCN != "" {
+								floorSub = floor.Title + " · " + floor.Theme
+							}
+							ui.Text(floorSub).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 							ui.Text(floor.Description).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {

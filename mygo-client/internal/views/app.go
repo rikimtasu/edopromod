@@ -1508,7 +1508,11 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
 	}
-	if a.InspectedCard.Get() == nil {
+	if cur := a.InspectedCard.Get(); cur != nil {
+		if refreshed := db.Cards[cur.ID]; refreshed != nil {
+			a.InspectedCard.Set(refreshed)
+		}
+	} else {
 		if d := a.CurrentDeck.Get(); d != nil && len(d.Main) > 0 {
 			if c := db.Cards[d.Main[0]]; c != nil {
 				a.InspectedCard.Set(c)
@@ -1918,13 +1922,55 @@ func (a *App) View() {
 		}
 	})
 
-	// Persist UI language selection immediately when switched.
+	// Persist UI language selection immediately when switched, and sync card database language
+	// to the matching installed pack (English / Chinese (zh-CN) / Japanese (ja)) when the user switches UI language.
+	lastUILangCode := i18n.NormalizeCode(a.SetUILang.Get())
 	ui.Effect(func() {
 		code := i18n.NormalizeCode(a.SetUILang.Get())
 		if a.Config != nil && a.Config.UILanguage != code {
 			a.Config.UILanguage = code
 			_ = a.Config.Save()
 		}
+		if code != lastUILangCode {
+			lastUILangCode = code
+			var wantCardLang string
+			switch code {
+			case "zh":
+				wantCardLang = "Chinese (zh-CN)"
+			case "ja":
+				wantCardLang = "Japanese (ja)"
+			default:
+				wantCardLang = "English"
+			}
+			avail := a.Languages.Get()
+			if len(avail) == 0 {
+				avail = data.ListLanguages(a.Root)
+			}
+			for _, opt := range avail {
+				if opt == wantCardLang {
+					if a.SetLanguage.Get() != wantCardLang {
+						a.SetLanguage.Set(wantCardLang)
+					}
+					break
+				}
+			}
+		}
+	})
+
+	// Reload card database immediately whenever Card Language changes (either from Settings or UI language sync).
+	lastCardLang := a.SetLanguage.Get()
+	ui.Effect(func() {
+		lang := a.SetLanguage.Get()
+		if lang == "" || lang == lastCardLang {
+			return
+		}
+		lastCardLang = lang
+		if a.Config != nil && a.Config.Language != lang {
+			a.Config.Language = lang
+			_ = a.Config.Save()
+		}
+		a.ReloadDBAsync(lang)
+		a.ShowToast(a.Tf("settings.reloading_cards", lang))
 	})
 
 	// Persist built-in bot auto-update toggle immediately when switched.
