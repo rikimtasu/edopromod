@@ -70,3 +70,95 @@ func TestAutoBuildArchetypeNativeAndDiffAndSidePlans(t *testing.T) {
 		t.Fatalf("expected auto-generated side plans when Side Deck is non-empty")
 	}
 }
+
+func TestAutoBuildComboUnlimitedAndPureArchetype(t *testing.T) {
+	db := &CardDB{
+		Cards: map[uint32]*Card{
+			// Archetype 1: HERO (0x0008) + Elemental HERO sub-archetype (0x3008)
+			20001: {ID: 20001, Name: "Elemental HERO Stratos", NameEN: "Elemental HERO Stratos", Setcode: 0x3008, Type: TypeMonster | TypeEffect, DescEN: "When this card is Normal or Special Summoned: You can add 1 \"HERO\" monster from your Deck to your hand."},
+			20002: {ID: 20002, Name: "Vision HERO Faris", NameEN: "Vision HERO Faris", Setcode: 0x5008, Type: TypeMonster | TypeEffect, DescEN: "You can discard 1 other \"HERO\" monster; Special Summon this card from your hand."},
+			20003: {ID: 20003, Name: "A Hero Lives", NameEN: "A Hero Lives", Setcode: 0, Type: TypeSpell, DescEN: "Pay half your LP; Special Summon 1 Level 4 or lower \"Elemental HERO\" monster from your Deck."},
+			20004: {ID: 20004, Name: "Elemental HERO Flame Wingman", NameEN: "Elemental HERO Flame Wingman", Setcode: 0x3008, Type: TypeMonster | TypeFusion | TypeEffect},
+			// Unrelated substring trap: "Heroic" (must NOT leak into Pure HERO!)
+			20099: {ID: 20099, Name: "Heroic Challenger - Thousand Blades", NameEN: "Heroic Challenger - Thousand Blades", Setcode: 0x006f, Type: TypeMonster | TypeEffect, DescEN: "You can discard 1 \"Heroic\" card; Special Summon 1 \"Heroic\" monster from your Deck."},
+
+			// Archetype 2: Primite (0x01b0)
+			21001: {ID: 21001, Name: "Primite Lordly Lode", NameEN: "Primite Lordly Lode", Setcode: 0x01b0, Type: TypeSpell | TypeContinuous, DescEN: "When this card is activated: Add 1 \"Primite\" card from your Deck to your hand."},
+			21002: {ID: 21002, Name: "Primite Dragon Ether Beryl", NameEN: "Primite Dragon Ether Beryl", Setcode: 0x01b0, Type: TypeMonster | TypeEffect, DescEN: "If this card is Normal Summoned: You can Set 1 \"Primite\" Spell/Trap directly from your Deck."},
+			21003: {ID: 21003, Name: "Primite Roar", NameEN: "Primite Roar", Setcode: 0x01b0, Type: TypeSpell | TypeQuickPlay, DescEN: "Special Summon 1 Normal Monster from your Deck."},
+
+			// Archetype 3: Bystial (0x0188)
+			22001: {ID: 22001, Name: "The Bystial Lubellion", NameEN: "The Bystial Lubellion", Setcode: 0x0188, Type: TypeMonster | TypeEffect, DescEN: "You can send this card from your hand to the GY; add 1 \"Bystial\" monster from your Deck to your hand."},
+			22002: {ID: 22002, Name: "Bystial Magnamhut", NameEN: "Bystial Magnamhut", Setcode: 0x0188, Type: TypeMonster | TypeEffect, DescEN: "Target 1 LIGHT or DARK monster in either GY; banish it, and Special Summon this card."},
+
+			// Archetype 4: Fiendsmith (0x01b1)
+			23001: {ID: 23001, Name: "Fiendsmith Engraver", NameEN: "Fiendsmith Engraver", Setcode: 0x01b1, Type: TypeMonster | TypeEffect, DescEN: "You can discard this card; add 1 \"Fiendsmith\" Spell/Trap from your Deck to your hand."},
+			23002: {ID: 23002, Name: "Fiendsmith's Tract", NameEN: "Fiendsmith's Tract", Setcode: 0x01b1, Type: TypeSpell, DescEN: "Add 1 LIGHT Fiend monster from your Deck to your hand, then discard 1 card."},
+			23003: {ID: 23003, Name: "Fiendsmith's Requiem", NameEN: "Fiendsmith's Requiem", Setcode: 0x01b1, Type: TypeMonster | TypeLink | TypeEffect},
+
+			// Generic staples (must NOT leak into Pure mode!)
+			14558127: {ID: 14558127, Name: "Ash Blossom & Joyous Spring", NameEN: "Ash Blossom & Joyous Spring", Type: TypeMonster | TypeEffect | TypeTuner},
+			10045474: {ID: 10045474, Name: "Infinite Impermanence", NameEN: "Infinite Impermanence", Type: TypeTrap},
+			29301450: {ID: 29301450, Name: "S:P Little Knight", NameEN: "S:P Little Knight", Type: TypeMonster | TypeLink | TypeEffect},
+		},
+		Setnames: map[uint16]string{
+			0x0008: "HERO",
+			0x3008: "Elemental HERO",
+			0x5008: "Vision HERO",
+			0x006f: "Heroic",
+			0x01b0: "Primite",
+			0x0188: "Bystial",
+			0x01b1: "Fiendsmith",
+		},
+	}
+	for _, c := range db.Cards {
+		db.Sorted = append(db.Sorted, c)
+	}
+
+	// 1. Purer Archetype Build: HERO must include HERO sub-archetypes + A Hero Lives,
+	// and MUST EXCLUDE Heroic Challenger and generic staples (Ash/Imperm/S:P).
+	pureDeck, pureRep := AutoBuildArchetypeNative("HERO", db, nil, 40, 15, true)
+	if pureDeck == nil {
+		t.Fatalf("expected pure HERO deck, got nil (%s)", pureRep)
+	}
+	hasHero := false
+	for _, id := range append(append([]uint32{}, pureDeck.Main...), append(pureDeck.Extra, pureDeck.Side...)...) {
+		if id == 20001 || id == 20002 {
+			hasHero = true
+		}
+		if id == 20099 {
+			t.Fatalf("pure HERO deck leaked unrelated substring card Heroic Challenger (%d)", id)
+		}
+		if id == 14558127 || id == 10045474 || id == 29301450 {
+			t.Fatalf("pure HERO deck leaked generic staple (%d)", id)
+		}
+	}
+	if !hasHero {
+		t.Fatalf("expected HERO cards in pure HERO deck")
+	}
+
+	// 2. 4-Archetype Combination Auto-Build (up to any amount): every archetype must be represented.
+	comboDeck, comboRep := AutoBuildArchetypeNative("HERO + Primite + Bystial + Fiendsmith", db, nil, 40, 0, true)
+	if comboDeck == nil {
+		t.Fatalf("expected 4-way combo deck, got nil (%s)", comboRep)
+	}
+	hasSet := map[uint16]bool{}
+	for _, id := range comboDeck.Main {
+		if c := db.Cards[id]; c != nil {
+			sc := uint16(c.Setcode & 0xffff)
+			if sc&0x0fff == 0x0008 {
+				hasSet[0x0008] = true
+			} else {
+				hasSet[sc] = true
+			}
+		}
+	}
+	for _, wantSC := range []uint16{0x0008, 0x01b0, 0x0188, 0x01b1} {
+		if !hasSet[wantSC] {
+			t.Fatalf("4-way combo deck missing archetype setcode 0x%x; report:\n%s", wantSC, comboRep)
+		}
+	}
+	if len(comboDeck.Extra) == 0 {
+		t.Fatalf("expected Extra Deck cards from HERO/Fiendsmith in 4-way combo")
+	}
+}

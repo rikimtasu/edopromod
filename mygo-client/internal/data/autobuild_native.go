@@ -407,9 +407,198 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 	return addedMain + addedExtra, fmt.Sprintf("Completed deck (+%d Main, +%d Extra -> %d/%d)", addedMain, addedExtra, len(d.Main), len(d.Extra))
 }
 
-// AutoBuildArchetypeNative builds a legal archetype (or hybrid "A + B") deck directly from cards.cdb
+// ParseArchetypeComboTerms splits a combination query ("A + B + C + ..." or comma-separated)
+// into unique, ordered archetype terms (supporting any number of archetypes).
+func ParseArchetypeComboTerms(query string) []string {
+	if strings.TrimSpace(query) == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(query, func(r rune) bool {
+		return r == '+' || r == ',' || r == '|'
+	})
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t == "" {
+			continue
+		}
+		key := strings.ToLower(t)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, t)
+	}
+	return out
+}
+
+func isWordChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// containsWordBoundary reports whether needle appears in haystack on whole-word boundaries
+// (e.g. "hero" matches "Elemental HERO" and "HERO Flash!!" but NOT "Heroic Challenger").
+func containsWordBoundary(haystack, needle string) bool {
+	if needle == "" || len(needle) > len(haystack) {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(haystack[start:], needle)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(needle)
+		leftOK := pos == 0 || !isWordChar(haystack[pos-1])
+		rightOK := end == len(haystack) || !isWordChar(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+		if start >= len(haystack) {
+			return false
+		}
+	}
+}
+
+// resolveTermSetcodes resolves official setcodes for a single archetype term.
+// In pure mode it strongly prefers exact setcode matches (plus their official sub-archetype
+// setcodes sharing the same 12-bit base) and word-boundary matches so "HERO" does not pull
+// in "Heroic" and "Cyber" does not pull in "Cyberse".
+func resolveTermSetcodes(term string, db *CardDB, pure bool) map[uint16]bool {
+	out := map[uint16]bool{}
+	if db == nil {
+		return out
+	}
+	low := strings.ToLower(strings.TrimSpace(term))
+	if low == "" {
+		return out
+	}
+
+	// Tier 1: Exact setname match (plus official sub-archetypes when the exact match is a base setcode).
+	var exactBase []uint16
+	for sc, name := range db.Setnames {
+		if strings.EqualFold(strings.TrimSpace(name), low) {
+			out[sc] = true
+			if sc&0xf000 == 0 {
+				exactBase = append(exactBase, sc&0x0fff)
+			}
+		}
+	}
+	if len(exactBase) > 0 {
+		for sc := range db.Setnames {
+			base := sc & 0x0fff
+			for _, eb := range exactBase {
+				if base == eb {
+					out[sc] = true
+					break
+				}
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+
+	// Tier 2: Whole-word match against setnames.
+	for sc, name := range db.Setnames {
+		if containsWordBoundary(strings.ToLower(name), low) {
+			out[sc] = true
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+
+	// Tier 3: Substring fallback only when no exact or whole-word setname matched.
+	if !pure || len(low) >= 4 {
+		for sc, name := range db.Setnames {
+			if strings.Contains(strings.ToLower(name), low) {
+				out[sc] = true
+			}
+		}
+	}
+	return out
+}
+
+func cardMatchesArchetypeTerm(c *Card, lowTerm string, termSetcodes map[uint16]bool, pure bool) (bool, int) {
+	if c == nil || c.Type&TypeToken != 0 {
+		return false, 0
+	}
+	// 1. Direct setcode membership (strongest purity signal).
+	if cardMatchesSetcodeMap(c, termSetcodes) {
+		return true, 50
+	}
+
+	lowName := strings.ToLower(c.NameEN)
+	if lowName == "" {
+		lowName = strings.ToLower(c.Name)
+	}
+	// 2. Card name match on whole-word boundary.
+	if containsWordBoundary(lowName, lowTerm) {
+		return true, 28
+	}
+
+	// 3. Explicit archetype support card quoting "<archetype>" in its card text
+	// (e.g. True Light / Bingo Machine quoting "Blue-Eyes").
+	lowDesc := strings.ToLower(c.DescEN)
+	if lowDesc == "" {
+		lowDesc = strings.ToLower(c.Desc)
+	}
+	if lowDesc != "" && strings.Contains(lowDesc, `"`+lowTerm+`"`) {
+		return true, 32
+	}
+
+	// 4. Loose substring fallback only in non-pure mode when no setcodes were resolved.
+	if !pure && len(termSetcodes) == 0 && strings.Contains(lowName, lowTerm) {
+		return true, 12
+	}
+	return false, 0
+}
+
+// computeComboBudgets distributes totalSlots across n archetypes fairly.
+// For 2 archetypes, primary gets a slight 55/45 lead; for 3+ archetypes, slots are split
+// evenly with remainder going to earlier archetypes.
+func computeComboBudgets(totalSlots, n int) []int {
+	if n <= 0 {
+		return nil
+	}
+	budgets := make([]int, n)
+	if n == 1 {
+		budgets[0] = totalSlots
+		return budgets
+	}
+	if n == 2 {
+		p0 := (totalSlots*55 + 50) / 100
+		if p0 < 1 && totalSlots > 0 {
+			p0 = 1
+		}
+		if p0 > totalSlots-1 && totalSlots > 1 {
+			p0 = totalSlots - 1
+		}
+		budgets[0] = p0
+		budgets[1] = totalSlots - p0
+		return budgets
+	}
+	base := totalSlots / n
+	rem := totalSlots % n
+	for i := 0; i < n; i++ {
+		budgets[i] = base
+		if i < rem {
+			budgets[i]++
+		}
+	}
+	return budgets
+}
+
+// AutoBuildArchetypeNative builds a legal pure archetype or multi-archetype combination
+// ("A + B + C + ..." up to any number of archetypes) deck directly from cards.cdb
 // without requiring the external deckopt sidecar binary.
-func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, casual bool) (*Deck, string) {
+// When casual/pure is true, builds a strict, purer archetype (or pure combination) deck
+// with zero generic staples and fair per-archetype slot budgeting.
+func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
 	if db == nil {
 		return nil, "Card database not loaded"
 	}
@@ -419,216 +608,314 @@ func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 	if targetMain > 60 {
 		targetMain = 60
 	}
-	rawParts := strings.Split(query, "+")
-	var terms []string
-	for _, p := range rawParts {
-		if t := strings.TrimSpace(p); t != "" {
-			terms = append(terms, t)
-		}
-	}
+	terms := ParseArchetypeComboTerms(query)
 	if len(terms) == 0 {
-		return nil, "Enter an archetype name (e.g. Blue-Eyes or Snake-Eye + Fiendsmith)"
+		return nil, "Enter an archetype name or combination (e.g. Blue-Eyes or Snake-Eye + Fiendsmith + Azamina)"
 	}
 
-	// Resolve matching setcodes + direct name matches for each term.
-	lowTerms := make([]string, len(terms))
-	matchSetcodes := map[uint16]bool{}
+	nTerms := len(terms)
+	lowTerms := make([]string, nTerms)
+	termSetcodes := make([]map[uint16]bool, nTerms)
 	for i, term := range terms {
-		low := strings.ToLower(term)
-		lowTerms[i] = low
-		for sc, name := range db.Setnames {
-			if strings.Contains(strings.ToLower(name), low) {
-				matchSetcodes[sc] = true
-			}
-		}
+		lowTerms[i] = strings.ToLower(term)
+		termSetcodes[i] = resolveTermSetcodes(term, db, pure)
 	}
-
-	d := &Deck{Name: SanitizeDeckName(strings.Join(terms, "_"))}
-	counts := map[uint32]int{}
 
 	type cand struct {
-		c     *Card
-		score int
+		c          *Card
+		score      int
+		matchCount int
 	}
-	var mainCands, extraCands []cand
-	addMatchedCard := func(c *Card) {
+
+	mainPools := make([][]cand, nTerms)
+	extraPools := make([][]cand, nTerms)
+	cardTerms := make(map[uint32][]int, 128)
+
+	// Gather candidates per archetype term so every archetype in an N-way combo has its own pool.
+	for _, c := range db.Sorted {
 		if c == nil || c.Type&TypeToken != 0 {
-			return
+			continue
 		}
 		if legalMaxCopiesCard(c, bl) == 0 {
-			return
+			continue
 		}
-		score := 10
+		var matchedTerms []int
+		var matchedBonuses []int
+		for i := 0; i < nTerms; i++ {
+			if ok, bonus := cardMatchesArchetypeTerm(c, lowTerms[i], termSetcodes[i], pure); ok {
+				matchedTerms = append(matchedTerms, i)
+				matchedBonuses = append(matchedBonuses, bonus)
+			}
+		}
+		if len(matchedTerms) == 0 {
+			continue
+		}
+		cardTerms[c.ID] = matchedTerms
+
+		roleScore := 10
 		switch InferDefaultCardRole(c, db) {
 		case RoleStarter:
-			score += 35
+			roleScore += 35
 		case RoleExtender:
-			score += 22
+			roleScore += 22
 		case RoleBoardbreaker:
-			score += 10
+			roleScore += 10
 		case RoleGarnet:
-			score -= 8
+			roleScore -= 8
 		}
-		if c.IsExtra() {
-			extraCands = append(extraCands, cand{c, score})
-		} else {
-			mainCands = append(mainCands, cand{c, score})
-		}
-	}
+		// Bridge cards that belong to 2+ archetypes in a combination get a strong synergy boost.
+		bridgeBonus := (len(matchedTerms) - 1) * 35
 
-	usedIndex := false
-	if len(db.setcodeCards) > 0 && len(db.trigramIndex) > 0 {
-		termTokens := make([][]string, len(terms))
-		allIndexable := true
-		for i, low := range lowTerms {
-			toks := strings.Fields(FoldChineseQuery(low))
-			has3 := false
-			for _, tk := range toks {
-				if len(tk) >= 3 {
-					has3 = true
-					break
-				}
+		for idx, ti := range matchedTerms {
+			sc := cand{
+				c:          c,
+				score:      roleScore + matchedBonuses[idx] + bridgeBonus,
+				matchCount: len(matchedTerms),
 			}
-			if !has3 {
-				allIndexable = false
-				break
-			}
-			termTokens[i] = toks
-		}
-		if allIndexable {
-			usedIndex = true
-			seen := make(map[uint32]struct{}, 64)
-			for sc := range matchSetcodes {
-				for _, c := range db.setcodeCards[sc] {
-					if c == nil {
-						continue
-					}
-					if _, dup := seen[c.ID]; dup {
-						continue
-					}
-					seen[c.ID] = struct{}{}
-					addMatchedCard(c)
-				}
-			}
-			for i, toks := range termTokens {
-				idxs, ok := db.trigramCandidates(toks)
-				if !ok {
-					continue
-				}
-				lowTerm := lowTerms[i]
-				for _, idx := range idxs {
-					c := db.Sorted[idx]
-					if c == nil {
-						continue
-					}
-					if _, dup := seen[c.ID]; dup {
-						continue
-					}
-					lowName := strings.ToLower(c.NameEN)
-					if lowName == "" {
-						lowName = strings.ToLower(c.Name)
-					}
-					if strings.Contains(lowName, lowTerm) {
-						seen[c.ID] = struct{}{}
-						addMatchedCard(c)
-					}
-				}
+			if c.IsExtra() {
+				extraPools[ti] = append(extraPools[ti], sc)
+			} else {
+				mainPools[ti] = append(mainPools[ti], sc)
 			}
 		}
 	}
 
-	if !usedIndex {
-		for _, c := range db.Sorted {
-			if c == nil || c.Type&TypeToken != 0 {
-				continue
+	totalFound := 0
+	for i := 0; i < nTerms; i++ {
+		sort.Slice(mainPools[i], func(a, b int) bool {
+			if mainPools[i][a].score != mainPools[i][b].score {
+				return mainPools[i][a].score > mainPools[i][b].score
 			}
-			if legalMaxCopiesCard(c, bl) == 0 {
-				continue
+			return mainPools[i][a].c.ID < mainPools[i][b].c.ID
+		})
+		sort.Slice(extraPools[i], func(a, b int) bool {
+			if extraPools[i][a].score != extraPools[i][b].score {
+				return extraPools[i][a].score > extraPools[i][b].score
 			}
-			matched := cardMatchesSetcodeMap(c, matchSetcodes)
-			if !matched {
-				lowName := strings.ToLower(c.NameEN)
-				if lowName == "" {
-					lowName = strings.ToLower(c.Name)
-				}
-				for _, low := range lowTerms {
-					if strings.Contains(lowName, low) {
-						matched = true
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
-			addMatchedCard(c)
-		}
+			return extraPools[i][a].c.ID < extraPools[i][b].c.ID
+		})
+		totalFound += len(mainPools[i]) + len(extraPools[i])
 	}
-	if len(mainCands) == 0 && len(extraCands) == 0 {
+	if totalFound == 0 {
 		return nil, fmt.Sprintf("No cards found matching %q in loaded card DB", query)
 	}
-	sort.Slice(mainCands, func(i, j int) bool {
-		if mainCands[i].score != mainCands[j].score {
-			return mainCands[i].score > mainCands[j].score
-		}
-		return mainCands[i].c.ID < mainCands[j].c.ID
-	})
-	sort.Slice(extraCands, func(i, j int) bool {
-		if extraCands[i].score != extraCands[j].score {
-			return extraCands[i].score > extraCands[j].score
-		}
-		return extraCands[i].c.ID < extraCands[j].c.ID
-	})
 
-	// Seed core cards, then complete via CompleteDeckNative.
-	seedCap := targetMain - 10
-	if casual || seedCap < 24 {
-		seedCap = targetMain
+	deckName := strings.Join(terms, "_")
+	if len(deckName) > 48 {
+		deckName = deckName[:48]
 	}
-	for _, item := range mainCands {
-		if len(d.Main) >= seedCap {
-			break
+	d := &Deck{Name: SanitizeDeckName(deckName)}
+	counts := map[uint32]int{}
+	mainByTerm := make([]int, nTerms)
+	extraByTerm := make([]int, nTerms)
+
+	// Main Deck budget: Pure mode dedicates 100% of targetMain to the archetype(s).
+	// Competitive mode reserves 9 slots for handtraps/anti-HT staples.
+	archMainCap := targetMain
+	if !pure {
+		archMainCap = targetMain - 9
+		minCore := 24
+		if nTerms*4 > minCore {
+			minCore = nTerms * 4
 		}
-		lim := legalMaxCopies(item.c.ID, db, bl)
-		want := 2
-		if InferDefaultCardRole(item.c, db) == RoleStarter {
-			want = 3
+		if minCore > targetMain {
+			minCore = targetMain
 		}
-		if want > lim {
-			want = lim
-		}
-		for counts[item.c.ID] < want && len(d.Main) < seedCap {
-			d.Main = append(d.Main, item.c.ID)
-			counts[item.c.ID]++
-		}
-	}
-	for _, item := range extraCands {
-		if len(d.Extra) >= 12 {
-			break
-		}
-		lim := legalMaxCopies(item.c.ID, db, bl)
-		want := 2
-		if want > lim {
-			want = lim
-		}
-		for counts[item.c.ID] < want && len(d.Extra) < 12 {
-			d.Extra = append(d.Extra, item.c.ID)
-			counts[item.c.ID]++
+		if archMainCap < minCore {
+			archMainCap = minCore
 		}
 	}
 
-	_, _ = CompleteDeckNative(d, db, bl, targetMain, casual)
-	if targetSide > 0 && !casual {
-		_, _ = ApplyStaplePackage(d, db, bl, PackageSideStaples, targetMain)
+	mainBudgets := computeComboBudgets(archMainCap, nTerms)
+	// Pass 1: Guaranteed core allocation per archetype (starters at 3x, extenders/core at 2x).
+	for i := 0; i < nTerms; i++ {
+		used := 0
+		for _, item := range mainPools[i] {
+			if used >= mainBudgets[i] || len(d.Main) >= archMainCap {
+				break
+			}
+			lim := legalMaxCopiesCard(item.c, bl)
+			want := 2
+			role := InferDefaultCardRole(item.c, db)
+			if role == RoleStarter || item.matchCount > 1 {
+				want = 3
+			} else if pure && len(mainPools[i]) <= 14 {
+				want = 3
+			}
+			if want > lim {
+				want = lim
+			}
+			for counts[item.c.ID] < want && used < mainBudgets[i] && len(d.Main) < archMainCap {
+				d.Main = append(d.Main, item.c.ID)
+				counts[item.c.ID]++
+				used++
+				mainByTerm[i]++
+			}
+		}
+	}
+
+	// Pass 2: Round-robin overflow redistribution across archetypes with remaining legal copies
+	// so compact engines naturally hand unused slots to larger engines in the combination.
+	cursor := make([]int, nTerms)
+	for len(d.Main) < archMainCap {
+		progressed := false
+		for i := 0; i < nTerms && len(d.Main) < archMainCap; i++ {
+			for cursor[i] < len(mainPools[i]) {
+				item := mainPools[i][cursor[i]]
+				lim := legalMaxCopiesCard(item.c, bl)
+				if counts[item.c.ID] < lim {
+					d.Main = append(d.Main, item.c.ID)
+					counts[item.c.ID]++
+					mainByTerm[i]++
+					progressed = true
+					if counts[item.c.ID] >= lim {
+						cursor[i]++
+					}
+					break
+				}
+				cursor[i]++
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+
+	// Competitive mode: fill remaining Main slots with legal Handtrap + Anti-HT staples.
+	if !pure && len(d.Main) < targetMain {
+		_, _ = ApplyStaplePackage(d, db, bl, PackageHandtraps, targetMain)
+		if len(d.Main) < targetMain {
+			_, _ = ApplyStaplePackage(d, db, bl, PackageAntiHT, targetMain)
+		}
+		counts = deckCardCopies(d)
+		// Final backfill from archetype pools if staples didn't reach targetMain.
+		for i := 0; i < nTerms && len(d.Main) < targetMain; i++ {
+			for _, item := range mainPools[i] {
+				if len(d.Main) >= targetMain {
+					break
+				}
+				lim := legalMaxCopiesCard(item.c, bl)
+				for counts[item.c.ID] < lim && len(d.Main) < targetMain {
+					d.Main = append(d.Main, item.c.ID)
+					counts[item.c.ID]++
+					mainByTerm[i]++
+				}
+			}
+		}
+	}
+
+	// Extra Deck fair allocation across all N archetypes.
+	extraArchCap := 15
+	if !pure {
+		extraArchCap = 12
+	}
+	extraBudgets := computeComboBudgets(extraArchCap, nTerms)
+	for i := 0; i < nTerms; i++ {
+		used := 0
+		for _, item := range extraPools[i] {
+			if used >= extraBudgets[i] || len(d.Extra) >= extraArchCap {
+				break
+			}
+			lim := legalMaxCopiesCard(item.c, bl)
+			want := 2
+			if nTerms >= 3 && extraBudgets[i] <= 4 {
+				want = 1
+			}
+			if want > lim {
+				want = lim
+			}
+			for counts[item.c.ID] < want && used < extraBudgets[i] && len(d.Extra) < extraArchCap {
+				d.Extra = append(d.Extra, item.c.ID)
+				counts[item.c.ID]++
+				used++
+				extraByTerm[i]++
+			}
+		}
+	}
+	// Overflow redistribution for Extra Deck across archetypes.
+	exCursor := make([]int, nTerms)
+	for len(d.Extra) < extraArchCap {
+		progressed := false
+		for i := 0; i < nTerms && len(d.Extra) < extraArchCap; i++ {
+			for exCursor[i] < len(extraPools[i]) {
+				item := extraPools[i][exCursor[i]]
+				lim := legalMaxCopiesCard(item.c, bl)
+				if counts[item.c.ID] < lim {
+					d.Extra = append(d.Extra, item.c.ID)
+					counts[item.c.ID]++
+					extraByTerm[i]++
+					progressed = true
+					if counts[item.c.ID] >= lim {
+						exCursor[i]++
+					}
+					break
+				}
+				exCursor[i]++
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+	// Competitive mode: top off Extra Deck with generic staples up to 15.
+	if !pure && len(d.Extra) < 15 {
+		for _, code := range genericExtraStapleCodes {
+			if len(d.Extra) >= 15 {
+				break
+			}
+			lim := legalMaxCopies(code, db, bl)
+			if lim > 0 && counts[code] == 0 {
+				d.Extra = append(d.Extra, code)
+				counts[code]++
+			}
+		}
+	}
+
+	// Side Deck: Competitive uses Side staples; Pure uses leftover in-archetype tech cards.
+	if targetSide > 0 {
+		if targetSide > 15 {
+			targetSide = 15
+		}
+		if !pure {
+			_, _ = ApplyStaplePackage(d, db, bl, PackageSideStaples, targetMain)
+		} else {
+			for i := 0; i < nTerms && len(d.Side) < targetSide; i++ {
+				for _, item := range mainPools[i] {
+					if len(d.Side) >= targetSide {
+						break
+					}
+					lim := legalMaxCopiesCard(item.c, bl)
+					for counts[item.c.ID] < lim && len(d.Side) < targetSide {
+						d.Side = append(d.Side, item.c.ID)
+						counts[item.c.ID]++
+					}
+				}
+			}
+		}
 	}
 	d.SortDeck(db)
 
-	mode := "Competitive"
-	if casual {
-		mode = "Casual / Pure Theme"
+	var mode string
+	switch {
+	case pure && nTerms > 1:
+		mode = fmt.Sprintf("Pure Combination (%d archetypes)", nTerms)
+	case pure:
+		mode = "Pure Archetype"
+	case nTerms > 1:
+		mode = fmt.Sprintf("Competitive Combination (%d archetypes)", nTerms)
+	default:
+		mode = "Competitive"
 	}
-	rep := fmt.Sprintf("Offline Native Auto-Build (%s)\nQuery: %s\nMain: %d · Extra: %d · Side: %d", mode, query, len(d.Main), len(d.Extra), len(d.Side))
-	return d, rep
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Native Auto-Build (%s)\nQuery: %s\nMain: %d · Extra: %d · Side: %d", mode, strings.Join(terms, " + "), len(d.Main), len(d.Extra), len(d.Side))
+	if nTerms > 1 {
+		b.WriteString("\nCombination Breakdown:")
+		for i, term := range terms {
+			fmt.Fprintf(&b, "\n  • %s: %d Main, %d Extra", term, mainByTerm[i], extraByTerm[i])
+		}
+	}
+	return d, b.String()
 }
 
 // DeckBuildDiffReport summarizes card changes and 1,000-hand stress-test deltas between two decks.

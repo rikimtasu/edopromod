@@ -278,6 +278,7 @@ type App struct {
 	// Deck AI Dialog
 	DeckAIOpen      *ui.Signal[bool]
 	DeckAIQuery     *ui.Signal[string]
+	DeckAICombo     *ui.Signal[[]string]
 	DeckAIFormat    *ui.Signal[string]
 	DeckAIMainSize  *ui.Signal[string]
 	DeckAISideSize  *ui.Signal[string]
@@ -750,6 +751,7 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		DeckAIOpen:      ui.NewSignal(false),
 		DeckAIQuery:     ui.NewSignal("Blue-Eyes"),
+		DeckAICombo:     newSliceSignal([]string{}),
 		DeckAIFormat:    ui.NewSignal("ocg"),
 		DeckAIMainSize:  ui.NewSignal("40"),
 		DeckAISideSize:  ui.NewSignal("15"),

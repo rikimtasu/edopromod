@@ -1498,17 +1498,53 @@ func (a *App) renderDeckAIModal() {
 			})
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Dynamic(func() {
 				ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
-					Placeholder("Archetype or hybrid e.g. Blue-Eyes + Primite (blank = build from current deck)").
+					Placeholder("Archetype or combo e.g. Blue-Eyes + Primite + Bystial (blank = current deck)").
 					Style(s.Grow(1))
 			})
-			ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md", "none"}).Style(s.Width(84))
-			ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(68))
+			ui.Button("+ Add").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.addQueryTermsToCombo()
+			})
+			ui.Select(a.DeckAIFormat, []string{"ocg", "tcg", "md", "none"}).Style(s.Width(80))
+			ui.Select(a.DeckAIMainSize, []string{"40", "42", "45", "50", "60"}).Style(s.Width(64))
 		})
 
-		// Quick Combine Splash Engines (EDOPBot Multi-Archetype Hybrid Standard)
+		// Unlimited Multi-Archetype Combination Chips (up to any amount)
+		ui.Dynamic(func() {
+			combo := a.DeckAICombo.Get()
+			if len(combo) == 0 {
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
+				ui.Text(fmt.Sprintf("Combo (%d):", len(combo))).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				for idx, term := range combo {
+					i := idx
+					label := term
+					ui.Box().Style(
+						s.Padding(2, 7), s.Radius(4), s.Background(theme.BgElevated),
+						s.BorderWidth(1), s.BorderColor(theme.ColorAccent), s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(theme.DuelCrimson)),
+					).OnClick(func() {
+						a.removeComboArchetypeAt(i)
+					}).Children(func() {
+						ui.Text(label+" ×").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+					})
+				}
+				ui.Box().Style(
+					s.Padding(2, 7), s.Radius(4), s.Background(theme.ColorCanvas),
+					s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Cursor(s.CursorPointer),
+					s.Hover(s.BorderColor(theme.DuelCrimson)),
+				).OnClick(func() {
+					a.DeckAICombo.Set([]string{})
+				}).Children(func() {
+					ui.Text("Clear").Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+				})
+			})
+		})
+
+		// Quick Combine Splash Engines (appends to unlimited combination list)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
 			ui.Text("Quick Splash:").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 			splashes := []string{"Fiendsmith", "Primite", "Horus", "Kashtira", "Bystial", "Adventure", "Toy Box", "Azamina", "Millennium"}
@@ -1519,19 +1555,15 @@ func (a *App) renderDeckAIModal() {
 					s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(theme.ColorAccent)),
 				).OnClick(func() {
-					cur := strings.TrimSpace(a.DeckAIQuery.Get())
-					if cur == "" {
-						a.DeckAIQuery.Set(engine)
-					} else if !strings.Contains(strings.ToLower(cur), strings.ToLower(engine)) {
-						a.DeckAIQuery.Set(cur + " + " + engine)
-					}
+					a.addQueryTermsToCombo()
+					a.addArchetypeToCombo(engine)
 				}).Children(func() {
 					ui.Text("+ "+engine).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 				})
 			}
 		})
 
-		// Simulation & Stress-Test Controls (Sim Hands, Opp Hand-Trap Rate, Side Size, GA Polish)
+		// Simulation & Stress-Test Controls (Sim Hands, Opp Hand-Trap Rate, Side Size, Pure Archetype, GA Polish)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text("Sim Hands").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
@@ -1542,7 +1574,7 @@ func (a *App) renderDeckAIModal() {
 				ui.Select(a.DeckAISideSize, []string{"15", "0"}).Style(s.Width(58))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Switch(a.DeckAICasual, "Casual / Pure")
+				ui.Switch(a.DeckAICasual, "Pure Archetype")
 				ui.Switch(a.DeckAIGA, "GA Polish")
 			})
 		})
@@ -1587,12 +1619,21 @@ func (a *App) renderDeckAIModal() {
 
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
 			ui.PrimaryButton("Auto-Build").OnClick(func() {
-				q := strings.TrimSpace(a.DeckAIQuery.Get())
+				q := a.effectiveDeckAIQuery()
+				terms := data.ParseArchetypeComboTerms(q)
+				pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
+				if q != "" && (pure || len(terms) >= 3) {
+					a.runOfflineNativeAutoBuildWithPure(pure)
+					return
+				}
 				act := deckopt.ActionAutoBuild
 				if q == "" {
 					act = deckopt.ActionAutoBuildFromDeck
 				}
 				a.runDeckOpt(act)
+			})
+			ui.Button("Pure Build").OnClick(func() {
+				a.runOfflineNativeAutoBuildWithPure(true)
 			})
 			ui.Button("Quick Build (Offline)").OnClick(func() {
 				a.runOfflineNativeAutoBuild()
@@ -1601,8 +1642,13 @@ func (a *App) renderDeckAIModal() {
 				arches := a.DeckAIArchetype.Get()
 				if len(arches) > 0 {
 					pick := arches[rand.Intn(len(arches))]
+					a.DeckAICombo.Set([]string{})
 					a.DeckAIQuery.Set(pick)
-					a.runDeckOpt(deckopt.ActionAutoBuild)
+					if a.DeckAICasual != nil && a.DeckAICasual.Get() {
+						a.runOfflineNativeAutoBuildWithPure(true)
+					} else {
+						a.runDeckOpt(deckopt.ActionAutoBuild)
+					}
 				}
 			})
 			ui.Button("Optimize (GA)").OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
@@ -1833,19 +1879,80 @@ func (a *App) runNativeCompleteDeck() {
 	a.stageDeckAIResult(cloned, "", msg)
 }
 
+func (a *App) addArchetypeToCombo(term string) {
+	term = strings.TrimSpace(term)
+	if term == "" || a.DeckAICombo == nil {
+		return
+	}
+	cur := append([]string(nil), a.DeckAICombo.Get()...)
+	for _, existing := range cur {
+		if strings.EqualFold(strings.TrimSpace(existing), term) {
+			return
+		}
+	}
+	cur = append(cur, term)
+	a.DeckAICombo.Set(cur)
+}
+
+func (a *App) addQueryTermsToCombo() {
+	if a.DeckAIQuery == nil {
+		return
+	}
+	terms := data.ParseArchetypeComboTerms(a.DeckAIQuery.Get())
+	if len(terms) == 0 {
+		return
+	}
+	for _, t := range terms {
+		a.addArchetypeToCombo(t)
+	}
+	a.DeckAIQuery.Set("")
+}
+
+func (a *App) removeComboArchetypeAt(idx int) {
+	if a.DeckAICombo == nil {
+		return
+	}
+	cur := a.DeckAICombo.Get()
+	if idx < 0 || idx >= len(cur) {
+		return
+	}
+	next := make([]string, 0, len(cur)-1)
+	next = append(next, cur[:idx]...)
+	next = append(next, cur[idx+1:]...)
+	a.DeckAICombo.Set(next)
+}
+
+func (a *App) effectiveDeckAIQuery() string {
+	var parts []string
+	if a.DeckAICombo != nil {
+		parts = append(parts, a.DeckAICombo.Get()...)
+	}
+	if a.DeckAIQuery != nil {
+		if q := strings.TrimSpace(a.DeckAIQuery.Get()); q != "" {
+			parts = append(parts, data.ParseArchetypeComboTerms(q)...)
+		}
+	}
+	terms := data.ParseArchetypeComboTerms(strings.Join(parts, " + "))
+	return strings.Join(terms, " + ")
+}
+
 func (a *App) runOfflineNativeAutoBuild() {
+	pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
+	a.runOfflineNativeAutoBuildWithPure(pure)
+}
+
+func (a *App) runOfflineNativeAutoBuildWithPure(pure bool) {
 	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
 	if mainSz < 40 {
 		mainSz = 40
 	}
 	sideSz, _ := strconv.Atoi(a.DeckAISideSize.Get())
-	casual := a.DeckAICasual != nil && a.DeckAICasual.Get()
-	q := strings.TrimSpace(a.DeckAIQuery.Get())
+	q := a.effectiveDeckAIQuery()
 	if q == "" {
 		a.runNativeCompleteDeck()
 		return
 	}
-	out, rep := data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, casual)
+	out, rep := data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, pure)
 	if out == nil {
 		a.DeckAIReport.Set(rep)
 		a.ShowToast(rep)
@@ -1872,7 +1979,7 @@ func (a *App) runWildHybridDNA() {
 		a.DeckAIHybridRank.Set(rank + 1)
 	}
 	out, rep := data.AutoBuildWildHybridNative(
-		strings.TrimSpace(a.DeckAIQuery.Get()),
+		a.effectiveDeckAIQuery(),
 		a.CurrentDeck.Get(),
 		a.GetDB(),
 		a.activeDeckBanlist(),
@@ -1957,7 +2064,7 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 	htPct, _ := strconv.ParseFloat(htStr, 64)
 	req := deckopt.Request{
 		Action:     act,
-		Query:      strings.TrimSpace(a.DeckAIQuery.Get()),
+		Query:      a.effectiveDeckAIQuery(),
 		Format:     a.DeckAIFormat.Get(),
 		MainSize:   mainSz,
 		SideSize:   sideSz,
