@@ -1904,10 +1904,36 @@ func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
 	}
 }
 
+func (a *App) activeFontLang() string {
+	uiCode := i18n.NormalizeCode(a.SetUILang.Get())
+	if uiCode == "zh" || uiCode == "ja" {
+		return uiCode
+	}
+	cardLang := a.SetLanguage.Get()
+	if data.IsChineseLang(cardLang) {
+		return "zh"
+	}
+	if data.IsJapaneseLang(cardLang) {
+		return "ja"
+	}
+	return "en"
+}
+
 // View renders the Yu-Gi-Oh! native GPU shell. During an active duel, navigation is locked
 // and the top bar hides so the Duel Arena commands 100% of the window.
 func (a *App) View() {
-	ui.Current().SetTheme(theme.NordicTheme())
+	theme.RegisterFontsForRoot(a.Root)
+	lastFontLang := a.activeFontLang()
+	ui.Current().SetTheme(theme.NordicThemeForLanguage(lastFontLang))
+
+	// Live font switching when UI language or card language changes (Inter / HarmonyOS Sans SC / Noto Sans JP Medium).
+	ui.Effect(func() {
+		fontLang := a.activeFontLang()
+		if fontLang != lastFontLang {
+			lastFontLang = fontLang
+			ui.Current().SetTheme(theme.NordicThemeForLanguage(fontLang))
+		}
+	})
 
 	// Live audio settings effect: volume sliders and mute switches take effect instantly.
 	ui.Effect(func() {
