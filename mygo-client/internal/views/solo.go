@@ -35,13 +35,20 @@ func (a *App) renderSolo() {
 				icon *ui.SVG
 			}{
 				{"Bot Duel", theme.IconBot},
+				{"PvE Tower", theme.IconSparkles},
 				{"Puzzles", theme.IconSparkles},
 			} {
 				m := mode
 				ui.Dynamic(func() {
 					active := a.SoloSubMode.Get() == m.id
 					label := a.T("solo.bot_duel")
-					if m.id == "Puzzles" {
+					if m.id == "PvE Tower" {
+						cleared := 0
+						if prog := a.TowerProgress.Get(); prog != nil {
+							cleared = len(prog.ClearedFloors)
+						}
+						label = fmt.Sprintf("PvE Tower · 爬塔 (%d/10)", cleared)
+					} else if m.id == "Puzzles" {
 						label = a.T("solo.puzzles")
 						if n := len(a.Puzzles.Get()); n > 0 {
 							label = a.Tf("solo.puzzles_count", n)
@@ -75,11 +82,14 @@ func (a *App) renderSolo() {
 
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
 			ui.Dynamic(func() {
-				if a.SoloSubMode.Get() == "Puzzles" {
+				switch a.SoloSubMode.Get() {
+				case "Puzzles":
 					a.renderPuzzleBrowser()
-					return
+				case "PvE Tower":
+					a.renderPvETower()
+				default:
+					a.renderSoloBotForm()
 				}
-				a.renderSoloBotForm()
 			})
 		})
 	})
@@ -238,15 +248,22 @@ func (a *App) renderSoloBotForm() {
 								})
 							})
 							formRow(a.T("solo.ai_engine"), func() {
+								engineOpts := []string{"EDOPBot", "Built-in AI", "Dual-Control (左右互搏)", "Pass-Only Wall (木桩)"}
 								ui.Dynamic(func() {
 									if a.SoloBotEngine.Get() == "EDOPBot" {
 										ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
-											ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(s.Grow(1), s.MinWidth(0))
+											ui.Select(a.SoloBotEngine, engineOpts).Style(s.Grow(1), s.MinWidth(0))
 											ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(s.Grow(1), s.MinWidth(0))
 										})
 									} else {
-										ui.Select(a.SoloBotEngine, []string{"EDOPBot", "Built-in AI"}).Style(ctrlW)
+										ui.Select(a.SoloBotEngine, engineOpts).Style(ctrlW)
 									}
+								})
+							})
+							formRow("Casual AI (Trim Staples)", func() {
+								ui.Row().Style(ctrlW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Switch(a.SoloCasualAI, "")
+									ui.Text("Strip Ash/Maxx C/floodgates from bot deck").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								})
 							})
 							formRow(a.T("solo.format_order"), func() {
@@ -621,9 +638,20 @@ func (a *App) startSoloDuel() {
 	}
 	botEngine := "edopbot"
 	botLabel := "EDOPBot"
-	if a.SoloBotEngine.Get() == "Built-in AI" {
+	dualControl := false
+	passOnlyWall := false
+	switch a.SoloBotEngine.Get() {
+	case "Built-in AI":
 		botEngine = "builtin"
 		botLabel = "Built-in AI"
+	case "Dual-Control (左右互搏)":
+		botEngine = "builtin"
+		botLabel = "Dual-Control"
+		dualControl = true
+	case "Pass-Only Wall (木桩)":
+		botEngine = "builtin"
+		botLabel = "Pass-Only Wall"
+		passOnlyWall = true
 	}
 	thinkMs := 400
 	switch a.SoloBotDifficulty.Get() {
@@ -661,8 +689,11 @@ func (a *App) startSoloDuel() {
 		PlayerStartingHand:   filterHandForDeck(pDeck, a.SoloPlayerStartHand.Get()),
 		OpponentStartingHand: botStartHand,
 		InjectOpponentHand:   injectOpp,
-		PeekOpponentHand:     a.SoloPeekOppHand.Get(),
-		TakeOverOpponent:     a.SoloTakeOverOpp.Get(),
+		PeekOpponentHand:     a.SoloPeekOppHand.Get() || dualControl,
+		TakeOverOpponent:     a.SoloTakeOverOpp.Get() || dualControl,
+		DualControl:          dualControl,
+		PassOnlyWall:         passOnlyWall,
+		CasualAI:             a.SoloCasualAI != nil && a.SoloCasualAI.Get(),
 	})
 }
 

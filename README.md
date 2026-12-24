@@ -19,7 +19,7 @@
 <summary><strong>Full Technical Feature Breakdown</strong></summary>
 
 ### Pure-Go GPU Client & Home Dashboard
-- **Responsive UI & Typography:** Flat Nordic design system with HiDPI fonts (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock, multi-language UI (English / 日本語 / 中文), and a Home dashboard featuring active deck quick-launch (**Test Hand**), Session & Match Stats, Recent Matches with 1-click replay watch, Quick Switch Deck pills, and Recent Replays.
+- **Responsive UI & Typography:** Flat Catppuccin Mocha design system with HiDPI fonts (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock, multi-language UI (English / 日本語 / 中文), and a Home dashboard featuring active deck quick-launch (**Test Hand**), Session & Match Stats, Recent Matches with 1-click replay watch, Quick Switch Deck pills, and Recent Replays.
 - **Dual-Core & Protocol Coverage:** Runs Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`), covering native EDOPro and SrvPro/YGOPro wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`).
 - **Hardened Online Stability:** Duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
 

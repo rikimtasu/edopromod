@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/oto/v3"
 )
@@ -89,6 +90,8 @@ type Engine struct {
 	bgmOrder    []string // LRU order (oldest first, capped at maxBGMCacheTracks)
 	sfxLoading  map[string]bool
 	jukeboxList []BGMTrack
+	voicePacks  []VoicePack
+	lastVoiceAt time.Time
 
 	currentCat   BGMCategory
 	currentTrack string
@@ -238,6 +241,59 @@ func (e *Engine) scanAssetsLocked() {
 			e.bgmFiles[BGMCustom] = customList
 		}
 	}
+
+	// Scan modular mod overlay sound directories (<root>/mods/*/sound/) for SFX and BGM overrides
+	if modEntries, err := os.ReadDir(filepath.Join(e.root, "mods")); err == nil {
+		for _, m := range modEntries {
+			if !m.IsDir() || strings.HasPrefix(m.Name(), ".") {
+				continue
+			}
+			mSound := filepath.Join(e.root, "mods", m.Name(), "sound")
+			if entries, err := os.ReadDir(mSound); err == nil {
+				for _, ent := range entries {
+					if ent.IsDir() {
+						continue
+					}
+					ext := strings.ToLower(filepath.Ext(ent.Name()))
+					if !IsSupportedAudioExt(ext) {
+						continue
+					}
+					base := strings.ToLower(strings.TrimSuffix(ent.Name(), ext))
+					e.defaultSFX[base] = filepath.Join(mSound, ent.Name())
+				}
+			}
+			for _, cat := range cats {
+				dir := filepath.Join(mSound, "BGM", string(cat))
+				if entries, err := os.ReadDir(dir); err == nil {
+					var list []string
+					for _, ent := range entries {
+						if !ent.IsDir() && IsSupportedAudioExt(strings.ToLower(filepath.Ext(ent.Name()))) {
+							list = append(list, filepath.Join(dir, ent.Name()))
+						}
+					}
+					if len(list) > 0 {
+						sort.Strings(list)
+						e.bgmFiles[cat] = append(list, e.bgmFiles[cat]...)
+					}
+				}
+			}
+		}
+	}
+
+	// Discover modular voicepacks under sound/voices/ and mods/*/sound/voices/
+	e.voicePacks = DiscoverVoicePacks(e.root)
+}
+
+// Rescan reloads base sound assets, enabled mod overlay audio, and modular voicepacks.
+func (e *Engine) Rescan() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.scanAssetsLocked()
+	e.applyCustomOverridesLocked()
+	e.sfxCache = map[string][]int16{}
 }
 
 func (e *Engine) applyCustomOverridesLocked() {

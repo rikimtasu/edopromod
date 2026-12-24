@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"edopromod/mygo-client/internal/audio"
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/i18n"
@@ -592,13 +593,138 @@ func (a *App) renderSettings() {
 							formRow("Auto-pick blind random face-down cards", func() {
 								ui.Switch(a.SetAutoPickBlindFacedown, "")
 							})
+							formRow("1-Target Auto-Skip (auto-select sole legal target)", func() {
+								ui.Switch(a.SetAutoSkipSingleTarget, "")
+							})
+							formRow("Per-Card Self-Chain Blacklist", func() {
+								ui.Dynamic(func() {
+									codes := a.SetSelfChainBlacklist.Get()
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										ui.Text(fmt.Sprintf("%d card(s) muted (toggle SC in Duel Tracker)", len(codes))).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+										if len(codes) > 0 {
+											ui.Button("Clear").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.SetSelfChainBlacklist.Set(nil)
+												a.saveSettings()
+											})
+										}
+									})
+								})
+							})
 							formRow("Automatically choose RPS at duel start", func() {
 								ui.Switch(a.SetAutoRPS, "")
+							})
+							formRow("Show Chinese tri-standard search pills in English UI", func() {
+								ui.Switch(a.SetShowCNToolsInEnglish, "")
 							})
 						})
 
 						// Section 3: BGM Jukebox & SE/BGM Customization
 						a.renderAudioCustomizerPanel()
+
+						// Section 3B: Modular Voicepacks & Mod Overlay Dir (mods/)
+						ui.Column().Style(
+							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Text("Voicepacks & Mod Overlays (mods/)").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Button("Rescan").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+									if a.Audio != nil {
+										a.Audio.Rescan()
+									}
+									a.Art.ClearCache()
+									a.ModOverlaysRev.Set(a.ModOverlaysRev.Get() + 1)
+									a.ShowToast("Rescanned mods/ and voicepacks")
+								})
+							})
+
+							ui.Dynamic(func() {
+								_ = a.ModOverlaysRev.Get()
+								var vpNames []string
+								vpNames = append(vpNames, "Off (None)")
+								if a.Audio != nil {
+									for _, vp := range a.Audio.ListVoicePacks() {
+										vpNames = append(vpNames, vp.Name)
+									}
+								}
+								formRow("Active Voicepack (sound/voices/ or mods/)", func() {
+									ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+										ui.Select(a.VoicePackSelected, vpNames).Style(s.Width(200))
+										ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+											v := a.VoicePackSelected.Get()
+											if v == "Off (None)" {
+												v = ""
+											}
+											if a.Audio != nil {
+												a.Audio.SetVoicePack(v)
+												a.ShowToast("Voicepack updated")
+											}
+										})
+										ui.Button("Test").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+											if a.Audio != nil {
+												a.Audio.PlayVoiceEvent(audio.VoiceSummon, 0)
+											}
+										})
+									})
+								})
+
+								packs := data.ListModOverlays(a.Root)
+								if len(packs) == 0 {
+									ui.Text("Drop custom art (pics/), textures/, or sound/ packs into mods/<pack-name>/ to override assets cleanly.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								} else {
+									for _, pk := range packs {
+										pack := pk
+										statusText := "Disabled"
+										statusCol := theme.InkMuted
+										if pack.Enabled {
+											statusText = "Enabled"
+											statusCol = theme.StatusEmerald
+										}
+										ui.Row().Style(
+											s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
+											s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+											s.Radius(6), s.Padding(theme.Sp2, theme.Sp3),
+										).Children(func() {
+											ui.Column().Style(s.Gap(2)).Children(func() {
+												ui.Text(pack.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+												var tags []string
+												if pack.HasPics { tags = append(tags, "Art") }
+												if pack.HasTextures { tags = append(tags, "Textures") }
+												if pack.HasSound { tags = append(tags, "Audio") }
+												if pack.HasVoices { tags = append(tags, "Voices") }
+												if pack.HasScripts { tags = append(tags, "Scripts") }
+												if pack.HasCDB { tags = append(tags, "CDB") }
+												desc := "Overlay Pack"
+												if len(tags) > 0 { desc = strings.Join(tags, " · ") }
+												ui.Text(desc).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+											})
+											ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+												ui.Text(statusText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(statusCol))
+												btnLbl := "Enable"
+												if pack.Enabled {
+													btnLbl = "Disable"
+												}
+												ui.Button(btnLbl).Style(s.Padding(2, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+													_ = data.SaveModOverlayEnabled(a.Root, pack.Name, !pack.Enabled)
+													a.Art.ClearCache()
+													if a.Audio != nil {
+														a.Audio.Rescan()
+													}
+													a.ModOverlaysRev.Set(a.ModOverlaysRev.Get() + 1)
+												})
+											})
+										})
+									}
+								}
+							})
+						})
 
 						// Section 4: Client Updater
 						ui.Column().Style(
@@ -740,6 +866,14 @@ func (a *App) renderSettings() {
 
 							formRow("Streaming Mode (Playmaker / Challenger)", func() {
 								ui.Switch(a.SetStreamingMode, "")
+							})
+
+							formRow("Zero-Clutter Speed Mode (Skip Heavy FX)", func() {
+								ui.Switch(a.SetSuppressHeavyFX, "")
+							})
+
+							formRow("Distinct Extra Deck Sleeve Accent", func() {
+								ui.Switch(a.SetDistinctExtraSleeve, "")
 							})
 
 							formRow("Enable Local OBS Overlay (127.0.0.1)", func() {
@@ -986,7 +1120,13 @@ func (a *App) saveSettings() {
 	a.Config.AutoResetChainOn = a.SetAutoResetChainOn.Get()
 	a.Config.MouseHoldChain = a.SetMouseHoldChain.Get()
 	a.Config.AutoPickBlindFacedown = a.SetAutoPickBlindFacedown.Get()
+	a.Config.AutoSkipSingleTarget = a.SetAutoSkipSingleTarget.Get()
+	a.Config.SelfChainBlacklist = append([]uint32(nil), a.SetSelfChainBlacklist.Get()...)
+	a.Config.ShowCNToolsInEnglish = a.SetShowCNToolsInEnglish.Get()
 	a.Config.StreamingMode = a.SetStreamingMode.Get()
+	a.Config.SuppressHeavyFX = a.SetSuppressHeavyFX.Get()
+	a.Config.DistinctExtraSleeve = a.SetDistinctExtraSleeve.Get()
+	a.Config.BossCardCode = a.SetBossCardCode.Get()
 	a.Config.OBSOverlayEnabled = a.SetOBSOverlayEnabled.Get()
 	if p, err := strconv.Atoi(strings.TrimSpace(a.SetOBSOverlayPort.Get())); err == nil && p >= 1024 && p <= 65535 {
 		a.Config.OBSOverlayPort = p

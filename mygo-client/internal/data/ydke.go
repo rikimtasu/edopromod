@@ -144,9 +144,6 @@ func ImportYDKE(raw string) (*Deck, error) {
 	if err != nil {
 		return nil, fmt.Errorf("side section decode: %w", err)
 	}
-	if len(mainIDs) == 0 && len(extraIDs) == 0 && len(sideIDs) == 0 {
-		return nil, fmt.Errorf("ydke deck is empty")
-	}
 	return &Deck{
 		Name:  "Imported Deck",
 		Main:  mainIDs,

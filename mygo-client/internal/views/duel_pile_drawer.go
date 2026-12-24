@@ -225,7 +225,7 @@ func (dc *DuelController) renderPileModal() {
 										s.Background(s.RGBA(180, 48, 36, 0.94)),
 										s.Radius(3), s.Padding(1, 4),
 									).Children(func() {
-										ui.Text("!SUM").Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+										ui.Text("NO REBORN").Style(s.FontSize(7.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
 									})
 								} else if !isHidden && card.Disabled {
 									ui.Box().Style(
@@ -237,12 +237,20 @@ func (dc *DuelController) renderPileModal() {
 									})
 								}
 								if isFaceDown {
+									bgFD := theme.ColorCanvas.Alpha(0.85)
+									txtFD := dc.App.T("pile.facedown")
+									fgFD := theme.InkMuted
+									if card.Loc == duel.LocRemoved {
+										bgFD = s.RGBA(88, 42, 148, 0.94)
+										txtFD = "FD BANISHED"
+										fgFD = theme.TextPrimary
+									}
 									ui.Box().Style(
 										s.Position(s.Absolute), s.Bottom(2), s.Left(2), s.Right(2),
-										s.Background(theme.ColorCanvas.Alpha(0.85)),
+										s.Background(bgFD),
 										s.Radius(3), s.Padding(1, 3), s.Align(s.Center),
 									).Children(func() {
-										ui.Text(dc.App.T("pile.facedown")).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+										ui.Text(txtFD).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(fgFD))
 									})
 								}
 							})

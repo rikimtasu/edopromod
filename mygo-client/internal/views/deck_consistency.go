@@ -397,6 +397,8 @@ func (a *App) renderConsistencyModal() {
 
 					// 1c. Deck Gameplan Flowchart (EDOPBot Standard: Starters -> Extenders -> Extra Payoffs -> Disruption)
 					a.renderDeckGameplanFlow(d, db, mvRep)
+					a.renderBatchHandtrapStressSection(d, db)
+					a.renderRNGMillMathSection(d)
 
 					// 1d. Small World Bridge Finder (EDOPBot Standard: Exact 1-Trait Monster Bridges)
 					a.renderSmallWorldBridges(d, db)

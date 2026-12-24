@@ -226,3 +226,55 @@ func PickAutoPlaceChoices(autoMonster, autoST, randomize bool, st *DuelState) ([
 	}
 	return candidates[:pr.Min], true
 }
+
+// ShouldAutoPassSelfChain reports whether an optional chain prompt should be auto-declined
+// because the current top chain link belongs to the local player (self-chaining) and every
+// activatable card in the prompt is in the player's Per-Card Self-Chain Blacklist.
+func ShouldAutoPassSelfChain(st *DuelState, blacklist map[uint32]bool) bool {
+	if st == nil || len(blacklist) == 0 {
+		return false
+	}
+	pr := st.ActivePrompt
+	if pr.Kind != PromptSelectChain || !pr.Cancelable || pr.Forced || len(pr.Cards) == 0 {
+		return false
+	}
+	if len(st.ChainStack) == 0 {
+		return false
+	}
+	top := st.ChainStack[len(st.ChainStack)-1]
+	// Only suppress chaining to our own chain link (Con == 0 in local perspective).
+	if top.Con != 0 {
+		return false
+	}
+	for _, c := range pr.Cards {
+		if c.Code == 0 || !blacklist[c.Code] {
+			return false
+		}
+	}
+	return true
+}
+
+// PickSingleTargetAutoSkip returns [0..Min-1] when 1-Target Auto-Skip is enabled and the active
+// prompt is a mandatory (non-cancelable) card or tribute selection with exact Min == Max == len(Cards)
+// (i.e. zero player choice because only 1 exact legal target set exists).
+func PickSingleTargetAutoSkip(enabled bool, st *DuelState) ([]int, bool) {
+	if !enabled || st == nil {
+		return nil, false
+	}
+	pr := st.ActivePrompt
+	if pr.Cancelable || pr.Min <= 0 || pr.Min != pr.Max {
+		return nil, false
+	}
+	if pr.Kind != PromptSelectCard && pr.Kind != PromptSelectTribute {
+		return nil, false
+	}
+	if len(pr.Cards) != pr.Min {
+		return nil, false
+	}
+	idxs := make([]int, pr.Min)
+	for i := range idxs {
+		idxs[i] = i
+	}
+	return idxs, true
+}
+

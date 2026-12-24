@@ -88,6 +88,7 @@ type Session struct {
 	AutoResetChainOn      bool                 // auto-reset ChainMode from "on" back to default after a chain window/phase
 	MouseHoldChain        bool                 // hold RMB to suppress chains, MMB/Side to force/bluff chains
 	AutoPickBlindFacedown bool                 // auto-resolve blind random face-down PromptSelectCard prompts
+	AutoSkipSingleTarget  bool                 // auto-confirm mandatory 1-target card/tribute prompts
 	AutoMonsterPlace      bool                 // auto-place Monster cards on MsgSelectPlace
 	AutoSTPlace           bool                 // auto-place Spell/Trap cards on MsgSelectPlace
 	RandomizePlace        bool                 // randomize legal open zones when auto-placing
@@ -158,6 +159,9 @@ type SoloOptions struct {
 	InjectOpponentHand   bool     // inject missing opponent starting hand cards (e.g., handtrap presets)
 	PeekOpponentHand     bool     // start with visual opponent hand peek enabled
 	TakeOverOpponent     bool     // start with manual opponent takeover enabled
+	DualControl          bool     // 左右互搏: control both Player 1 and Player 2 manually
+	PassOnlyWall         bool     // 木桩: opponent passively passes turns without interrupting
+	CasualAI             bool     // Staple-Trimmed Casual AI: strip competitive handtraps/floodgates from AI deck
 }
 
 // HandTestOptions configures a solitaire Hand Test session with optional practice overrides.
@@ -380,10 +384,34 @@ func StartLocalSoloWithOptions(
 		}
 	}
 
+	if opts.DualControl {
+		opts.TakeOverOpponent = true
+		opts.PeekOpponentHand = true
+		opts.BotEngine = "builtin"
+	}
+	if opts.PassOnlyWall {
+		opts.BotEngine = "builtin"
+	}
+	if opts.CasualAI && botDeck != nil && len(botDeck.Main) > 0 {
+		trimmed, removed := TrimCompetitiveStaples(botDeck, db)
+		if removed > 0 && trimmed != nil {
+			botDeck = trimmed
+			if p := writeTempBotDeck("casual_"+botDeck.Name, botDeck); p != "" {
+				botDeckPath = p
+			}
+		}
+	}
+
 	botDisplayName := "EDOPBot"
 	useEDOPBot := opts.BotEngine != "builtin"
-	if !useEDOPBot {
+	if opts.DualControl {
+		botDisplayName = "P2 (左右互搏)"
+	} else if opts.PassOnlyWall {
+		botDisplayName = "Practice Wall (木桩)"
+	} else if !useEDOPBot {
 		botDisplayName = "CPU"
+	} else if opts.CasualAI {
+		botDisplayName = "EDOPBot (Casual)"
 	}
 	st := NewDuelState(db, opts.Title, opts.PlayerName, botDisplayName, opts.StartLP)
 
@@ -401,6 +429,8 @@ func StartLocalSoloWithOptions(
 	}
 	st.PeekOpponentHand = opts.PeekOpponentHand
 	st.TakeOverOpponent = opts.TakeOverOpponent
+	st.DualControl = opts.DualControl
+	st.PassOnlyWall = opts.PassOnlyWall
 
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
@@ -1404,6 +1434,13 @@ func StartOnlineWithDispatch(
 					autoCli = sess.netCli
 					return
 				}
+				// 1-Target Auto-Skip: auto-confirm mandatory prompts with exact 1 legal target set.
+				if idxs, ok := PickSingleTargetAutoSkip(sess.AutoSkipSingleTarget, st); ok {
+					st.ActivePrompt = Prompt{Kind: PromptNone}
+					autoResp = encodeCardSelection(idxs, st.CompatMode)
+					autoCli = sess.netCli
+					return
+				}
 				// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
 				if choices, ok := PickAutoPlaceChoices(sess.AutoMonsterPlace, sess.AutoSTPlace, sess.RandomizePlace, st); ok {
 					st.ActivePrompt = Prompt{Kind: PromptNone}
@@ -1411,10 +1448,10 @@ func StartOnlineWithDispatch(
 					autoCli = sess.netCli
 					return
 				}
-				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides or per-card mute
+				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides, per-card mute, or self-chain blacklist
 				holdMode := sess.activeChainHoldLocked()
 				effMode := EffectiveChainMode(sess.ChainMode, holdMode)
-				if ShouldAutoDeclineChain(effMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) {
+				if ShouldAutoDeclineChain(effMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) || ShouldAutoPassSelfChain(st, st.SelfChainBlacklist) {
 					if holdMode == ChainHoldForce && len(st.ActivePrompt.Cards) == 0 && (st.TurnTimer[0] == 0 || st.TurnTimer[0] > 15) {
 						bluffHold = true
 					} else if ShouldApplyDelayChain(sess.DelayChain, holdMode, st) {
@@ -1565,6 +1602,33 @@ func (s *Session) SetAutoPickBlindFacedown(on bool) bool {
 	s.AutoPickBlindFacedown = on
 	s.mu.Unlock()
 	return on
+}
+
+// SetAutoSkipSingleTarget toggles automatic selection when a non-cancelable target prompt has only 1 legal card.
+func (s *Session) SetAutoSkipSingleTarget(on bool) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.AutoSkipSingleTarget = on
+	s.mu.Unlock()
+	return on
+}
+
+// SetSelfChainBlacklist replaces the per-card self-chain blacklist on the active DuelState.
+func (s *Session) SetSelfChainBlacklist(codes []uint32) {
+	if s == nil || s.State == nil {
+		return
+	}
+	s.mu.Lock()
+	m := make(map[uint32]bool, len(codes))
+	for _, c := range codes {
+		if c != 0 {
+			m[c] = true
+		}
+	}
+	s.State.SelfChainBlacklist = m
+	s.mu.Unlock()
 }
 
 // SetAutoPlace configures automatic Monster and Spell/Trap zone placement.
@@ -2615,6 +2679,13 @@ func (s *Session) pumpLocal() {
 						s.native.SetResponse(encodeCardSelection(idxs, s.State.CompatMode))
 						continue
 					}
+					// 1-Target Auto-Skip: auto-confirm mandatory prompts with exact 1 legal target set.
+					if idxs, ok := PickSingleTargetAutoSkip(s.AutoSkipSingleTarget, s.State); ok {
+						s.State.LastPrompt = s.State.ActivePrompt
+						s.State.ActivePrompt = Prompt{Kind: PromptNone}
+						s.native.SetResponse(encodeCardSelection(idxs, s.State.CompatMode))
+						continue
+					}
 					// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
 					if choices, ok := PickAutoPlaceChoices(s.AutoMonsterPlace, s.AutoSTPlace, s.RandomizePlace, s.State); ok {
 						s.State.LastPrompt = s.State.ActivePrompt
@@ -2623,11 +2694,11 @@ func (s *Session) pumpLocal() {
 						continue
 					}
 				}
-				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides or per-card mute
+				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides, per-card mute, or self-chain blacklist
 				// only for the local player's own prompts (never swallow opponent handtrap windows during takeover).
 				holdMode := s.activeChainHoldLocked()
 				effMode := EffectiveChainMode(s.ChainMode, holdMode)
-				if promptPlayer == s.State.LocalPlayer && (ShouldAutoDeclineChain(effMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes)) {
+				if promptPlayer == s.State.LocalPlayer && (ShouldAutoDeclineChain(effMode, s.State) || ShouldAutoPassMutedCard(s.State, s.State.MutedPromptCodes) || ShouldAutoPassSelfChain(s.State, s.State.SelfChainBlacklist)) {
 					if s.openingDone && s.paceScale > 0 && ShouldApplyDelayChain(s.DelayChain, holdMode, s.State) {
 						if !s.flushAndPaceLocked(s.nextChainDelayLocked()) {
 							return
@@ -2681,7 +2752,7 @@ func (s *Session) pumpLocal() {
 			}
 			var resp []byte
 			thinkStart := time.Now()
-			if s.Mode == "handtest" {
+			if s.Mode == "handtest" || s.State.PassOnlyWall {
 				resp = computePassDummyResponse(s.State)
 			} else if sawRetry {
 				// If ocgcore rejected edopbot's previous move, recover immediately with built-in AI.
@@ -2712,7 +2783,7 @@ func (s *Session) pumpLocal() {
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.
-			if s.openingDone && s.paceScale > 0 && s.Mode != "handtest" && !sawRetry {
+			if s.openingDone && s.paceScale > 0 && s.Mode != "handtest" && !s.State.PassOnlyWall && !sawRetry {
 				isOppTurn := s.State.TurnPlayer != s.State.LocalPlayer
 				isDeclinedChain := s.State.ActivePrompt.Kind == PromptSelectChain && isDeclineIntResponse(resp)
 				if isOppTurn || !isDeclinedChain {

@@ -63,8 +63,13 @@ type DuelLaunchConfig struct {
 	InjectOpponentHand   bool          // Practice: inject missing handtrap staples into opponent's top-of-deck
 	PeekOpponentHand     bool          // Practice: start with visual opponent hand peek
 	TakeOverOpponent     bool          // Practice: start with manual opponent takeover
+	DualControl          bool          // Practice: 左右互搏 (control both P1 and P2)
+	PassOnlyWall         bool          // Practice: 木桩 (passive pass-only opponent)
+	CasualAI             bool          // Staple-Trimmed Casual AI
+	TowerFloor           int           // >0 when challenging a PvE Tower floor
 	Puzzle               data.PuzzleEntry
 	ReplayPath           string
+	ReplaySeekPkt        int           // optional initial packet index when opening a replay from Roadmap
 }
 
 // App holds all shared reactive state for the EDOProMod MyGo client.
@@ -389,9 +394,42 @@ type App struct {
 	SetAutoResetChainOn      *ui.Signal[bool]
 	SetMouseHoldChain        *ui.Signal[bool]
 	SetAutoPickBlindFacedown *ui.Signal[bool]
+	SetAutoSkipSingleTarget  *ui.Signal[bool]
+	SetSelfChainBlacklist    *ui.Signal[[]uint32]
+	SearchCNStandard         *ui.Signal[string]
+	SoloCasualAI             *ui.Signal[bool]
+	TowerProgress            *ui.Signal[*data.PvETowerProgress]
+	StressReport             *ui.Signal[*data.BatchHandtrapStressReport]
+	StressGoSecond           *ui.Signal[bool]
+	MillTargets              *ui.Signal[int]
+	MillCount                *ui.Signal[int]
+	VoicePackSelected        *ui.Signal[string]
+	ModOverlaysRev           *ui.Signal[int]
+	ReplayRoadmapOpen        *ui.Signal[bool]
+	SetShowCNToolsInEnglish  *ui.Signal[bool]
+	SidePlansOpen            *ui.Signal[bool]
+	SidePlansRev             *ui.Signal[int]
+	SidePlanDraftName        *ui.Signal[string]
+	SidePlanDraftGoFirst     *ui.Signal[bool]
+	SidePlanDraftOut         *ui.Signal[[]uint32]
+	SidePlanDraftIn          *ui.Signal[[]uint32]
+	ComboGuidesOpen          *ui.Signal[bool]
+	ComboGuidesRev           *ui.Signal[int]
+	DeckRolesRev             *ui.Signal[int]
+	DeckAICasual             *ui.Signal[bool]
+	DeckAIConstraint         *ui.Signal[string]
+	DeckAIHybridRank         *ui.Signal[int]
+	DeckAIPending            *ui.Signal[*data.Deck]
+	DeckAIPendingName        *ui.Signal[string]
+	DeckAIDiff               *ui.Signal[*data.DeckBuildDiffReport]
 	SetOBSOverlayEnabled     *ui.Signal[bool]
 	SetOBSOverlayPort        *ui.Signal[string]
 	SetStreamingMode         *ui.Signal[bool]
+	SetSuppressHeavyFX       *ui.Signal[bool]
+	SetDistinctExtraSleeve   *ui.Signal[bool]
+	SetBossCardCode          *ui.Signal[uint32]
+	InspectorReader          *ui.Signal[bool]
+	FavSubTab                *ui.Signal[string]
 	OBSOverlayStatus         *ui.Signal[string]
 	SessionStartedAt         *ui.Signal[time.Time]
 	LiveOpponent             *ui.Signal[string]
@@ -428,6 +466,7 @@ type App struct {
 
 	// Live local clock & global Card Art Lightbox state
 	ClockText          *ui.Signal[string]
+	ArtLightboxOpen    *ui.Signal[bool]
 	ArtLightboxCode    *ui.Signal[uint32]
 	ArtLightboxFullArt *ui.Signal[bool]
 	ArtLightboxZoom    *ui.Signal[bool]
@@ -441,6 +480,13 @@ type App struct {
 	DeckMobilePane  *ui.Signal[string] // "deck", "search", "inspect"
 	DuelMobileSheet *ui.Signal[bool]
 	ReposStatus     *ui.Signal[string]
+
+	// Global ESC System / Pause Menu
+	EscMenuOpen        *ui.Signal[bool]
+	OnOpenDuelSettings func()
+	OnSurrenderDuel    func()
+	OnExitDuel         func(goHome bool)
+	IsDuelUnfinished   func() bool
 
 	// Phase 2 Duel Board hook
 	DuelViewFunc    func(a *App)
@@ -814,9 +860,43 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAutoResetChainOn:      ui.NewSignal(cfg.AutoResetChainOn),
 		SetMouseHoldChain:        ui.NewSignal(cfg.MouseHoldChain),
 		SetAutoPickBlindFacedown: ui.NewSignal(cfg.AutoPickBlindFacedown),
+		SetAutoSkipSingleTarget:  ui.NewSignal(cfg.AutoSkipSingleTarget),
+		SetSelfChainBlacklist:    newSliceSignal(cfg.SelfChainBlacklist),
+		SearchCNStandard:         ui.NewSignal(data.NormalizeCNStandard(cfg.CNSearchStandard)),
+		SoloCasualAI:             ui.NewSignal(false),
+		TowerProgress:            func() *ui.Signal[*data.PvETowerProgress] { p := data.LoadPvETowerProgress(root); return ui.NewSignal(&p) }(),
+		StressReport:             ui.NewSignal[*data.BatchHandtrapStressReport](nil),
+		StressGoSecond:           ui.NewSignal(false),
+		MillTargets:              ui.NewSignal(10),
+		MillCount:                ui.NewSignal(5),
+		VoicePackSelected:        ui.NewSignal(eng.ActiveVoicePack()),
+		ModOverlaysRev:           ui.NewSignal(0),
+		ReplayRoadmapOpen:        ui.NewSignal(false),
+		SetShowCNToolsInEnglish:  ui.NewSignal(cfg.ShowCNToolsInEnglish),
+		SidePlansOpen:            ui.NewSignal(false),
+		SidePlansRev:             ui.NewSignal(0),
+		SidePlanDraftName:        ui.NewSignal(""),
+		SidePlanDraftGoFirst:     ui.NewSignal(true),
+		SidePlanDraftOut:         newSliceSignal[uint32](nil),
+		SidePlanDraftIn:          newSliceSignal[uint32](nil),
+		ComboGuidesOpen:          ui.NewSignal(false),
+		ComboGuidesRev:           ui.NewSignal(0),
+		DeckRolesRev:             ui.NewSignal(0),
+		DeckAICasual:             ui.NewSignal(false),
+		DeckAIConstraint:         ui.NewSignal(string(data.ConstraintNone)),
+		DeckAIHybridRank:         ui.NewSignal(0),
+		EscMenuOpen:              ui.NewSignal(false),
+		DeckAIPending:            ui.NewSignal[*data.Deck](nil),
+		DeckAIPendingName:        ui.NewSignal(""),
+		DeckAIDiff:               ui.NewSignal[*data.DeckBuildDiffReport](nil),
 		SetOBSOverlayEnabled:     ui.NewSignal(cfg.OBSOverlayEnabled),
 		SetOBSOverlayPort:        ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
 		SetStreamingMode:         ui.NewSignal(cfg.StreamingMode),
+		SetSuppressHeavyFX:       ui.NewSignal(cfg.SuppressHeavyFX),
+		SetDistinctExtraSleeve:   ui.NewSignal(cfg.DistinctExtraSleeve),
+		SetBossCardCode:          ui.NewSignal(cfg.BossCardCode),
+		InspectorReader:          ui.NewSignal(false),
+		FavSubTab:                ui.NewSignal("all"),
 		OBSOverlayStatus:         ui.NewSignal("Stopped"),
 		SessionStartedAt:         ui.NewSignal(time.Now()),
 		LiveOpponent:             ui.NewSignal(""),
@@ -839,6 +919,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		AudioCustTab:       ui.NewSignal("bgm"),
 		AudioRev:           ui.NewSignal(0),
 		ClockText:          ui.NewSignal(time.Now().Format("15:04")),
+		ArtLightboxOpen:    ui.NewSignal(false),
 		ArtLightboxCode:    ui.NewSignal[uint32](0),
 		ArtLightboxFullArt: ui.NewSignal(false),
 		ArtLightboxZoom:    ui.NewSignal(false),
@@ -1070,8 +1151,17 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 		if len(decks) > 0 {
 			a.DeckNames.Set(decks)
 			if cur := a.CurrentDeck.Get(); cur == nil || (len(cur.Main) == 0 && len(cur.Extra) == 0) {
-				a.SelectedDeck.Set(decks[0])
-				a.loadDeckByName(decks[0])
+				pick := decks[0]
+				if a.Config != nil && a.Config.LastDeck != "" {
+					for _, dn := range decks {
+						if dn == a.Config.LastDeck {
+							pick = dn
+							break
+						}
+					}
+				}
+				a.SelectedDeck.Set(pick)
+				a.loadDeckByName(pick)
 			}
 		}
 		if showToast {
@@ -1431,6 +1521,14 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 }
 
+func (a *App) persistLastDeck(name string) {
+	if a.Config == nil || name == "" || a.Config.LastDeck == name {
+		return
+	}
+	a.Config.LastDeck = name
+	_ = a.Config.Save()
+}
+
 func (a *App) loadDeckByName(name string) {
 	if name == "" {
 		return
@@ -1441,6 +1539,13 @@ func (a *App) loadDeckByName(name string) {
 		return
 	}
 	a.CurrentDeck.Set(d)
+	if a.SelectedDeck != nil && a.SelectedDeck.Get() != d.Name {
+		a.SelectedDeck.Set(d.Name)
+	}
+	if a.SoloPlayerDeck != nil && a.SoloPlayerDeck.Get() != d.Name {
+		a.SoloPlayerDeck.Set(d.Name)
+	}
+	a.persistLastDeck(d.Name)
 	a.clearDeckHistory()
 	a.DeckDirty.Set(false)
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
@@ -1515,14 +1620,38 @@ func (a *App) RunSearch() {
 		LimitOnly:   limOnly,
 		LinkMarkers: a.SearchLinkMask.Get(),
 		EffectMask:  a.SearchEffectMask.Get(),
+		CNStandard:  a.SearchCNStandard.Get(),
 	}, 400)
 	if a.SearchFavOnly.Get() {
 		favs := a.FavoriteCards.Get()
+		subTab := "all"
+		if a.FavSubTab != nil {
+			subTab = a.FavSubTab.Get()
+		}
 		favRes := make([]*data.Card, 0, len(favs))
 		for _, c := range res {
-			if favs[c.ID] {
-				favRes = append(favRes, c)
+			if !favs[c.ID] {
+				continue
 			}
+			switch subTab {
+			case "handtrap":
+				if data.InferDefaultCardRole(c, db) != data.RoleHandtrap {
+					continue
+				}
+			case "breaker":
+				if data.InferDefaultCardRole(c, db) != data.RoleBoardbreaker {
+					continue
+				}
+			case "starter":
+				if data.InferDefaultCardRole(c, db) != data.RoleStarter {
+					continue
+				}
+			case "extra":
+				if !c.IsExtra() {
+					continue
+				}
+			}
+			favRes = append(favRes, c)
 		}
 		res = favRes
 	}
@@ -1806,6 +1935,13 @@ func (a *App) View() {
 		}
 	})
 
+	// Persist Solo deck selection immediately so it survives restarts and updates.
+	ui.Effect(func() {
+		if deckName := a.SoloPlayerDeck.Get(); deckName != "" {
+			a.persistLastDeck(deckName)
+		}
+	})
+
 	ui.Effect(func() {
 		fullscreen := a.DisplayFullscreen.Get()
 		resolution := a.DisplayResolution.Get()
@@ -1878,6 +2014,9 @@ func (a *App) View() {
 				a.ShortcutsOpen.Set(!a.ShortcutsOpen.Get())
 			})
 		})
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			a.handleGlobalEscape()
+		})
 
 		a.renderDeckAIModal()
 		a.renderYDKEModal()
@@ -1887,6 +2026,8 @@ func (a *App) View() {
 		a.renderClearDeckConfirmModal()
 		a.renderHandTestSettingsModal()
 		a.renderConsistencyModal()
+		a.renderSidePlansModal()
+		a.renderComboGuidesModal()
 		a.renderShortcutsModal()
 		a.renderEffectFilterModal()
 		a.renderHostRoomModal()
@@ -1901,6 +2042,7 @@ func (a *App) View() {
 		a.renderDeckSnapshotsModal()
 		a.renderJukeboxModal()
 		a.renderCardArtLightbox()
+		a.renderEscMenuModal()
 		a.renderSyncBanner()
 		a.renderToast()
 		a.renderFPSOverlay()
@@ -1956,6 +2098,9 @@ func (a *App) renderTopBar() {
 							}
 							a.renderUtilityIcon(theme.IconSettings, col, func() { a.SwitchTab(TabSettings) })
 						})
+						if a.Exit != nil {
+							a.renderUtilityIcon(theme.IconExit, theme.StatusCrimson, func() { a.Exit() })
+						}
 					})
 				})
 
@@ -2048,6 +2193,28 @@ func (a *App) renderTopBar() {
 					a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
 				})
 				a.topTab(TabSettings, theme.IconSettings, a.T("nav.settings"))
+				if a.Exit != nil {
+					ui.Box().Style(
+						s.Height(34),
+						s.Padding(0, theme.Sp2),
+						s.Radius(6),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.StatusCrimson.Alpha(0.45)),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.BorderColor(theme.StatusCrimson), s.Background(theme.StatusCrimson.Alpha(0.15))),
+						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
+					).OnClick(func() {
+						a.Exit()
+					}).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+							ui.Icon(theme.IconExit).Style(s.Width(14), s.Height(14), s.TextColor(theme.StatusCrimson))
+							ui.Text(a.T("home.exit")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.StatusCrimson))
+						})
+					})
+				}
 			})
 		})
 	})

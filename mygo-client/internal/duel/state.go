@@ -362,6 +362,8 @@ type DuelState struct {
 	RevealAll        bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
 	PeekOpponentHand bool // Practice mode: visually show opponent's hand without triggering ocgcore reveal effects
 	TakeOverOpponent bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
+	DualControl      bool // Practice mode: 左右互搏 (manual control of both P1 and P2)
+	PassOnlyWall     bool // Practice mode: 木桩 (opponent only passes/declines optional chains)
 	CompatMode       bool
 	IsSrvPro         bool
 	SrvProVersion    uint16
@@ -408,8 +410,12 @@ type DuelState struct {
 	RevealedCards    []uint32          // card codes shown by MSG_CONFIRM_*
 	OpponentSeen     map[uint32]int    // historical peak/seen opponent card codes for Deck Tracker
 	UsedThisTurn     map[uint32]int    // card activations fired this turn (HOPT aid; reset each turn)
-	ActiveTurnLocks  []TurnLock        // lingering turn restrictions (e.g. DARK Lock, Link Only) reset each turn
-	MutedPromptCodes map[uint32]bool   // card codes auto-passed for optional chains this turn
+	ActiveTurnLocks  []TurnLock        // lingering turn restrictions & invisible turn effects reset each turn
+	ImpermColumns    [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
+	LastNegateBanner string            // transient source-of-negation ping shown on duel field
+	LastNegateAt     time.Time         // timestamp for LastNegateBanner fadeout
+	MutedPromptCodes   map[uint32]bool // card codes auto-passed for optional chains this turn
+	SelfChainBlacklist map[uint32]bool // card codes auto-passed when chaining to own chain links
 	TurnTimer        [2]int            // seconds remaining per player from STOC_TIME_LIMIT
 	CoinKnown        bool              // true when an RPS/coin flip occurred for this duel
 	WonCoin          bool              // true when the local player won RPS/coin flip
@@ -530,6 +536,7 @@ func (s *DuelState) ControllingOpponent() bool {
 }
 
 // MaskHiddenOpponentCard clears private card identity & stats when an opponent card is hidden.
+// Attached Xyz Materials on a face-down monster in LocMZone remain attached per OCG/TCG rules.
 func (s *DuelState) MaskHiddenOpponentCard(fc *FieldCard) {
 	if s == nil || fc == nil || s.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 		return
@@ -539,7 +546,9 @@ func (s *DuelState) MaskHiddenOpponentCard(fc *FieldCard) {
 	fc.DEF = 0
 	fc.Level = 0
 	fc.Counters = 0
-	fc.Overlays = nil
+	if (fc.Loc &^ LocOverlay) != LocMZone {
+		fc.Overlays = nil
+	}
 	fc.Status = 0
 	fc.Disabled = false
 	fc.Public = false
@@ -946,6 +955,19 @@ func (s *DuelState) ClearKnownLocCards(con int, loc uint32) {
 	for k := range s.KnownZoneCards {
 		if strings.HasPrefix(k, prefix) {
 			delete(s.KnownZoneCards, k)
+		}
+	}
+}
+
+// clearConfirmedLoc removes ConfirmedZones entries only for a specific player's location.
+func (s *DuelState) clearConfirmedLoc(con int, loc uint32) {
+	if s == nil || s.ConfirmedZones == nil {
+		return
+	}
+	prefix := fmt.Sprintf("%d:%d:", con, loc&^LocOverlay)
+	for k := range s.ConfirmedZones {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.ConfirmedZones, k)
 		}
 	}
 }
@@ -1452,6 +1474,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.RevealedTitle = ""
 		s.UsedThisTurn = nil
 		s.ActiveTurnLocks = nil
+		s.ImpermColumns = [5]bool{}
 		s.MutedPromptCodes = nil
 		who := s.PlayerNames[s.TurnPlayer]
 		s.LastBanner = fmt.Sprintf("Turn %d · %s", s.Turn, who)
@@ -1874,6 +1897,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.ChainStack[i].Solved = true
 				if !s.ChainStack[i].Negated && s.ChainStack[i].Code != 0 {
 					s.recordTurnLocks(s.ChainStack[i].Con, s.ChainStack[i].Code)
+					// Track active Infinite Impermanence (10045474) column when resolved from an S/T zone.
+					if s.ChainStack[i].Code == 10045474 && s.ChainStack[i].Loc == LocSZone && s.ChainStack[i].Seq >= 0 && s.ChainStack[i].Seq < 5 {
+						s.MarkImpermColumn(s.ChainStack[i].Con, s.ChainStack[i].Seq)
+					}
 				}
 			}
 		}
@@ -1882,12 +1909,25 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		cl := int(r.u8())
 		var clCode uint32
 		clPlayer := -1
+		var negatedName, negatorName string
 		for i := range s.ChainStack {
 			if s.ChainStack[i].LinkNo == cl {
 				s.ChainStack[i].Negated = true
 				clCode = s.ChainStack[i].Code
 				clPlayer = s.ChainStack[i].Con
+				negatedName = s.ChainStack[i].Name
 			}
+			if s.ChainStack[i].LinkNo == cl+1 && !s.ChainStack[i].Negated {
+				negatorName = s.ChainStack[i].Name
+			}
+		}
+		if negatedName != "" {
+			if negatorName != "" {
+				s.LastNegateBanner = fmt.Sprintf("%s negated %s", negatorName, negatedName)
+			} else {
+				s.LastNegateBanner = fmt.Sprintf("%s negated!", negatedName)
+			}
+			s.LastNegateAt = time.Now()
 		}
 		s.AddLogEvent(LogNegate, clPlayer, clCode, fmt.Sprintf("CL%d negated!", cl))
 
@@ -1906,7 +1946,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgShuffleHand:
 		p := s.mapPlayer(r.u8())
 		cnt := r.count(compat)
-		s.ConfirmedZones = nil
+		s.clearConfirmedLoc(p, LocHand)
 		s.ClearKnownLocCards(p, LocHand)
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
@@ -1931,7 +1971,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgShuffleExtra:
 		p := s.mapPlayer(r.u8())
 		cnt := r.count(compat)
-		s.ConfirmedZones = nil
+		s.clearConfirmedLoc(p, LocExtra)
 		readIdx := 0
 		for i := range s.Extra[p] {
 			fc := s.Extra[p][i]

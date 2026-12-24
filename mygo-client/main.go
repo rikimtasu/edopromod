@@ -42,6 +42,21 @@ func main() {
 			app.Config.DisplayResolution = data.DefaultDisplayMode()
 			_ = data.ApplyDisplayMode(app.Config.DisplayResolution, app.Config.DisplayFullscreen)
 		}
+		saveOnExit := func() {
+			if app.Config != nil {
+				if d := app.CurrentDeck.Get(); d != nil && d.Name != "" {
+					app.Config.LastDeck = d.Name
+				}
+				_ = app.Config.Save()
+			}
+		}
+		app.Exit = func() {
+			saveOnExit()
+			if win != nil {
+				win.Close()
+			}
+			mygo.App.Quit()
+		}
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:      "EDOProMod — MyGo GPU Edition",
 			Width:      displayDimension(app.Config.DisplayResolution, 0, 1440, 0),
@@ -50,6 +65,9 @@ func main() {
 			MinHeight:  640,
 			FullScreen: app.Config.DisplayFullscreen,
 			Content:    ui.View(app.View),
+		})
+		win.OnClose(func(_ *mygo.CloseEvent) {
+			saveOnExit()
 		})
 		if !app.Config.DisplayFullscreen {
 			win.SetContentSize(
@@ -69,7 +87,6 @@ func main() {
 			}
 			return nil
 		}
-		app.Exit = win.Close
 		app.StartAsync()
 	})
 

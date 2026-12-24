@@ -19,6 +19,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) shouldShowCNTools() bool {
+	if a.SetShowCNToolsInEnglish != nil && a.SetShowCNToolsInEnglish.Get() {
+		return true
+	}
+	lang := strings.ToLower(strings.TrimSpace(a.SetUILang.Get()))
+	return strings.HasPrefix(lang, "zh")
+}
+
 func (a *App) renderDeckEditor() {
 	ui.Dynamic(func() {
 		a.bindShortcut(data.ActionDeckUndo, func() { a.undoDeck() })
@@ -41,6 +49,7 @@ func (a *App) renderDeckEditor() {
 	ui.Effect(func() {
 		_ = a.SearchQuery.Get()
 		_ = a.SearchFavOnly.Get()
+		_ = a.FavSubTab.Get()
 		_ = a.FavoriteCards.Get()
 		_ = a.SearchCategory.Get()
 		_ = a.SearchSubtype.Get()
@@ -56,6 +65,7 @@ func (a *App) renderDeckEditor() {
 		_ = a.SearchLinkMask.Get()
 		_ = a.SearchEffectMask.Get()
 		_ = a.SearchSort.Get()
+		_ = a.SearchCNStandard.Get()
 		_ = a.SelectedBanlist.Get()
 		a.RunSearch()
 	})
@@ -281,6 +291,12 @@ func (a *App) renderDeckCanvas(compact bool) {
 					ui.Button(a.T("deck.snapshots")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.openDeckSnapshots()
 					}).KeyShortcuts(ui.Cmd, ui.KeyB)
+					ui.Button("Side Plans").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.openSidePlansModal()
+					})
+					ui.Button("Combos").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.ComboGuidesOpen.Set(true)
+					})
 					ui.Button(a.T("deck.test_hand")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.launchConfiguredHandTest()
 					}).KeyShortcuts(ui.Cmd, ui.KeyT)
@@ -291,6 +307,54 @@ func (a *App) renderDeckCanvas(compact bool) {
 					}
 					ui.Button(a.T("deck.deck_ai")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(true) })
 					ui.Button("?").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { a.ShortcutsOpen.Set(true) }).KeyShortcuts(0, ui.KeyF1)
+				})
+			})
+			// Live Deck Role Ratio Strip (Starter / Extender / Handtrap / Breaker / Garnet)
+			ui.Dynamic(func() {
+				_ = a.DeckVersion.Get()
+				_ = a.DeckRolesRev.Get()
+				d := a.CurrentDeck.Get()
+				if d == nil || len(d.Main) == 0 {
+					return
+				}
+				roles := data.LoadDeckRoles(a.Root, d.Name)
+				sum := data.ComputeDeckRoleSummary(d, a.GetDB(), roles)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2), s.Padding(2, 0, 0, 0)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+						for _, item := range []struct {
+							lbl string
+							cnt int
+							col s.Color
+						}{
+							{"Starter", sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
+							{"Extender", sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
+							{"HT", sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
+							{"Breaker", sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
+							{"Garnet", sum.Garnets, s.Hex(data.CardRoleColorHex(data.RoleGarnet))},
+						} {
+							if item.cnt == 0 {
+								continue
+							}
+							ui.Text(fmt.Sprintf("%s %d", item.lbl, item.cnt)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(item.col))
+						}
+					})
+					ui.Row().Style(s.Width(130), s.Height(5), s.Radius(3), s.Background(theme.ColorCanvas), s.Overflow(s.Clip), s.Gap(0)).Children(func() {
+						for _, seg := range []struct {
+							cnt int
+							col s.Color
+						}{
+							{sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
+							{sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
+							{sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
+							{sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
+							{sum.Garnets, s.Hex(data.CardRoleColorHex(data.RoleGarnet))},
+							{sum.Other, theme.ColorBorder},
+						} {
+							if seg.cnt > 0 {
+								ui.Box().Style(s.Grow(float32(seg.cnt)), s.Height(5), s.Background(seg.col))
+							}
+						}
+					})
 				})
 			})
 			a.renderDeckMetaStrip()
@@ -432,7 +496,30 @@ func (a *App) renderDeckSection(
 							}
 						}
 					} else if ev.Button == 2 {
-						a.addCardToDeck(cardID, section == "side")
+						// Middle-click: Move/Swap between Main and Side; if destination is full, swap with its last card!
+						if d := a.CurrentDeck.Get(); d != nil && (section == "main" || section == "side") {
+							if section == "main" && len(d.Side) >= 15 {
+								a.pushDeckUndo()
+								swapped := d.Side[len(d.Side)-1]
+								d.Side[len(d.Side)-1] = cardID
+								d.Main[idx] = swapped
+								a.DeckDirty.Set(true)
+								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+								a.ShowToast("Swapped with full Side Deck")
+							} else if section == "side" && len(d.Main) >= 60 {
+								a.pushDeckUndo()
+								swapped := d.Main[len(d.Main)-1]
+								d.Main[len(d.Main)-1] = cardID
+								d.Side[idx] = swapped
+								a.DeckDirty.Set(true)
+								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+								a.ShowToast("Swapped with full Main Deck")
+							} else {
+								a.addCardToDeck(cardID, section == "side")
+							}
+						} else {
+							a.addCardToDeck(cardID, section == "side")
+						}
 					}
 				}).Children(func() {
 					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -511,6 +598,13 @@ func (a *App) renderCardPool(fullWidth bool) {
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.TextInput(a.SearchQuery).Placeholder(a.T("deck.search_placeholder")).Style(s.Grow(1))
+				ui.Dynamic(func() {
+					if a.SearchQuery.Get() != "" {
+						ui.Button("×").Style(s.Padding(4, 7), s.FontSize(11.5)).OnClick(func() {
+							a.SearchQuery.Set("")
+						})
+					}
+				})
 				ui.Select(a.SearchSort, []string{"Name", "ATK", "DEF", "Level", "ID"}).Style(s.Width(76))
 				ui.Dynamic(func() {
 					open := a.FiltersOpen.Get()
@@ -521,6 +615,46 @@ func (a *App) renderCardPool(fullWidth bool) {
 					ui.Button(lbl).Style(s.Padding(5, 8), s.FontSize(11.5)).OnClick(func() {
 						a.FiltersOpen.Set(!open)
 					})
+				})
+			})
+			// Tri-Standard Chinese Card Search (auto-hidden in clean English mode unless enabled) + Result Count
+			ui.Dynamic(func() {
+				showCN := a.shouldShowCNTools()
+				curStd := data.NormalizeCNStandard(a.SearchCNStandard.Get())
+				count := len(a.SearchResults.Get())
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
+					if showCN {
+						ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
+							for _, std := range []struct{ id, lbl string }{
+								{data.CNStandardAll, "All CN"},
+								{data.CNStandardNW, "NW"},
+								{data.CNStandardOfficial, "简中"},
+								{data.CNStandardMD, "MD"},
+							} {
+								st := std
+								active := curStd == st.id
+								bg, fg, bc := theme.ColorCanvas, theme.InkMuted, theme.ColorBorder
+								if active {
+									bg, fg, bc = theme.AccentSubtle, theme.ColorAccent, theme.ColorAccent
+								}
+								ui.Box().Style(
+									s.Padding(1, 6), s.Radius(4), s.Background(bg),
+									s.BorderWidth(1), s.BorderColor(bc), s.Cursor(s.CursorPointer),
+								).OnClick(func() {
+									a.SearchCNStandard.Set(st.id)
+									if a.Config != nil {
+										a.Config.CNSearchStandard = st.id
+										_ = a.Config.Save()
+									}
+								}).Children(func() {
+									ui.Text(st.lbl).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(fg))
+								})
+							}
+						})
+					} else {
+						ui.Text("Try: imperm · atk>=2500 · lv:4 · type:tuner").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+					}
+					ui.Text(fmt.Sprintf("%d cards", count)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(2)).Children(func() {
@@ -571,6 +705,36 @@ func (a *App) renderCardPool(fullWidth bool) {
 					}).Children(func() {
 						ui.Text("★ "+a.T("deck.staples")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg))
 					})
+				})
+			})
+
+			// Bookmark Sub-Tabs when Favorites / Staples filter is active
+			ui.Dynamic(func() {
+				if !a.SearchFavOnly.Get() {
+					return
+				}
+				curTab := a.FavSubTab.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+					for _, ft := range []struct{ id, lbl string }{
+						{"all", "All Favs"},
+						{"handtrap", "Handtraps"},
+						{"breaker", "Breakers"},
+						{"starter", "Starters"},
+						{"extra", "Extra"},
+					} {
+						item := ft
+						bg := theme.ColorCanvas
+						fg := theme.InkMuted
+						if curTab == item.id {
+							bg = theme.AccentSubtle
+							fg = theme.ColorAccent
+						}
+						ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(bg), s.Cursor(s.CursorPointer)).OnClick(func() {
+							a.FavSubTab.Set(item.id)
+						}).Children(func() {
+							ui.Text(item.lbl).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					}
 				})
 			})
 
@@ -1377,7 +1541,48 @@ func (a *App) renderDeckAIModal() {
 				ui.Text("Side").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 				ui.Select(a.DeckAISideSize, []string{"15", "0"}).Style(s.Width(58))
 			})
-			ui.Switch(a.DeckAIGA, "GA Polish")
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Switch(a.DeckAICasual, "Casual / Pure")
+				ui.Switch(a.DeckAIGA, "GA Polish")
+			})
+		})
+
+		// 1-Click Banlist-Aware Staple Packages & Native Deck Completion
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text("Quick Fill:").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+			ui.Button("+ Handtraps").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.applyNativePackage(data.PackageHandtraps)
+			})
+			ui.Button("+ Breakers").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.applyNativePackage(data.PackageBreakers)
+			})
+			ui.Button("+ Anti-HT").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.applyNativePackage(data.PackageAntiHT)
+			})
+			ui.Button("+ Side 15").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.applyNativePackage(data.PackageSideStaples)
+			})
+			ui.Button("Complete Deck").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.runNativeCompleteDeck()
+			})
+		})
+
+		// Out-of-the-Box Deck Lab: Mechanical DNA Wild Hybrids, Small World Solver, Secret Tech Radar, Counter-Meta Assassin & Constraints
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text("Deck Lab:").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.AccentFrost))
+			ui.Select(a.DeckAIConstraint, data.ConstraintModes).Style(s.Width(132))
+			ui.Button("Wild Hybrid (DNA)").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.runWildHybridDNA()
+			})
+			ui.Button("Small World Solver").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.runSmallWorldSolver()
+			})
+			ui.Button("Secret Tech Radar").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.runSecretTechRadar()
+			})
+			ui.Button("Counter-Meta vs Query").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+				a.runCounterMetaAssassin()
+			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
@@ -1388,6 +1593,9 @@ func (a *App) renderDeckAIModal() {
 					act = deckopt.ActionAutoBuildFromDeck
 				}
 				a.runDeckOpt(act)
+			})
+			ui.Button("Quick Build (Offline)").OnClick(func() {
+				a.runOfflineNativeAutoBuild()
 			})
 			ui.Button("Randomize").OnClick(func() {
 				arches := a.DeckAIArchetype.Get()
@@ -1402,6 +1610,63 @@ func (a *App) renderDeckAIModal() {
 			ui.Button("Brew").OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
 		})
 
+		// Before vs. After Stress-Test & Diff Preview Card
+		ui.Dynamic(func() {
+			pending := a.DeckAIPending.Get()
+			diff := a.DeckAIDiff.Get()
+			if pending == nil || diff == nil {
+				return
+			}
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Background(theme.BgElevated),
+				s.BorderWidth(1),
+				s.BorderColor(theme.AccentFrost),
+				s.Radius(6),
+				s.Padding(10),
+				s.Gap(6),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(fmt.Sprintf("Preview: %d Main · %d Extra · %d Side", len(pending.Main), len(pending.Extra), len(pending.Side))).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text("1,000-Hand Stress-Test Delta").Style(s.FontSize(10.5), s.TextColor(theme.AccentFrost))
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(12)).Children(func() {
+					ui.Text(fmt.Sprintf("Playable: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforePlayable*100, diff.AfterPlayable*100, (diff.AfterPlayable-diff.BeforePlayable)*100)).Style(s.FontSize(11), s.TextColor(theme.TextPrimary))
+					ui.Text(fmt.Sprintf("1-HT: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforeHT1*100, diff.AfterHT1*100, (diff.AfterHT1-diff.BeforeHT1)*100)).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+					ui.Text(fmt.Sprintf("2-HT: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforeHT2*100, diff.AfterHT2*100, (diff.AfterHT2-diff.BeforeHT2)*100)).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+				})
+				if len(diff.AddedCards) > 0 || len(diff.RemovedCards) > 0 {
+					addShow := diff.AddedCards
+					addSuffix := ""
+					if len(addShow) > 6 {
+						addSuffix = fmt.Sprintf(" (+%d more)", len(addShow)-6)
+						addShow = addShow[:6]
+					}
+					remShow := diff.RemovedCards
+					remSuffix := ""
+					if len(remShow) > 6 {
+						remSuffix = fmt.Sprintf(" (+%d more)", len(remShow)-6)
+						remShow = remShow[:6]
+					}
+					if len(addShow) > 0 {
+						ui.Text("Added: "+strings.Join(addShow, ", ")+addSuffix).Style(s.FontSize(10.5), s.TextColor(theme.StatusEmerald))
+					}
+					if len(remShow) > 0 {
+						ui.Text("Removed: "+strings.Join(remShow, ", ")+remSuffix).Style(s.FontSize(10.5), s.TextColor(theme.StatusCrimson))
+					}
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6)).Children(func() {
+					ui.PrimaryButton("Apply to Deck").OnClick(func() { a.applyPendingDeckAI(false) })
+					ui.Button("Save as New").OnClick(func() { a.applyPendingDeckAI(true) })
+					ui.Button("Discard").OnClick(func() {
+						a.DeckAIPending.Set(nil)
+						a.DeckAIPendingName.Set("")
+						a.DeckAIDiff.Set(nil)
+					})
+				})
+			})
+		})
+
 		ui.Dynamic(func() {
 			running := a.DeckAIRunning.Get()
 			rep := a.DeckAIReport.Get()
@@ -1410,7 +1675,7 @@ func (a *App) renderDeckAIModal() {
 			}
 			ui.ScrollView().Style(
 				s.Width(s.Fill),
-				s.Height(240),
+				s.Height(180),
 				s.Background(theme.BgCanvas),
 				s.BorderWidth(1),
 				s.BorderColor(theme.BorderSubtle),
@@ -1427,8 +1692,262 @@ func (a *App) renderDeckAIModal() {
 	})
 }
 
+func (a *App) activeDeckBanlist() *data.Banlist {
+	db := a.GetDB()
+	if db == nil {
+		return nil
+	}
+	return db.BanlistByName(a.SelectedBanlist.Get())
+}
+
+func (a *App) stageDeckAIResult(out *data.Deck, suggestedName, report string) {
+	db := a.GetDB()
+	if out == nil {
+		a.DeckAIReport.Set(report)
+		return
+	}
+	if a.DeckAICasual != nil && a.DeckAICasual.Get() {
+		trimmed, removed := duel.TrimCompetitiveStaples(out, db)
+		if removed > 0 {
+			out = trimmed
+			report += fmt.Sprintf("\nCasual / Pure mode: trimmed %d competitive staple(s).", removed)
+		}
+	}
+	out.SortDeck(db)
+	before := a.CurrentDeck.Get()
+	var roles map[uint32]data.CardRole
+	if before != nil && before.Name != "" {
+		roles = data.LoadDeckRoles(a.Root, before.Name)
+	}
+	diff := data.CompareDeckBuilds(before, out, db, roles)
+	a.DeckAIPending.Set(out)
+	a.DeckAIPendingName.Set(suggestedName)
+	a.DeckAIDiff.Set(&diff)
+	a.DeckAIReport.Set(report)
+}
+
+func (a *App) applyPendingDeckAI(saveAsNew bool) {
+	out := a.DeckAIPending.Get()
+	if out == nil {
+		return
+	}
+	db := a.GetDB()
+	out = out.Clone()
+	out.SortDeck(db)
+	suggested := strings.TrimSpace(a.DeckAIPendingName.Get())
+	if saveAsNew {
+		name := suggested
+		if name == "" {
+			if q := strings.TrimSpace(a.DeckAIQuery.Get()); q != "" {
+				name = data.SanitizeDeckName(q)
+			} else if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
+				name = cur.Name + "_AI"
+			} else {
+				name = "AI_Deck"
+			}
+		}
+		out.Name = name
+		out.Path = filepath.Join(data.DeckDir(a.Root), out.Name+".ydk")
+		if err := data.SaveDeck(out); err != nil {
+			a.ShowToast("Save failed: " + err.Error())
+			return
+		}
+		a.CurrentDeck.Set(out)
+		a.DeckDirty.Set(false)
+		a.RefreshDeckList(out.Name)
+		a.ShowToast("Saved " + out.Name)
+	} else {
+		if cur := a.CurrentDeck.Get(); cur != nil {
+			out.Name = cur.Name
+			out.Path = cur.Path
+		}
+		a.CurrentDeck.Set(out)
+		a.DeckDirty.Set(true)
+		a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+		a.ShowToast("Applied AI build to current deck")
+	}
+
+	// Auto-generate Going 1st / Going 2nd Side Matchup Plans when a Side Deck is present.
+	if len(out.Side) > 0 && out.Name != "" {
+		roles := data.LoadDeckRoles(a.Root, out.Name)
+		autoPlans := data.AutoGenerateSidePlans(out, db, roles)
+		if len(autoPlans) > 0 {
+			st := data.LoadSidePlans(a.Root)
+			for _, pl := range autoPlans {
+				st.UpsertPlan(out.Name, pl)
+			}
+			_ = data.SaveSidePlans(a.Root, st)
+			a.SidePlansRev.Set(a.SidePlansRev.Get() + 1)
+		}
+	}
+
+	a.DeckAIPending.Set(nil)
+	a.DeckAIPendingName.Set("")
+	a.DeckAIDiff.Set(nil)
+}
+
+func (a *App) applyNativePackage(pkg string) {
+	cur := a.CurrentDeck.Get()
+	if cur == nil {
+		a.ShowToast("No active deck")
+		return
+	}
+	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
+	if mainSz < 40 {
+		mainSz = 40
+	}
+	cloned := cur.Clone()
+	added, msg := data.ApplyStaplePackage(cloned, a.GetDB(), a.activeDeckBanlist(), pkg, mainSz)
+	if added == 0 {
+		a.ShowToast(msg)
+		return
+	}
+	a.stageDeckAIResult(cloned, "", msg)
+}
+
+func (a *App) activeConstraintMode() data.ConstraintMode {
+	if a.DeckAIConstraint == nil {
+		return data.ConstraintNone
+	}
+	return data.ConstraintMode(a.DeckAIConstraint.Get())
+}
+
+func (a *App) runNativeCompleteDeck() {
+	cur := a.CurrentDeck.Get()
+	if cur == nil {
+		a.ShowToast("No active deck")
+		return
+	}
+	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
+	if mainSz < 40 {
+		mainSz = 40
+	}
+	cloned := cur.Clone()
+	casual := a.DeckAICasual != nil && a.DeckAICasual.Get()
+	_, msg := data.CompleteDeckNative(cloned, a.GetDB(), a.activeDeckBanlist(), mainSz, casual)
+	if mode := a.activeConstraintMode(); mode != data.ConstraintNone {
+		if trimmed := data.EnforceDeckConstraint(cloned, a.GetDB(), mode); trimmed > 0 {
+			msg += fmt.Sprintf("\nConstraint (%s): trimmed %d non-conforming card(s).", mode, trimmed)
+		}
+	}
+	a.stageDeckAIResult(cloned, "", msg)
+}
+
+func (a *App) runOfflineNativeAutoBuild() {
+	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
+	if mainSz < 40 {
+		mainSz = 40
+	}
+	sideSz, _ := strconv.Atoi(a.DeckAISideSize.Get())
+	casual := a.DeckAICasual != nil && a.DeckAICasual.Get()
+	q := strings.TrimSpace(a.DeckAIQuery.Get())
+	if q == "" {
+		a.runNativeCompleteDeck()
+		return
+	}
+	out, rep := data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, casual)
+	if out == nil {
+		a.DeckAIReport.Set(rep)
+		a.ShowToast(rep)
+		return
+	}
+	if mode := a.activeConstraintMode(); mode != data.ConstraintNone {
+		if trimmed := data.EnforceDeckConstraint(out, a.GetDB(), mode); trimmed > 0 {
+			rep += fmt.Sprintf("\nConstraint (%s): trimmed %d non-conforming card(s).", mode, trimmed)
+		}
+	}
+	a.stageDeckAIResult(out, out.Name, rep)
+}
+
+func (a *App) runWildHybridDNA() {
+	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
+	if mainSz < 40 {
+		mainSz = 40
+	}
+	sideSz, _ := strconv.Atoi(a.DeckAISideSize.Get())
+	casual := a.DeckAICasual != nil && a.DeckAICasual.Get()
+	rank := 0
+	if a.DeckAIHybridRank != nil {
+		rank = a.DeckAIHybridRank.Get()
+		a.DeckAIHybridRank.Set(rank + 1)
+	}
+	out, rep := data.AutoBuildWildHybridNative(
+		strings.TrimSpace(a.DeckAIQuery.Get()),
+		a.CurrentDeck.Get(),
+		a.GetDB(),
+		a.activeDeckBanlist(),
+		mainSz,
+		sideSz,
+		casual,
+		a.activeConstraintMode(),
+		rank,
+	)
+	if out == nil {
+		a.DeckAIReport.Set(rep)
+		a.ShowToast(rep)
+		return
+	}
+	a.stageDeckAIResult(out, out.Name, rep)
+}
+
+func (a *App) runSmallWorldSolver() {
+	cur := a.CurrentDeck.Get()
+	if cur == nil || len(cur.Main) == 0 {
+		a.ShowToast("Add monsters to your deck first")
+		return
+	}
+	cloned := cur.Clone()
+	var roles map[uint32]data.CardRole
+	if cur.Name != "" {
+		roles = data.LoadDeckRoles(a.Root, cur.Name)
+	}
+	added, rep := data.AutoInjectSmallWorldPackage(cloned, a.GetDB(), a.activeDeckBanlist(), roles)
+	if added == 0 {
+		a.DeckAIReport.Set(rep)
+		a.ShowToast("No new Small World cards added — see Bridge Map")
+		return
+	}
+	a.stageDeckAIResult(cloned, "", rep)
+}
+
+func (a *App) runSecretTechRadar() {
+	cur := a.CurrentDeck.Get()
+	if cur == nil || len(cur.Main) == 0 {
+		a.ShowToast("Add cards to your deck first")
+		return
+	}
+	cloned := cur.Clone()
+	added, rep := data.InjectSecretTechsNative(cloned, a.GetDB(), a.activeDeckBanlist(), a.activeConstraintMode())
+	if added == 0 {
+		a.DeckAIReport.Set(rep)
+		a.ShowToast(rep)
+		return
+	}
+	a.stageDeckAIResult(cloned, "", rep)
+}
+
+func (a *App) runCounterMetaAssassin() {
+	cur := a.CurrentDeck.Get()
+	if cur == nil {
+		a.ShowToast("No active deck")
+		return
+	}
+	cloned := cur.Clone()
+	added, rep := data.AutoBuildCounterTechNative(cloned, strings.TrimSpace(a.DeckAIQuery.Get()), a.GetDB(), a.activeDeckBanlist())
+	if added == 0 {
+		a.DeckAIReport.Set(rep)
+		a.ShowToast(rep)
+		return
+	}
+	a.stageDeckAIResult(cloned, "", rep)
+}
+
 func (a *App) runDeckOpt(act deckopt.Action) {
 	if a.DeckAIRunning.Get() {
+		return
+	}
+	if a.DeckOpt == nil || !a.DeckOpt.Available() {
+		a.runOfflineNativeAutoBuild()
 		return
 	}
 	mainSz, _ := strconv.Atoi(a.DeckAIMainSize.Get())
@@ -1458,26 +1977,8 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 			a.DeckAIRunning.Set(false)
 			report := res.Report
 			if res.Success && res.OutputDeck != nil {
-				out := res.OutputDeck
-				out.SortDeck(a.GetDB())
-				if res.SuggestedDeckName != "" {
-					out.Name = res.SuggestedDeckName
-					out.Path = filepath.Join(data.DeckDir(a.Root), out.Name+".ydk")
-					if err := data.SaveDeck(out); err == nil {
-						a.CurrentDeck.Set(out)
-						a.DeckDirty.Set(false)
-						a.RefreshDeckList(out.Name)
-						a.ShowToast("Saved " + out.Name)
-					}
-				} else {
-					if cur := a.CurrentDeck.Get(); cur != nil {
-						out.Name = cur.Name
-						out.Path = cur.Path
-					}
-					a.CurrentDeck.Set(out)
-					a.DeckDirty.Set(true)
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-				}
+				a.stageDeckAIResult(res.OutputDeck, res.SuggestedDeckName, report)
+				return
 			}
 			a.DeckAIReport.Set(report)
 		})

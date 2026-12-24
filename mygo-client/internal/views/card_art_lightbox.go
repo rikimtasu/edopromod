@@ -19,12 +19,18 @@ func (a *App) OpenCardArtLightbox(code uint32) {
 	a.ArtLightboxFullArt.Set(false)
 	a.ArtLightboxZoom.Set(false)
 	a.ArtLightboxCode.Set(code)
+	if a.ArtLightboxOpen != nil {
+		a.ArtLightboxOpen.Set(true)
+	}
 }
 
 // CloseCardArtLightbox dismisses the card art viewer modal.
 func (a *App) CloseCardArtLightbox() {
 	if a == nil {
 		return
+	}
+	if a.ArtLightboxOpen != nil {
+		a.ArtLightboxOpen.Set(false)
 	}
 	a.ArtLightboxCode.Set(0)
 }
@@ -56,13 +62,28 @@ func (a *App) renderClockPill() {
 	})
 }
 
-// renderCardArtLightbox renders a global click-to-enlarge modal with Full Card / Full Art and side card text.
+// renderCardArtLightbox renders a global click-to-enlarge modal in the top-most Dialog layer
+// so it always appears in front of pile browsers (Extra/GY/Banished) and other dialogs.
 func (a *App) renderCardArtLightbox() {
-	ui.Dynamic(func() {
-		code := a.ArtLightboxCode.Get()
-		if code == 0 {
-			return
-		}
+	ui.Dialog(a.ArtLightboxOpen, func(panel ui.Element) {
+		panel.Style(
+			s.Background(theme.ColorSurface),
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.ColorAccent),
+			s.Radius(12),
+			s.Padding(theme.Sp3),
+			s.Gap(theme.Sp2),
+			s.Align(s.Center),
+			s.MaxWidth(1040),
+			s.MaxHeight(740),
+			s.Overflow(s.Clip),
+			s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.72)}),
+		)
+		ui.Dynamic(func() {
+			code := a.ArtLightboxCode.Get()
+			if code == 0 {
+				return
+			}
 		_ = a.Art.Version.Get()
 		fullArt := a.ArtLightboxFullArt.Get()
 		zoomed := a.ArtLightboxZoom.Get()
@@ -181,39 +202,7 @@ func (a *App) renderCardArtLightbox() {
 			})
 		}
 
-		modalMaxW := float32(960)
-		if zoomed {
-			modalMaxW = 1040
-		}
-
-		ui.Box().Style(
-			s.Position(s.Absolute),
-			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
-			s.Background(s.RGBA(6, 8, 14, 0.84)),
-			s.Padding(theme.Sp3),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-		).OnClick(func() {
-			a.CloseCardArtLightbox()
-		}).Children(func() {
-			ui.Column().Style(
-				s.Background(theme.ColorSurface),
-				s.BorderWidth(1.5),
-				s.BorderColor(frameCol.Alpha(0.85)),
-				s.Radius(12),
-				s.Padding(theme.Sp3),
-				s.Gap(theme.Sp2),
-				s.Align(s.Center),
-				s.MaxWidth(modalMaxW),
-				s.MaxHeight(740),
-				s.Overflow(s.Clip),
-				s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.72)}),
-				s.Enter(s.Opacity(0), s.Scale(0.94)),
-				s.Exit(s.Opacity(0), s.Scale(0.96)),
-				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
-			).OnClick(func() {
-				// Absorb clicks inside the modal panel so scrim click does not close it.
-			}).Children(func() {
+			ui.Column().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 				// Header bar: Card title + Full Card / Full Art mode pills + Zoom + Close
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Wrap(true), s.Shrink(0)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(2)).Children(func() {

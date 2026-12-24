@@ -20,187 +20,157 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 
 	outcomeText := dc.App.T("summary.draw")
 	outcomeCol := theme.ColorAccent
-	outcomeDetail := fmt.Sprintf("Ended in a draw on Turn %d (%s)", sum.TotalTurns, sum.WinReasonText)
+	outcomeBg := theme.ColorAccent.Alpha(0.14)
 	switch sum.Winner {
 	case 0:
 		outcomeText = dc.App.T("summary.victory")
 		outcomeCol = s.Hex("#3FA982")
-		outcomeDetail = fmt.Sprintf("%s defeated %s on Turn %d via %s", sum.Players[0].Name, sum.Players[1].Name, sum.TotalTurns, sum.WinReasonText)
+		outcomeBg = s.RGBA(63, 169, 130, 0.14)
 	case 1:
 		outcomeText = dc.App.T("summary.defeat")
 		outcomeCol = s.Hex("#E06666")
-		outcomeDetail = fmt.Sprintf("%s defeated %s on Turn %d via %s", sum.Players[1].Name, sum.Players[0].Name, sum.TotalTurns, sum.WinReasonText)
+		outcomeBg = s.RGBA(224, 102, 102, 0.14)
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Padding(0, 4, 4, 0)).Children(func() {
-		// 1. Outcome Banner + Clear Narrative Summary + Key Pills
-		ui.Column().Style(
+	metaParts := []string{fmt.Sprintf("%d %s", sum.TotalTurns, dc.App.T("summary.turns"))}
+	if sum.WinReasonText != "" {
+		metaParts = append(metaParts, sum.WinReasonText)
+	}
+	if dur := duel.FormatMatchDuration(sum.Duration); dur != "" && dur != "00:00" {
+		metaParts = append(metaParts, dur)
+	}
+	if sum.MaxChain > 0 {
+		metaParts = append(metaParts, fmt.Sprintf("Max CL%d", sum.MaxChain))
+	}
+
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		// 1. Clean Hero Header: Outcome + Scoreboard on one scannable band
+		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorCanvas),
-			s.BorderWidth(1),
-			s.BorderColor(outcomeCol),
-			s.Radius(8),
-			s.Padding(12, 14),
-			s.Gap(8),
+			s.Background(outcomeBg),
+			s.BorderWidth(1.5),
+			s.BorderColor(outcomeCol.Alpha(0.75)),
+			s.Radius(10),
+			s.Padding(12, 16),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Gap(12),
 		).Children(func() {
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Wrap(true),
-				s.Gap(8),
-			).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-					ui.Box().Style(
-						s.Padding(3, 10), s.Radius(4),
-						s.Background(outcomeCol),
-					).Children(func() {
-						ui.Text(outcomeText).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorCanvas))
-					})
-					if sum.WinReasonText != "" {
-						renderSmallPill(sum.WinReasonText, outcomeCol, outcomeCol.Alpha(0.14), outcomeCol.Alpha(0.5))
-					}
-					renderSmallPill(fmt.Sprintf("%d %s", sum.TotalTurns, dc.App.T("summary.turns")), theme.ColorInk, theme.ColorSurface, theme.ColorBorder)
-					renderSmallPill("⏱ "+duel.FormatMatchDuration(sum.Duration), theme.ColorAccent, theme.AccentSubtle, theme.AccentBorder)
-					if sum.MaxChain > 0 {
-						renderSmallPill(fmt.Sprintf("Max CL%d", sum.MaxChain), psctCondColor, psctCondColor.Alpha(0.14), psctCondColor.Alpha(0.5))
-					}
-				})
-				ui.Text(fmt.Sprintf("%s %d  —  %d %s",
-					sum.Players[0].Name, sum.Players[0].FinalLP,
-					sum.Players[1].FinalLP, sum.Players[1].Name,
-				)).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				ui.Text(outcomeText).Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(outcomeCol), s.LetterSpacing(1.2))
+				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
 			})
 
-			ui.Text(outcomeDetail).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
-
-			// Side-by-side Player Final State Cards
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
-				for p := 0; p < 2; p++ {
-					pl := sum.Players[p]
-					accent := s.Hex("#3FA982")
-					role := dc.App.T("pile.you")
-					if p == 1 {
-						accent = s.Hex("#E06666")
-						role = dc.App.T("pile.opponent")
-					}
-					ui.Column().Style(
-						s.Grow(1), s.MinWidth(240),
-						s.Background(theme.ColorSurface),
-						s.BorderWidth(1), s.BorderColor(accent.Alpha(0.45)),
-						s.Radius(6), s.Padding(8, 10), s.Gap(4),
-					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-								ui.Text(pl.Name).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-								ui.Text(role).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent))
-							})
-							ui.Text(fmt.Sprintf("%d LP", pl.FinalLP)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(accent))
-						})
-						ui.Text(fmt.Sprintf("Deck %d · Extra %d · Hand %d · GY %d · Ban %d",
-							pl.DeckLeft, pl.ExtraLeft, pl.HandLeft, pl.GraveCount, pl.BanishedCount,
-						)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
-						ui.Text(fmt.Sprintf("LP Range: %d–%d · Actions: %d · Draws: %d",
-							pl.LowestLP, pl.HighestLP, pl.TotalActions, pl.Draws,
-						)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
-					})
-				}
+			ui.Row().Style(s.Align(s.Center), s.Gap(14)).Children(func() {
+				ui.Column().Style(s.Align(s.End), s.Gap(1)).Children(func() {
+					ui.Text(sum.Players[0].Name).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
+				})
+				ui.Text("vs").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+				ui.Column().Style(s.Align(s.Start), s.Gap(1)).Children(func() {
+					ui.Text(sum.Players[1].Name).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
+				})
 			})
 		})
 
-		// 2. Match Highlights / Key Turning Points
-		if len(sum.Highlights) > 0 {
+		// 2. Compact 2-Column Body (fits cleanly without scrolling)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
+			// Left Column: Head-to-Head Stats + Final Board Counts
 			ui.Column().Style(
-				s.Width(s.Fill),
+				s.Grow(1),
+				s.MinWidth(0),
 				s.Background(theme.ColorCanvas),
 				s.BorderWidth(1),
 				s.BorderColor(theme.ColorBorder),
 				s.Radius(8),
 				s.Padding(10, 12),
-				s.Gap(5),
+				s.Gap(6),
 			).Children(func() {
-				ui.Text("Match Highlights").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-				for _, h := range sum.Highlights {
-					ui.Text("• "+h).Style(s.FontSize(11.5), s.TextColor(theme.ColorInk))
+				renderSummaryStatBar(dc.App.T("summary.damage"), sum.Players[0].DamageDealt, sum.Players[1].DamageDealt, s.Hex("#3FA982"), s.Hex("#E06666"))
+				renderSummaryStatBar(dc.App.T("summary.summons"), sum.Players[0].Summons, sum.Players[1].Summons, theme.ColorAccent, s.Hex("#5B9BD5"))
+				renderSummaryStatBar(dc.App.T("summary.chains"), sum.Players[0].Chains, sum.Players[1].Chains, s.Hex("#D98C3F"), s.Hex("#C85A8E"))
+				renderSummaryStatBar(dc.App.T("summary.attacks"), sum.Players[0].Attacks, sum.Players[1].Attacks, s.Hex("#E06666"), theme.InkMuted)
+				renderSummaryStatBar("Draws", sum.Players[0].Draws, sum.Players[1].Draws, psctCondColor, theme.CatLavender)
+				if sum.Players[0].Negates > 0 || sum.Players[1].Negates > 0 {
+					renderSummaryStatBar(dc.App.T("summary.negates"), sum.Players[0].Negates, sum.Players[1].Negates, s.Hex("#5B9BD5"), s.Hex("#C85A8E"))
+				}
+
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorBorder))
+				for p := 0; p < 2; p++ {
+					pl := sum.Players[p]
+					col := s.Hex("#3FA982")
+					lbl := dc.App.T("pile.you")
+					if p == 1 {
+						col = s.Hex("#E06666")
+						lbl = dc.App.T("pile.opponent")
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+						ui.Text(lbl).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(col))
+						ui.Text(fmt.Sprintf("Deck %d · EX %d · Hand %d · GY %d · Ban %d",
+							pl.DeckLeft, pl.ExtraLeft, pl.HandLeft, pl.GraveCount, pl.BanishedCount,
+						)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+					})
 				}
 			})
-		}
 
-		// 3. Head-to-Head Stat Comparison
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Background(theme.ColorCanvas),
-			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(8),
-			s.Padding(10, 12),
-			s.Gap(6),
-		).Children(func() {
-			renderSummaryStatBar(dc.App.T("summary.damage"), sum.Players[0].DamageDealt, sum.Players[1].DamageDealt, s.Hex("#3FA982"), s.Hex("#E06666"))
-			renderSummaryStatBar(dc.App.T("summary.summons"), sum.Players[0].Summons, sum.Players[1].Summons, theme.ColorAccent, s.Hex("#5B9BD5"))
-			renderSummaryStatBar(dc.App.T("summary.chains"), sum.Players[0].Chains, sum.Players[1].Chains, s.Hex("#D98C3F"), s.Hex("#C85A8E"))
-			renderSummaryStatBar(dc.App.T("summary.attacks"), sum.Players[0].Attacks, sum.Players[1].Attacks, s.Hex("#E06666"), theme.InkMuted)
-			renderSummaryStatBar("Cards Drawn", sum.Players[0].Draws, sum.Players[1].Draws, psctCondColor, theme.CatLavender)
-			if sum.Players[0].Negates > 0 || sum.Players[1].Negates > 0 {
-				renderSummaryStatBar(dc.App.T("summary.negates"), sum.Players[0].Negates, sum.Players[1].Negates, s.Hex("#5B9BD5"), s.Hex("#C85A8E"))
-			}
-		})
-
-		// 4. MVP Card Spotlight (click to inspect + open full art lightbox)
-		if sum.MVP != nil {
-			mvp := *sum.MVP
-			who := dc.App.T("pile.you")
-			whoCol := s.Hex("#3FA982")
-			if mvp.Player == 1 {
-				who = dc.App.T("pile.opponent")
-				whoCol = s.Hex("#E06666")
-			}
-
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Background(theme.ColorCanvas),
-				s.BorderWidth(1),
-				s.BorderColor(theme.ColorAccent),
-				s.Radius(8),
-				s.Padding(10, 12),
-				s.Align(s.Center),
-				s.Gap(12),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(theme.ColorSurface)),
-			).OnClick(func() {
-				dc.SelectedCard.Set(&duel.FieldCard{Code: mvp.Code, Con: mvp.Player})
-				dc.App.OpenCardArtLightbox(mvp.Code)
-			}).Children(func() {
-				ui.Image(dc.App.Art.Get(mvp.Code)).Fit(ui.Cover).Style(
-					s.Width(54), s.Height(78), s.Radius(4), s.Shrink(0),
-				)
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-						ui.Box().Style(
-							s.Padding(2, 6), s.Radius(4), s.Background(theme.ColorAccent),
-						).Children(func() {
-							ui.Text("★ "+dc.App.T("summary.mvp")).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorCanvas))
+			// Right Column: Match MVP + Top Key Cards (up to 3 compact rows)
+			if sum.MVP != nil || len(sum.TopCards) > 0 {
+				ui.Column().Style(
+					s.Grow(1),
+					s.MinWidth(0),
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Padding(10, 12),
+					s.Gap(6),
+				).Children(func() {
+					if sum.MVP != nil {
+						mvp := *sum.MVP
+						who := dc.App.T("pile.you")
+						whoCol := s.Hex("#3FA982")
+						if mvp.Player == 1 {
+							who = dc.App.T("pile.opponent")
+							whoCol = s.Hex("#E06666")
+						}
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorAccent.Alpha(0.75)),
+							s.Radius(6),
+							s.Padding(6, 8),
+							s.Align(s.Center),
+							s.Gap(10),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
+						).OnClick(func() {
+							dc.SelectedCard.Set(&duel.FieldCard{Code: mvp.Code, Con: mvp.Player})
+							dc.App.OpenCardArtLightbox(mvp.Code)
+						}).Children(func() {
+							ui.Image(dc.App.Art.Get(mvp.Code)).Fit(ui.Cover).Style(s.Width(40), s.Height(58), s.Radius(4), s.Shrink(0))
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+									ui.Text("★ "+dc.App.T("summary.mvp")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+									ui.Text("· "+who).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(whoCol))
+								})
+								ui.Text(mvp.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+								ui.Text(dc.formatMVPCardActions(mvp)).Style(s.FontSize(10.5), s.TextColor(theme.TextSecondary), s.SingleLine(true))
+							})
 						})
-						ui.Box().Style(
-							s.Padding(2, 6), s.Radius(4),
-							s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(whoCol),
-						).Children(func() {
-							ui.Text(who).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(whoCol))
-						})
-						ui.Text("Click to enlarge art").Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
-					})
-					ui.Text(mvp.Name).Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text(dc.formatMVPCardActions(mvp)).Style(s.FontSize(11.5), s.TextColor(theme.TextSecondary))
-				})
-			})
-		}
+					}
 
-		// 5. Key Cards Grid (spacious 2-column cards, no truncation, clickable to inspect & enlarge)
-		if len(sum.TopCards) > 0 {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.Text(dc.App.T("summary.top_cards")+" (Click any card to inspect / enlarge)").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
+					// Compact Key Cards list (max 3 so the modal never needs to scroll)
+					shown := 0
 					for _, tc := range sum.TopCards {
+						if sum.MVP != nil && tc.Code == sum.MVP.Code && tc.Player == sum.MVP.Player {
+							continue
+						}
+						if shown >= 3 {
+							break
+						}
+						shown++
 						card := tc
 						who := dc.App.T("pile.you")
 						whoCol := s.Hex("#3FA982")
@@ -209,30 +179,33 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 							whoCol = s.Hex("#E06666")
 						}
 						ui.Row().Style(
-							s.Grow(1), s.MinWidth(260),
-							s.Background(theme.ColorCanvas),
-							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-							s.Radius(6), s.Padding(8, 10),
-							s.Align(s.Center), s.Gap(10),
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(6),
+							s.Padding(4, 8),
+							s.Align(s.Center),
+							s.Gap(8),
 							s.Cursor(s.CursorPointer),
 							s.Hover(s.BorderColor(theme.ColorAccent)),
 						).OnClick(func() {
 							dc.SelectedCard.Set(&duel.FieldCard{Code: card.Code, Con: card.Player})
 							dc.App.OpenCardArtLightbox(card.Code)
 						}).Children(func() {
-							ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(42), s.Height(60), s.Radius(3), s.Shrink(0))
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(28), s.Height(40), s.Radius(3), s.Shrink(0))
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Text(who).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(whoCol))
+									ui.Text(card.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+									ui.Text(who).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(whoCol), s.Shrink(0))
 								})
-								ui.Text(card.Name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
-								ui.Text(dc.formatMVPCardActions(card)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+								ui.Text(dc.formatMVPCardActions(card)).Style(s.FontSize(10), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							})
 						})
 					}
 				})
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -259,21 +232,21 @@ func renderSummaryStatBar(label string, v0, v1 int, col0, col1 s.Color) {
 	if total > 0 {
 		p0 = float32(v0) / float32(total)
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Text(fmt.Sprintf("%d", v0)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(col0))
 			ui.Text(label).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 			ui.Text(fmt.Sprintf("%d", v1)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(col1))
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Height(5), s.Radius(3), s.Overflow(s.Clip), s.Background(theme.ColorSurface)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Overflow(s.Clip), s.Background(theme.ColorSurface)).Children(func() {
 			if total == 0 {
 				return
 			}
 			if v0 > 0 {
-				ui.Box().Style(s.Grow(p0), s.Height(5), s.Background(col0))
+				ui.Box().Style(s.Grow(p0), s.Height(4), s.Background(col0))
 			}
 			if v1 > 0 {
-				ui.Box().Style(s.Grow(1-p0), s.Height(5), s.Background(col1))
+				ui.Box().Style(s.Grow(1-p0), s.Height(4), s.Background(col1))
 			}
 		})
 	})

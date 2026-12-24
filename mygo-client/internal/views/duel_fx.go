@@ -37,18 +37,19 @@ type PreviewTargetArrow struct {
 // DuelFX renders 60fps spring-physics GPU animations over the Duel Arena
 // strictly using the 5-color flat token system (zero gradients) and the 5-step type scale.
 type DuelFX struct {
-	mu            sync.Mutex
-	art           *data.ArtCache
-	langFn        func() string
-	paceScaleFn   func() float64
-	events        []fxEvent
-	lastBurstAt   time.Time
-	dispLP        [2]float64
-	velLP         [2]float64
-	targetLP      [2]int
-	lpInitialized bool
-	lastFrame     time.Time
-	fixedNow      time.Time
+	mu              sync.Mutex
+	art             *data.ArtCache
+	langFn          func() string
+	paceScaleFn     func() float64
+	suppressHeavyFn func() bool
+	events          []fxEvent
+	lastBurstAt     time.Time
+	dispLP          [2]float64
+	velLP           [2]float64
+	targetLP        [2]int
+	lpInitialized   bool
+	lastFrame       time.Time
+	fixedNow        time.Time
 }
 
 type fxEvent struct {
@@ -77,6 +78,20 @@ func (fx *DuelFX) SetPaceProvider(fn func() float64) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	fx.paceScaleFn = fn
+}
+
+// SetSuppressHeavyProvider sets an optional callback returning whether Zero-Clutter Speed Mode is active.
+func (fx *DuelFX) SetSuppressHeavyProvider(fn func() bool) {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	fx.suppressHeavyFn = fn
+}
+
+func (fx *DuelFX) suppressHeavy() bool {
+	if fx.suppressHeavyFn != nil {
+		return fx.suppressHeavyFn()
+	}
+	return false
 }
 
 func (fx *DuelFX) currentPaceScale() float64 {
@@ -376,10 +391,18 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 				env := math.Exp(-16.0 * dt)
 				shakeX += float32(env * math.Sin(dt*66.0) * 7.0)
 				shakeY += float32(env * math.Cos(dt*82.0) * 4.5)
-			case it.ev.Kind == duel.VisualDamage && it.ev.Amount >= 2000 && t <= 0.28:
-				dt := elapsed.Seconds()
-				env := math.Exp(-18.0 * dt)
-				shakeX += float32(env * math.Sin(dt*72.0) * 5.0)
+			case it.ev.Kind == duel.VisualDamage && t <= 0.34:
+				isLethal := st != nil && it.ev.ToCon >= 0 && it.ev.ToCon < 2 && st.LP[it.ev.ToCon] <= 0
+				if isLethal {
+					dt := elapsed.Seconds()
+					env := math.Exp(-12.0 * dt)
+					shakeX += float32(env * math.Sin(dt*68.0) * 11.5)
+					shakeY += float32(env * math.Cos(dt*84.0) * 7.5)
+				} else if it.ev.Amount >= 2000 && t <= 0.28 {
+					dt := elapsed.Seconds()
+					env := math.Exp(-18.0 * dt)
+					shakeX += float32(env * math.Sin(dt*72.0) * 5.0)
+				}
 			}
 		}
 	}
@@ -493,7 +516,7 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 			}
 		}
 
-		// Live drag-to-field aiming arrow
+		// Live drag-to-field aiming arrow + Balatro-style tilted card preview with rotation-matched shadow
 		if hasDragArrow {
 			sx, sy := anchor(dragFrom.Con, dragFrom.Loc, dragFrom.Seq)
 			tx, ty := anchor(dragTo.Con, dragTo.Loc, dragTo.Seq)
@@ -503,6 +526,31 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 			}
 			mx, my := arrowArcControl(sx, sy, tx, ty, 44)
 			paintCurvedArrow(p, sx, sy, mx, my, tx, ty, 0.0, 1.0, 4.0, 14, col, theme.ColorInk, 0.92, true)
+			if !reduce && !fx.suppressHeavy() {
+				// Subtle rotation-matched floating target card silhouette tilted by horizontal drag delta
+				tiltRad := float64(dragTiltDegrees(tx-sx)) * math.Pi / 180.0
+				cosT, sinT := float32(math.Cos(tiltRad)), float32(math.Sin(tiltRad))
+				px, py := quadBezier(sx, sy, mx, my, tx, ty, 0.72)
+				ghostW, ghostH := float32(46), float32(66)
+				rotMat := func(ox, oy float32) ui.Matrix {
+					return ui.Matrix{
+						A: cosT, B: sinT,
+						C: -sinT, D: cosT,
+						X: ox - cosT*ox + sinT*oy,
+						Y: oy - sinT*ox - cosT*oy,
+					}
+				}
+				// Rotation-matched floating drop shadow
+				p.Transform(rotMat(px+6, py+12), func() {
+					p.Fill(ui.Rect{X: px + 6 - ghostW*0.5, Y: py + 12 - ghostH*0.5, W: ghostW, H: ghostH}, s.RGBA(0, 0, 0, 0.42), 5)
+				})
+				// Tilted elevated card frame
+				p.Transform(rotMat(px, py), func() {
+					gr := ui.Rect{X: px - ghostW*0.5, Y: py - ghostH*0.5, W: ghostW, H: ghostH}
+					p.Fill(gr, s.RGBA(14, 19, 30, 0.78), 5)
+					p.Border(gr, col.Alpha(0.92), 2.0, 5)
+				})
+			}
 		}
 
 		for _, it := range snapshot {
@@ -522,7 +570,8 @@ func (fx *DuelFX) PaintOverlayWithAnchors(p *ui.Painter, r ui.Rect, st *duel.Due
 			case duel.VisualAttack:
 				fx.paintAttackSlash(p, r, it, t, reduce, anchor)
 			case duel.VisualDamage, duel.VisualRecover:
-				fx.paintLPBurst(p, r, it, t, elapsed, reduce)
+				isLethal := it.ev.Kind == duel.VisualDamage && st != nil && it.ev.ToCon >= 0 && it.ev.ToCon < 2 && st.LP[it.ev.ToCon] <= 0
+				fx.paintLPBurst(p, r, it, t, elapsed, reduce, isLethal)
 			case duel.VisualTurn, duel.VisualPhase, duel.VisualWin:
 				fx.paintSlashBanner(p, r, it, t, elapsed, reduce)
 			}
@@ -588,6 +637,18 @@ func (fx *DuelFX) paintSummonImpact(p *ui.Painter, r ui.Rect, it fxEvent, t floa
 			// Ceremonial rotating octagon
 			rad := 26 + easeSnappy(preT)*48
 			p.StrokePath(polygonPath(cx, cy, rad, 8, float64(preT)*1.8), 2.0, theme.ColorInk.Alpha(0.82*preFade))
+		case "pendulum":
+			// Twin Blue (left) & Red (right) Pendulum Scale arcs converging into a vertical emerald beam
+			spread := (1.0 - easeSnappy(preT)) * 78
+			blueScale := s.Hex("#38BDF8")
+			redScale := s.Hex("#F87171")
+			beamCol := s.Hex("#34D399")
+			p.StrokePath(circlePath(cx-spread, cy, 24), 2.4, blueScale.Alpha(0.90*preFade))
+			p.StrokePath(circlePath(cx+spread, cy, 24), 2.4, redScale.Alpha(0.90*preFade))
+			beamW := float32(6) + easeSnappy(preT)*28
+			p.Fill(ui.Rect{X: cx - beamW*0.5, Y: cy - 92, W: beamW, H: 184}, beamCol.Alpha(0.32*preFade), 4)
+			p.Line(cx-spread, cy, cx, cy-46, 2.0, blueScale.Alpha(0.85*preFade))
+			p.Line(cx+spread, cy, cx, cy-46, 2.0, redScale.Alpha(0.85*preFade))
 		}
 	}
 
@@ -840,6 +901,39 @@ func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	p.Fill(br, theme.ColorSurface.Alpha(0.96*fade), 6)
 	p.Border(br, theme.ColorAccent.Alpha(fade), 1.5, 6)
 	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, theme.ColorAccent.Alpha(fade))
+
+	// Fast ~0.48s Handtrap / Staple Micro-Cut-In flash (non-blocking, skipped in Speed Mode / ReduceMotion)
+	if !reduce && !fx.suppressHeavy() && elapsed <= 500*time.Millisecond {
+		if label, col, ok := handtrapCutInMeta(it.ev.Code); ok {
+			cutT := clamp01(float32(elapsed.Seconds() / 0.48))
+			cutAlpha := clamp01(cutT/0.16) * clamp01((1.0-cutT)/0.28)
+			if cutAlpha > 0.02 {
+				slide := (1.0 - easeSnappy(clamp01(cutT/0.30))) * 44
+				barY := r.Y + r.H*0.33
+				if it.ev.ToCon == 0 {
+					barY = r.Y + r.H*0.62
+				}
+				barX := r.X + r.W*0.5 - 126 + slide
+				barW, barH := float32(252), float32(42)
+				barRect := ui.Rect{X: barX, Y: barY - barH*0.5, W: barW, H: barH}
+				p.Fill(barRect, s.RGBA(12, 16, 26, 0.92*cutAlpha), 8)
+				p.Border(barRect, col.Alpha(0.96*cutAlpha), 2.0, 8)
+				// Left accent speed-stripe
+				p.Fill(ui.Rect{X: barX, Y: barRect.Y, W: 6, H: barH}, col.Alpha(cutAlpha), 3)
+				textX := barX + 16
+				if fx.art != nil && it.ev.Code != 0 {
+					if bm := fx.art.Get(it.ev.Code); bm != nil {
+						artR := ui.Rect{X: barX + 12, Y: barRect.Y + 4, W: 34, H: 34}
+						p.Image(bm, artR, ui.Cover)
+						p.Border(artR, col.Alpha(0.85*cutAlpha), 1.5, 4)
+						textX = barX + 54
+					}
+				}
+				htTxt := p.ShapeText(label, s.Of(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.LetterSpacing(1.1)), 0)
+				p.Text(htTxt, textX, barY-htTxt.Height*0.5, col.Alpha(cutAlpha))
+			}
+		}
+	}
 }
 
 func (fx *DuelFX) paintTargetArrow(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
@@ -971,13 +1065,15 @@ func (fx *DuelFX) paintDestroyShatter(p *ui.Painter, r ui.Rect, it fxEvent, t fl
 	}
 }
 
-func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool) {
+func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, elapsed time.Duration, reduce bool, isLethal bool) {
 	isHeal := it.ev.Kind == duel.VisualRecover
 	col := theme.ColorInk
 	sign := "-"
 	if isHeal {
 		col = theme.ColorAccent
 		sign = "+"
+	} else if isLethal {
+		col = theme.MillenniumGoldBright
 	}
 
 	sp := float32(springPop.Progress(elapsed))
@@ -989,8 +1085,43 @@ func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, 
 		cy = r.Y + r.H*0.24 - rise
 	}
 
+	// Final Blow Lethal Shockwave (or Heavy Hit Impact Ring for >= 2500 damage)
+	if !isHeal && !reduce && !fx.suppressHeavy() {
+		impactY := r.Y + r.H*0.66
+		if it.ev.ToCon == 1 {
+			impactY = r.Y + r.H*0.24
+		}
+		if isLethal {
+			shockFade := clamp01(1.0 - t*t)
+			rad1 := 28 + easeSnappy(t)*210
+			rad2 := 16 + easeSnappy(clamp01((t-0.06)/0.94))*155
+			p.StrokePath(circlePath(cx, impactY, rad1), 4.2*(1-t*0.5), theme.DuelCrimson.Alpha(0.95*shockFade))
+			p.StrokePath(circlePath(cx, impactY, rad2), 2.8*(1-t*0.4), theme.MillenniumGoldBright.Alpha(0.92*shockFade))
+			for i := 0; i < 16; i++ {
+				ang := float64(i) * (2 * math.Pi / 16.0)
+				inner := 24 + easeSnappy(t)*74
+				outer := inner + (42+float32(i%3)*24)*(1-t*0.45)
+				p.Line(
+					cx+float32(math.Cos(ang))*inner,
+					impactY+float32(math.Sin(ang))*inner,
+					cx+float32(math.Cos(ang))*outer,
+					impactY+float32(math.Sin(ang))*outer,
+					2.6*(1-t*0.4),
+					theme.MillenniumGoldBright.Alpha(0.88*shockFade),
+				)
+			}
+		} else if it.ev.Amount >= 2500 {
+			ringFade := clamp01(1.0 - t*t)
+			rad := 22 + easeSnappy(t)*115
+			p.StrokePath(circlePath(cx, impactY, rad), 2.6*(1-t*0.5), theme.DuelCrimson.Alpha(0.76*ringFade))
+		}
+	}
+
 	// Spring pop scale overshoots slightly on impact then settles cleanly to 1.0
 	scale := float32(0.55) + 0.45*sp
+	if isLethal {
+		scale = float32(0.70) + 0.55*sp
+	}
 	if reduce {
 		scale = 1.0
 	}
@@ -998,6 +1129,13 @@ func (fx *DuelFX) paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, 
 	txt := fmt.Sprintf("%s%d", sign, it.ev.Amount)
 	l := p.ShapeText(txt, s.Of(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.LetterSpacing(1.0)), 0)
 	drawNum := func() {
+		if isLethal {
+			fb := p.ShapeText("FINAL BLOW", s.Of(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.LetterSpacing(1.8)), 0)
+			fbX := cx - fb.Width*0.5
+			fbY := cy - fb.Height - 6
+			p.Fill(ui.Rect{X: fbX - 8, Y: fbY - 3, W: fb.Width + 16, H: fb.Height + 6}, theme.DuelCrimson.Alpha(0.92*alpha), 5)
+			p.Text(fb, fbX, fbY, theme.MillenniumGoldBright.Alpha(alpha))
+		}
 		tx := cx - l.Width*0.5
 		p.Text(l, tx+2, cy+2, theme.ColorCanvas.Alpha(0.92*alpha))
 		p.Text(l, tx, cy, col.Alpha(alpha))
@@ -1116,18 +1254,19 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 	loc = loc &^ duel.LocOverlay
 	switch loc {
 	case duel.LocMZone:
-		// Left EMZ = Player M5 / Opponent M6 (col -2); Right EMZ = Player M6 / Opponent M5 (col +2)
+		// Left EMZ = Player M5 / Opponent M6 (col -1, directly between Opp M3 and Player M1)
+		// Right EMZ = Player M6 / Opponent M5 (col +1, directly between Opp M1 and Player M3)
 		if seq == 5 {
 			if con == 1 {
-				return atCell(2, 0)
+				return atCell(1, 0)
 			}
-			return atCell(-2, 0)
+			return atCell(-1, 0)
 		}
 		if seq == 6 {
 			if con == 1 {
-				return atCell(-2, 0)
+				return atCell(-1, 0)
 			}
-			return atCell(2, 0)
+			return atCell(1, 0)
 		}
 		idx := seq
 		if idx < 0 {
@@ -1145,9 +1284,14 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 			if con == 0 {
 				return atCell(-3, 1) // Player Field (Row 4, Left)
 			}
-			return atCell(3, -2) // Opp Field (Row 1, Right)
+			return atCell(3, -1) // Opp Field (Row 2, Right)
 		}
 		idx := seq
+		if seq == 6 {
+			idx = 0 // Left (Blue) Pendulum Scale
+		} else if seq == 7 {
+			idx = 4 // Right (Red) Pendulum Scale
+		}
 		if idx < 0 {
 			idx = 0
 		}
@@ -1167,12 +1311,12 @@ func zoneAnchor(r ui.Rect, con int, loc uint32, seq int) (float32, float32) {
 		if con == 0 {
 			return atCell(-3, 2) // Player Extra (Row 5, Left)
 		}
-		return atCell(-3, -1) // Opp Extra (Row 2, Left)
+		return atCell(3, -2) // Opp Extra (Row 1, Right)
 	case duel.LocGrave:
 		if con == 0 {
 			return atCell(3, 1) // Player GY (Row 4, Right)
 		}
-		return atCell(3, -1) // Opp GY (Row 2, Right)
+		return atCell(-3, -1) // Opp GY (Row 2, Left)
 	case duel.LocRemoved:
 		if con == 0 {
 			return atCell(3, 0) // Player Banished (Row 3, Right)
@@ -1216,6 +1360,8 @@ func summonMeta(ev duel.VisualEvent, lang string) (s.Color, string, string, bool
 		return theme.ColorAccent, i18n.T(lang, "duel.summon_link"), "link", true
 	case t&data.TypeRitual != 0:
 		return theme.ColorInk, i18n.T(lang, "duel.summon_ritual"), "ritual", true
+	case t&data.TypePendulum != 0 && ev.Kind == duel.VisualSpSummon:
+		return s.Hex("#34D399"), i18n.T(lang, "duel.summon_pendulum"), "pendulum", isBoss
 	case ev.Kind == duel.VisualSpSummon:
 		return theme.ColorAccent, i18n.T(lang, "duel.summon_special"), "special", isBoss
 	case ev.Kind == duel.VisualFlipSummon:
@@ -1223,6 +1369,61 @@ func summonMeta(ev duel.VisualEvent, lang string) (s.Color, string, string, bool
 	default:
 		return theme.ColorAccent, i18n.T(lang, "duel.summon_normal"), "normal", isBoss
 	}
+}
+
+// handtrapCutInMeta identifies iconic competitive handtraps and staples for fast ~0.48s chain micro-cut-ins.
+func handtrapCutInMeta(code uint32) (string, s.Color, bool) {
+	switch code {
+	case 14558127:
+		return "ASH BLOSSOM", s.Hex("#F472B6"), true
+	case 23434538:
+		return "MAXX \"C\"", s.Hex("#FACC15"), true
+	case 27204311:
+		return "NIBIRU", s.Hex("#FB923C"), true
+	case 10045474:
+		return "IMPERMANENCE", s.Hex("#C084FC"), true
+	case 97268402:
+		return "EFFECT VEILER", s.Hex("#60A5FA"), true
+	case 94145021:
+		return "DROLL & LOCK", s.Hex("#34D399"), true
+	case 42141493:
+		return "FUWALOS", s.Hex("#38BDF8"), true
+	case 90448279:
+		return "AA-ZEUS", s.Hex("#FDE047"), true
+	case 24224830:
+		return "CALLED BY", s.Hex("#A78BFA"), true
+	case 65681983:
+		return "CROSSOUT", s.Hex("#818CF8"), true
+	default:
+		return "", s.Color{}, false
+	}
+}
+
+// dragTiltDegrees converts horizontal drag delta/velocity into a clamped Balatro-style card tilt angle.
+func dragTiltDegrees(dx float32) float32 {
+	deg := dx * 0.045
+	if deg < -14 {
+		return -14
+	}
+	if deg > 14 {
+		return 14
+	}
+	return deg
+}
+
+// lpBumpScale returns a subtle value-change scale bump (1.00..1.16) while LP is rolling.
+func lpBumpScale(delta int) float32 {
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta <= 15 {
+		return 1.0
+	}
+	bump := float32(delta) / 2200.0
+	if bump > 0.16 {
+		bump = 0.16
+	}
+	return 1.0 + bump
 }
 
 func circlePath(cx, cy, rad float32) *ui.Path {

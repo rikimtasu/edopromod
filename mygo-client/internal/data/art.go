@@ -524,7 +524,7 @@ func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 	}
 	ac.mu.Unlock()
 
-	raw, err := os.ReadFile(filepath.Join(ac.root, "textures", name))
+	raw, err := os.ReadFile(ResolveOverlayPath(ac.root, "textures", name))
 	var decoded *ui.Bitmap
 	if err == nil && len(raw) > 64 {
 		decoded, _ = decodeBitmapBytes(raw)
@@ -637,17 +637,40 @@ func (ac *ArtCache) bumpVersion() {
 	}
 }
 
+// ClearCache drops cached card art and textures so toggling a mod overlay takes effect immediately.
+func (ac *ArtCache) ClearCache() {
+	ac.mu.Lock()
+	ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
+	ac.textures = make(map[string]*ui.Bitmap, 16)
+	ac.fieldArt = make(map[uint32]*ui.Bitmap)
+	ac.fullArt = make(map[uint32]*ui.Bitmap)
+	ac.lruOrder.Init()
+	ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
+	ac.failed = make(map[uint32]time.Time)
+	ac.mu.Unlock()
+	ac.bumpVersion()
+}
+
 func (ac *ArtCache) localPaths(id uint32, preferOCG bool) []string {
-	ocgJpg := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id))
-	ocgPng := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.png", id))
-	ocgWebP := filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.webp", id))
-	stdJpg := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id))
-	stdPng := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.png", id))
-	stdWebP := filepath.Join(ac.root, "pics", fmt.Sprintf("%d.webp", id))
-	if preferOCG {
-		return []string{ocgJpg, ocgPng, ocgWebP, stdJpg, stdPng, stdWebP}
+	var out []string
+	appendRoot := func(base string) {
+		ocgJpg := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.jpg", id))
+		ocgPng := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.png", id))
+		ocgWebP := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.webp", id))
+		stdJpg := filepath.Join(base, "pics", fmt.Sprintf("%d.jpg", id))
+		stdPng := filepath.Join(base, "pics", fmt.Sprintf("%d.png", id))
+		stdWebP := filepath.Join(base, "pics", fmt.Sprintf("%d.webp", id))
+		if preferOCG {
+			out = append(out, ocgJpg, ocgPng, ocgWebP, stdJpg, stdPng, stdWebP)
+		} else {
+			out = append(out, stdJpg, stdPng, stdWebP, ocgJpg, ocgPng, ocgWebP)
+		}
 	}
-	return []string{stdJpg, stdPng, stdWebP, ocgJpg, ocgPng, ocgWebP}
+	for _, ov := range EnabledOverlayDirs(ac.root) {
+		appendRoot(ov)
+	}
+	appendRoot(ac.root)
+	return out
 }
 
 func (ac *ArtCache) loadLocal(id uint32, preferOCG bool) *ui.Bitmap {

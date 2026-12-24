@@ -17,13 +17,14 @@ const (
 	JukeboxShuffle JukeboxMode = "shuffle"  // Shuffle through the full Jukebox library
 )
 
-// CustomAudioConfig stores user SE overrides, BGM category overrides, custom Jukebox tracks, and mode.
+// CustomAudioConfig stores user SE overrides, BGM category overrides, custom Jukebox tracks, mode, and active voicepack.
 type CustomAudioConfig struct {
 	SFXOverrides  map[string]string      `json:"sfx_overrides"`
 	BGMOverrides  map[BGMCategory]string `json:"bgm_overrides"`
 	JukeboxTracks []string               `json:"jukebox_tracks"`
 	JukeboxMode   JukeboxMode            `json:"jukebox_mode"`
 	LockedTrack   string                 `json:"locked_track,omitempty"`
+	VoicePack     string                 `json:"voice_pack,omitempty"`
 }
 
 // SFXInfo describes one configurable sound effect event for the Settings UI.

@@ -67,10 +67,17 @@ type SystemConfig struct {
 	StartDuelChainMode    string // "auto", "off", "on", "smart"
 	AutoResetChainOn      bool   // reset Chain ON back to default after a window/phase
 	MouseHoldChain        bool   // hold RMB to suppress chains, MMB/Side to force chains
-	AutoPickBlindFacedown bool   // auto-pick blind random face-down card prompts
-	OBSOverlayEnabled     bool   // enable local 127.0.0.1 OBS Browser-Source overlay
-	OBSOverlayPort        int    // loopback port for OBS overlay (default 47321)
-	StreamingMode         bool   // replace displayed player names with lore-friendly aliases (Playmaker / Challenger)
+	AutoPickBlindFacedown bool     // auto-pick blind random face-down card prompts
+	AutoSkipSingleTarget  bool     // auto-confirm mandatory 1-target card/tribute prompts
+	SelfChainBlacklist    []uint32 // card passcodes that auto-pass when chaining to own effects
+	CNSearchStandard      string   // "all", "nw", "official", "md"
+	ShowCNToolsInEnglish  bool     // show CN tri-standard search pills & subtitles even in English UI
+	OBSOverlayEnabled     bool     // enable local 127.0.0.1 OBS Browser-Source overlay
+	OBSOverlayPort        int      // loopback port for OBS overlay (default 47321)
+	StreamingMode         bool     // replace displayed player names with lore-friendly aliases (Playmaker / Challenger)
+	SuppressHeavyFX       bool     // zero-clutter speed mode: skip heavy cut-in/stomp duel animations
+	DistinctExtraSleeve   bool     // visually distinguish Extra Deck sleeve tint/border from Main Deck
+	BossCardCode          uint32   // global custom boss ace passcode that triggers climax BGM on summon
 	rawLines              []string
 	keyToLineIdx          map[string]int
 }
@@ -104,9 +111,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 		Skin:                  "Default",
 		StartDuelChainMode:    "auto",
 		AutoPickBlindFacedown: true,
+		AutoSkipSingleTarget:  true,
+		CNSearchStandard:      "all",
 		OBSOverlayEnabled:     false,
 		OBSOverlayPort:        47321,
 		StreamingMode:         false,
+		SuppressHeavyFX:       false,
+		DistinctExtraSleeve:   true,
+		BossCardCode:          0,
 		keyToLineIdx:          make(map[string]int),
 	}
 
@@ -271,6 +283,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.MouseHoldChain = v != "0"
 		case "auto_pick_blind_facedown":
 			cfg.AutoPickBlindFacedown = v != "0"
+		case "auto_skip_single_target":
+			cfg.AutoSkipSingleTarget = v != "0"
+		case "self_chain_blacklist":
+			cfg.SelfChainBlacklist = ParsePasscodeList(v)
+		case "cn_search_standard":
+			cfg.CNSearchStandard = NormalizeCNStandard(v)
+		case "show_cn_tools_in_english":
+			cfg.ShowCNToolsInEnglish = v == "1" || strings.EqualFold(v, "true")
 		case "obs_overlay_enabled":
 			cfg.OBSOverlayEnabled = v == "1" || strings.EqualFold(v, "true")
 		case "obs_overlay_port":
@@ -279,6 +299,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 			}
 		case "streaming_mode":
 			cfg.StreamingMode = v == "1" || strings.EqualFold(v, "true")
+		case "suppress_heavy_fx":
+			cfg.SuppressHeavyFX = v == "1" || strings.EqualFold(v, "true")
+		case "distinct_extra_sleeve":
+			cfg.DistinctExtraSleeve = v != "0" && !strings.EqualFold(v, "false")
+		case "boss_card_code":
+			if id, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32); err == nil {
+				cfg.BossCardCode = uint32(id)
+			}
 		}
 	}
 	return cfg
@@ -359,17 +387,55 @@ func (c *SystemConfig) Save() error {
 	set("auto_reset_chain_on", b2s(c.AutoResetChainOn))
 	set("mouse_hold_chain", b2s(c.MouseHoldChain))
 	set("auto_pick_blind_facedown", b2s(c.AutoPickBlindFacedown))
+	set("auto_skip_single_target", b2s(c.AutoSkipSingleTarget))
+	set("self_chain_blacklist", FormatPasscodeList(c.SelfChainBlacklist))
+	set("cn_search_standard", NormalizeCNStandard(c.CNSearchStandard))
+	set("show_cn_tools_in_english", b2s(c.ShowCNToolsInEnglish))
 	set("obs_overlay_enabled", b2s(c.OBSOverlayEnabled))
 	if c.OBSOverlayPort < 1024 || c.OBSOverlayPort > 65535 {
 		c.OBSOverlayPort = 47321
 	}
 	set("obs_overlay_port", strconv.Itoa(c.OBSOverlayPort))
 	set("streaming_mode", b2s(c.StreamingMode))
+	set("suppress_heavy_fx", b2s(c.SuppressHeavyFX))
+	set("distinct_extra_sleeve", b2s(c.DistinctExtraSleeve))
+	set("boss_card_code", strconv.FormatUint(uint64(c.BossCardCode), 10))
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(c.Path, []byte(strings.Join(c.rawLines, "\n")+"\n"), 0o644)
+}
+
+// ParsePasscodeList parses a comma-separated list of card passcodes into a deduplicated slice.
+func ParsePasscodeList(raw string) []uint32 {
+	seen := map[uint32]bool{}
+	var out []uint32
+	for _, part := range strings.Split(raw, ",") {
+		s := strings.TrimSpace(part)
+		if s == "" {
+			continue
+		}
+		if id, err := strconv.ParseUint(s, 10, 32); err == nil && id > 0 && !seen[uint32(id)] {
+			seen[uint32(id)] = true
+			out = append(out, uint32(id))
+		}
+	}
+	return out
+}
+
+// FormatPasscodeList formats card passcodes as a comma-separated string for system.conf.
+func FormatPasscodeList(codes []uint32) string {
+	if len(codes) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(codes))
+	for _, c := range codes {
+		if c > 0 {
+			parts = append(parts, strconv.FormatUint(uint64(c), 10))
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 const (

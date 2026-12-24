@@ -88,6 +88,13 @@ func (a *App) renderReplays() {
 					})
 				} else {
 					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Button("Combo Roadmap").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+							if a.SelectedReplay.Get() == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
+							}
+							a.ReplayRoadmapOpen.Set(!a.ReplayRoadmapOpen.Get())
+						})
 						ui.PrimaryButton(a.T("replays.export_video")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 							sel := a.SelectedReplay.Get()
 							if sel == "" {
@@ -412,6 +419,9 @@ func (a *App) renderReplays() {
 					})
 				})
 			})
+
+			// Replay Combo Roadmap Panel
+			a.renderReplayRoadmapPanel(padH)
 
 			// Selected Replay Quick-Tagging Footer Bar
 			ui.Dynamic(func() {
