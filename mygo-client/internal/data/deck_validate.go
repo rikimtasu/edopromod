@@ -64,24 +64,49 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 		count    int
 		limit    int
 	}
-	counts := make(map[uint32]*cardBucket, len(d.Main)+len(d.Extra)+len(d.Side))
+	counts := make(map[uint32]cardBucket, len(d.Main)+len(d.Extra)+len(d.Side))
 	extraInMain := 0
 	mainInExtra := 0
 
 	tally := func(ids []uint32, zone string) {
 		for _, id := range ids {
 			canon := id
-			name := fmt.Sprintf("#%d", id)
+			var c *Card
+			if hasDB {
+				c = db.Cards[id]
+				if c != nil {
+					canon = c.CanonicalID()
+				}
+			}
+			b, ok := counts[canon]
+			if ok {
+				if hasDB && c != nil && c.Type&TypeToken == 0 && c.Type&typeSkill == 0 {
+					if zone == "main" && c.IsExtra() {
+						extraInMain++
+					} else if zone == "extra" && !c.IsExtra() {
+						mainInExtra++
+					}
+					if bl != nil {
+						if lim := bl.LimitOf(c); lim < b.limit {
+							b.limit = lim
+						}
+					}
+				}
+				b.count++
+				counts[canon] = b
+				continue
+			}
+			var name string
 			lim := 3
 			if hasDB {
-				c := db.Cards[id]
 				if c == nil {
 					name = fmt.Sprintf("Unknown card #%d", id)
 					lim = 0
 				} else {
-					canon = c.CanonicalID()
 					if c.Name != "" {
 						name = c.Name
+					} else {
+						name = fmt.Sprintf("#%d", id)
 					}
 					if c.Type&TypeToken != 0 {
 						name = name + " (Token)"
@@ -100,15 +125,10 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 						}
 					}
 				}
+			} else {
+				name = fmt.Sprintf("#%d", id)
 			}
-			b, ok := counts[canon]
-			if !ok {
-				b = &cardBucket{sampleID: id, name: name, limit: lim}
-				counts[canon] = b
-			} else if lim < b.limit {
-				b.limit = lim
-			}
-			b.count++
+			counts[canon] = cardBucket{sampleID: id, name: name, count: 1, limit: lim}
 		}
 	}
 	tally(d.Main, "main")
@@ -150,15 +170,22 @@ func TrimBanlistViolations(d *Deck, db *CardDB, bl *Banlist) int {
 	if d == nil {
 		return 0
 	}
+	const typeSkill uint32 = 0x8000000
+	hasDB := db != nil && len(db.Cards) > 0
 	canonAndLimit := func(id uint32) (uint32, int) {
 		canon := id
 		lim := 3
-		if db != nil {
-			if c := db.Cards[id]; c != nil {
-				canon = c.CanonicalID()
-				if bl != nil {
-					lim = bl.LimitOf(c)
-				}
+		if hasDB {
+			c := db.Cards[id]
+			if c == nil {
+				return canon, 0
+			}
+			canon = c.CanonicalID()
+			if c.Type&TypeToken != 0 || c.Type&typeSkill != 0 {
+				return canon, 0
+			}
+			if bl != nil {
+				lim = bl.LimitOf(c)
 			}
 		}
 		return canon, lim
