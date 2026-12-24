@@ -365,8 +365,21 @@ func (s *DuelState) syncPileFromUpdate(player int, loc uint32, pile *[]*FieldCar
 		if fc == nil {
 			continue
 		}
-		if i < len(*pile) && (*pile)[i] != nil {
-			s.mergeAndSanitizeCard((*pile)[i], fc)
+		if i < len(*pile) {
+			if (*pile)[i] != nil {
+				s.mergeAndSanitizeCard((*pile)[i], fc)
+				continue
+			}
+			if fc.Pos == 0 {
+				if loc == LocGrave || (player == 0 && loc == LocHand) {
+					fc.Pos = PosFaceUpAttack
+				} else {
+					fc.Pos = PosFaceDownAttack
+				}
+			}
+			fc.Seq = i
+			s.sanitizeUpdatedCard(fc)
+			(*pile)[i] = fc
 		} else if fc.Code != 0 || fc.Pos != 0 || player == 1 {
 			if fc.Pos == 0 {
 				if loc == LocGrave || (player == 0 && loc == LocHand) {

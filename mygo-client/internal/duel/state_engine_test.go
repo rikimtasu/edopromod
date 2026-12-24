@@ -824,3 +824,87 @@ func TestMsgTossDiceAndCoinPopulateVisualState(t *testing.T) {
 		t.Fatalf("unexpected coin visual state: results=%v player=%d at=%v", st.LastCoinResults, st.LastCoinPlayer, st.LastCoinAt)
 	}
 }
+
+func TestMsgReloadFieldSpectatorNoNilPileCrash(t *testing.T) {
+	for _, compat := range []bool{true, false} {
+		name := "edopro"
+		if compat {
+			name = "compat"
+		}
+		t.Run(name, func(t *testing.T) {
+			st := NewDuelState(makeTestDB(), "Spectate", "P1", "P2", 8000)
+			st.IsOnline = true
+			st.CompatMode = compat
+
+			var buf []byte
+			appendCount := func(v uint32) {
+				if compat {
+					buf = append(buf, byte(v))
+				} else {
+					buf = binary.LittleEndian.AppendUint32(buf, v)
+				}
+			}
+			// duel_rule / duel_options
+			appendCount(5)
+			// Player 0 and Player 1
+			for p := 0; p < 2; p++ {
+				buf = binary.LittleEndian.AppendUint32(buf, uint32(8000-p*1000))
+				for seq := 0; seq < 7; seq++ {
+					buf = append(buf, 0)
+				}
+				for seq := 0; seq < 8; seq++ {
+					buf = append(buf, 0)
+				}
+				appendCount(35) // deck
+				appendCount(5)  // hand
+				appendCount(4)  // grave
+				appendCount(2)  // removed
+				appendCount(15) // extra
+				appendCount(0)  // extra_p_count
+			}
+
+			st.ApplyMessage(MsgReloadField, buf, compat)
+
+			// Verify counts are NOT truncated by remaining bytes at end of packet (especially for Player 1).
+			for p := 0; p < 2; p++ {
+				if st.DeckCount[p] != 35 {
+					t.Fatalf("player %d DeckCount = %d, want 35", p, st.DeckCount[p])
+				}
+				if len(st.Hand[p]) != 5 || len(st.Grave[p]) != 4 || len(st.Removed[p]) != 2 || len(st.Extra[p]) != 15 || st.ExtraCount[p] != 15 {
+					t.Fatalf("player %d unexpected zone lens: hand=%d gy=%d rm=%d ex=%d exCnt=%d",
+						p, len(st.Hand[p]), len(st.Grave[p]), len(st.Removed[p]), len(st.Extra[p]), st.ExtraCount[p])
+				}
+				for i, c := range st.Grave[p] {
+					if c == nil {
+						t.Fatalf("player %d Grave[%d] is nil", p, i)
+					}
+				}
+				for i, c := range st.Removed[p] {
+					if c == nil {
+						t.Fatalf("player %d Removed[%d] is nil", p, i)
+					}
+				}
+			}
+
+			// Simulate MSG_MOVE removing a card from Grave[1][0] and Removed[0][0] (used to panic on nil gc.Seq/rc.Seq).
+			var mv []byte
+			mv = binary.LittleEndian.AppendUint32(mv, 14558127)
+			if compat {
+				mv = append(mv, 1, byte(LocGrave), 0, byte(PosFaceUpAttack))
+				mv = append(mv, 1, byte(LocHand), 0, byte(PosFaceUpAttack))
+			} else {
+				mv = append(mv, 1, byte(LocGrave))
+				mv = binary.LittleEndian.AppendUint32(mv, 0)
+				mv = binary.LittleEndian.AppendUint32(mv, PosFaceUpAttack)
+				mv = append(mv, 1, byte(LocHand))
+				mv = binary.LittleEndian.AppendUint32(mv, 0)
+				mv = binary.LittleEndian.AppendUint32(mv, PosFaceUpAttack)
+			}
+			mv = binary.LittleEndian.AppendUint32(mv, 0)
+			st.ApplyMessage(MsgMove, mv, compat)
+			if len(st.Grave[1]) != 3 {
+				t.Fatalf("expected Grave[1] len 3 after move, got %d", len(st.Grave[1]))
+			}
+		})
+	}
+}

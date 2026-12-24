@@ -77,6 +77,9 @@ func (dc *DuelController) renderPileModal() {
 			var playableCards, otherCards []*duel.FieldCard
 			for i := len(filtered) - 1; i >= 0; i-- {
 				fc := filtered[i]
+				if fc == nil {
+					continue
+				}
 				if st != nil && len(st.ActionsForCard(fc.Con, fc.Loc, fc.Seq)) > 0 {
 					playableCards = append(playableCards, fc)
 				} else {

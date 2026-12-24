@@ -2240,6 +2240,21 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
 		s.pendingSummonMethod = ""
+		s.ChainStack = nil
+		s.TargetedZones = nil
+		s.ConfirmedZones = nil
+		readReloadCount := func() int {
+			var v uint32
+			if compat {
+				v = uint32(r.u8())
+			} else {
+				v = r.u32()
+			}
+			if v > 255 {
+				v = 255
+			}
+			return int(v)
+		}
 		if compat {
 			_ = r.u8()
 		} else {
@@ -2252,7 +2267,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.MZone[p][seq] = nil
 				if r.u8() != 0 {
 					pos := uint32(r.u8())
-					xyz := r.count(compat)
+					xyz := readReloadCount()
 					s.MZone[p][seq] = &FieldCard{Con: p, Loc: LocMZone, Seq: seq, Pos: pos, Overlays: make([]uint32, xyz)}
 				}
 			}
@@ -2266,19 +2281,33 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 					s.SZone[p][seq] = &FieldCard{Con: p, Loc: LocSZone, Seq: seq, Pos: pos}
 				}
 			}
-			s.DeckCount[p] = r.count(compat)
-			hCnt := r.count(compat)
+			s.DeckCount[p] = readReloadCount()
+			hCnt := readReloadCount()
 			s.Hand[p] = make([]*FieldCard, hCnt)
-			for k := 0; k < hCnt; k++ {
-				s.Hand[p][k] = &FieldCard{Con: p, Loc: LocHand, Seq: k, Pos: PosFaceUpAttack}
+			handPos := uint32(PosFaceUpAttack)
+			if p == 1 {
+				handPos = PosFaceDownAttack
 			}
-			gCnt := r.count(compat)
+			for k := 0; k < hCnt; k++ {
+				s.Hand[p][k] = &FieldCard{Con: p, Loc: LocHand, Seq: k, Pos: handPos}
+			}
+			gCnt := readReloadCount()
 			s.Grave[p] = make([]*FieldCard, gCnt)
-			rmCnt := r.count(compat)
+			for k := 0; k < gCnt; k++ {
+				s.Grave[p][k] = &FieldCard{Con: p, Loc: LocGrave, Seq: k, Pos: PosFaceUpAttack}
+			}
+			rmCnt := readReloadCount()
 			s.Removed[p] = make([]*FieldCard, rmCnt)
-			exCnt := r.count(compat)
+			for k := 0; k < rmCnt; k++ {
+				s.Removed[p][k] = &FieldCard{Con: p, Loc: LocRemoved, Seq: k, Pos: PosFaceUpAttack}
+			}
+			exCnt := readReloadCount()
 			s.ExtraCount[p] = exCnt
-			_ = r.count(compat) // extra pendulum count
+			s.Extra[p] = make([]*FieldCard, exCnt)
+			for k := 0; k < exCnt; k++ {
+				s.Extra[p][k] = &FieldCard{Con: p, Loc: LocExtra, Seq: k, Pos: PosFaceDownDefense}
+			}
+			_ = readReloadCount() // extra pendulum count
 		}
 		if s.LP[0] > s.StartLP {
 			s.StartLP = s.LP[0]
@@ -3159,7 +3188,9 @@ func (s *DuelState) removeFrom(con int, loc uint32, seq int) *FieldCard {
 			c := s.Extra[con][seq]
 			s.Extra[con] = append(s.Extra[con][:seq], s.Extra[con][seq+1:]...)
 			for i, ec := range s.Extra[con] {
-				ec.Seq = i
+				if ec != nil {
+					ec.Seq = i
+				}
 			}
 			return c
 		}
@@ -3181,7 +3212,9 @@ func (s *DuelState) removeFrom(con int, loc uint32, seq int) *FieldCard {
 			c := s.Hand[con][seq]
 			s.Hand[con] = append(s.Hand[con][:seq], s.Hand[con][seq+1:]...)
 			for i, hc := range s.Hand[con] {
-				hc.Seq = i
+				if hc != nil {
+					hc.Seq = i
+				}
 			}
 			return c
 		}
@@ -3190,7 +3223,9 @@ func (s *DuelState) removeFrom(con int, loc uint32, seq int) *FieldCard {
 			c := s.Grave[con][seq]
 			s.Grave[con] = append(s.Grave[con][:seq], s.Grave[con][seq+1:]...)
 			for i, gc := range s.Grave[con] {
-				gc.Seq = i
+				if gc != nil {
+					gc.Seq = i
+				}
 			}
 			return c
 		}
@@ -3199,7 +3234,9 @@ func (s *DuelState) removeFrom(con int, loc uint32, seq int) *FieldCard {
 			c := s.Removed[con][seq]
 			s.Removed[con] = append(s.Removed[con][:seq], s.Removed[con][seq+1:]...)
 			for i, rc := range s.Removed[con] {
-				rc.Seq = i
+				if rc != nil {
+					rc.Seq = i
+				}
 			}
 			return c
 		}

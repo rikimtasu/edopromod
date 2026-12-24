@@ -121,7 +121,11 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
 							)
 						}
-						ui.Text("Your side deck is submitted. The next game will begin automatically once your opponent finishes.").Style(
+						waitDesc := "Your side deck is submitted. The next game will begin automatically once your opponent finishes."
+						if lb.SelfSlot == 7 {
+							waitDesc = "Players are side decking. The next game will begin automatically once both players are ready."
+						}
+						ui.Text(waitDesc).Style(
 							s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
 						)
 					})

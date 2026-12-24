@@ -5101,6 +5101,9 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool) {
 		suppressFX := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
 		dragNow := dc.DraggingCard.Get()
 		for i, hc := range st.Hand[0] {
+			if hc == nil {
+				continue
+			}
 			idx := i
 			card := hc
 			actions := st.ActionsForCard(0, duel.LocHand, idx)
@@ -6477,10 +6480,12 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 }
 
 func topCard(pile []*duel.FieldCard) *duel.FieldCard {
-	if len(pile) == 0 {
-		return nil
+	for i := len(pile) - 1; i >= 0; i-- {
+		if pile[i] != nil {
+			return pile[i]
+		}
 	}
-	return pile[len(pile)-1]
+	return nil
 }
 
 func topVisibleCard(st *duel.DuelState, pile []*duel.FieldCard) *duel.FieldCard {

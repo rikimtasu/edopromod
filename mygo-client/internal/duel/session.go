@@ -1386,16 +1386,18 @@ func StartOnlineWithDispatch(
 		},
 		OnTimeLimit: func(player uint8, leftSec int) bool {
 			var p int
+			var isObserver bool
 			runOnUI(func() {
 				sess.mu.Lock()
 				p = st.mapPlayer(player)
 				st.TurnTimer[p] = leftSec
+				isObserver = sess.Lobby.SelfSlot == 7
 				sess.mu.Unlock()
 			})
 			if onChange != nil {
 				onChange()
 			}
-			return p == 0
+			return p == 0 && !isObserver
 		},
 		OnChat: func(sender, text string) {
 			runOnUI(func() {
@@ -1546,6 +1548,9 @@ func StartOnlineWithDispatch(
 				}
 				if msgType == MsgNewTurn && st.Turn >= 1 {
 					sess.openingDone = true
+				}
+				if sess.Lobby.SelfSlot == 7 {
+					return
 				}
 				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
 				if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
