@@ -182,3 +182,116 @@ func TestWebSocketServerConfigAndMyCardWatchParser(t *testing.T) {
 		t.Fatalf("unexpected watch room: %+v", rooms)
 	}
 }
+
+func TestUserConfigsMergeServersAndRepos(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	baseJSON := `{
+		"servers": [
+			{"name": "Base EDOPro", "address": "127.0.0.1", "duelport": 7911, "protocol": "edopro"},
+			{"name": "Base SrvPro", "address": "127.0.0.2", "duelport": 233, "protocol": "srvpro", "pinned_top": true}
+		],
+		"repos": [
+			{"url": "git-base-repo", "repo_name": "Base Repo", "repo_path": "./repositories/base"}
+		]
+	}`
+	userJSON := `{
+		"servers": [
+			{"name": "Base EDOPro Override", "address": "127.0.0.1", "duelport": 7911},
+			{"name": "Evolution Custom", "address": "server.evolutionygo.com", "duelport": 7911, "roomaddress": "server.evolutionygo.com", "roomlistprotocol": "http", "roomlistport": 7922}
+		],
+		"repos": [
+			{"url": "git-evo-lflist", "repo_name": "Evolution Banlists", "repo_path": "./repositories/evo"}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(cfgDir, "configs.json"), []byte(baseJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "user_configs.json"), []byte(userJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srvs := LoadServers(root)
+	if len(srvs) != 3 {
+		t.Fatalf("expected 3 merged servers, got %d: %+v", len(srvs), srvs)
+	}
+	if srvs[0].Name != "Base SrvPro" {
+		t.Fatalf("expected pinned_top server first, got %q", srvs[0].Name)
+	}
+	if srvs[1].Name != "Base EDOPro Override" || srvs[1].Protocol != "edopro" {
+		t.Fatalf("expected overridden server with default edopro protocol, got %+v", srvs[1])
+	}
+	if srvs[2].Name != "Evolution Custom" || srvs[2].Protocol != "edopro" {
+		t.Fatalf("expected appended Evolution server, got %+v", srvs[2])
+	}
+
+	repos := LoadRepos(root)
+	if len(repos) != 2 {
+		t.Fatalf("expected 2 merged repos, got %d", len(repos))
+	}
+	if repos[1].Name != "Evolution Banlists" {
+		t.Fatalf("expected merged user repo, got %+v", repos[1])
+	}
+}
+
+func TestServerScopedRoomCodeProfilesAndToggle(t *testing.T) {
+	evo := ServerConfig{Address: "server." + "evolutionygo" + ".com", DuelPort: 7911, Protocol: "edopro"}
+	s233 := ServerConfig{Address: "s1." + "ygo233" + ".com", DuelPort: 233, Protocol: "srvpro"}
+	koishi := ServerConfig{Address: "koishi." + "momobako" + ".com", DuelPort: 7210, Protocol: "srvpro"}
+	ignis := ServerConfig{Address: "eu." + "projectignis" + ".org", DuelPort: 7912, Protocol: "edopro"}
+
+	if !evo.SupportsRoomCodeBar() || evo.RoomCodeProfile() != "evolution" {
+		t.Fatalf("expected evolution profile, got %q", evo.RoomCodeProfile())
+	}
+	if !s233.SupportsRoomCodeBar() || s233.RoomCodeProfile() != "ygo233" {
+		t.Fatalf("expected ygo233 profile, got %q", s233.RoomCodeProfile())
+	}
+	if !koishi.SupportsRoomCodeBar() || koishi.RoomCodeProfile() != "koishi" {
+		t.Fatalf("expected koishi profile, got %q", koishi.RoomCodeProfile())
+	}
+	if ignis.SupportsRoomCodeBar() {
+		t.Fatalf("expected ProjectIgnis EDOPro to not show room-code bar")
+	}
+
+	hasChip := func(srv ServerConfig, code string) bool {
+		_, chips := RoomCodeChipsForServer(srv)
+		for _, c := range chips {
+			if c.Code == code {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasChip(evo, "BO5") || !hasChip(evo, "G") || !hasChip(evo, "EDISON") {
+		t.Fatal("expected Evolution chips to include BO5, G, EDISON")
+	}
+	if hasChip(s233, "BO5") || hasChip(s233, "AI") {
+		t.Fatal("233 server must not expose Evolution BO5 or Koishi AI chips")
+	}
+	if !hasChip(koishi, "AI") || hasChip(koishi, "BO5") {
+		t.Fatal("Koishi server should expose AI chip and not Evolution BO5")
+	}
+	if _, chips := RoomCodeChipsForServer(ignis); len(chips) != 0 {
+		t.Fatalf("expected 0 chips for ProjectIgnis, got %d", len(chips))
+	}
+
+	p := ToggleRoomCode("", "TCG")
+	if p != "TCG#" {
+		t.Fatalf("got %q, want TCG#", p)
+	}
+	p = ToggleRoomCode(p+"123", "M")
+	if p != "TCG,M#123" || !HasRoomCode(p, "TCG") || !HasRoomCode(p, "M") {
+		t.Fatalf("unexpected toggled pass: %q", p)
+	}
+	p = ToggleRoomCode(p, "TCG")
+	if p != "M#123" || HasRoomCode(p, "TCG") {
+		t.Fatalf("unexpected pass after removing TCG: %q", p)
+	}
+	p = ToggleRoomCode(p, "M")
+	if p != "123" {
+		t.Fatalf("unexpected pass after removing last code: %q", p)
+	}
+}

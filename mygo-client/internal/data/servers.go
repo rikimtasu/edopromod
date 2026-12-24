@@ -408,28 +408,245 @@ func DuelFlagRelay() uint64 { return duelRelay }
 // DuelFlagTCGSegoc returns the EDOPro DUEL_TCG_SEGOC_NONPUBLIC bitmask.
 func DuelFlagTCGSegoc() uint64 { return duelTCGSegocNonPublic }
 
+// RoomCodeChip represents a single server-scoped room-code toggle chip.
+type RoomCodeChip struct {
+	Code  string
+	Label string
+}
+
+// RoomCodeProfile classifies which password room-code dialect this server supports.
+// Returns "evolution", "ygo233", "koishi", "srvpro", or "" (none, e.g. ProjectIgnis EDOPro).
+func (s ServerConfig) RoomCodeProfile() string {
+	addr := strings.ToLower(strings.TrimSpace(s.Address))
+	switch {
+	case strings.Contains(addr, "evolutionygo.com"):
+		return "evolution"
+	case strings.Contains(addr, "ygo233.com"):
+		return "ygo233"
+	case strings.Contains(addr, "momobako.com"):
+		return "koishi"
+	case s.IsSrvPro():
+		return "srvpro"
+	default:
+		return ""
+	}
+}
+
+// SupportsRoomCodeBar reports whether this server accepts room-code password presets.
+func (s ServerConfig) SupportsRoomCodeBar() bool {
+	return s.RoomCodeProfile() != ""
+}
+
+// DefaultRoomCodeForServer returns a sensible default room code input when switching to srv.
+func DefaultRoomCodeForServer(srv ServerConfig) string {
+	switch srv.RoomCodeProfile() {
+	case "evolution":
+		return "TCG,M#"
+	case "ygo233":
+		return "M"
+	case "koishi", "srvpro":
+		return "M#"
+	default:
+		return ""
+	}
+}
+
+// RoomCodeChipsForServer returns the server-scoped room-code chips valid ONLY for srv.
+func RoomCodeChipsForServer(srv ServerConfig) (string, []RoomCodeChip) {
+	switch srv.RoomCodeProfile() {
+	case "evolution":
+		return "Evolution Codes", []RoomCodeChip{
+			{Code: "TCG", Label: "TCG"},
+			{Code: "OCG", Label: "OCG"},
+			{Code: "G", Label: "Genesys"},
+			{Code: "BO5", Label: "Bo5"},
+			{Code: "M", Label: "Match"},
+			{Code: "S", Label: "Single"},
+			{Code: "EDISON", Label: "Edison"},
+			{Code: "GOAT", Label: "GOAT"},
+			{Code: "MD", Label: "Master Duel"},
+			{Code: "PRE", Label: "Pre-rel"},
+			{Code: "TOOT", Label: "TCG+OCG"},
+			{Code: "OTTO", Label: "OCG+TCG"},
+			{Code: "HAT", Label: "HAT"},
+			{Code: "GX", Label: "GX"},
+			{Code: "TENGU", Label: "Tengu"},
+			{Code: "JTP", Label: "JTP"},
+			{Code: "TCGART", Label: "Custom TCG"},
+			{Code: "OCGART", Label: "Custom OCG"},
+			{Code: "NC", Label: "No Check"},
+			{Code: "NS", Label: "No Shuffle"},
+		}
+	case "ygo233":
+		return "233 Codes", []RoomCodeChip{
+			{Code: "M", Label: "Match"},
+			{Code: "S", Label: "Single"},
+			{Code: "T", Label: "2v2 Tag"},
+			{Code: "OT", Label: "OCG+TCG"},
+			{Code: "TO", Label: "TCG Only"},
+			{Code: "NF", Label: "No Banlist"},
+			{Code: "NC", Label: "No Check"},
+			{Code: "NS", Label: "No Shuffle"},
+			{Code: "NU", Label: "No Unique"},
+			{Code: "MR3", Label: "MR3"},
+			{Code: "LP4000", Label: "4000 LP"},
+			{Code: "TM10", Label: "10m Turn"},
+			{Code: "ST8", Label: "Start 8"},
+			{Code: "DR2", Label: "Draw 2"},
+		}
+	case "koishi":
+		return "Koishi Codes", []RoomCodeChip{
+			{Code: "M", Label: "Match"},
+			{Code: "S", Label: "Single"},
+			{Code: "T", Label: "2v2 Tag"},
+			{Code: "AI", Label: "Server AI"},
+			{Code: "OT", Label: "OCG+TCG"},
+			{Code: "TO", Label: "TCG Only"},
+			{Code: "NF", Label: "No Banlist"},
+			{Code: "NC", Label: "No Check"},
+			{Code: "NS", Label: "No Shuffle"},
+			{Code: "MR3", Label: "MR3"},
+		}
+	case "srvpro":
+		return "SrvPro Codes", []RoomCodeChip{
+			{Code: "M", Label: "Match"},
+			{Code: "S", Label: "Single"},
+			{Code: "T", Label: "2v2 Tag"},
+			{Code: "OT", Label: "OCG+TCG"},
+			{Code: "TO", Label: "TCG Only"},
+			{Code: "NF", Label: "No Banlist"},
+			{Code: "NC", Label: "No Check"},
+			{Code: "NS", Label: "No Shuffle"},
+		}
+	default:
+		return "", nil
+	}
+}
+
+func splitRoomCodePass(raw string) ([]string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, ""
+	}
+	var codePart, roomName string
+	if idx := strings.Index(trimmed, "#"); idx >= 0 {
+		codePart = strings.TrimSpace(trimmed[:idx])
+		roomName = trimmed[idx+1:]
+	} else {
+		codePart = trimmed
+	}
+	if codePart == "" {
+		return nil, roomName
+	}
+	parts := strings.Split(codePart, ",")
+	codes := make([]string, 0, len(parts))
+	for _, p := range parts {
+		c := strings.TrimSpace(p)
+		if c != "" {
+			codes = append(codes, c)
+		}
+	}
+	return codes, roomName
+}
+
+// HasRoomCode reports whether code is present in the comma-separated prefix of pass.
+func HasRoomCode(pass, code string) bool {
+	codes, _ := splitRoomCodePass(pass)
+	for _, c := range codes {
+		if strings.EqualFold(c, code) {
+			return true
+		}
+	}
+	return false
+}
+
+// ToggleRoomCode toggles code in the prefix of a room password (CODE1,CODE2#RoomName),
+// preserving any trailing room name after '#'.
+func ToggleRoomCode(pass, code string) string {
+	codes, roomName := splitRoomCodePass(pass)
+	target := strings.TrimSpace(code)
+	if target == "" {
+		return pass
+	}
+	found := false
+	next := make([]string, 0, len(codes)+1)
+	for _, c := range codes {
+		if strings.EqualFold(c, target) {
+			found = true
+			continue
+		}
+		next = append(next, c)
+	}
+	if !found {
+		next = append(next, target)
+	}
+	if len(next) == 0 {
+		return roomName
+	}
+	return strings.Join(next, ",") + "#" + roomName
+}
+
 type configsFile struct {
 	Servers []ServerConfig `json:"servers"`
 }
 
-// LoadServers parses config/configs.json and sorts pinned_top servers first.
+func serverMergeKey(s ServerConfig) string {
+	proto := strings.ToLower(strings.TrimSpace(s.Protocol))
+	if proto == "" {
+		proto = "edopro"
+	}
+	return fmt.Sprintf("%s:%d:%s", strings.ToLower(strings.TrimSpace(s.Address)), s.DuelPort, proto)
+}
+
+// LoadServers parses config/configs.json, merges config/user_configs.json if present,
+// and sorts pinned_top servers first.
 func LoadServers(root string) []ServerConfig {
+	var servers []ServerConfig
 	p := filepath.Join(root, "config", "configs.json")
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return defaultServers()
+	if raw, err := os.ReadFile(p); err == nil {
+		var cf configsFile
+		if err := json.Unmarshal(raw, &cf); err == nil && len(cf.Servers) > 0 {
+			servers = cf.Servers
+		}
 	}
-	var cf configsFile
-	if err := json.Unmarshal(raw, &cf); err != nil || len(cf.Servers) == 0 {
-		return defaultServers()
+	if len(servers) == 0 {
+		servers = defaultServers()
 	}
-	sort.SliceStable(cf.Servers, func(i, j int) bool {
-		if cf.Servers[i].PinnedTop != cf.Servers[j].PinnedTop {
-			return cf.Servers[i].PinnedTop
+
+	// Merge vanilla EDOPro user_configs.json (e.g. EvolutionYGO generator output) without overwriting configs.json.
+	userPath := filepath.Join(root, "config", "user_configs.json")
+	if raw, err := os.ReadFile(userPath); err == nil {
+		var ucf configsFile
+		if err := json.Unmarshal(raw, &ucf); err == nil && len(ucf.Servers) > 0 {
+			idxByKey := make(map[string]int, len(servers))
+			for i, sv := range servers {
+				idxByKey[serverMergeKey(sv)] = i
+			}
+			for _, usv := range ucf.Servers {
+				if strings.TrimSpace(usv.Address) == "" || usv.DuelPort <= 0 {
+					continue
+				}
+				if strings.TrimSpace(usv.Protocol) == "" {
+					usv.Protocol = "edopro"
+				}
+				key := serverMergeKey(usv)
+				if idx, exists := idxByKey[key]; exists {
+					servers[idx] = usv
+				} else {
+					idxByKey[key] = len(servers)
+					servers = append(servers, usv)
+				}
+			}
+		}
+	}
+
+	sort.SliceStable(servers, func(i, j int) bool {
+		if servers[i].PinnedTop != servers[j].PinnedTop {
+			return servers[i].PinnedTop
 		}
 		return false
 	})
-	return cf.Servers
+	return servers
 }
 
 func defaultServers() []ServerConfig {
@@ -501,77 +718,79 @@ func ProbeServers(ctx context.Context, servers []ServerConfig) []ServerConfig {
 	return out
 }
 
-// SrvProPresets returns standard MyCard / SrvPro quick-join room presets.
+func makePresetRoom(pass, allowed string, allowedRule int, mode string, t1, t2, bo int, rule, banlist, notes string) RoomInfo {
+	return RoomInfo{
+		ID:           pass,
+		Name:         pass,
+		Pass:         pass,
+		AllowedCards: allowed,
+		AllowedRule:  allowedRule,
+		Mode:         mode,
+		Team1:        t1,
+		Team2:        t2,
+		BestOf:       bo,
+		Rule:         rule,
+		Banlist:      banlist,
+		Players:      pass,
+		Notes:        notes,
+		Status:       "Open",
+		IsPreset:     true,
+	}
+}
+
+// PresetsForServer returns quick-join room presets scoped strictly to srv's supported syntax.
+func PresetsForServer(srv ServerConfig) []RoomInfo {
+	switch srv.RoomCodeProfile() {
+	case "evolution":
+		return []RoomInfo{
+			makePresetRoom("TCG,M#", "TCG", 1, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "TCG Latest", "Evolution TCG Match (Bo3)"),
+			makePresetRoom("OCG,S#", "OCG", 0, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "Evolution OCG Single"),
+			makePresetRoom("G#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "Genesys", "Genesys 100", "Evolution Genesys Format (100 pts)"),
+			makePresetRoom("BO5#", "OCG/TCG", 2, "[1vs1] (best of 5)", 1, 1, 5, "MR 5", "TCG Latest", "Evolution Best of 5 Match"),
+			makePresetRoom("EDISON#", "TCG", 1, "[1vs1]", 1, 1, 1, "Edison", "Edison", "Evolution Traditional Edison (Original Erratas)"),
+			makePresetRoom("GOAT#", "TCG", 1, "[1vs1]", 1, 1, 1, "GOAT", "GOAT", "Evolution Traditional GOAT"),
+			makePresetRoom("MD,M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "Master Duel", "Evolution Master Duel Format"),
+			makePresetRoom("PRE,M#", "Prerelease", 3, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "TCG Latest", "Evolution Pre-release TCG Cards"),
+			makePresetRoom("TOOT,M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "TCG Latest", "Evolution TCG Banlist + OCG Cards"),
+			makePresetRoom("OTTO,M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "OCG Latest", "Evolution OCG Banlist + TCG Cards"),
+			makePresetRoom("HAT,S#", "TCG", 1, "[1vs1]", 1, 1, 1, "HAT", "HAT", "Evolution Traditional HAT"),
+			makePresetRoom("GX,S#", "TCG", 1, "[1vs1]", 1, 1, 1, "GX", "GX", "Evolution Official GX"),
+			makePresetRoom("TENGU,M#", "TCG", 1, "[1vs1] (best of 3)", 1, 1, 3, "Tengu", "Tengu", "Evolution Traditional Tengu Plant"),
+			makePresetRoom("JTP#", "TCG", 1, "[1vs1]", 1, 1, 1, "JTP", "JTP", "Evolution Classic Joey The Passion"),
+		}
+	case "ygo233":
+		return []RoomInfo{
+			makePresetRoom("M", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "OCG Latest", "233 Random Match (Bo3, MR 5)"),
+			makePresetRoom("S", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "233 Random Single (MR 5)"),
+			makePresetRoom("T", "OCG/TCG", 2, "[2vs2]", 2, 2, 1, "MR 5", "OCG Latest", "233 Random 2v2 Tag (16000 LP)"),
+			makePresetRoom("M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "OCG Latest", "233 Private Match Room"),
+			makePresetRoom("OT#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "233 OCG+TCG Cards (OCG Banlist)"),
+			makePresetRoom("TO#", "TCG", 1, "[1vs1]", 1, 1, 1, "MR 5", "TCG Latest", "233 Pure TCG (TCG Banlist)"),
+			makePresetRoom("M,NF#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "N/A", "233 Match No Banlist"),
+			makePresetRoom("T,MR3#", "OCG/TCG", 2, "[2vs2]", 2, 2, 1, "MR 3", "OCG Latest", "233 2v2 Tag (Master Rule 3)"),
+		}
+	case "koishi":
+		return []RoomInfo{
+			makePresetRoom("M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "OCG Latest", "Koishi Match (Bo3, MR 5, 8000 LP)"),
+			makePresetRoom("S#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "Koishi Single Duel (MR 5, 8000 LP)"),
+			makePresetRoom("T#", "OCG/TCG", 2, "[2vs2]", 2, 2, 1, "MR 5", "OCG Latest", "Koishi 2v2 Tag Duel (MR 5)"),
+			makePresetRoom("AI#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "KoishiPro Server AI Duel"),
+			makePresetRoom("OT#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "Koishi OCG+TCG Cards (OCG Banlist)"),
+			makePresetRoom("M,NF#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "N/A", "Koishi Match No Banlist"),
+		}
+	default:
+		return SrvProPresets()
+	}
+}
+
+// SrvProPresets returns generic SrvPro quick-join room presets.
 func SrvProPresets() []RoomInfo {
 	return []RoomInfo{
-		{
-			ID:           "M#",
-			Name:         "M#",
-			Pass:         "M#",
-			AllowedCards: "OCG/TCG",
-			AllowedRule:  2,
-			Mode:         "[1vs1] (best of 3)",
-			Team1:        1,
-			Team2:        1,
-			BestOf:       3,
-			Rule:         "MR 5",
-			Banlist:      "OCG Latest",
-			Players:      "M#",
-			Notes:        "SrvPro Match (Best of 3, MR 5, 8000 LP)",
-			Status:       "Open",
-			IsPreset:     true,
-		},
-		{
-			ID:           "S#",
-			Name:         "S#",
-			Pass:         "S#",
-			AllowedCards: "OCG/TCG",
-			AllowedRule:  2,
-			Mode:         "[1vs1]",
-			Team1:        1,
-			Team2:        1,
-			BestOf:       1,
-			Rule:         "MR 5",
-			Banlist:      "OCG Latest",
-			Players:      "S#",
-			Notes:        "SrvPro Single Duel (MR 5, 8000 LP)",
-			Status:       "Open",
-			IsPreset:     true,
-		},
-		{
-			ID:           "T#",
-			Name:         "T#",
-			Pass:         "T#",
-			AllowedCards: "OCG/TCG",
-			AllowedRule:  2,
-			Mode:         "[2vs2]",
-			Team1:        2,
-			Team2:        2,
-			BestOf:       1,
-			Rule:         "MR 5",
-			Banlist:      "OCG Latest",
-			Players:      "T#",
-			Notes:        "SrvPro 2v2 Tag Duel (MR 5)",
-			Status:       "Open",
-			IsPreset:     true,
-		},
-		{
-			ID:           "AI#",
-			Name:         "AI#",
-			Pass:         "AI#",
-			AllowedCards: "OCG/TCG",
-			AllowedRule:  2,
-			Mode:         "[1vs1]",
-			Team1:        1,
-			Team2:        1,
-			BestOf:       1,
-			Rule:         "MR 5",
-			Banlist:      "OCG Latest",
-			Players:      "AI#",
-			Notes:        "SrvPro Server AI Duel",
-			Status:       "Open",
-			IsPreset:     true,
-		},
+		makePresetRoom("M#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "OCG Latest", "SrvPro Match (Best of 3, MR 5, 8000 LP)"),
+		makePresetRoom("S#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "SrvPro Single Duel (MR 5, 8000 LP)"),
+		makePresetRoom("T#", "OCG/TCG", 2, "[2vs2]", 2, 2, 1, "MR 5", "OCG Latest", "SrvPro 2v2 Tag Duel (MR 5)"),
+		makePresetRoom("OT#", "OCG/TCG", 2, "[1vs1]", 1, 1, 1, "MR 5", "OCG Latest", "SrvPro OCG+TCG Cards (OCG Banlist)"),
+		makePresetRoom("M,NF#", "OCG/TCG", 2, "[1vs1] (best of 3)", 1, 1, 3, "MR 5", "N/A", "SrvPro Match No Banlist"),
 	}
 }
 
@@ -712,11 +931,11 @@ func ParseMyCardWatchJSON(raw []byte) ([]RoomInfo, error) {
 // FetchRooms queries live EDOPro JSON rooms, MyCard watch rooms, or returns SrvPro quick-join presets.
 func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, string, error) {
 	if srv.IsSrvPro() && strings.EqualFold(srv.RoomListType, "preset_only") {
-		label := "SrvPro Quick-Join Rooms (TCP Verified)"
+		label := "Quick-Join Presets (TCP Verified)"
 		if srv.IsWebSocket() {
-			label = "SrvPro Quick-Join Rooms (WebSocket)"
+			label = "Quick-Join Presets (WebSocket)"
 		}
-		return SrvProPresets(), label, nil
+		return PresetsForServer(srv), label, nil
 	}
 	if strings.EqualFold(srv.RoomListType, "mycard_watch") {
 		proto := srv.RoomListProtocol
@@ -746,7 +965,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 				}
 			}
 		}
-		return SrvProPresets(), "MyCard Watch List unreachable (SrvPro Quick-Join fallback)", nil
+		return PresetsForServer(srv), "MyCard Watch List unreachable (Quick-Join fallback)", nil
 	}
 
 	proto := srv.RoomListProtocol
@@ -769,7 +988,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		if srv.IsSrvPro() {
-			return SrvProPresets(), "SrvPro Quick-Join Fallback", nil
+			return PresetsForServer(srv), "Quick-Join Fallback", nil
 		}
 		return nil, "", err
 	}
@@ -779,7 +998,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	resp, err := client.Do(req)
 	if err != nil {
 		if srv.IsSrvPro() {
-			return SrvProPresets(), "SrvPro Quick-Join Fallback (HTTP unreachable)", nil
+			return PresetsForServer(srv), "Quick-Join Fallback (HTTP unreachable)", nil
 		}
 		return nil, "", err
 	}
@@ -787,7 +1006,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 
 	if resp.StatusCode != 200 {
 		if srv.IsSrvPro() {
-			return SrvProPresets(), fmt.Sprintf("SrvPro Quick-Join Fallback (HTTP %d)", resp.StatusCode), nil
+			return PresetsForServer(srv), fmt.Sprintf("Quick-Join Fallback (HTTP %d)", resp.StatusCode), nil
 		}
 		return nil, "", fmt.Errorf("server returned HTTP %d", resp.StatusCode)
 	}

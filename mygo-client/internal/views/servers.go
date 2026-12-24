@@ -71,6 +71,7 @@ func (a *App) renderServers() {
 									s.Hover(s.Background(theme.ColorSurfaceHover)),
 								).OnClick(func() {
 									a.SelectedServer.Set(idx)
+									a.CustomRoomPass.Set(data.DefaultRoomCodeForServer(srv))
 									a.RefreshRooms()
 								}).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(46), s.Background(borderL), s.Shrink(0))
@@ -154,6 +155,7 @@ func (a *App) renderCompactServerBar() {
 			for i, sv := range srvs {
 				if sv.Name == picked && i != a.SelectedServer.Get() {
 					a.SelectedServer.Set(i)
+					a.CustomRoomPass.Set(data.DefaultRoomCodeForServer(sv))
 					a.RefreshRooms()
 					break
 				}
@@ -208,7 +210,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 			if compact {
 				ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(116))
 				ui.Dynamic(func() {
-					if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+					if srv, ok := a.selectedServerConfig(); ok && srv.SupportsRoomCodeBar() {
 						ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room")).Style(s.Grow(1), s.MinWidth(72))
 						ui.PrimaryButton(a.T("servers.join")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 							a.joinSelectedServerRoom(0, a.CustomRoomPass.Get(), "Custom")
@@ -229,8 +231,8 @@ func (a *App) renderRoomsToolbar(compact bool) {
 
 			ui.TextInput(a.SetNickname).Placeholder(a.T("servers.nickname")).Style(s.Width(148))
 			ui.Dynamic(func() {
-				if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
-					ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room_pass")).Style(s.Width(136))
+				if srv, ok := a.selectedServerConfig(); ok && srv.SupportsRoomCodeBar() {
+					ui.TextInput(a.CustomRoomPass).Placeholder(a.T("servers.room_pass")).Style(s.Width(164))
 					ui.PrimaryButton(a.T("servers.join")).OnClick(func() {
 						a.joinSelectedServerRoom(0, a.CustomRoomPass.Get(), "Custom")
 					})
@@ -245,6 +247,77 @@ func (a *App) renderRoomsToolbar(compact bool) {
 			ui.Spacer()
 			ui.TextInput(a.RoomFilter).Placeholder(a.T("servers.filter")).Style(s.Width(180))
 			ui.Button(a.T("common.refresh")).OnClick(func() { a.RefreshRooms() })
+		})
+
+		// Server-Scoped Room-Code Preset Builder (only shown on servers that support password room codes)
+		ui.Dynamic(func() {
+			srv, ok := a.selectedServerConfig()
+			if !ok || !srv.SupportsRoomCodeBar() {
+				return
+			}
+			label, chips := data.RoomCodeChipsForServer(srv)
+			if len(chips) == 0 {
+				return
+			}
+			curPass := a.CustomRoomPass.Get()
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Padding(2, padH, theme.Sp1, padH),
+				s.Wrap(true),
+				s.Align(s.Center),
+				s.Gap(6),
+			).Children(func() {
+				ui.Text(label+":").Style(
+					s.FontSize(theme.TypeXS),
+					s.FontWeight(s.Semibold),
+					s.TextColor(theme.InkMuted),
+					s.Shrink(0),
+				)
+				for _, ch := range chips {
+					chip := ch
+					active := data.HasRoomCode(curPass, chip.Code)
+					bg := theme.ColorCanvas
+					bc := theme.ColorBorder
+					fg := theme.InkSecondary
+					if active {
+						bg = theme.AccentSubtle
+						bc = theme.ColorAccent
+						fg = theme.ColorAccent
+					}
+					ui.Box().Style(
+						s.Padding(2, 8),
+						s.Radius(4),
+						s.Background(bg),
+						s.BorderWidth(1),
+						s.BorderColor(bc),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorSurfaceHover)),
+					).OnClick(func() {
+						a.CustomRoomPass.Set(data.ToggleRoomCode(a.CustomRoomPass.Get(), chip.Code))
+					}).Children(func() {
+						ui.Text(chip.Code + " · " + chip.Label).Style(
+							s.FontSize(theme.TypeXS),
+							s.FontWeight(s.Semibold),
+							s.TextColor(fg),
+						)
+					})
+				}
+				if strings.TrimSpace(curPass) != "" {
+					ui.Box().Style(
+						s.Padding(2, 8),
+						s.Radius(4),
+						s.Background(theme.ColorCanvas),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorSurfaceHover)),
+					).OnClick(func() {
+						a.CustomRoomPass.Set("")
+					}).Children(func() {
+						ui.Text("Clear").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					})
+				}
+			})
 		})
 
 		// Row 2: Vanilla EDOPro Filter Bar (Allowed Cards, Forbidden List, Relay, Show locked/started rooms)

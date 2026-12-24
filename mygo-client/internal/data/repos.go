@@ -27,16 +27,49 @@ type configsRepoWrapper struct {
 	Repos []RepoInfo `json:"repos"`
 }
 
-// LoadRepos loads configured Project Ignis repositories from config/configs.json and inspects their local git status.
+// LoadRepos loads configured repositories from config/configs.json and merges config/user_configs.json if present.
 func LoadRepos(root string) []RepoInfo {
-	raw, err := os.ReadFile(filepath.Join(root, "config", "configs.json"))
-	if err != nil {
+	var repos []RepoInfo
+	if raw, err := os.ReadFile(filepath.Join(root, "config", "configs.json")); err == nil {
+		var wrap configsRepoWrapper
+		if err := json.Unmarshal(raw, &wrap); err == nil {
+			repos = append(repos, wrap.Repos...)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "config", "user_configs.json")); err == nil {
+		var uwrap configsRepoWrapper
+		if err := json.Unmarshal(raw, &uwrap); err == nil && len(uwrap.Repos) > 0 {
+			seen := make(map[string]int, len(repos))
+			for i, r := range repos {
+				key := strings.ToLower(strings.TrimSpace(r.URL))
+				if key == "" {
+					key = strings.ToLower(strings.TrimSpace(r.RepoPath))
+				}
+				if key != "" {
+					seen[key] = i
+				}
+			}
+			for _, ur := range uwrap.Repos {
+				key := strings.ToLower(strings.TrimSpace(ur.URL))
+				if key == "" {
+					key = strings.ToLower(strings.TrimSpace(ur.RepoPath))
+				}
+				if key == "" {
+					continue
+				}
+				if idx, ok := seen[key]; ok {
+					repos[idx] = ur
+				} else {
+					seen[key] = len(repos)
+					repos = append(repos, ur)
+				}
+			}
+		}
+	}
+	if len(repos) == 0 {
 		return nil
 	}
-	var wrap configsRepoWrapper
-	if err := json.Unmarshal(raw, &wrap); err != nil {
-		return nil
-	}
+	wrap := configsRepoWrapper{Repos: repos}
 	for i := range wrap.Repos {
 		r := &wrap.Repos[i]
 		rel := strings.TrimPrefix(r.RepoPath, "./")
