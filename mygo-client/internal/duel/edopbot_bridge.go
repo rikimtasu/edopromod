@@ -230,11 +230,6 @@ func EncodeHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, f
 	return buf
 }
 
-// EncodeClassicHostInfo encodes the 32-byte classic YGOPro HostInfo wire struct with MR5 defaults.
-func EncodeClassicHostInfo(startLP uint32, noShuffle bool) []byte {
-	return EncodeClassicHostInfoWithRules(startLP, noShuffle, DUEL_MODE_MR5, 5)
-}
-
 // EncodeClassicHostInfoWithRules encodes the 32-byte classic YGOPro HostInfo wire struct with custom Master Rule flags.
 func EncodeClassicHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, duelRule uint8) []byte {
 	if startLP == 0 {
@@ -802,12 +797,6 @@ func generateRandomPass(n int) string {
 		out[i] = alphabet[int(buf[i])%len(alphabet)]
 	}
 	return string(out)
-}
-
-// maskDrawForOpponent returns a copy of an EDOPro MSG_DRAW payload with card codes zeroed
-// so edopbot sees opponent draw count without peeking at hidden cards.
-func maskDrawForOpponent(payload []byte) []byte {
-	return maskDrawForOpponentCore(payload, CoreEDOPro)
 }
 
 // maskDrawForOpponentCore masks hidden opponent draw card codes for either EDOPro or classic YGOPro.

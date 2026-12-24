@@ -344,45 +344,6 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	return res
 }
 
-// SpawnBotClient starts edopbot.exe connecting to host:port with the requested deck or autobuild archetype.
-func (r *Runner) SpawnBotClient(ctx context.Context, host string, port int, pass, botName, deckPath, autobuildQuery, format string) (*exec.Cmd, error) {
-	_, edopBotExe, _ := r.paths()
-	if edopBotExe == "" {
-		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/")
-	}
-	args := []string{
-		"-host", host,
-		"-port", strconv.Itoa(port),
-		"-name", nonEmpty(botName, "EDOPBot"),
-	}
-	if pass != "" {
-		args = append(args, "-pass", pass)
-	}
-	if autobuildQuery != "" {
-		args = append(args, "-autobuild", autobuildQuery, "-format", nonEmpty(format, "ocg"))
-	} else if deckPath != "" {
-		args = append(args, "-deck", deckPath, "-format", nonEmpty(format, "ocg"))
-	} else {
-		args = append(args, "-autobuild", "Blue-Eyes", "-format", nonEmpty(format, "ocg"))
-	}
-	args = append(args, "-cdb", r.cdbPath())
-	if sc := r.scriptsDir(); sc != "" {
-		args = append(args, "-scripts", sc)
-	}
-	if lf := r.lflistsDir(); lf != "" {
-		args = append(args, "-lflists", lf)
-	}
-	if idx := r.indexPath(); fileExists(idx) {
-		args = append(args, "-index", idx)
-	}
-	cmd := exec.CommandContext(ctx, edopBotExe, args...)
-	cmd.Dir = r.Root
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	return cmd, nil
-}
-
 func nonEmpty(v, fallback string) string {
 	if strings.TrimSpace(v) == "" {
 		return fallback

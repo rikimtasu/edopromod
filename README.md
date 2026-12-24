@@ -99,7 +99,6 @@ EDOProMod downloads card artwork on demand and caches it locally in `pics/` and 
 
 ### Prerequisites
 - **Go 1.27+** (for `mygo-client`)
-- **Meson + Ninja + C++20 compiler** (optional, only if rebuilding `ocgcore64.dll` or the legacy C++ `gframe` client)
 
 ### Build the MyGo GPU Client (`edopromod-mygo.exe`)
 ```powershell
@@ -107,12 +106,6 @@ cd mygo-client
 go vet ./...
 go test ./internal/audio ./internal/data ./internal/i18n
 go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../build/edopromod-mygo.exe .
-```
-
-### Build `ocgcore` / Legacy C++ Client (Optional)
-```powershell
-meson setup build
-ninja -C build
 ```
 
 ---

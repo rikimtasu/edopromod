@@ -373,7 +373,6 @@ func (c *NetClient) SendToDuelist() error      { return c.sendPacket(CTOSHSToDue
 func (c *NetClient) SendToObserver() error     { return c.sendPacket(CTOSHSToObserver, nil) }
 func (c *NetClient) SendKick(slot uint8) error { return c.sendPacket(CTOSHSKick, []byte{slot}) }
 func (c *NetClient) SendTimeConfirm() error    { return c.sendPacket(CTOSTimeConfirm, nil) }
-func (c *NetClient) SendLeaveGame() error      { return c.sendPacket(CTOSLeaveGame, nil) }
 func (c *NetClient) SendSurrender() error      { return c.sendPacket(CTOSSurrender, nil) }
 
 func (c *NetClient) SendRematchResponse(accept bool) error {

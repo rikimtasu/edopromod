@@ -684,18 +684,6 @@ func ygoDuelOptionsFromFlags(flags uint64) uint32 {
 	return opts
 }
 
-// AvailableLocalCores returns which local ocgcore DLLs are installed under root.
-func AvailableLocalCores(root string) []CoreKind {
-	var out []CoreKind
-	if FindOCGCoreDLL(root) != "" {
-		out = append(out, CoreEDOPro)
-	}
-	if FindYGOProCoreDLL(root) != "" {
-		out = append(out, CoreYGOPro)
-	}
-	return out
-}
-
 // NewLocalDuelEngine creates a local DuelEngine backed by either EDOPro or Fluorohydride's DLL.
 func NewLocalDuelEngine(
 	kind CoreKind,

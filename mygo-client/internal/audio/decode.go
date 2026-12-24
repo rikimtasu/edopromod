@@ -18,15 +18,8 @@ import (
 
 const TargetSampleRate = 44100
 
-// SupportedExtensions lists all pure-Go audio formats decoded natively without CGO.
+// supportedExts lists all pure-Go audio formats decoded natively without CGO.
 var supportedExts = []string{".wav", ".mp3", ".ogg", ".flac", ".aiff", ".aif"}
-
-// SupportedExtensions returns a copy of all supported audio file extensions.
-func SupportedExtensions() []string {
-	out := make([]string, len(supportedExts))
-	copy(out, supportedExts)
-	return out
-}
 
 // IsSupportedAudioExt reports whether ext (e.g. ".ogg") is natively supported.
 func IsSupportedAudioExt(ext string) bool {
