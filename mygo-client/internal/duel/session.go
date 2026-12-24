@@ -3213,10 +3213,20 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 					score += 400
 				}
 			case 0: // Normal Summon
-				score += 4000
+				if isKeepInHandHandtrap(a.Code) {
+					if myMonsterCount == 0 {
+						continue
+					}
+					score = 800 + atk
+				} else {
+					score += 4000
+				}
 			case 4: // Set Spell/Trap
 				score += 1200
 			case 3: // Set Monster
+				if isKeepInHandHandtrap(a.Code) {
+					continue
+				}
 				score += 500
 			default:
 				continue
@@ -3539,6 +3549,26 @@ func botHasProfitableAttack(st *DuelState, me int) bool {
 	return false
 }
 
+func isKeepInHandHandtrap(code uint32) bool {
+	switch code {
+	case 97268402, // Effect Veiler
+		23434538, // Maxx "C"
+		14558127, // Ash Blossom & Joyous Spring
+		94145021, // Droll & Lock Bird
+		42141493, // Mulcharmy Fuwalos
+		84192580, // Mulcharmy Purulia
+		87126721, // Mulcharmy Meowls
+		59438930, // Ghost Ogre & Snow Rabbit
+		73642296, // Ghost Belle & Haunted Mansion
+		52038441, // Ghost Mourner & Moonlit Chill
+		60643553, // Ghost Sister & Spooky Dogwood
+		91800273, // Dimension Shifter
+		24508238: // D.D. Crow
+		return true
+	}
+	return false
+}
+
 func isLingeringDrawHandtrapCode(code uint32) bool {
 	switch code {
 	case 23434538, // Maxx "C"
@@ -3632,7 +3662,8 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 				40366667, // Dominus Impulse
 				97045737, // Dominus Purge
 				41420027, // Solemn Judgment
-				40605147: // Solemn Strike
+				40605147, // Solemn Strike
+				29301450: // S:P Little Knight (dodge/disrupt)
 				if !alreadyChained(ch.Code) {
 					return i
 				}

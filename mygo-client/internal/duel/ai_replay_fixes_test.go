@@ -160,3 +160,39 @@ func TestBotBattleRefusesSuicideAttackAndSkipsUnprofitableBP(t *testing.T) {
 		t.Fatalf("expected AI to attack directly on empty opponent board (1), got %d", got)
 	}
 }
+
+func TestBotIdleKeepsHandtrapInHandOnEmptyBoard(t *testing.T) {
+	const effectVeiler uint32 = 97268402
+	const lightningStorm uint32 = 14532163
+	db := &data.CardDB{
+		Cards: map[uint32]*data.Card{
+			effectVeiler:   {ID: effectVeiler, Name: "Effect Veiler", ATK: 0},
+			lightningStorm: {ID: lightningStorm, Name: "Lightning Storm", ATK: 0},
+		},
+	}
+
+	// Empty board with only Effect Veiler to Normal Summon or Set -> keep it in hand and end turn (7).
+	st := NewDuelState(db, "Test", "Player", "Opponent", 8000)
+	st.ActivePrompt = Prompt{
+		Kind:   PromptIdleCmd,
+		Player: 0,
+		Actions: []ActionOption{
+			{Category: 0, Index: 0, Code: effectVeiler, Con: 0, Loc: LocHand, Seq: 0, Label: "Summon"},
+			{Category: 3, Index: 0, Code: effectVeiler, Con: 0, Loc: LocHand, Seq: 0, Label: "Set"},
+		},
+		CanEP: true,
+	}
+	if got := binary.LittleEndian.Uint32(computeBotResponse(st, 0)); got != 7 {
+		t.Fatalf("expected AI to keep Effect Veiler in hand on empty board (7), got 0x%x", got)
+	}
+
+	// Empty board with Effect Veiler + Lightning Storm -> activate Lightning Storm (cat=5) first.
+	st.ActivePrompt.Actions = append(st.ActivePrompt.Actions,
+		ActionOption{Category: 5, Index: 0, Code: lightningStorm, Con: 0, Loc: LocHand, Seq: 1, Label: "Activate"},
+	)
+	got := binary.LittleEndian.Uint32(computeBotResponse(st, 0))
+	if got&0xffff != 5 {
+		t.Fatalf("expected AI to activate Lightning Storm (cat=5) before Normal Summon, got 0x%x", got)
+	}
+}
+
