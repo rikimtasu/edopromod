@@ -53,7 +53,7 @@ func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: timeout}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 20 * time.Second}
 	var raw net.Conn
 	if scheme == "wss" {
 		serverName, _, _ := net.SplitHostPort(dialAddr)
@@ -246,11 +246,20 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 		frame[len(hdr)+i] = payload[i] ^ maskKey[i&3]
 	}
 
+	deadline := 5 * time.Second
+	if opcode == 0x8 {
+		deadline = 500 * time.Millisecond
+	}
+	_ = c.raw.SetWriteDeadline(time.Now().Add(deadline))
 	_, err := c.raw.Write(frame)
+	_ = c.raw.SetWriteDeadline(time.Time{})
 	return err
 }
 
 func (c *wsConn) Close() error {
+	if c == nil || c.raw == nil {
+		return nil
+	}
 	_ = c.writeFrame(0x8, nil)
 	return c.raw.Close()
 }

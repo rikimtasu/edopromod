@@ -1320,19 +1320,28 @@ func StartOnlineWithDispatch(
 	}
 	TraceOnline(sess.Root, "StartOnline host=%s:%d gameID=%d pass=%q srvpro=%v", host, port, gameID, pass, isSrvPro)
 
+	sessStopCh := sess.stopCh
 	runOnUI := func(fn func()) {
-		if uiDispatch == nil {
+		safeRun := func() {
+			defer func() {
+				if r := recover(); r != nil {
+					LogCrash(sess.Root, fmt.Sprintf("online runOnUI host=%s:%d", host, port), r)
+				}
+			}()
 			fn()
+		}
+		if uiDispatch == nil {
+			safeRun()
 			return
 		}
 		done := make(chan struct{})
 		uiDispatch(func() {
 			defer close(done)
-			fn()
+			safeRun()
 		})
 		select {
 		case <-done:
-		case <-sess.stopCh:
+		case <-sessStopCh:
 		}
 	}
 
@@ -2360,7 +2369,10 @@ func (s *Session) SendTP(goFirst bool) {
 func (s *Session) LobbySetReady(ready bool) {
 	s.mu.Lock()
 	cli := s.netCli
-	deck := s.ActiveDeck
+	var deck *data.Deck
+	if s.ActiveDeck != nil {
+		deck = s.ActiveDeck.Clone()
+	}
 	if ready {
 		s.Lobby.DeckError = ""
 		s.Lobby.DeckErrorCard = 0
@@ -2369,22 +2381,26 @@ func (s *Session) LobbySetReady(ready bool) {
 	if cli == nil {
 		return
 	}
-	if ready {
-		if deck != nil {
-			_ = cli.SendDeck(deck)
+	// Must run off the UI thread: SendDeck may invoke OnStatus -> runOnUI and performs network I/O.
+	go func() {
+		if ready {
+			if deck != nil {
+				_ = cli.SendDeck(deck)
+			}
+			_ = cli.SendReady()
+		} else {
+			_ = cli.SendNotReady()
 		}
-		_ = cli.SendReady()
-	} else {
-		_ = cli.SendNotReady()
-	}
+	}()
 }
 
 func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	if d == nil {
 		return
 	}
+	cloned := d.Clone()
 	s.mu.Lock()
-	s.ActiveDeck = d.Clone()
+	s.ActiveDeck = cloned
 	s.Lobby.DeckError = ""
 	s.Lobby.DeckErrorCard = 0
 	cli := s.netCli
@@ -2395,7 +2411,8 @@ func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendDeck(s.ActiveDeck)
+		// Must run off the UI thread: SendDeck may invoke OnStatus -> runOnUI and performs network I/O.
+		go func() { _ = cli.SendDeck(cloned) }()
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -2547,14 +2564,19 @@ func (s *Session) CycleChainMode() string {
 
 func (s *Session) Surrender() {
 	s.mu.Lock()
-	if s.netCli != nil {
-		_ = s.netCli.SendSurrender()
+	if s.Mode == "online" && s.Lobby.SelfSlot == 7 {
+		s.mu.Unlock()
+		return
 	}
+	cli := s.netCli
 	s.State.Winner = 1
 	s.State.LastBanner = "You surrendered."
 	s.State.ActivePrompt = Prompt{Kind: PromptGameOver, Title: "You surrendered."}
 	s.State.AddLog("Player surrendered.")
 	s.mu.Unlock()
+	if cli != nil {
+		go func() { _ = cli.SendSurrender() }()
+	}
 	if s.onChange != nil {
 		s.onChange()
 	}
@@ -2569,7 +2591,6 @@ func (s *Session) Close() {
 	s.closed = true
 	if s.stopCh != nil {
 		close(s.stopCh)
-		s.stopCh = nil
 	}
 	if s.replayStop != nil {
 		close(s.replayStop)
@@ -2587,11 +2608,12 @@ func (s *Session) Close() {
 		s.native.Close()
 		s.native = nil
 	}
-	if s.netCli != nil {
-		s.netCli.Close()
-		s.netCli = nil
-	}
+	netCli := s.netCli
+	s.netCli = nil
 	s.mu.Unlock()
+	if netCli != nil {
+		go netCli.Close()
+	}
 
 	if bridge != nil || pBridge != nil || autoSave {
 		go func() {

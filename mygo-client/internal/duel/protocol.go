@@ -136,12 +136,15 @@ func (c *NetClient) Connect() error {
 		conn, err = dialWebSocket(wsTarget, 8*time.Second)
 	} else {
 		addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
-		conn, err = net.DialTimeout("tcp", addr, 8*time.Second)
+		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 20 * time.Second}
+		conn, err = dialer.Dial("tcp", addr)
 	}
 	if err != nil {
 		return err
 	}
+	c.sendMu.Lock()
 	c.conn = conn
+	c.sendMu.Unlock()
 
 	// 1. Send CTOS_PLAYER_INFO (40 bytes UTF-16LE nickname)
 	nameBuf := encodeUTF16Fixed(c.Name, 20)
@@ -353,7 +356,9 @@ func (c *NetClient) SendDeck(d *data.Deck) error {
 			}
 		}
 	}
+	c.sendMu.Lock()
 	c.Deck = d
+	c.sendMu.Unlock()
 	mainAndExtra := make([]uint32, 0, len(d.Main)+len(d.Extra))
 	mainAndExtra = append(mainAndExtra, d.Main...)
 	mainAndExtra = append(mainAndExtra, d.Extra...)
@@ -436,10 +441,11 @@ func (c *NetClient) SendResponse(resp []byte) error {
 func (c *NetClient) Close() {
 	c.sendMu.Lock()
 	c.closed = true
-	if c.conn != nil {
-		_ = c.conn.Close()
-	}
+	conn := c.conn
 	c.sendMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func (c *NetClient) isClosed() bool {
@@ -463,7 +469,9 @@ func (c *NetClient) sendPacket(proto uint8, payload []byte) error {
 	binary.LittleEndian.PutUint16(frame[0:2], pktLen)
 	frame[2] = proto
 	copy(frame[3:], payload)
+	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err := c.conn.Write(frame)
+	_ = c.conn.SetWriteDeadline(time.Time{})
 	return err
 }
 
@@ -482,9 +490,15 @@ func (c *NetClient) readLoop() {
 			}
 		}
 	}()
+	c.sendMu.Lock()
+	conn := c.conn
+	c.sendMu.Unlock()
+	if conn == nil {
+		return
+	}
 	var hdr [2]byte
 	for {
-		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
+		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
 			if !c.isClosed() && c.OnError != nil {
 				c.OnError(err)
 			}
@@ -495,7 +509,7 @@ func (c *NetClient) readLoop() {
 			continue
 		}
 		body := make([]byte, sz)
-		if _, err := io.ReadFull(c.conn, body); err != nil {
+		if _, err := io.ReadFull(conn, body); err != nil {
 			if !c.isClosed() && c.OnError != nil {
 				c.OnError(err)
 			}
@@ -530,9 +544,15 @@ func (c *NetClient) readLoop() {
 				}
 			}
 			if len(payload) >= 40 {
-				team1 := int(binary.LittleEndian.Uint32(payload[32:36]))
-				team2 := int(binary.LittleEndian.Uint32(payload[36:40]))
-				if total := team1 + team2; total > 0 {
+				team1 := binary.LittleEndian.Uint32(payload[32:36])
+				team2 := binary.LittleEndian.Uint32(payload[36:40])
+				if team1 > 6 {
+					team1 = 6
+				}
+				if team2 > 6 {
+					team2 = 6
+				}
+				if total := int(team1 + team2); total > 0 {
 					playerCount = total
 				}
 			}
@@ -554,7 +574,10 @@ func (c *NetClient) readLoop() {
 			if c.OnStatus != nil {
 				c.OnStatus("Joined room — waiting in lobby")
 			}
-			_ = c.SendDeck(c.Deck)
+			c.sendMu.Lock()
+			deck := c.Deck
+			c.sendMu.Unlock()
+			_ = c.SendDeck(deck)
 
 		case STOCTypeChange:
 			if len(payload) >= 1 {

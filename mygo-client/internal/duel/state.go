@@ -2184,6 +2184,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgTossCoin:
 		p := s.mapPlayer(r.u8())
 		cnt := int(r.u8())
+		if rem := r.rem(); cnt > rem {
+			cnt = rem
+		}
+		if cnt > 64 {
+			cnt = 64
+		}
 		res := make([]string, 0, cnt)
 		bools := make([]bool, 0, cnt)
 		for i := 0; i < cnt; i++ {
@@ -2204,6 +2210,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgTossDice:
 		p := s.mapPlayer(r.u8())
 		cnt := int(r.u8())
+		if rem := r.rem(); cnt > rem {
+			cnt = rem
+		}
+		if cnt > 64 {
+			cnt = 64
+		}
 		res := make([]int, 0, cnt)
 		for i := 0; i < cnt; i++ {
 			res = append(res, int(r.u8()))
@@ -2969,6 +2981,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgAnnounceNumber:
 		rp := int(r.u8())
 		cnt := int(r.u8())
+		itemSz := 8
+		if compat {
+			itemSz = 4
+		}
+		if maxCnt := r.rem() / itemSz; cnt > maxCnt {
+			cnt = maxCnt
+		}
 		var opts []uint64
 		for i := 0; i < cnt; i++ {
 			if compat {
@@ -2988,6 +3007,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgAnnounceCard:
 		rp := int(r.u8())
 		cnt := int(r.u8())
+		itemSz := 8
+		if compat {
+			itemSz = 4
+		}
+		if maxCnt := r.rem() / itemSz; cnt > maxCnt {
+			cnt = maxCnt
+		}
 		var opcodes []uint64
 		for i := 0; i < cnt; i++ {
 			opcodes = append(opcodes, r.desc(compat))
@@ -3007,7 +3033,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			con := s.mapPlayer(r.u8())
-			loc := uint32(r.count(compat)) // ocgcore native writes location as u32; compat writes u8
+			var loc uint32
+			if compat {
+				loc = uint32(r.u8())
+			} else {
+				loc = r.u32()
+			}
 			seq := r.seq(compat)
 			cards = append(cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq})
 		}
