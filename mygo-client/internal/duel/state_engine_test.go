@@ -446,7 +446,12 @@ func TestMsgSelectTributeDoubleValueAndMissingMessages(t *testing.T) {
 	bat = append(bat, u32[:]...)
 	bat = append(bat, 0)
 
+	var hit VisualEvent
+	st.OnVisual = func(ev VisualEvent) { hit = ev }
 	st.ApplyMessage(MsgBattle, bat, false)
+	if hit.Kind != VisualBattle || hit.FromCon != 0 || hit.ToCon != 1 || hit.ToLoc != LocMZone || hit.ATK != 4200 {
+		t.Fatalf("battle effect did not use the resolved combat stats: %+v", hit)
+	}
 	if st.MZone[0][0].ATK != 4200 || st.MZone[1][0].ATK != 500 {
 		t.Fatalf("expected MsgBattle to update live stats to 4200 and 500, got %d and %d", st.MZone[0][0].ATK, st.MZone[1][0].ATK)
 	}
@@ -459,6 +464,26 @@ func TestMsgSelectTributeDoubleValueAndMissingMessages(t *testing.T) {
 	st.removeFrom(0, LocGrave, 0)
 	if len(st.Grave[0]) != 1 || st.Grave[0][0].Seq != 0 {
 		t.Fatalf("expected remaining GY card Seq to re-index to 0, got %+v", st.Grave[0])
+	}
+}
+
+func TestAttackDeclarationNegationAndDirectBattle(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "", "You", "Opp", 8000)
+	var events []VisualEvent
+	st.OnVisual = func(ev VisualEvent) { events = append(events, ev) }
+	for _, con := range []byte{0, 1} {
+		att := []byte{con, byte(LocMZone), 3, byte(PosFaceUpAttack)}
+		st.ApplyMessage(MsgAttack, append(att, 0, 0, 0, 0), true)
+		st.ApplyMessage(MsgAttackDisabled, nil, true)
+		if len(events) != 2 || events[0].Kind != VisualAttack || events[1].Kind != VisualAttackDisabled {
+			t.Fatalf("negated attack: %+v", events)
+		}
+		battle := append(att, make([]byte, 22)...)
+		st.ApplyMessage(MsgBattle, battle, true)
+		if len(events) != 3 || events[2].Kind != VisualBattle || events[2].ToCon != 1-int(con) || events[2].ToLoc != 0 || events[2].FromSeq != 3 {
+			t.Fatalf("direct battle: %+v", events)
+		}
+		events = nil
 	}
 }
 
@@ -716,8 +741,8 @@ func TestEDOProIdleCmdRepositionAndQuickPlayActivate(t *testing.T) {
 	putU32(24224830)
 	b = append(b, 0, byte(LocHand))
 	putU32(1)
-	putU64(0)       // 64-bit desc
-	b = append(b, 0) // client mode
+	putU64(0)              // 64-bit desc
+	b = append(b, 0)       // client mode
 	b = append(b, 1, 1, 0) // CanBP=1, CanEP=1, CanShuffle=0
 
 	needs, player := st.ApplyMessage(MsgSelectIdleCmd, b, false)

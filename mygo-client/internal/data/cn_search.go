@@ -336,4 +336,3 @@ func hasCJK(s string) bool {
 	}
 	return false
 }
-

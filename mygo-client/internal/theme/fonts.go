@@ -10,38 +10,62 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Language-specific Medium-weight UI font families.
+// Language-specific UI font families plus tabular monospace family for numeric readouts.
 const (
 	UIFontEN     = "Inter"
 	UIFontZH     = "HarmonyOS Sans SC"
 	UIFontJA     = "Noto Sans JP"
+	UIFontMono   = "JetBrains Mono"
 	UIFontFamily = UIFontEN
 )
 
 //go:embed fonts/Inter-Medium.ttf
 var interMedium []byte
 
+//go:embed fonts/Inter-SemiBold.ttf
+var interSemiBold []byte
+
+//go:embed fonts/JetBrainsMono-Medium.ttf
+var jetBrainsMonoMedium []byte
+
 var (
-	fontsMu      sync.Mutex
-	enFontLoaded bool
-	zhFontLoaded bool
-	jaFontLoaded bool
+	fontsMu         sync.Mutex
+	enFontLoaded    bool
+	enRegularLoaded bool
+	monoFontLoaded  bool
+	zhFontLoaded    bool
+	jaFontLoaded    bool
 )
 
-// RegisterFonts registers the embedded English Inter Medium font.
+// RegisterFonts registers the embedded English Inter (Medium + SemiBold) and JetBrains Mono fonts.
 func RegisterFonts() {
 	RegisterFontsForRoot("")
 }
 
-// RegisterFontsForRoot registers Inter Medium (embedded) plus HarmonyOS Sans SC Medium
-// and Noto Sans JP Medium from <root>/fonts/ (or executable-relative fonts/).
+// RegisterFontsForRoot registers Inter (Regular/Medium/SemiBold), JetBrains Mono,
+// HarmonyOS Sans SC, and Noto Sans JP from embedded assets and <root>/fonts/.
 func RegisterFontsForRoot(root string) {
 	fontsMu.Lock()
 	defer fontsMu.Unlock()
 
-	if !enFontLoaded && len(interMedium) > 0 {
-		if err := ui.RegisterFont(interMedium, UIFontEN); err == nil {
-			enFontLoaded = true
+	if !enFontLoaded {
+		loadedAny := false
+		if len(interMedium) > 0 {
+			if err := ui.RegisterFont(interMedium, UIFontEN); err == nil {
+				loadedAny = true
+			}
+		}
+		if len(interSemiBold) > 0 {
+			if err := ui.RegisterFont(interSemiBold, UIFontEN); err == nil {
+				loadedAny = true
+			}
+		}
+		enFontLoaded = loadedAny
+	}
+
+	if !monoFontLoaded && len(jetBrainsMonoMedium) > 0 {
+		if err := ui.RegisterFont(jetBrainsMonoMedium, UIFontMono); err == nil {
+			monoFontLoaded = true
 		}
 	}
 
@@ -52,7 +76,7 @@ func RegisterFontsForRoot(root string) {
 	if exe, err := os.Executable(); err == nil && exe != "" {
 		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "fonts"))
 	}
-	dirs = append(dirs, "fonts")
+	dirs = append(dirs, "fonts", filepath.Join("..", "fonts"))
 
 	loadFirst := func(family string, names []string) bool {
 		for _, dir := range dirs {
@@ -70,6 +94,12 @@ func RegisterFontsForRoot(root string) {
 		return false
 	}
 
+	if !enRegularLoaded {
+		enRegularLoaded = loadFirst(UIFontEN, []string{
+			"Inter-Regular.ttf",
+		})
+	}
+
 	if !zhFontLoaded {
 		zhFontLoaded = loadFirst(UIFontZH, []string{
 			"HarmonyOS_Sans_SC_Medium.ttf",
@@ -82,11 +112,13 @@ func RegisterFontsForRoot(root string) {
 			"NotoSansCJKjp-Medium.otf",
 			"NotoSansJP-Medium.ttf",
 			"NotoSansJP-Medium.otf",
+			"NotoSansJP-Regular.otf",
+			"BIZUDPGothic-Regular.ttf",
 		})
 	}
 }
 
-// FontForLanguage returns the Medium-weight font family matching the active language:
+// FontForLanguage returns the UI font family matching the active language:
 // HarmonyOS Sans SC for Chinese, Noto Sans JP for Japanese, and Inter for English.
 func FontForLanguage(lang string) string {
 	fontsMu.Lock()

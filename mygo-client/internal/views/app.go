@@ -70,7 +70,7 @@ type DuelLaunchConfig struct {
 	TowerFloor           int           // >0 when challenging a PvE Tower floor
 	Puzzle               data.PuzzleEntry
 	ReplayPath           string
-	ReplaySeekPkt        int           // optional initial packet index when opening a replay from Roadmap
+	ReplaySeekPkt        int // optional initial packet index when opening a replay from Roadmap
 }
 
 // App holds all shared reactive state for the EDOProMod MyGo client.
@@ -161,93 +161,95 @@ type App struct {
 	DirectCompat       *ui.Signal[bool]
 
 	// Deck Studio
-	DeckNames           *ui.Signal[[]string]
-	SelectedDeck        *ui.Signal[string]
-	CurrentDeck         *ui.Signal[*data.Deck]
-	DeckVersion         *ui.Signal[int]
-	BanlistNames        *ui.Signal[[]string]
-	SelectedBanlist     *ui.Signal[string]
-	InspectedCard       *ui.Signal[*data.Card]
-	InspectorPSCT       *ui.Signal[bool]
-	DeckCanUndo         *ui.Signal[bool]
-	DeckCanRedo         *ui.Signal[bool]
-	deckUndoStack       []deckSnapshot
-	deckRedoStack       []deckSnapshot
-	OddsOpen            *ui.Signal[bool]
-	OddsCustomCopies    *ui.Signal[int]
-	OddsCustomMin       *ui.Signal[int]
-	ComboStarterCopies  *ui.Signal[int]
-	ComboStarterMin     *ui.Signal[int]
-	ComboExtenderCopies *ui.Signal[int]
-	ComboExtenderMin    *ui.Signal[int]
-	ComboHandtrapCopies *ui.Signal[int]
-	ComboHandtrapMin    *ui.Signal[int]
-	ComboGarnetCopies   *ui.Signal[int]
-	ComboGarnetMax      *ui.Signal[int]
-	OddsSampleHand      *ui.Signal[[]uint32]
-	oddsSampleDeck      []uint32
-	DeckRolesVersion    *ui.Signal[int]
-	ShortcutsOpen       *ui.Signal[bool]
-	NotesOpen           *ui.Signal[bool]
-	NotesDeckName       *ui.Signal[string]
-	NotesGeneral        *ui.Signal[string]
-	NotesMatchups       *ui.Signal[[]data.MatchupNote]
-	NoteNewOpp          *ui.Signal[string]
-	NoteNewFirst        *ui.Signal[string]
-	NoteNewSecond       *ui.Signal[string]
-	NoteNewSideIn       *ui.Signal[string]
-	NoteNewSideOut      *ui.Signal[string]
-	NoteNewSideInCards  *ui.Signal[[]uint32]
-	NoteNewSideOutCards *ui.Signal[[]uint32]
-	HistoryDeckFilter   *ui.Signal[string]
-	DiffOpen            *ui.Signal[bool]
-	DiffTargetDeck      *ui.Signal[string]
-	BanlistDiffOpen     *ui.Signal[bool]
-	BanlistDiffOld      *ui.Signal[string]
-	BanlistDiffNew      *ui.Signal[string]
-	BanlistDiffQuery    *ui.Signal[string]
-	BanlistDiffOnlyDeck *ui.Signal[bool]
-	Keybinds            *ui.Signal[*data.KeybindStore]
-	KeybindEditing      *ui.Signal[string]
-	KeybindEditCtrl     *ui.Signal[bool]
-	KeybindEditShift    *ui.Signal[bool]
-	KeybindEditAlt      *ui.Signal[bool]
-	KeybindEditKey      *ui.Signal[string]
-	SnapshotsOpen       *ui.Signal[bool]
-	DeckSnapshots       *ui.Signal[[]data.DeckSnapshot]
-	SelectedSnapPath    *ui.Signal[string]
-	SnapLabelInput      *ui.Signal[string]
-	DeckOrganizer       *ui.Signal[*data.DeckOrganizer]
-	DeckOrgOpen         *ui.Signal[bool]
-	DeckOrgFolder       *ui.Signal[string]
-	DeckOrgTag          *ui.Signal[string]
-	DeckOrgQuery        *ui.Signal[string]
-	DeckOrgPinnedOnly   *ui.Signal[bool]
-	DeckOrgNewFolder    *ui.Signal[string]
-	DeckOrgNewTag       *ui.Signal[string]
-	DeckOrgEditDeck     *ui.Signal[string]
-	FavoriteCards       *ui.Signal[map[uint32]bool]
-	SearchFavOnly       *ui.Signal[bool]
-	ActiveSearchPreset  *ui.Signal[string]
-	SearchQuery         *ui.Signal[string]
-	SearchCategory      *ui.Signal[string]
-	SearchSubtype       *ui.Signal[string]
-	SearchAttr          *ui.Signal[string]
-	SearchRace          *ui.Signal[string]
-	SearchLimit         *ui.Signal[string]
-	SearchLevel         *ui.Signal[string]
-	SearchScale         *ui.Signal[string]
-	SearchATKMin        *ui.Signal[string]
-	SearchATKMax        *ui.Signal[string]
-	SearchDEFMin        *ui.Signal[string]
-	SearchDEFMax        *ui.Signal[string]
-	SearchLinkMask      *ui.Signal[uint32]
-	SearchEffectMask    *ui.Signal[uint32]
-	EffectFilterOpen    *ui.Signal[bool]
-	FiltersOpen         *ui.Signal[bool]
-	SearchSort          *ui.Signal[string]
-	SearchResults       *ui.Signal[[]*data.Card]
-	DeckDirty           *ui.Signal[bool]
+	DeckNames            *ui.Signal[[]string]
+	SelectedDeck         *ui.Signal[string]
+	CurrentDeck          *ui.Signal[*data.Deck]
+	DeckVersion          *ui.Signal[int]
+	BanlistNames         *ui.Signal[[]string]
+	SelectedBanlist      *ui.Signal[string]
+	InspectedCard        *ui.Signal[*data.Card]
+	InspectorPSCT        *ui.Signal[bool]
+	DeckCanUndo          *ui.Signal[bool]
+	DeckCanRedo          *ui.Signal[bool]
+	deckUndoStack        []deckSnapshot
+	deckRedoStack        []deckSnapshot
+	OddsOpen             *ui.Signal[bool]
+	OddsCustomCopies     *ui.Signal[int]
+	OddsCustomMin        *ui.Signal[int]
+	ComboStarterCopies   *ui.Signal[int]
+	ComboStarterMin      *ui.Signal[int]
+	ComboExtenderCopies  *ui.Signal[int]
+	ComboExtenderMin     *ui.Signal[int]
+	ComboHandtrapCopies  *ui.Signal[int]
+	ComboHandtrapMin     *ui.Signal[int]
+	ComboGarnetCopies    *ui.Signal[int]
+	ComboGarnetMax       *ui.Signal[int]
+	OddsSampleHand       *ui.Signal[[]uint32]
+	oddsSampleDeck       []uint32
+	DeckRolesVersion     *ui.Signal[int]
+	ShortcutsOpen        *ui.Signal[bool]
+	NotesOpen            *ui.Signal[bool]
+	NotesDeckName        *ui.Signal[string]
+	NotesGeneral         *ui.Signal[string]
+	NotesMatchups        *ui.Signal[[]data.MatchupNote]
+	NoteNewOpp           *ui.Signal[string]
+	NoteNewFirst         *ui.Signal[string]
+	NoteNewSecond        *ui.Signal[string]
+	NoteNewSideIn        *ui.Signal[string]
+	NoteNewSideOut       *ui.Signal[string]
+	NoteNewSideInCards   *ui.Signal[[]uint32]
+	NoteNewSideOutCards  *ui.Signal[[]uint32]
+	HistoryDeckFilter    *ui.Signal[string]
+	DiffOpen             *ui.Signal[bool]
+	DiffTargetDeck       *ui.Signal[string]
+	BanlistDiffOpen      *ui.Signal[bool]
+	BanlistDiffOld       *ui.Signal[string]
+	BanlistDiffNew       *ui.Signal[string]
+	BanlistDiffQuery     *ui.Signal[string]
+	BanlistDiffOnlyDeck  *ui.Signal[bool]
+	Keybinds             *ui.Signal[*data.KeybindStore]
+	KeybindEditing       *ui.Signal[string]
+	KeybindEditCtrl      *ui.Signal[bool]
+	KeybindEditShift     *ui.Signal[bool]
+	KeybindEditAlt       *ui.Signal[bool]
+	KeybindEditKey       *ui.Signal[string]
+	SnapshotsOpen        *ui.Signal[bool]
+	DeckSnapshots        *ui.Signal[[]data.DeckSnapshot]
+	SelectedSnapPath     *ui.Signal[string]
+	SnapLabelInput       *ui.Signal[string]
+	DeckOrganizer        *ui.Signal[*data.DeckOrganizer]
+	DeckOrgOpen          *ui.Signal[bool]
+	DeckOrgFolder        *ui.Signal[string]
+	DeckOrgTag           *ui.Signal[string]
+	DeckOrgQuery         *ui.Signal[string]
+	DeckOrgPinnedOnly    *ui.Signal[bool]
+	DeckOrgNewFolder     *ui.Signal[string]
+	DeckOrgNewTag        *ui.Signal[string]
+	DeckOrgEditDeck      *ui.Signal[string]
+	FavoriteCards        *ui.Signal[map[uint32]bool]
+	SearchFavOnly        *ui.Signal[bool]
+	ActiveSearchPreset   *ui.Signal[string]
+	SearchQuery          *ui.Signal[string]
+	SearchCategory       *ui.Signal[string]
+	SearchSubtype        *ui.Signal[string]
+	SearchAttr           *ui.Signal[string]
+	SearchRace           *ui.Signal[string]
+	SearchLimit          *ui.Signal[string]
+	SearchLevel          *ui.Signal[string]
+	SearchScale          *ui.Signal[string]
+	SearchATKMin         *ui.Signal[string]
+	SearchATKMax         *ui.Signal[string]
+	SearchDEFMin         *ui.Signal[string]
+	SearchDEFMax         *ui.Signal[string]
+	SearchLinkMask       *ui.Signal[uint32]
+	SearchEffectMask     *ui.Signal[uint32]
+	EffectFilterOpen     *ui.Signal[bool]
+	FiltersOpen          *ui.Signal[bool]
+	DeckToolsOpen        *ui.Signal[bool]
+	InspectorDossierOpen *ui.Signal[bool]
+	SearchSort           *ui.Signal[string]
+	SearchResults        *ui.Signal[[]*data.Card]
+	DeckDirty            *ui.Signal[bool]
 
 	// Hand Test Settings Dialog (Vanilla EDOPro parity + Custom Starting Hand)
 	HandTestOpen        *ui.Signal[bool]
@@ -359,6 +361,8 @@ type App struct {
 	SetAutoSaveReplay     *ui.Signal[bool]
 	SetAutoUpdateBot      *ui.Signal[bool]
 	SetField3D            *ui.Signal[bool]
+	SetDuelLayout         *ui.Signal[string]
+	SetFanHands           *ui.Signal[bool]
 	SetFieldSpellBackdrop *ui.Signal[bool]
 	SetDuelPace           *ui.Signal[string]
 	SetCustomBG           *ui.Signal[string]
@@ -374,7 +378,6 @@ type App struct {
 	SetIgnoreDeckLimits   *ui.Signal[bool]
 	SetNoCheckUpdates     *ui.Signal[bool]
 	SetConfirmClearDeck   *ui.Signal[bool]
-	SetSkin               *ui.Signal[string]
 	DeckClearConfirmOpen  *ui.Signal[bool]
 	// EDOPro Quick Settings: Duel
 	SetMuteOpponents         *ui.Signal[bool]
@@ -642,100 +645,102 @@ func NewApp(root string, dispatch func(func())) *App {
 		DirectPass:         ui.NewSignal(""),
 		DirectCompat:       ui.NewSignal(false),
 
-		DeckNames:           newSliceSignal(deckNames),
-		SelectedDeck:        ui.NewSignal(defaultDeck),
-		CurrentDeck:         ui.NewSignal(&data.Deck{Name: defaultDeck}),
-		DeckVersion:         ui.NewSignal(0),
-		BanlistNames:        newSliceSignal([]string{"N/A (Unlimited)"}),
-		SelectedBanlist:     ui.NewSignal("N/A (Unlimited)"),
-		InspectedCard:       ui.NewSignal[*data.Card](nil),
-		InspectorPSCT:       ui.NewSignal(true),
-		DeckCanUndo:         ui.NewSignal(false),
-		DeckCanRedo:         ui.NewSignal(false),
-		OddsOpen:            ui.NewSignal(false),
-		OddsCustomCopies:    ui.NewSignal(12),
-		OddsCustomMin:       ui.NewSignal(1),
-		ComboStarterCopies:  ui.NewSignal(12),
-		ComboStarterMin:     ui.NewSignal(1),
-		ComboExtenderCopies: ui.NewSignal(6),
-		ComboExtenderMin:    ui.NewSignal(1),
-		ComboHandtrapCopies: ui.NewSignal(12),
-		ComboHandtrapMin:    ui.NewSignal(1),
-		ComboGarnetCopies:   ui.NewSignal(2),
-		ComboGarnetMax:      ui.NewSignal(0),
-		OddsSampleHand:      newSliceSignal([]uint32(nil)),
-		DeckRolesVersion:    ui.NewSignal(0),
-		ShortcutsOpen:       ui.NewSignal(false),
-		NotesOpen:           ui.NewSignal(false),
-		NotesDeckName:       ui.NewSignal(""),
-		NotesGeneral:        ui.NewSignal(""),
-		NotesMatchups:       newSliceSignal([]data.MatchupNote{}),
-		NoteNewOpp:          ui.NewSignal(""),
-		NoteNewFirst:        ui.NewSignal(""),
-		NoteNewSecond:       ui.NewSignal(""),
-		NoteNewSideIn:       ui.NewSignal(""),
-		NoteNewSideOut:      ui.NewSignal(""),
-		NoteNewSideInCards:  newSliceSignal([]uint32{}),
-		NoteNewSideOutCards: newSliceSignal([]uint32{}),
-		HistoryDeckFilter:   ui.NewSignal(""),
-		DiffOpen:            ui.NewSignal(false),
-		DiffTargetDeck:      ui.NewSignal(""),
-		BanlistDiffOpen:     ui.NewSignal(false),
-		BanlistDiffOld:      ui.NewSignal(""),
-		BanlistDiffNew:      ui.NewSignal(""),
-		BanlistDiffQuery:    ui.NewSignal(""),
-		BanlistDiffOnlyDeck: ui.NewSignal(false),
-		Keybinds:            ui.NewSignalFunc(data.LoadKeybindStore(root), func(_, _ *data.KeybindStore) bool { return false }),
-		KeybindEditing:      ui.NewSignal(""),
-		KeybindEditCtrl:     ui.NewSignal(false),
-		KeybindEditShift:    ui.NewSignal(false),
-		KeybindEditAlt:      ui.NewSignal(false),
-		KeybindEditKey:      ui.NewSignal("A"),
-		SnapshotsOpen:       ui.NewSignal(false),
-		DeckSnapshots:       newSliceSignal([]data.DeckSnapshot{}),
-		SelectedSnapPath:    ui.NewSignal(""),
-		SnapLabelInput:      ui.NewSignal(""),
-		DeckOrganizer:       ui.NewSignalFunc(data.LoadDeckOrganizer(root), func(_, _ *data.DeckOrganizer) bool { return false }),
-		DeckOrgOpen:         ui.NewSignal(false),
-		DeckOrgFolder:       ui.NewSignal(data.FolderAll),
-		DeckOrgTag:          ui.NewSignal(data.FolderAll),
-		DeckOrgQuery:        ui.NewSignal(""),
-		DeckOrgPinnedOnly:   ui.NewSignal(false),
-		DeckOrgNewFolder:    ui.NewSignal(""),
-		DeckOrgNewTag:       ui.NewSignal(""),
-		DeckOrgEditDeck:     ui.NewSignal(""),
-		FavoriteCards:       ui.NewSignalFunc(data.LoadFavorites(root), func(_, _ map[uint32]bool) bool { return false }),
-		SearchFavOnly:       ui.NewSignal(false),
-		ActiveSearchPreset:  ui.NewSignal(""),
-		SearchQuery:         ui.NewSignal(""),
-		SearchCategory:      ui.NewSignal("All"),
-		SearchSubtype:       ui.NewSignal("All Type"),
-		SearchAttr:          ui.NewSignal("All Attr"),
-		SearchRace:          ui.NewSignal("All Race"),
-		SearchLimit:         ui.NewSignal("All Limit"),
-		SearchLevel:         ui.NewSignal(""),
-		SearchScale:         ui.NewSignal(""),
-		SearchATKMin:        ui.NewSignal(""),
-		SearchATKMax:        ui.NewSignal(""),
-		SearchDEFMin:        ui.NewSignal(""),
-		SearchDEFMax:        ui.NewSignal(""),
-		SearchLinkMask:      ui.NewSignal[uint32](0),
-		SearchEffectMask:    ui.NewSignal[uint32](0),
-		EffectFilterOpen:    ui.NewSignal(false),
-		FiltersOpen:         ui.NewSignal(false),
-		SearchSort:          ui.NewSignal("Name"),
-		SearchResults:       newSliceSignal([]*data.Card{}),
-		DeckDirty:           ui.NewSignal(false),
-		HandTestOpen:        ui.NewSignal(false),
-		HandTestHand:        ui.NewSignal("5"),
-		HandTestLP:          ui.NewSignal("8000"),
-		HandTestRule:        ui.NewSignal("MR5"),
-		HandTestNoShuffle:   ui.NewSignal(cfg.NoShuffleDeck),
-		HandTestTurbo:       ui.NewSignal(true),
-		HandTestAutoOpp:     ui.NewSignal(true),
-		HandTestStartFilter: ui.NewSignal(""),
-		HandTestStartHand:   newSliceSignal([]uint32{}),
-		HandTestOppHand:     newSliceSignal([]uint32{}),
+		DeckNames:            newSliceSignal(deckNames),
+		SelectedDeck:         ui.NewSignal(defaultDeck),
+		CurrentDeck:          ui.NewSignal(&data.Deck{Name: defaultDeck}),
+		DeckVersion:          ui.NewSignal(0),
+		BanlistNames:         newSliceSignal([]string{"N/A (Unlimited)"}),
+		SelectedBanlist:      ui.NewSignal("N/A (Unlimited)"),
+		InspectedCard:        ui.NewSignal[*data.Card](nil),
+		InspectorPSCT:        ui.NewSignal(true),
+		DeckCanUndo:          ui.NewSignal(false),
+		DeckCanRedo:          ui.NewSignal(false),
+		OddsOpen:             ui.NewSignal(false),
+		OddsCustomCopies:     ui.NewSignal(12),
+		OddsCustomMin:        ui.NewSignal(1),
+		ComboStarterCopies:   ui.NewSignal(12),
+		ComboStarterMin:      ui.NewSignal(1),
+		ComboExtenderCopies:  ui.NewSignal(6),
+		ComboExtenderMin:     ui.NewSignal(1),
+		ComboHandtrapCopies:  ui.NewSignal(12),
+		ComboHandtrapMin:     ui.NewSignal(1),
+		ComboGarnetCopies:    ui.NewSignal(2),
+		ComboGarnetMax:       ui.NewSignal(0),
+		OddsSampleHand:       newSliceSignal([]uint32(nil)),
+		DeckRolesVersion:     ui.NewSignal(0),
+		ShortcutsOpen:        ui.NewSignal(false),
+		NotesOpen:            ui.NewSignal(false),
+		NotesDeckName:        ui.NewSignal(""),
+		NotesGeneral:         ui.NewSignal(""),
+		NotesMatchups:        newSliceSignal([]data.MatchupNote{}),
+		NoteNewOpp:           ui.NewSignal(""),
+		NoteNewFirst:         ui.NewSignal(""),
+		NoteNewSecond:        ui.NewSignal(""),
+		NoteNewSideIn:        ui.NewSignal(""),
+		NoteNewSideOut:       ui.NewSignal(""),
+		NoteNewSideInCards:   newSliceSignal([]uint32{}),
+		NoteNewSideOutCards:  newSliceSignal([]uint32{}),
+		HistoryDeckFilter:    ui.NewSignal(""),
+		DiffOpen:             ui.NewSignal(false),
+		DiffTargetDeck:       ui.NewSignal(""),
+		BanlistDiffOpen:      ui.NewSignal(false),
+		BanlistDiffOld:       ui.NewSignal(""),
+		BanlistDiffNew:       ui.NewSignal(""),
+		BanlistDiffQuery:     ui.NewSignal(""),
+		BanlistDiffOnlyDeck:  ui.NewSignal(false),
+		Keybinds:             ui.NewSignalFunc(data.LoadKeybindStore(root), func(_, _ *data.KeybindStore) bool { return false }),
+		KeybindEditing:       ui.NewSignal(""),
+		KeybindEditCtrl:      ui.NewSignal(false),
+		KeybindEditShift:     ui.NewSignal(false),
+		KeybindEditAlt:       ui.NewSignal(false),
+		KeybindEditKey:       ui.NewSignal("A"),
+		SnapshotsOpen:        ui.NewSignal(false),
+		DeckSnapshots:        newSliceSignal([]data.DeckSnapshot{}),
+		SelectedSnapPath:     ui.NewSignal(""),
+		SnapLabelInput:       ui.NewSignal(""),
+		DeckOrganizer:        ui.NewSignalFunc(data.LoadDeckOrganizer(root), func(_, _ *data.DeckOrganizer) bool { return false }),
+		DeckOrgOpen:          ui.NewSignal(false),
+		DeckOrgFolder:        ui.NewSignal(data.FolderAll),
+		DeckOrgTag:           ui.NewSignal(data.FolderAll),
+		DeckOrgQuery:         ui.NewSignal(""),
+		DeckOrgPinnedOnly:    ui.NewSignal(false),
+		DeckOrgNewFolder:     ui.NewSignal(""),
+		DeckOrgNewTag:        ui.NewSignal(""),
+		DeckOrgEditDeck:      ui.NewSignal(""),
+		FavoriteCards:        ui.NewSignalFunc(data.LoadFavorites(root), func(_, _ map[uint32]bool) bool { return false }),
+		SearchFavOnly:        ui.NewSignal(false),
+		ActiveSearchPreset:   ui.NewSignal(""),
+		SearchQuery:          ui.NewSignal(""),
+		SearchCategory:       ui.NewSignal("All"),
+		SearchSubtype:        ui.NewSignal("All Type"),
+		SearchAttr:           ui.NewSignal("All Attr"),
+		SearchRace:           ui.NewSignal("All Race"),
+		SearchLimit:          ui.NewSignal("All Limit"),
+		SearchLevel:          ui.NewSignal(""),
+		SearchScale:          ui.NewSignal(""),
+		SearchATKMin:         ui.NewSignal(""),
+		SearchATKMax:         ui.NewSignal(""),
+		SearchDEFMin:         ui.NewSignal(""),
+		SearchDEFMax:         ui.NewSignal(""),
+		SearchLinkMask:       ui.NewSignal[uint32](0),
+		SearchEffectMask:     ui.NewSignal[uint32](0),
+		EffectFilterOpen:     ui.NewSignal(false),
+		FiltersOpen:          ui.NewSignal(false),
+		DeckToolsOpen:        ui.NewSignal(false),
+		InspectorDossierOpen: ui.NewSignal(false),
+		SearchSort:           ui.NewSignal("Name"),
+		SearchResults:        newSliceSignal([]*data.Card{}),
+		DeckDirty:            ui.NewSignal(false),
+		HandTestOpen:         ui.NewSignal(false),
+		HandTestHand:         ui.NewSignal("5"),
+		HandTestLP:           ui.NewSignal("8000"),
+		HandTestRule:         ui.NewSignal("MR5"),
+		HandTestNoShuffle:    ui.NewSignal(cfg.NoShuffleDeck),
+		HandTestTurbo:        ui.NewSignal(true),
+		HandTestAutoOpp:      ui.NewSignal(true),
+		HandTestStartFilter:  ui.NewSignal(""),
+		HandTestStartHand:    newSliceSignal([]uint32{}),
+		HandTestOppHand:      newSliceSignal([]uint32{}),
 
 		SaveAsOpen:     ui.NewSignal(false),
 		SaveAsName:     ui.NewSignal(""),
@@ -829,6 +834,8 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAutoSaveReplay:        ui.NewSignal(cfg.AutoSaveReplay),
 		SetAutoUpdateBot:         ui.NewSignal(cfg.AutoUpdateBot),
 		SetField3D:               ui.NewSignal(cfg.Field3D),
+		SetDuelLayout:            ui.NewSignal(cfg.DuelLayout),
+		SetFanHands:              ui.NewSignal(cfg.FanHands),
 		SetFieldSpellBackdrop:    ui.NewSignal(cfg.FieldSpellBackdrop),
 		SetDuelPace:              ui.NewSignal(cfg.DuelPace),
 		SetCustomBG:              ui.NewSignal(cfg.CustomBG),
@@ -843,7 +850,6 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetIgnoreDeckLimits:      ui.NewSignal(cfg.IgnoreDeckLimits),
 		SetNoCheckUpdates:        ui.NewSignal(cfg.NoCheckUpdates),
 		SetConfirmClearDeck:      ui.NewSignal(cfg.ConfirmClearDeck),
-		SetSkin:                  ui.NewSignal(cfg.Skin),
 		DeckClearConfirmOpen:     ui.NewSignal(false),
 		SetMuteOpponents:         ui.NewSignal(cfg.MuteOpponents),
 		SetMuteSpectators:        ui.NewSignal(cfg.MuteSpectators),
@@ -868,55 +874,58 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetSelfChainBlacklist:    newSliceSignal(cfg.SelfChainBlacklist),
 		SearchCNStandard:         ui.NewSignal(data.NormalizeCNStandard(cfg.CNSearchStandard)),
 		SoloCasualAI:             ui.NewSignal(false),
-		TowerProgress:            func() *ui.Signal[*data.PvETowerProgress] { p := data.LoadPvETowerProgress(root); return ui.NewSignal(&p) }(),
-		StressReport:             ui.NewSignal[*data.BatchHandtrapStressReport](nil),
-		StressGoSecond:           ui.NewSignal(false),
-		MillTargets:              ui.NewSignal(10),
-		MillCount:                ui.NewSignal(5),
-		VoicePackSelected:        ui.NewSignal(eng.ActiveVoicePack()),
-		ModOverlaysRev:           ui.NewSignal(0),
-		ReplayRoadmapOpen:        ui.NewSignal(false),
-		SetShowCNToolsInEnglish:  ui.NewSignal(cfg.ShowCNToolsInEnglish),
-		SidePlansOpen:            ui.NewSignal(false),
-		SidePlansRev:             ui.NewSignal(0),
-		SidePlanDraftName:        ui.NewSignal(""),
-		SidePlanDraftGoFirst:     ui.NewSignal(true),
-		SidePlanDraftOut:         newSliceSignal[uint32](nil),
-		SidePlanDraftIn:          newSliceSignal[uint32](nil),
-		ComboGuidesOpen:          ui.NewSignal(false),
-		ComboGuidesRev:           ui.NewSignal(0),
-		DeckRolesRev:             ui.NewSignal(0),
-		DeckAICasual:             ui.NewSignal(false),
-		DeckAIConstraint:         ui.NewSignal(string(data.ConstraintNone)),
-		DeckAIHybridRank:         ui.NewSignal(0),
-		EscMenuOpen:              ui.NewSignal(false),
-		FullSettingsOpen:         ui.NewSignal(false),
-		DeckAIPending:            ui.NewSignal[*data.Deck](nil),
-		DeckAIPendingName:        ui.NewSignal(""),
-		DeckAIDiff:               ui.NewSignal[*data.DeckBuildDiffReport](nil),
-		SetOBSOverlayEnabled:     ui.NewSignal(cfg.OBSOverlayEnabled),
-		SetOBSOverlayPort:        ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
-		SetStreamingMode:         ui.NewSignal(cfg.StreamingMode),
-		SetSuppressHeavyFX:       ui.NewSignal(cfg.SuppressHeavyFX),
-		SetDistinctExtraSleeve:   ui.NewSignal(cfg.DistinctExtraSleeve),
-		SetBossCardCode:          ui.NewSignal(cfg.BossCardCode),
-		InspectorReader:          ui.NewSignal(false),
-		FavSubTab:                ui.NewSignal("all"),
-		OBSOverlayStatus:         ui.NewSignal("Stopped"),
-		SessionStartedAt:         ui.NewSignal(time.Now()),
-		LiveOpponent:             ui.NewSignal(""),
-		LiveOpponentArchetype:    ui.NewSignal(""),
-		BotVersion:               ui.NewSignal(botVer),
-		BotLatestVersion:         ui.NewSignal(""),
-		BotInstalledOK:           ui.NewSignal(botOK),
-		BotUpdating:              ui.NewSignal(false),
-		BotUpdateStatus:          ui.NewSignal(""),
-		ClientUpdating:           ui.NewSignal(false),
-		ClientUpdateStatus:       ui.NewSignal(""),
-		ClientUpdateAvailable:    ui.NewSignal(false),
-		Repos:                    newSliceSignal(data.LoadRepos(root)),
-		ReposSyncing:             ui.NewSignal(false),
-		ReposStatus:              ui.NewSignal(""),
+		TowerProgress: func() *ui.Signal[*data.PvETowerProgress] {
+			p := data.LoadPvETowerProgress(root)
+			return ui.NewSignal(&p)
+		}(),
+		StressReport:            ui.NewSignal[*data.BatchHandtrapStressReport](nil),
+		StressGoSecond:          ui.NewSignal(false),
+		MillTargets:             ui.NewSignal(10),
+		MillCount:               ui.NewSignal(5),
+		VoicePackSelected:       ui.NewSignal(eng.ActiveVoicePack()),
+		ModOverlaysRev:          ui.NewSignal(0),
+		ReplayRoadmapOpen:       ui.NewSignal(false),
+		SetShowCNToolsInEnglish: ui.NewSignal(cfg.ShowCNToolsInEnglish),
+		SidePlansOpen:           ui.NewSignal(false),
+		SidePlansRev:            ui.NewSignal(0),
+		SidePlanDraftName:       ui.NewSignal(""),
+		SidePlanDraftGoFirst:    ui.NewSignal(true),
+		SidePlanDraftOut:        newSliceSignal[uint32](nil),
+		SidePlanDraftIn:         newSliceSignal[uint32](nil),
+		ComboGuidesOpen:         ui.NewSignal(false),
+		ComboGuidesRev:          ui.NewSignal(0),
+		DeckRolesRev:            ui.NewSignal(0),
+		DeckAICasual:            ui.NewSignal(false),
+		DeckAIConstraint:        ui.NewSignal(string(data.ConstraintNone)),
+		DeckAIHybridRank:        ui.NewSignal(0),
+		EscMenuOpen:             ui.NewSignal(false),
+		FullSettingsOpen:        ui.NewSignal(false),
+		DeckAIPending:           ui.NewSignal[*data.Deck](nil),
+		DeckAIPendingName:       ui.NewSignal(""),
+		DeckAIDiff:              ui.NewSignal[*data.DeckBuildDiffReport](nil),
+		SetOBSOverlayEnabled:    ui.NewSignal(cfg.OBSOverlayEnabled),
+		SetOBSOverlayPort:       ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
+		SetStreamingMode:        ui.NewSignal(cfg.StreamingMode),
+		SetSuppressHeavyFX:      ui.NewSignal(cfg.SuppressHeavyFX),
+		SetDistinctExtraSleeve:  ui.NewSignal(cfg.DistinctExtraSleeve),
+		SetBossCardCode:         ui.NewSignal(cfg.BossCardCode),
+		InspectorReader:         ui.NewSignal(false),
+		FavSubTab:               ui.NewSignal("all"),
+		OBSOverlayStatus:        ui.NewSignal("Stopped"),
+		SessionStartedAt:        ui.NewSignal(time.Now()),
+		LiveOpponent:            ui.NewSignal(""),
+		LiveOpponentArchetype:   ui.NewSignal(""),
+		BotVersion:              ui.NewSignal(botVer),
+		BotLatestVersion:        ui.NewSignal(""),
+		BotInstalledOK:          ui.NewSignal(botOK),
+		BotUpdating:             ui.NewSignal(false),
+		BotUpdateStatus:         ui.NewSignal(""),
+		ClientUpdating:          ui.NewSignal(false),
+		ClientUpdateStatus:      ui.NewSignal(""),
+		ClientUpdateAvailable:   ui.NewSignal(false),
+		Repos:                   newSliceSignal(data.LoadRepos(root)),
+		ReposSyncing:            ui.NewSignal(false),
+		ReposStatus:             ui.NewSignal(""),
 
 		JukeboxOpen:        ui.NewSignal(false),
 		JukeboxFilter:      ui.NewSignal(""),
@@ -944,6 +953,8 @@ func NewApp(root string, dispatch func(func())) *App {
 	}
 	if cfg.CustomPlaymat != "" {
 		a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
+	} else if cfg.DisableAutoPlaymat && a.Art.Playmat() != nil {
+		a.Art.SetCustomPlaymat("")
 	}
 	if cfg.PlayerAvatar != "" {
 		a.Art.SetCustomPlayerAvatar(cfg.PlayerAvatar)
@@ -2049,6 +2060,43 @@ func (a *App) View() {
 		s.Direction(s.Stacked),
 		s.Background(theme.ColorCanvas),
 	).Children(func() {
+		// Global atmospheric dark-obsidian backdrop across non-duel screens so every view feels cohesive.
+		ui.Dynamic(func() {
+			tab := a.ActiveTab.Get()
+			if tab == TabDuel {
+				return
+			}
+			_ = a.Art.Version.Get()
+			texName := "bg_menu.png"
+			opacity := float32(0.14)
+			if tab == TabHome {
+				texName = "bg.png"
+				opacity = 0.22
+			} else if tab == TabDeck {
+				texName = "bg_deck.png"
+				opacity = 0.11
+			}
+			bm := a.Art.Texture(texName)
+			if bm == nil {
+				bm = a.Art.Texture("bg.png")
+			}
+			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Stacked)).Children(func() {
+				if bm != nil {
+					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(opacity))
+				}
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.FillRadialGradient(r, ui.RadialGradient{
+						Center: ui.Point{X: 0.5, Y: 0.22},
+						Stops: []ui.GradientStop{
+							{Color: s.RGBA(230, 185, 92, 0.05), At: 0.0},
+							{Color: s.RGBA(11, 14, 22, 0.55), At: 0.58},
+							{Color: s.RGBA(8, 10, 16, 0.90), At: 1.0},
+						},
+					}, 0)
+				})
+			})
+		})
+
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -2202,39 +2250,51 @@ func (a *App) renderTopBar() {
 			return
 		}
 
-		// Desktop single-row 46px flat header
+		// Desktop single-row 50px dark-glass header with pill navigation & quiet utility cluster
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Height(46),
+			s.Height(50),
 			s.Shrink(0),
-			s.Background(theme.ColorSurface),
+			ui.GradientFill(&theme.TopBarGradient),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorder),
-			s.Padding(0, theme.Sp3),
+			s.Padding(0, theme.Sp4),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
 				ui.Row().Style(
 					s.Align(s.Center),
 					s.Gap(theme.Sp2),
-					s.Padding(theme.Sp1, theme.Sp3, theme.Sp1, theme.Sp1),
-					s.Radius(6),
+					s.Padding(theme.Sp1, theme.Sp2),
+					s.Radius(7),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(theme.ColorSurfaceHover)),
 				).OnClick(func() {
 					a.SwitchTab(TabHome)
 				}).Children(func() {
-					ui.Box().Style(s.Width(20), s.Height(20)).Draw(func(p *ui.Painter, r ui.Rect) {
-						theme.PaintMillenniumEmblem(p, r)
+					ui.Box().Style(
+						s.Width(28),
+						s.Height(28),
+						s.Radius(7),
+						s.Background(theme.AccentSubtle),
+						s.BorderWidth(1),
+						s.BorderColor(theme.AccentBorder),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+					).Children(func() {
+						ui.Box().Style(s.Width(18), s.Height(18)).Draw(func(p *ui.Painter, r ui.Rect) {
+							theme.PaintMillenniumEmblem(p, r)
+						})
 					})
 					ui.Text("EDOPROMOD").Style(
-						s.FontSize(theme.TypeMD),
+						s.FontSize(14.5),
 						s.FontWeight(s.Bold),
-						s.TextColor(theme.ColorAccent),
+						s.LetterSpacing(0.8),
+						s.TextColor(theme.ColorInk),
 					)
 				})
-				ui.Box().Style(s.Width(1), s.Height(20), s.Background(theme.ColorBorder), s.Margin(0, theme.Sp2, 0, theme.Sp1))
+				ui.Box().Style(s.Width(1), s.Height(20), s.Background(theme.BorderSubtle), s.Margin(0, theme.Sp2))
 				a.topTab(TabHome, theme.IconHome, a.T("nav.home"))
 				a.topTab(TabServers, theme.IconGlobe, a.T("nav.servers"))
 				a.topTab(TabSolo, theme.IconSwords, a.T("nav.solo"))
@@ -2247,32 +2307,32 @@ func (a *App) renderTopBar() {
 				})
 			})
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
+				a.renderInlineTopFPS()
 				a.renderClockPill()
-				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(116))
+				ui.Box().Style(s.Width(1), s.Height(16), s.Background(theme.BorderSubtle), s.Margin(0, 2))
+				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(112))
 				ui.Box().Style(
-					s.Height(34),
-					s.Padding(0, theme.Sp2),
-					s.Radius(6),
-					s.Background(theme.ColorCanvas),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
+					s.Height(32),
+					s.Padding(0, 10),
+					s.Radius(7),
+					s.Background(s.Transparent),
 					s.Align(s.Center),
 					s.Justify(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.BorderColor(theme.ColorAccent), s.Background(theme.ColorSurfaceHover)),
+					s.Hover(s.Background(theme.ColorSurfaceHover)),
 					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
 				).OnClick(func() {
 					a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
 				}).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 						ui.Icon(theme.IconMusic).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccent))
-						ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+						ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Medium), s.TextColor(theme.InkSecondary))
 					})
 				})
 				ui.Dynamic(func() {
 					ic := theme.IconVolume
-					col := theme.ColorAccent
+					col := theme.InkSecondary
 					if a.AudioMuted.Get() {
 						ic = theme.IconMuted
 						col = theme.InkMuted
@@ -2281,26 +2341,7 @@ func (a *App) renderTopBar() {
 				})
 				a.topTab(TabSettings, theme.IconSettings, a.T("nav.settings"))
 				if a.Exit != nil {
-					ui.Box().Style(
-						s.Height(34),
-						s.Padding(0, theme.Sp2),
-						s.Radius(6),
-						s.Background(theme.ColorCanvas),
-						s.BorderWidth(1),
-						s.BorderColor(theme.StatusCrimson.Alpha(0.45)),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.BorderColor(theme.StatusCrimson), s.Background(theme.StatusCrimson.Alpha(0.15))),
-						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
-					).OnClick(func() {
-						a.Exit()
-					}).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-							ui.Icon(theme.IconExit).Style(s.Width(14), s.Height(14), s.TextColor(theme.StatusCrimson))
-							ui.Text(a.T("home.exit")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.StatusCrimson))
-						})
-					})
+					a.renderUtilityIcon(theme.IconExit, theme.StatusCrimson, func() { a.Exit() })
 				}
 			})
 		})
@@ -2358,36 +2399,39 @@ func (a *App) topTab(tab NavTab, icon *ui.SVG, label string) {
 		active := a.ActiveTab.Get() == tab
 		fg := theme.InkSecondary
 		iconCol := theme.InkMuted
-		borderB := theme.ColorSurface
-		bg := theme.ColorSurface
+		bg := s.Transparent
+		borderCol := s.Transparent
+		hoverBg := theme.ColorSurfaceHover
 		weight := s.Medium
 		if active {
-			fg = theme.ColorAccent
-			iconCol = theme.ColorAccent
-			borderB = theme.ColorAccent
+			fg = theme.ColorInk
+			iconCol = theme.ColorAccentBright
 			bg = theme.AccentSubtle
+			borderCol = theme.AccentBorder
+			hoverBg = theme.AccentSubtle
 			weight = s.Semibold
 		}
 		ui.Box().Style(
-			s.Height(s.Fill),
-			s.Padding(0, theme.Sp3),
+			s.Height(34),
+			s.Padding(0, 12),
+			s.Radius(7),
 			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(borderCol),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.BorderWidth(0, 0, 2, 0),
-			s.BorderColor(borderB),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(theme.AccentSubtle)),
+			s.Hover(s.Background(hoverBg)),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
 		).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				if icon != nil {
-					ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
+					ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(iconCol))
 				}
 				ui.Text(label).Style(
-					s.FontSize(theme.TypeMD),
+					s.FontSize(14),
 					s.FontWeight(weight),
 					s.TextColor(fg),
 				)
@@ -2446,16 +2490,13 @@ func (a *App) renderToast() {
 	})
 }
 
-func (a *App) renderFPSOverlay() {
+func (a *App) renderInlineTopFPS() {
 	ui.Dynamic(func() {
 		if !a.SetShowFPS.Get() || a.isCompact() {
 			return
 		}
 		ui.Box().IgnoreInput(true).Style(
-			s.Position(s.Absolute),
-			s.Right(theme.Sp2),
-			s.Bottom(theme.Sp1),
-			s.Width(64),
+			s.Width(52),
 			s.Height(20),
 		).Draw(func(p *ui.Painter, r ui.Rect) {
 			now := p.Now()
@@ -2471,12 +2512,52 @@ func (a *App) renderFPSOverlay() {
 				a.fpsFrames = 0
 				a.fpsLast = now
 			}
-			lbl := "FPS: 60"
+			lbl := "60 FPS"
 			if a.fpsValue > 0 {
-				lbl = fmt.Sprintf("FPS: %d", a.fpsValue)
+				lbl = fmt.Sprintf("%d FPS", a.fpsValue)
 			}
-			p.Fill(r, theme.ColorSurface, 4)
-			l := p.ShapeText(lbl, s.Of(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold)), 0)
+			l := p.ShapeText(lbl, s.Of(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Medium)), 0)
+			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.TextDim)
+		})
+	})
+}
+
+func (a *App) renderFPSOverlay() {
+	ui.Dynamic(func() {
+		inDuel := a.ActiveTab.Get() == TabDuel && (a.DuelActive.Get() || a.DuelViewFunc != nil)
+		if !inDuel || !a.SetShowFPS.Get() || compactDuel() {
+			return
+		}
+		top := float32(44)
+		if a.duelLayout() != data.LayoutArena {
+			top = 72
+		}
+		ui.Box().IgnoreInput(true).Style(
+			s.Position(s.Absolute),
+			s.Right(theme.Sp2),
+			s.Top(top),
+			s.Width(58),
+			s.Height(18),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			now := p.Now()
+			if now.IsZero() {
+				now = time.Now()
+			}
+			a.fpsFrames++
+			elapsed := now.Sub(a.fpsLast)
+			if elapsed >= 500*time.Millisecond {
+				if elapsed > 0 {
+					a.fpsValue = int(float64(a.fpsFrames)/elapsed.Seconds() + 0.5)
+				}
+				a.fpsFrames = 0
+				a.fpsLast = now
+			}
+			lbl := "60 FPS"
+			if a.fpsValue > 0 {
+				lbl = fmt.Sprintf("%d FPS", a.fpsValue)
+			}
+			p.Fill(r, s.RGBA(11, 14, 22, 0.72), 4)
+			l := p.ShapeText(lbl, s.Of(s.Font(theme.UIFontMono), s.FontSize(10.5), s.FontWeight(s.Semibold)), 0)
 			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.InkMuted)
 		})
 	})

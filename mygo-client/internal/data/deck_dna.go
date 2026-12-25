@@ -24,12 +24,12 @@ var dnaRaceKeywords = [...]struct {
 type ConstraintMode string
 
 const (
-	ConstraintNone         ConstraintMode = "Standard"
-	ConstraintHighlander   ConstraintMode = "Highlander (1-of)"
-	ConstraintNoExtra      ConstraintMode = "No Extra Deck"
-	ConstraintSingleAttr   ConstraintMode = "Single-Attribute"
-	ConstraintMonsterMash  ConstraintMode = "Monster Mash"
-	ConstraintLowATK       ConstraintMode = "Low ATK (<=1500)"
+	ConstraintNone        ConstraintMode = "Standard"
+	ConstraintHighlander  ConstraintMode = "Highlander (1-of)"
+	ConstraintNoExtra     ConstraintMode = "No Extra Deck"
+	ConstraintSingleAttr  ConstraintMode = "Single-Attribute"
+	ConstraintMonsterMash ConstraintMode = "Monster Mash"
+	ConstraintLowATK      ConstraintMode = "Low ATK (<=1500)"
 )
 
 // ConstraintModes lists all selectable constraint modes for UI dropdowns.

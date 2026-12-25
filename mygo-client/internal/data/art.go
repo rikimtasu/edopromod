@@ -241,6 +241,10 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 			break
 		}
 	}
+	// Some art packs only ship illustrations, without a separate field image.
+	if bm == nil {
+		bm = ac.loadLocalFullArt(code)
+	}
 
 	ac.mu.Lock()
 	if ac.preferOCG != preferOCG {
@@ -397,6 +401,14 @@ func (ac *ArtCache) PlayerAvatar() *ui.Bitmap {
 	ac.mu.Lock()
 	defer ac.mu.Unlock()
 	return ac.playerAvatar
+}
+
+// CustomBackground reports the image that actually decoded, independent of
+// whether a saved path still exists on this machine.
+func (ac *ArtCache) CustomBackground() *ui.Bitmap {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return ac.customBG
 }
 
 // SetCustomBackground overrides the menu and arena background with a user-selected image (or clears it when path == "").

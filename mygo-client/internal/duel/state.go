@@ -263,6 +263,8 @@ const (
 	VisualTurn
 	VisualPhase
 	VisualWin
+	VisualBattle
+	VisualAttackDisabled
 )
 
 // VisualEvent carries structured animation metadata from DuelState to the GPU VFX layer.
@@ -390,43 +392,43 @@ type DuelState struct {
 	DeckCount  [2]int
 	ExtraCount [2]int
 
-	ActivePrompt     Prompt
-	LastPrompt       Prompt
-	SelectedIdxs     map[int]bool
-	ChainStack       []ChainLink
-	HintBanner       string
-	HintSelectMsg    string
-	NeedsSync        bool
-	Log              []string
-	LogEntries       []LogEntry
-	CurrentAction    LiveAction
-	LastVisual       VisualEventKind
-	LPHistory        []LPSnapshot
-	Chat             []ChatMessage
-	LastBanner       string
-	DisabledZones    uint32            // bitmask matching MsgFieldDisabled (local player mapped)
-	TargetedZones    map[string]bool   // active chain target highlights ("con:loc:seq")
-	ConfirmedZones   map[string]bool   // opponent zones explicitly revealed to local player via MSG_CONFIRM_CARDS
-	KnownZoneCards   map[string]uint32 // legally public card identities remembered on Set/Hand zones until shuffled
-	RevealedTitle    string            // non-blocking card confirm/reveal banner
-	RevealedCards    []uint32          // card codes shown by MSG_CONFIRM_*
-	OpponentSeen     map[uint32]int    // historical peak/seen opponent card codes for Deck Tracker
-	UsedThisTurn     map[uint32]int    // card activations fired this turn (HOPT aid; reset each turn)
-	ActiveTurnLocks  []TurnLock        // lingering turn restrictions & invisible turn effects reset each turn
-	ImpermColumns    [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
-	LastNegateBanner string            // transient source-of-negation ping shown on duel field
-	LastNegateAt     time.Time         // timestamp for LastNegateBanner fadeout
-	LastDiceResults  []int             // transient dice roll results shown on duel field
-	LastDicePlayer   int               // 0=local, 1=opponent
-	LastDiceAt       time.Time         // timestamp for LastDiceResults display
-	LastCoinResults  []bool            // transient coin toss results (true=Heads, false=Tails)
-	LastCoinPlayer   int               // 0=local, 1=opponent
-	LastCoinAt       time.Time         // timestamp for LastCoinResults display
-	MutedPromptCodes   map[uint32]bool // card codes auto-passed for optional chains this turn
-	SelfChainBlacklist map[uint32]bool // card codes auto-passed when chaining to own chain links
-	TurnTimer        [2]int            // seconds remaining per player from STOC_TIME_LIMIT
-	CoinKnown        bool              // true when an RPS/coin flip occurred for this duel
-	WonCoin          bool              // true when the local player won RPS/coin flip
+	ActivePrompt       Prompt
+	LastPrompt         Prompt
+	SelectedIdxs       map[int]bool
+	ChainStack         []ChainLink
+	HintBanner         string
+	HintSelectMsg      string
+	NeedsSync          bool
+	Log                []string
+	LogEntries         []LogEntry
+	CurrentAction      LiveAction
+	LastVisual         VisualEventKind
+	LPHistory          []LPSnapshot
+	Chat               []ChatMessage
+	LastBanner         string
+	DisabledZones      uint32            // bitmask matching MsgFieldDisabled (local player mapped)
+	TargetedZones      map[string]bool   // active chain target highlights ("con:loc:seq")
+	ConfirmedZones     map[string]bool   // opponent zones explicitly revealed to local player via MSG_CONFIRM_CARDS
+	KnownZoneCards     map[string]uint32 // legally public card identities remembered on Set/Hand zones until shuffled
+	RevealedTitle      string            // non-blocking card confirm/reveal banner
+	RevealedCards      []uint32          // card codes shown by MSG_CONFIRM_*
+	OpponentSeen       map[uint32]int    // historical peak/seen opponent card codes for Deck Tracker
+	UsedThisTurn       map[uint32]int    // card activations fired this turn (HOPT aid; reset each turn)
+	ActiveTurnLocks    []TurnLock        // lingering turn restrictions & invisible turn effects reset each turn
+	ImpermColumns      [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
+	LastNegateBanner   string            // transient source-of-negation ping shown on duel field
+	LastNegateAt       time.Time         // timestamp for LastNegateBanner fadeout
+	LastDiceResults    []int             // transient dice roll results shown on duel field
+	LastDicePlayer     int               // 0=local, 1=opponent
+	LastDiceAt         time.Time         // timestamp for LastDiceResults display
+	LastCoinResults    []bool            // transient coin toss results (true=Heads, false=Tails)
+	LastCoinPlayer     int               // 0=local, 1=opponent
+	LastCoinAt         time.Time         // timestamp for LastCoinResults display
+	MutedPromptCodes   map[uint32]bool   // card codes auto-passed for optional chains this turn
+	SelfChainBlacklist map[uint32]bool   // card codes auto-passed when chaining to own chain links
+	TurnTimer          [2]int            // seconds remaining per player from STOC_TIME_LIMIT
+	CoinKnown          bool              // true when an RPS/coin flip occurred for this duel
+	WonCoin            bool              // true when the local player won RPS/coin flip
 
 	pendingMaterials    []LogMaterial
 	pendingSummonMethod string
@@ -1575,11 +1577,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLogEvent(LogDraw, p, lastCode, fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt))
 		if cnt > 0 {
 			s.emitAudio("draw", "")
+			// The final hand slot can be hidden even when a previous draw was public.
+			last := len(s.Hand[p]) - 1
 			s.emitVisual(VisualEvent{
 				Kind:    VisualDraw,
-				Code:    lastCode,
+				Code:    s.Hand[p][last].Code,
 				FromCon: p, FromLoc: LocDeck,
-				ToCon: p, ToLoc: LocHand,
+				ToCon: p, ToLoc: LocHand, ToSeq: last,
 				Amount: cnt,
 			})
 		}
@@ -1793,6 +1797,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			kind = "Flip Summoned"
 			sfx = "flip"
 			vKind = VisualFlipSummon
+		}
+		if wl.pos&PosFaceDown != 0 && !s.IsCardVisibleToLocal(con, uint32(wl.loc), int(wl.seq), wl.pos) {
+			code = 0
 		}
 		fc := s.getCard(con, uint32(wl.loc), int(wl.seq))
 		if fc != nil {
@@ -2376,21 +2383,32 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if s.Phase == PhaseDamage || s.Phase == PhaseDamageCal {
 			s.DamageSubStep = DamageSubCalc
 		}
-		if fc := s.getCard(s.mapPlayer(att.con), uint32(att.loc), int(att.seq)); fc != nil {
+		// MSG_ATTACK is a declaration. Only MSG_BATTLE confirms combat after
+		// responses, with the final target and attack value (including redirects).
+		from := s.mapPlayer(att.con)
+		to := 1 - from
+		if fc := s.getCard(from, uint32(att.loc), int(att.seq)); fc != nil {
 			fc.ATK = aATK
 			fc.DEF = aDEF
 		}
 		if def.loc != 0 {
-			if fc := s.getCard(s.mapPlayer(def.con), uint32(def.loc), int(def.seq)); fc != nil {
+			to = s.mapPlayer(def.con)
+			if fc := s.getCard(to, uint32(def.loc), int(def.seq)); fc != nil {
 				fc.ATK = dATK
 				fc.DEF = dDEF
 			}
 		}
+		s.emitVisual(VisualEvent{
+			Kind: VisualBattle, ATK: aATK,
+			FromCon: from, FromLoc: uint32(att.loc), FromSeq: int(att.seq),
+			ToCon: to, ToLoc: uint32(def.loc), ToSeq: int(def.seq),
+		})
 
 	case MsgAttackDisabled:
 		s.LastBanner = "Attack negated!"
 		s.AddLogEvent(LogNegate, -1, 0, "Attack was negated!")
 		s.emitAudio("negate", "")
+		s.emitVisual(VisualEvent{Kind: VisualAttackDisabled, Title: s.LastBanner})
 
 	case MsgMissedEffect:
 		_ = r.readLoc(compat)

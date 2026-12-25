@@ -155,80 +155,146 @@ func (a *App) renderCardInspector(fullWidth bool) {
 
 func (a *App) renderDeckCanvas(compact bool) {
 	cols := 10
-	pad := theme.Sp2
+	pad := theme.Sp3
 	if compact {
 		cols = 6
 		pad = theme.Sp2
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Clean hierarchical Deck Toolbar: Row 1 Deck & Banlist + Primary Save; Row 2 Utilities & Tools
+		// Consolidated 2-Row Deck Studio Header + Progressive-Disclosure Tools Drawer
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorBorder),
-			s.Padding(6, theme.Sp2),
-			s.Gap(4),
+			s.Padding(8, theme.Sp3),
+			s.Gap(6),
 			s.Shrink(0),
 		).Children(func() {
+			// Row 1: Pin + Deck Selector + Banlist Selector + Primary Save + Test Hand + Deck AI
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(compact), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+				ui.Dynamic(func() {
+					org := a.DeckOrganizer.Get()
+					deckName := a.SelectedDeck.Get()
+					if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
+						deckName = d.Name
+					}
+					pinned := org != nil && deckName != "" && org.GetMeta(deckName).Pinned
+					pinCol := theme.InkMuted
+					pinBg := theme.ColorSurfaceRaised
+					if pinned {
+						pinCol = theme.ColorAccentBright
+						pinBg = theme.AccentSubtle
+					}
+					ui.Box().Style(
+						s.Width(30), s.Height(30), s.Radius(7),
+						s.Background(pinBg), s.Align(s.Center), s.Justify(s.Center),
+						s.Cursor(s.CursorPointer), s.Shrink(0),
+						s.Hover(s.Background(theme.ColorSurfaceHover)),
+					).OnClick(func() {
+						if org != nil && deckName != "" {
+							org.TogglePin(deckName)
+							a.saveDeckOrganizer(org)
+						}
+					}).Children(func() {
+						iconTxt := "☆"
+						if pinned {
+							iconTxt = "★"
+						}
+						ui.Text(iconTxt).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(pinCol))
+					})
+				})
 				ui.Dynamic(func() {
 					names := a.DeckNames.Get()
 					if len(names) == 0 {
 						names = []string{"Untitled"}
 					}
-					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(130))
+					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(136))
 				})
 				ui.Dynamic(func() {
-					w := s.Width(156)
+					w := s.Width(158)
 					if compact {
 						w = s.Width(132)
 					}
 					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(w)
 				})
-				ui.Button(a.T("banlist.diff_btn")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-					a.openBanlistDiff()
-				}).KeyShortcuts(ui.Cmd, ui.KeyL)
 				ui.Dynamic(func() {
 					saveLbl := a.T("common.save")
 					if a.DeckDirty.Get() {
 						saveLbl = "● " + saveLbl
 					}
-					ui.PrimaryButton(saveLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() { a.saveCurrentDeck() }).KeyShortcuts(ui.Cmd, ui.KeyS)
+					ui.PrimaryButton(saveLbl).Style(s.Padding(5, 14), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold)).OnClick(func() {
+						a.saveCurrentDeck()
+					}).KeyShortcuts(ui.Cmd, ui.KeyS)
 				})
 				if !compact {
-					ui.Button(a.T("deck.save_as")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
-						if cur := a.CurrentDeck.Get(); cur != nil {
-							a.SaveAsName.Set(cur.Name + " Copy")
-						}
-						a.SaveAsOpen.Set(true)
+					ui.Box().Style(
+						s.Padding(5, 12),
+						s.Radius(7),
+						s.Background(theme.AccentSubtle),
+						s.BorderWidth(1),
+						s.BorderColor(theme.AccentBorder),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorAccent.Alpha(0.24))),
+					).OnClick(func() {
+						a.launchConfiguredHandTest()
+					}).Children(func() {
+						ui.Text("▶ "+a.T("deck.test_hand")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccentBright))
 					})
-					ui.Button(a.T("common.rename")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
-						if cur := a.CurrentDeck.Get(); cur != nil {
-							a.RenameName.Set(cur.Name)
-							a.RenameOpen.Set(true)
-						}
-					})
-					ui.Button(a.T("common.delete")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
-						if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
-							a.DeleteDeckOpen.Set(true)
-						}
+					ui.Button("✦ "+a.T("deck.deck_ai")).Style(s.Padding(5, 12), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.DeckAIOpen.Set(true)
 					})
 				}
 			})
+
+			// Row 2: Segmented Core Deck Actions (left) + Compact Role Ratio Bar & Progressive "Tools ▾" Trigger (right)
+			ghostAction := func(label string, disabled bool, onClick func()) ui.Element {
+				fg := theme.InkSecondary
+				cur := s.CursorPointer
+				if disabled {
+					fg = theme.TextDim
+					cur = s.CursorDefault
+				}
+				el := ui.Box().Style(
+					s.Padding(3, 7),
+					s.Radius(5),
+					s.Cursor(cur),
+					s.Hover(s.Background(func() s.Color {
+						if disabled {
+							return s.Transparent
+						}
+						return theme.ColorSurfaceHover
+					}())),
+				)
+				if !disabled {
+					el = el.OnClick(onClick)
+				}
+				el.Children(func() {
+					ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Medium), s.TextColor(fg))
+				})
+				return el
+			}
+
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+				// Unified quiet segmented action strip
+				ui.Row().Style(
+					s.Wrap(true),
+					s.Align(s.Center),
+					s.Background(theme.ColorCanvas.Alpha(0.65)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.BorderSubtle),
+					s.Radius(7),
+					s.Padding(2, 4),
+					s.Gap(2),
+				).Children(func() {
 					ui.Dynamic(func() {
 						canUndo := a.DeckCanUndo.Get()
 						canRedo := a.DeckCanRedo.Get()
-						ui.Button("↶ "+a.T("deck.undo")).Disabled(!canUndo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-							a.undoDeck()
-						}).KeyShortcuts(ui.Cmd, ui.KeyZ)
-						ui.Button("↷ "+a.T("deck.redo")).Disabled(!canRedo).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-							a.redoDeck()
-						}).KeyShortcuts(ui.Cmd, ui.KeyY)
+						ghostAction("↶", !canUndo, func() { a.undoDeck() }).KeyShortcuts(ui.Cmd, ui.KeyZ)
+						ghostAction("↷", !canRedo, func() { a.redoDeck() }).KeyShortcuts(ui.Cmd, ui.KeyY)
 					})
-					ui.Button(a.T("deck.sort")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Box().Style(s.Width(1), s.Height(14), s.Background(theme.BorderSubtle), s.Margin(0, 2))
+					ghostAction(a.T("deck.sort"), false, func() {
 						if d := a.CurrentDeck.Get(); d != nil {
 							a.pushDeckUndo()
 							d.SortDeck(a.GetDB())
@@ -237,7 +303,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 							a.Audio.PlaySFX(audio.SFXShuffle)
 						}
 					})
-					ui.Button(a.T("deck.shuffle")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ghostAction(a.T("deck.shuffle"), false, func() {
 						if d := a.CurrentDeck.Get(); d != nil {
 							a.pushDeckUndo()
 							d.Shuffle()
@@ -245,7 +311,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 							a.Audio.PlaySFX(audio.SFXShuffle)
 						}
 					})
-					ui.Button(a.T("deck.clear_deck")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ghostAction(a.T("deck.clear_deck"), false, func() {
 						if a.CurrentDeck.Get() == nil {
 							return
 						}
@@ -255,109 +321,186 @@ func (a *App) renderDeckCanvas(compact bool) {
 						}
 						a.clearCurrentDeckNow()
 					})
-					ui.Button(a.T("deck.ydke")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Box().Style(s.Width(1), s.Height(14), s.Background(theme.BorderSubtle), s.Margin(0, 2))
+					ghostAction(a.T("deck.ydke"), false, func() {
 						a.YDKEError.Set("")
 						a.YDKEInput.Set("")
 						a.YDKESaveName.Set("")
 						a.YDKEOpen.Set(true)
 					})
-					ui.Button(a.T("deck.export_png")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ghostAction("PNG", false, func() {
 						a.exportCurrentDeckPNG()
 					}).KeyShortcuts(ui.Cmd, ui.KeyE)
-				})
-				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-					ui.Button(a.T("deck.odds")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ghostAction(a.T("deck.odds"), false, func() {
 						a.drawConsistencyHand(5)
 						a.OddsOpen.Set(true)
 					}).KeyShortcuts(ui.Cmd, ui.KeyH)
-					ui.Button(a.T("deck.notes")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.openDeckNotes()
-					}).KeyShortcuts(ui.Cmd, ui.KeyN)
-					ui.Button("Stats").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						deckName := a.SelectedDeck.Get()
-						if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
-							deckName = d.Name
-						}
-						a.HistoryDeckFilter.Set(deckName)
-						a.ReplaysSubTab.Set("history")
-						a.ActiveTab.Set(TabReplays)
-					})
-					ui.Button(a.T("deck.diff")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.openDeckDiff()
-					}).KeyShortcuts(ui.Cmd, ui.KeyD)
-					ui.Button(a.T("deck.organizer")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.openDeckOrganizer()
-					}).KeyShortcuts(ui.Cmd, ui.KeyO)
-					ui.Button(a.T("deck.snapshots")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.openDeckSnapshots()
-					}).KeyShortcuts(ui.Cmd, ui.KeyB)
-					ui.Button("Side Plans").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.openSidePlansModal()
-					})
-					ui.Button("Combos").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.ComboGuidesOpen.Set(true)
-					})
-					ui.Button(a.T("deck.test_hand")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-						a.launchConfiguredHandTest()
-					}).KeyShortcuts(ui.Cmd, ui.KeyT)
-					if !compact {
-						ui.Button("Hand Config").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-							a.HandTestOpen.Set(true)
-						})
+					if compact {
+						ghostAction(a.T("deck.test_hand"), false, func() { a.launchConfiguredHandTest() })
+						ghostAction(a.T("deck.deck_ai"), false, func() { a.DeckAIOpen.Set(true) })
 					}
-					ui.Button(a.T("deck.deck_ai")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(true) })
-					ui.Button("?").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() { a.ShortcutsOpen.Set(true) }).KeyShortcuts(0, ui.KeyF1)
+				})
+
+				// Right side: Live Role Ratio mini-pill + "Tools & File ▾" progressive disclosure button
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+					ui.Dynamic(func() {
+						_ = a.DeckVersion.Get()
+						_ = a.DeckRolesRev.Get()
+						d := a.CurrentDeck.Get()
+						if d == nil || len(d.Main) == 0 || compact {
+							return
+						}
+						roles := data.LoadDeckRoles(a.Root, d.Name)
+						sum := data.ComputeDeckRoleSummary(d, a.GetDB(), roles)
+						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+							for _, item := range []struct {
+								lbl string
+								cnt int
+								col s.Color
+							}{
+								{"S", sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
+								{"E", sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
+								{"HT", sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
+								{"B", sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
+							} {
+								if item.cnt == 0 {
+									continue
+								}
+								ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+									ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(item.col))
+									ui.Text(fmt.Sprintf("%s%d", item.lbl, item.cnt)).Style(s.Font(theme.UIFontMono), s.FontSize(10), s.TextColor(theme.InkSecondary))
+								})
+							}
+							ui.Row().Style(s.Width(52), s.Height(5), s.Radius(3), s.Background(theme.ColorCanvas), s.Overflow(s.Clip), s.Gap(0)).Children(func() {
+								for _, seg := range []struct {
+									cnt int
+									col s.Color
+								}{
+									{sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
+									{sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
+									{sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
+									{sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
+									{sum.Garnets, s.Hex(data.CardRoleColorHex(data.RoleGarnet))},
+									{sum.Other, theme.BorderStrong},
+								} {
+									if seg.cnt > 0 {
+										ui.Box().Style(s.Grow(float32(seg.cnt)), s.Height(5), s.Background(seg.col))
+									}
+								}
+							})
+						})
+					})
+
+					ui.Dynamic(func() {
+						open := a.DeckToolsOpen != nil && a.DeckToolsOpen.Get()
+						bg := theme.ColorSurfaceRaised
+						bc := theme.ColorBorder
+						fg := theme.InkSecondary
+						lbl := "Tools ▾"
+						if open {
+							bg = theme.AccentSubtle
+							bc = theme.AccentBorder
+							fg = theme.ColorAccentBright
+							lbl = "Tools ▴"
+						}
+						ui.Box().Style(
+							s.Padding(3, 9),
+							s.Radius(6),
+							s.Background(bg),
+							s.BorderWidth(1),
+							s.BorderColor(bc),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.ColorSurfaceHover)),
+						).OnClick(func() {
+							if a.DeckToolsOpen != nil {
+								a.DeckToolsOpen.Set(!open)
+							}
+						}).Children(func() {
+							ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					})
 				})
 			})
-			// Live Deck Role Ratio Strip (Starter / Extender / Handtrap / Breaker / Garnet)
+
+			// Collapsible Secondary Tools & Deck File Management Tray (Progressive Disclosure)
 			ui.Dynamic(func() {
-				_ = a.DeckVersion.Get()
-				_ = a.DeckRolesRev.Get()
-				d := a.CurrentDeck.Get()
-				if d == nil || len(d.Main) == 0 {
+				if a.DeckToolsOpen == nil || !a.DeckToolsOpen.Get() {
 					return
 				}
-				roles := data.LoadDeckRoles(a.Root, d.Name)
-				sum := data.ComputeDeckRoleSummary(d, a.GetDB(), roles)
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2), s.Padding(2, 0, 0, 0)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
-						for _, item := range []struct {
-							lbl string
-							cnt int
-							col s.Color
-						}{
-							{"Starter", sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
-							{"Extender", sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
-							{"HT", sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
-							{"Breaker", sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
-							{"Garnet", sum.Garnets, s.Hex(data.CardRoleColorHex(data.RoleGarnet))},
-						} {
-							if item.cnt == 0 {
-								continue
-							}
-							ui.Text(fmt.Sprintf("%s %d", item.lbl, item.cnt)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(item.col))
-						}
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Background(theme.ColorCanvas.Alpha(0.75)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.BorderSubtle),
+					s.Radius(8),
+					s.Padding(theme.Sp2, theme.Sp3),
+					s.Gap(6),
+				).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+							ui.Text("FILE").Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
+							ui.Button(a.T("deck.save_as")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								if cur := a.CurrentDeck.Get(); cur != nil {
+									a.SaveAsName.Set(cur.Name + " Copy")
+								}
+								a.SaveAsOpen.Set(true)
+							})
+							ui.Button(a.T("common.rename")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								if cur := a.CurrentDeck.Get(); cur != nil {
+									a.RenameName.Set(cur.Name)
+									a.RenameOpen.Set(true)
+								}
+							})
+							ui.Button(a.T("common.delete")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								if cur := a.CurrentDeck.Get(); cur != nil && cur.Name != "" {
+									a.DeleteDeckOpen.Set(true)
+								}
+							})
+							ui.Button(a.T("deck.organizer")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openDeckOrganizer()
+							})
+							ui.Button(a.T("deck.snapshots")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openDeckSnapshots()
+							})
+						})
+
+						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+							ui.Text("ANALYZE").Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
+							ui.Button("Combos").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.ComboGuidesOpen.Set(true)
+							})
+							ui.Button("Side Plans").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openSidePlansModal()
+							})
+							ui.Button(a.T("deck.notes")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openDeckNotes()
+							})
+							ui.Button("Stats").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								deckName := a.SelectedDeck.Get()
+								if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
+									deckName = d.Name
+								}
+								a.HistoryDeckFilter.Set(deckName)
+								a.ReplaysSubTab.Set("history")
+								a.ActiveTab.Set(TabReplays)
+							})
+							ui.Button(a.T("deck.diff")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openDeckDiff()
+							})
+							ui.Button(a.T("banlist.diff_btn")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.openBanlistDiff()
+							})
+							ui.Button("Hand Config").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.HandTestOpen.Set(true)
+							})
+							ui.Button("?").Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+								a.ShortcutsOpen.Set(true)
+							})
+						})
 					})
-					ui.Row().Style(s.Width(130), s.Height(5), s.Radius(3), s.Background(theme.ColorCanvas), s.Overflow(s.Clip), s.Gap(0)).Children(func() {
-						for _, seg := range []struct {
-							cnt int
-							col s.Color
-						}{
-							{sum.Starters, s.Hex(data.CardRoleColorHex(data.RoleStarter))},
-							{sum.Extenders, s.Hex(data.CardRoleColorHex(data.RoleExtender))},
-							{sum.Handtraps, s.Hex(data.CardRoleColorHex(data.RoleHandtrap))},
-							{sum.Boardbreakers, s.Hex(data.CardRoleColorHex(data.RoleBoardbreaker))},
-							{sum.Garnets, s.Hex(data.CardRoleColorHex(data.RoleGarnet))},
-							{sum.Other, theme.ColorBorder},
-						} {
-							if seg.cnt > 0 {
-								ui.Box().Style(s.Grow(float32(seg.cnt)), s.Height(5), s.Background(seg.col))
-							}
-						}
-					})
+					a.renderDeckMetaStrip()
 				})
 			})
-			a.renderDeckMetaStrip()
 		})
 
 		// Flat, high-density Main / Extra / Side grids
@@ -403,35 +546,45 @@ func (a *App) renderDeckSection(
 	bl *data.Banlist,
 ) {
 	accent := theme.ColorAccent
-	if section != "main" {
-		accent = theme.InkSecondary
+	if section == "extra" {
+		accent = theme.CatMauve
+	} else if section == "side" {
+		accent = theme.CatBlue
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Background(theme.ColorSurface),
+		s.Background(theme.ColorSurface.Alpha(0.88)),
 		s.BorderWidth(1),
 		s.BorderColor(theme.ColorBorder),
-		s.Radius(6),
-		s.Padding(6, theme.Sp2),
-		s.Gap(theme.Sp1),
+		s.Radius(10),
+		s.Padding(8, 10),
+		s.Gap(6),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-				ui.Box().Style(s.Width(3), s.Height(12), s.Radius(1), s.Background(accent))
+				ui.Box().Style(s.Width(3), s.Height(13), s.Radius(2), s.Background(accent))
 				ui.Text(title).Style(
-					s.FontSize(theme.TypeXS),
+					s.FontSize(11.5),
 					s.FontWeight(s.Bold),
-					s.TextColor(accent),
-				)
-				ui.Text(fmt.Sprintf("%d", count)).Style(
-					s.FontSize(theme.TypeSM),
-					s.FontWeight(s.Bold),
+					s.LetterSpacing(0.6),
 					s.TextColor(theme.ColorInk),
 				)
+				ui.Box().Style(
+					s.Padding(1, 7),
+					s.Radius(5),
+					s.Background(accent.Alpha(0.16)),
+				).Children(func() {
+					ui.Text(fmt.Sprintf("%d", count)).Style(
+						s.Font(theme.UIFontMono),
+						s.FontSize(11.5),
+						s.FontWeight(s.Bold),
+						s.TextColor(accent),
+					)
+				})
 			})
 			if breakdown != "" {
-				ui.Text(breakdown).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+				ui.Text(breakdown).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.TextColor(theme.InkMuted))
 			}
 		})
 
@@ -738,47 +891,56 @@ func (a *App) renderCardPool(fullWidth bool) {
 				})
 			})
 
-			// 1-Click Card Search Quick Filter Presets
+			// Active filter status pill (quick-preset cloud tucked cleanly into the Filters drawer)
 			ui.Dynamic(func() {
 				activePreset := a.ActiveSearchPreset.Get()
 				hasAnyFilter := activePreset != "" || a.SearchQuery.Get() != "" || a.SearchCategory.Get() != "All" || a.SearchSubtype.Get() != "All Type" || a.SearchEffectMask.Get() != 0 || a.SearchLevel.Get() != "" || a.SearchFavOnly.Get()
+				if !hasAnyFilter && !a.FiltersOpen.Get() {
+					return
+				}
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-					for _, pr := range data.BuiltInSearchPresets() {
-						item := pr
-						active := activePreset == item.ID
-						bg := theme.ColorCanvas
-						fg := theme.InkSecondary
-						bc := theme.ColorBorder
-						if active {
-							bg = theme.AccentSubtle
-							fg = theme.ColorAccent
-							bc = theme.ColorAccent
+					if a.FiltersOpen.Get() {
+						for _, pr := range data.BuiltInSearchPresets() {
+							item := pr
+							active := activePreset == item.ID
+							bg := theme.ColorSurfaceRaised
+							fg := theme.InkSecondary
+							if active {
+								bg = theme.AccentSubtle
+								fg = theme.ColorAccentBright
+							}
+							ui.Box().Style(
+								s.Padding(3, 7),
+								s.Radius(5),
+								s.Background(bg),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(theme.ColorSurfaceHover)),
+							).OnClick(func() {
+								a.applySearchPreset(item)
+							}).Children(func() {
+								ui.Text(a.T(item.I18nKey)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+							})
 						}
-						ui.Box().Style(
-							s.Padding(2, 6),
-							s.Radius(4),
-							s.Background(bg),
-							s.BorderWidth(1),
-							s.BorderColor(bc),
-							s.Cursor(s.CursorPointer),
-						).OnClick(func() {
-							a.applySearchPreset(item)
-						}).Children(func() {
-							ui.Text(a.T(item.I18nKey)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg))
-						})
+					} else if activePreset != "" {
+						for _, pr := range data.BuiltInSearchPresets() {
+							if pr.ID == activePreset {
+								ui.Box().Style(s.Padding(2, 7), s.Radius(5), s.Background(theme.AccentSubtle)).Children(func() {
+									ui.Text("Filter: "+a.T(pr.I18nKey)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccentBright))
+								})
+								break
+							}
+						}
 					}
 					if hasAnyFilter {
 						ui.Box().Style(
-							s.Padding(2, 6),
-							s.Radius(4),
-							s.Background(theme.ColorCanvas),
-							s.BorderWidth(1),
-							s.BorderColor(s.Hex("#E06666")),
+							s.Padding(2, 7),
+							s.Radius(5),
+							s.Background(theme.StatusCrimson.Alpha(0.16)),
 							s.Cursor(s.CursorPointer),
 						).OnClick(func() {
 							a.resetSearchFilters()
 						}).Children(func() {
-							ui.Text(a.T("preset.reset")).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#E06666")))
+							ui.Text("× "+a.T("preset.reset")).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.StatusCrimson))
 						})
 					}
 				})
@@ -961,47 +1123,54 @@ func (a *App) renderCardPool(fullWidth bool) {
 							s.SingleLine(true),
 						)
 					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Shrink(0)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
 						ui.Dynamic(func() {
 							_ = a.DeckVersion.Get()
 							if d := a.CurrentDeck.Get(); d != nil {
 								if cnt := d.CountCopies(a.GetDB(), card.ID); cnt > 0 {
 									ui.Text(fmt.Sprintf("×%d", cnt)).Style(
-										s.FontSize(10.5), s.FontWeight(s.Bold),
-										s.TextColor(theme.MillenniumGoldBright), s.Padding(0, 2),
+										s.Font(theme.UIFontMono),
+										s.FontSize(11), s.FontWeight(s.Bold),
+										s.TextColor(theme.ColorAccentBright), s.Padding(0, 2),
 									)
 									ui.Box().Style(
-										s.Padding(2, 6), s.Radius(4), s.Background(theme.ColorCanvas),
-										s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-										s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.StatusCrimson), s.Background(theme.ColorSurfaceHover)),
+										s.Width(22), s.Height(22), s.Radius(5),
+										s.Background(theme.StatusCrimson.Alpha(0.14)),
+										s.Align(s.Center), s.Justify(s.Center),
+										s.Cursor(s.CursorPointer),
+										s.Hover(s.Background(theme.StatusCrimson.Alpha(0.28))),
 									).OnClick(func() {
 										a.InspectedCard.Set(card)
 										a.removeOneCopyFromDeck(card.ID)
 									}).Children(func() {
-										ui.Text("-").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.StatusCrimson))
+										ui.Text("−").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.StatusCrimson))
 									})
 								}
 							}
 						})
 						ui.Box().Style(
-							s.Padding(2, 6), s.Radius(4), s.Background(theme.ColorCanvas),
-							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-							s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.MillenniumGold), s.Background(theme.ColorSurfaceHover)),
+							s.Width(24), s.Height(22), s.Radius(5),
+							s.Background(theme.ColorSurfaceRaised),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.AccentSubtle)),
 						).OnClick(func() {
 							a.InspectedCard.Set(card)
 							a.addCardToDeck(card.ID, false)
 						}).Children(func() {
-							ui.Text("+").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGold))
+							ui.Text("+").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
 						})
 						ui.Box().Style(
-							s.Padding(2, 5), s.Radius(4), s.Background(theme.ColorCanvas),
-							s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-							s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.DuelCyan), s.Background(theme.ColorSurfaceHover)),
+							s.Width(22), s.Height(22), s.Radius(5),
+							s.Background(theme.ColorSurfaceRaised),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.BlueSubtle)),
 						).OnClick(func() {
 							a.InspectedCard.Set(card)
 							a.addCardToDeck(card.ID, true)
 						}).Children(func() {
-							ui.Text("S").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.DuelCyan))
+							ui.Text("S").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.CatBlue))
 						})
 					})
 				})

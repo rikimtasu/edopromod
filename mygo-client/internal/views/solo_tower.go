@@ -36,146 +36,149 @@ func (a *App) renderPvETower() {
 				}
 			}
 
-			ui.Column().Style(s.Width(s.Fill), s.Padding(pad), s.Gap(theme.Sp3), s.MaxWidth(1040)).Children(func() {
-				// Tower Header Banner
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.Background(theme.ColorSurface),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Radius(10),
-					s.Padding(theme.Sp3, theme.Sp4),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Wrap(true),
-					s.Gap(theme.Sp3),
-				).Children(func() {
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						towerTitle := "PvE Tower"
-						if isZH {
-							towerTitle = "PvE 主题爬塔"
-						}
-						ui.Text(towerTitle).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-						ui.Text(fmt.Sprintf("Cleared %d / %d floors · Highest Floor: %d · Total Wins: %d", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
-							s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary),
-						)
-					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						deckName := a.SoloPlayerDeck.Get()
-						if deckName == "" {
-							deckName = a.SelectedDeck.Get()
-						}
-						if deckName == "" {
-							deckName = "(Default Deck)"
-						}
-						ui.Box().Style(
-							s.Padding(4, 10),
-							s.Radius(6),
-							s.Background(theme.ColorCanvas),
-							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
-						).Children(func() {
-							ui.Text("Deck: "+deckName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
-						})
-						ui.Button("Reset Progress").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
-							if err := data.ResetPvETowerProgress(a.Root); err == nil {
-								p := data.LoadPvETowerProgress(a.Root)
-								a.TowerProgress.Set(&p)
-								a.ShowToast("PvE Tower progress reset")
+			ui.Box().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(pad)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3), s.MaxWidth(1080)).Children(func() {
+					// Tower Header Banner
+					ui.Row().Style(
+						s.Width(s.Fill),
+						ui.GradientFill(&theme.HeroCardGradient),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Radius(12),
+						s.Padding(theme.Sp4, theme.Sp5),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.Wrap(true),
+						s.Gap(theme.Sp3),
+						s.Shadow(theme.SoftCardShadow),
+					).Children(func() {
+						ui.Column().Style(s.Gap(4)).Children(func() {
+							towerTitle := "PvE Tower"
+							if isZH {
+								towerTitle = "PvE 主题爬塔"
 							}
+							ui.Text(towerTitle).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Text(fmt.Sprintf("Cleared %d / %d floors · Highest Floor: %d · Total Wins: %d", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
+								s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary),
+							)
 						})
-					})
-				})
-
-				// Floor Cards Grid
-				cols := 2
-				if compact {
-					cols = 1
-				}
-				ui.Box().Style(
-					s.Width(s.Fill),
-					s.Columns(s.Repeat(cols, s.Fr(1))),
-					s.Gap(theme.Sp3),
-				).Children(func() {
-					for _, fl := range floors {
-						floor := fl
-						cleared := prog.ClearedFloors[floor.Floor]
-						unlocked := floor.Floor == 1 || prog.ClearedFloors[floor.Floor-1] || cleared
-
-						borderCol := theme.ColorBorder
-						badgeCol := theme.InkMuted
-						badgeBg := theme.ColorCanvas
-						statusLbl := "Locked"
-						if cleared {
-							borderCol = theme.StatusEmerald
-							badgeCol = theme.StatusEmerald
-							badgeBg = theme.StatusEmerald.Alpha(0.14)
-							statusLbl = "Cleared ✓"
-						} else if unlocked {
-							borderCol = theme.ColorAccent
-							badgeCol = theme.ColorAccent
-							badgeBg = theme.AccentSubtle
-							statusLbl = "Unlocked"
-						}
-
-						ui.Column().Style(
-							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
-							s.BorderWidth(1),
-							s.BorderColor(borderCol),
-							s.Radius(8),
-							s.Padding(theme.Sp3),
-							s.Gap(theme.Sp2),
-						).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(
-										s.Padding(2, 7),
-										s.Radius(4),
-										s.Background(badgeBg),
-									).Children(func() {
-										ui.Text(fmt.Sprintf("F%d", floor.Floor)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(badgeCol))
-									})
-									floorTitle := floor.Title
-									if isZH && floor.TitleCN != "" {
-										floorTitle = floor.TitleCN
-									}
-									ui.Text(floorTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-								})
-								ui.Text(statusLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(badgeCol))
+						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+							deckName := a.SoloPlayerDeck.Get()
+							if deckName == "" {
+								deckName = a.SelectedDeck.Get()
+							}
+							if deckName == "" {
+								deckName = "(Default Deck)"
+							}
+							ui.Box().Style(
+								s.Padding(4, 10),
+								s.Radius(6),
+								s.Background(theme.ColorCanvas),
+								s.BorderWidth(1),
+								s.BorderColor(theme.ColorBorder),
+							).Children(func() {
+								ui.Text("Deck: "+deckName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 							})
-
-							floorSub := floor.Theme
-							if isZH && floor.TitleCN != "" {
-								floorSub = floor.Title + " · " + floor.Theme
-							}
-							ui.Text(floorSub).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
-							ui.Text(floor.Description).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
-
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-								modeTag := floor.Tier
-								if floor.CasualTrim {
-									modeTag += " · Trimmed Staples"
-								}
-								ui.Text(fmt.Sprintf("%s · %dms", modeTag, floor.ThinkMs)).Style(
-									s.FontSize(10.5), s.TextColor(theme.InkMuted),
-								)
-								if unlocked {
-									btnLbl := "Challenge"
-									if cleared {
-										btnLbl = "Rematch"
-									}
-									ui.PrimaryButton(btnLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
-										a.launchPvETowerFloor(floor)
-									})
-								} else {
-									ui.Button("Locked").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
-										a.ShowToast(fmt.Sprintf("Clear Floor %d first to unlock Floor %d", floor.Floor-1, floor.Floor))
-									})
+							ui.Button("Reset Progress").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+								if err := data.ResetPvETowerProgress(a.Root); err == nil {
+									p := data.LoadPvETowerProgress(a.Root)
+									a.TowerProgress.Set(&p)
+									a.ShowToast("PvE Tower progress reset")
 								}
 							})
 						})
+					})
+
+					// Floor Cards Grid
+					cols := 2
+					if compact {
+						cols = 1
 					}
+					ui.Box().Style(
+						s.Width(s.Fill),
+						s.Columns(s.Repeat(cols, s.Fr(1))),
+						s.Gap(theme.Sp3),
+					).Children(func() {
+						for _, fl := range floors {
+							floor := fl
+							cleared := prog.ClearedFloors[floor.Floor]
+							unlocked := floor.Floor == 1 || prog.ClearedFloors[floor.Floor-1] || cleared
+
+							borderCol := theme.ColorBorder
+							badgeCol := theme.InkMuted
+							badgeBg := theme.ColorCanvas
+							statusLbl := "Locked"
+							if cleared {
+								borderCol = theme.StatusEmerald
+								badgeCol = theme.StatusEmerald
+								badgeBg = theme.StatusEmerald.Alpha(0.14)
+								statusLbl = "Cleared ✓"
+							} else if unlocked {
+								borderCol = theme.ColorAccent
+								badgeCol = theme.ColorAccent
+								badgeBg = theme.AccentSubtle
+								statusLbl = "Unlocked"
+							}
+
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Background(theme.ColorSurface),
+								s.BorderWidth(1),
+								s.BorderColor(borderCol),
+								s.Radius(8),
+								s.Padding(theme.Sp3),
+								s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										ui.Box().Style(
+											s.Padding(2, 7),
+											s.Radius(4),
+											s.Background(badgeBg),
+										).Children(func() {
+											ui.Text(fmt.Sprintf("F%d", floor.Floor)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(badgeCol))
+										})
+										floorTitle := floor.Title
+										if isZH && floor.TitleCN != "" {
+											floorTitle = floor.TitleCN
+										}
+										ui.Text(floorTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									})
+									ui.Text(statusLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(badgeCol))
+								})
+
+								floorSub := floor.Theme
+								if isZH && floor.TitleCN != "" {
+									floorSub = floor.Title + " · " + floor.Theme
+								}
+								ui.Text(floorSub).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+								ui.Text(floor.Description).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+									modeTag := floor.Tier
+									if floor.CasualTrim {
+										modeTag += " · Trimmed Staples"
+									}
+									ui.Text(fmt.Sprintf("%s · %dms", modeTag, floor.ThinkMs)).Style(
+										s.FontSize(10.5), s.TextColor(theme.InkMuted),
+									)
+									if unlocked {
+										btnLbl := "Challenge"
+										if cleared {
+											btnLbl = "Rematch"
+										}
+										ui.PrimaryButton(btnLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.launchPvETowerFloor(floor)
+										})
+									} else {
+										ui.Button("Locked").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.ShowToast(fmt.Sprintf("Clear Floor %d first to unlock Floor %d", floor.Floor-1, floor.Floor))
+										})
+									}
+								})
+							})
+						}
+					})
 				})
 			})
 		})

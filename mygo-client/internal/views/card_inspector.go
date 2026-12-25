@@ -169,22 +169,20 @@ func renderLinkMarkerGrid(markers uint32, linkRating uint32, size float32) {
 	})
 }
 
-func renderSmallPill(text string, fg s.Color, bg s.Color, border s.Color) {
+func renderSmallPill(text string, fg s.Color, bg s.Color, _ s.Color) {
 	ui.Box().Style(
 		s.Background(bg),
-		s.BorderWidth(1),
-		s.BorderColor(border),
-		s.Radius(4),
-		s.Padding(2, 6),
+		s.Radius(5),
+		s.Padding(2, 7),
 		s.Shrink(0),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(fg), s.MaxLines(1))
+		ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg), s.MaxLines(1))
 	})
 }
 
 // renderUpgradedCardInspector renders the full YGOCardCompiler-inspired Deck Studio card inspector.
 func (a *App) renderUpgradedCardInspector(fullWidth bool) {
-	colW := s.Width(430)
+	colW := s.Width(376)
 	borderR := s.BorderWidth(0, 1, 0, 0)
 	if fullWidth {
 		colW = s.Width(s.Fill)
@@ -312,60 +310,27 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 									renderSmallPill(opt, psctHOPTColor, psctHOPTColor.Alpha(0.16), psctHOPTColor.Alpha(0.6))
 								}
 							})
-							// 1-Click Deck Role Tagger for the inspected card
-							ui.Dynamic(func() {
-								_ = a.DeckRolesRev.Get()
-								d := a.CurrentDeck.Get()
-								if d == nil || d.Name == "" {
-									return
-								}
-								roles := data.LoadDeckRoles(a.Root, d.Name)
-								curRole, hasOverride := roles[card.ID]
-								if !hasOverride {
-									curRole = data.InferDefaultCardRole(card, db)
-								}
-								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(3)).Children(func() {
-									for _, rl := range []data.CardRole{data.RoleStarter, data.RoleExtender, data.RoleHandtrap, data.RoleBoardbreaker, data.RoleGarnet} {
-										r := rl
-										active := curRole == r
-										col := s.Hex(data.CardRoleColorHex(r))
-										bg, fg, bc := theme.ColorCanvas, theme.InkMuted, theme.ColorBorder
-										if active {
-											bg, fg, bc = col.Alpha(0.18), col, col
-										}
-										ui.Box().Style(s.Padding(1, 5), s.Radius(4), s.Background(bg), s.BorderWidth(1), s.BorderColor(bc), s.Cursor(s.CursorPointer)).OnClick(func() {
-											updated := data.LoadDeckRoles(a.Root, d.Name)
-											if active && hasOverride {
-												delete(updated, card.ID)
-											} else {
-												updated[card.ID] = r
-											}
-											_ = data.SaveDeckRoles(a.Root, d.Name, updated)
-											a.DeckRolesRev.Set(a.DeckRolesRev.Get() + 1)
-										}).Children(func() {
-											ui.Text(data.CardRoleLabel(r)).Style(s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(fg))
-										})
-									}
-								})
-							})
 
 							// Stat strip (Level/Rank/Link + ATK/DEF) + optional compact Link arrow diagram
 							if card.IsMonster() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 									if card.IsLink() {
-										renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 42)
+										renderLinkMarkerGrid(card.LinkMarkers(), card.Level(), 40)
 									}
-									ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(5), s.Padding(4, 8)).Children(func() {
+									ui.Row().Style(
+										s.Grow(1), s.Align(s.Center), s.Justify(s.SpaceBetween),
+										s.Background(theme.ColorSurfaceRaised), s.Radius(6), s.Padding(5, 9),
+									).Children(func() {
 										if card.IsLink() {
-											ui.Text(fmt.Sprintf("LINK-%d", card.Level())).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(frameLink))
-											ui.Text(fmt.Sprintf("ATK %s", formatCardStat(card.ATK))).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+											ui.Text(fmt.Sprintf("LINK-%d", card.Level())).Style(s.Font(theme.UIFontMono), s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(frameLink))
+											ui.Text(fmt.Sprintf("ATK %s", formatCardStat(card.ATK))).Style(s.Font(theme.UIFontMono), s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
 										} else {
 											star := "★"
 											if card.IsXyz() {
 												star = "☆"
 											}
-											ui.Text(fmt.Sprintf("%s %d", star, card.Level())).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-											ui.Text(fmt.Sprintf("ATK %s / DEF %s", formatCardStat(card.ATK), formatCardStat(card.DEF))).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+											ui.Text(fmt.Sprintf("%s %d", star, card.Level())).Style(s.Font(theme.UIFontMono), s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+											ui.Text(fmt.Sprintf("ATK %s / DEF %s", formatCardStat(card.ATK), formatCardStat(card.DEF))).Style(s.Font(theme.UIFontMono), s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 										}
 									})
 								})
@@ -567,204 +532,217 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 						})
 					}
 
-					// 1-Click Custom Boss Ace BGM Designation for Monsters
-					if card.IsMonster() && a.SetBossCardCode != nil {
-						isBoss := a.SetBossCardCode.Get() == card.ID
-						lbl := "♪ Set as Boss Ace (BGM)"
-						if isBoss {
-							lbl = "★ Boss Ace BGM Active"
-						}
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-							ui.Button(lbl).Style(s.Padding(2, 8), s.FontSize(10.5)).OnClick(func() {
-								if isBoss {
-									a.SetBossCardCode.Set(0)
-									a.ShowToast("Cleared Boss Ace BGM")
-								} else {
-									a.SetBossCardCode.Set(card.ID)
-									a.ShowToast("Boss Ace BGM set to " + card.Name)
-								}
-								a.saveSettings()
-							})
-						})
-					}
-
-					// Tactical Dossier: Roles + Archetypes with corpus count (below effect body)
+					// Archetype pills (always visible) + Collapsible Dossier & Related Cards drawer
 					var arches []string
 					if db != nil {
 						arches = db.ArchetypesOf(card)
 					}
-					if len(analysis.Roles) > 0 || len(arches) > 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
-							if len(analysis.Roles) > 0 {
-								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
-									for _, role := range analysis.Roles {
-										renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.12), psctEffColor.Alpha(0.45))
+					if len(arches) > 0 {
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5), s.Padding(4, 0, 0, 0)).Children(func() {
+							for _, arch := range arches {
+								archName := arch
+								label := archName
+								if db != nil {
+									if cnt := db.ArchetypeCardCount(archName); cnt > 0 {
+										label = fmt.Sprintf("%s · %d", archName, cnt)
 									}
+								}
+								ui.Box().Style(
+									s.Background(theme.AccentSubtle),
+									s.Radius(5),
+									s.Padding(3, 8),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(theme.ColorAccent.Alpha(0.24))),
+								).OnClick(func() {
+									a.SearchQuery.Set(archName)
+								}).Children(func() {
+									ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccentBright))
 								})
-							}
-							if len(arches) > 0 {
-								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
-									for _, arch := range arches {
-										archName := arch
-										label := archName
-										if db != nil {
-											if cnt := db.ArchetypeCardCount(archName); cnt > 0 {
-												label = fmt.Sprintf("%s · %d", archName, cnt)
-											}
-										}
-										ui.Box().Style(
-											s.Background(theme.AccentSubtle),
-											s.BorderWidth(1),
-											s.BorderColor(theme.AccentBorder),
-											s.Radius(4),
-											s.Padding(2, 7),
-											s.Cursor(s.CursorPointer),
-										).OnClick(func() {
-											a.SearchQuery.Set(archName)
-										}).Children(func() {
-											ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
-										})
-									}
-								})
-							}
-							// Related Cards Strip (clickable cards sharing this card's archetype setcode)
-							if db != nil && len(card.SetcodeList()) > 0 {
-								setMap := map[uint16]bool{}
-								for _, sc := range card.SetcodeList() {
-									setMap[sc] = true
-								}
-								var related []*data.Card
-								for _, cand := range db.Sorted {
-									if cand == nil || cand.ID == card.ID || cand.Type&data.TypeToken != 0 {
-										continue
-									}
-									for _, sc := range cand.SetcodeList() {
-										if setMap[sc] {
-											related = append(related, cand)
-											break
-										}
-									}
-									if len(related) >= 6 {
-										break
-									}
-								}
-								if len(related) > 0 {
-									ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(theme.Sp1, 0, 0, 0)).Children(func() {
-										ui.Text("Related Cards").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-										ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
-											for _, rel := range related {
-												rc := rel
-												ui.Box().Style(
-													s.Background(theme.ColorCanvas),
-													s.BorderWidth(1),
-													s.BorderColor(theme.ColorBorder),
-													s.Radius(4),
-													s.Padding(2, 6),
-													s.Cursor(s.CursorPointer),
-													s.Hover(s.BorderColor(theme.ColorAccent)),
-												).OnClick(func() {
-													a.InspectedCard.Set(rc)
-												}).Children(func() {
-													ui.Text(rc.Name).Style(s.FontSize(11), s.TextColor(theme.ColorInk), s.MaxLines(1))
-												})
-											}
-										})
-									})
-								}
 							}
 						})
 					}
 
-					// PSCT Conjunctions Reference Card (only shown when card uses timing conjunctions)
-					if len(analysis.Conjunctions) > 0 {
-						ui.Column().Style(
+					// Progressive-Disclosure Dossier & Related Cards Toggle
+					ui.Dynamic(func() {
+						open := a.InspectorDossierOpen != nil && a.InspectorDossierOpen.Get()
+						lbl := "Dossier, Role Tag & Related Cards ▾"
+						if open {
+							lbl = "Dossier, Role Tag & Related Cards ▴"
+						}
+						ui.Box().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorCanvas),
-							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
+							s.Padding(6, 10),
 							s.Radius(6),
-							s.Padding(8),
-							s.Gap(5),
-						).Children(func() {
-							ui.Text(a.T("card.conjunctions")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-							for _, cj := range analysis.Conjunctions {
-								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-									renderSmallPill(cj.Phrase, theme.ColorAccent, theme.AccentSubtle, theme.AccentBorder)
-									ui.Text(a.T("card.conj_"+cj.Key)).Style(s.FontSize(10.5), s.TextColor(theme.InkSecondary))
-								})
+							s.Background(theme.ColorSurfaceRaised),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(theme.ColorSurfaceHover)),
+						).OnClick(func() {
+							if a.InspectorDossierOpen != nil {
+								a.InspectorDossierOpen.Set(!open)
 							}
-						})
-					}
-
-					// Clickable Card & Archetype Mentions
-					if len(analysis.Mentions) > 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-							ui.Text(a.T("card.mentions")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
-								for _, m := range analysis.Mentions {
-									mention := m
-									fg := psctCondColor
-									if mention.IsArchetype {
-										fg = theme.ColorAccent
-									}
-									ui.Box().Style(
-										s.Background(fg.Alpha(0.12)),
-										s.BorderWidth(1),
-										s.BorderColor(fg.Alpha(0.45)),
-										s.Radius(4),
-										s.Padding(2, 7),
-										s.Cursor(s.CursorPointer),
-									).OnClick(func() {
-										if mention.CardID != 0 && db != nil {
-											if target := db.Cards[mention.CardID]; target != nil {
-												a.InspectedCard.Set(target)
-												return
-											}
-										}
-										a.SearchQuery.Set(mention.Name)
-									}).Children(func() {
-										ui.Text(mention.Name).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(fg))
-									})
+						}).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text(lbl).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+								if len(analysis.Roles) > 0 {
+									ui.Text(strings.Join(analysis.Roles, " · ")).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted), s.MaxLines(1))
 								}
 							})
 						})
-					}
 
-					// Related / Co-Played Cards (100% local: .ydk co-occurrence + Setcode + text cross-refs)
-					if related := data.FindRelatedCards(db, a.Root, card, 8); len(related) > 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.Padding(6, 0, 0, 0)).Children(func() {
-							ui.Text("RELATED & CO-PLAYED CARDS").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-							for _, rel := range related {
-								r := rel
-								rCard := r.Card
-								ui.Row().Style(
-									s.Width(s.Fill),
-									s.Align(s.Center),
-									s.Gap(6),
-									s.Padding(3, 5),
-									s.Radius(5),
-									s.Background(theme.ColorCanvas),
-									s.BorderWidth(1),
-									s.BorderColor(theme.ColorBorder),
-									s.Cursor(s.CursorPointer),
-									s.Hover(s.BorderColor(theme.ColorAccent)),
-								).OnClick(func() {
-									a.InspectedCard.Set(rCard)
-								}).Children(func() {
-									ui.Box().Style(s.Width(24), s.Height(35), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
-										ui.Image(a.Art.Get(rCard.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-									})
-									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-										ui.Text(rCard.Name).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
-										ui.Text(r.Reason).Style(s.FontSize(9.5), s.TextColor(theme.ColorAccent), s.SingleLine(true))
-									})
-									ui.Button("+").Style(s.Padding(2, 7), s.FontSize(11), s.Shrink(0)).OnClick(func() {
-										a.addCardToDeck(rCard.ID, false)
+						if !open {
+							return
+						}
+
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorCanvas.Alpha(0.55)),
+							s.Radius(7),
+							s.Padding(8),
+							s.Gap(8),
+						).Children(func() {
+							// 1-Click Deck Role Tagger
+							ui.Dynamic(func() {
+								_ = a.DeckRolesRev.Get()
+								d := a.CurrentDeck.Get()
+								if d == nil || d.Name == "" {
+									return
+								}
+								roles := data.LoadDeckRoles(a.Root, d.Name)
+								curRole, hasOverride := roles[card.ID]
+								if !hasOverride {
+									curRole = data.InferDefaultCardRole(card, db)
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+									ui.Text("Role:").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									for _, rl := range []data.CardRole{data.RoleStarter, data.RoleExtender, data.RoleHandtrap, data.RoleBoardbreaker, data.RoleGarnet} {
+										r := rl
+										active := curRole == r
+										col := s.Hex(data.CardRoleColorHex(r))
+										bg, fg := theme.ColorSurfaceRaised, theme.InkMuted
+										if active {
+											bg, fg = col.Alpha(0.20), col
+										}
+										ui.Box().Style(s.Padding(2, 7), s.Radius(4), s.Background(bg), s.Cursor(s.CursorPointer)).OnClick(func() {
+											updated := data.LoadDeckRoles(a.Root, d.Name)
+											if active && hasOverride {
+												delete(updated, card.ID)
+											} else {
+												updated[card.ID] = r
+											}
+											_ = data.SaveDeckRoles(a.Root, d.Name, updated)
+											a.DeckRolesRev.Set(a.DeckRolesRev.Get() + 1)
+										}).Children(func() {
+											ui.Text(data.CardRoleLabel(r)).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(fg))
+										})
+									}
+								})
+							})
+
+							if len(analysis.Roles) > 0 {
+								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+									for _, role := range analysis.Roles {
+										renderSmallPill(role, psctEffColor, psctEffColor.Alpha(0.14), s.Transparent)
+									}
+								})
+							}
+
+							if card.IsMonster() && a.SetBossCardCode != nil {
+								isBoss := a.SetBossCardCode.Get() == card.ID
+								lbl := "♪ Set as Boss Ace (BGM)"
+								if isBoss {
+									lbl = "★ Boss Ace BGM Active"
+								}
+								ui.Row().Style(s.Width(s.Fill)).Children(func() {
+									ui.Button(lbl).Style(s.Padding(3, 9), s.FontSize(10.5)).OnClick(func() {
+										if isBoss {
+											a.SetBossCardCode.Set(0)
+											a.ShowToast("Cleared Boss Ace BGM")
+										} else {
+											a.SetBossCardCode.Set(card.ID)
+											a.ShowToast("Boss Ace BGM set to " + card.Name)
+										}
+										a.saveSettings()
 									})
 								})
 							}
+
+							if len(analysis.Conjunctions) > 0 {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									ui.Text(a.T("card.conjunctions")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									for _, cj := range analysis.Conjunctions {
+										ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+											renderSmallPill(cj.Phrase, theme.ColorAccentBright, theme.AccentSubtle, s.Transparent)
+											ui.Text(a.T("card.conj_"+cj.Key)).Style(s.FontSize(10.5), s.TextColor(theme.InkSecondary))
+										})
+									}
+								})
+							}
+
+							if len(analysis.Mentions) > 0 {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									ui.Text(a.T("card.mentions")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+										for _, m := range analysis.Mentions {
+											mention := m
+											fg := psctCondColor
+											if mention.IsArchetype {
+												fg = theme.ColorAccentBright
+											}
+											ui.Box().Style(
+												s.Background(fg.Alpha(0.14)),
+												s.Radius(4),
+												s.Padding(2, 7),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												if mention.CardID != 0 && db != nil {
+													if target := db.Cards[mention.CardID]; target != nil {
+														a.InspectedCard.Set(target)
+														return
+													}
+												}
+												a.SearchQuery.Set(mention.Name)
+											}).Children(func() {
+												ui.Text(mention.Name).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+											})
+										}
+									})
+								})
+							}
+
+							if related := data.FindRelatedCards(db, a.Root, card, 8); len(related) > 0 {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									ui.Text("RELATED & CO-PLAYED CARDS").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									for _, rel := range related {
+										r := rel
+										rCard := r.Card
+										ui.Row().Style(
+											s.Width(s.Fill),
+											s.Align(s.Center),
+											s.Gap(6),
+											s.Padding(4, 6),
+											s.Radius(6),
+											s.Background(theme.ColorSurfaceRaised),
+											s.Cursor(s.CursorPointer),
+											s.Hover(s.Background(theme.ColorSurfaceHover)),
+										).OnClick(func() {
+											a.InspectedCard.Set(rCard)
+										}).Children(func() {
+											ui.Box().Style(s.Width(24), s.Height(35), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
+												ui.Image(a.Art.Get(rCard.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											})
+											ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+												ui.Text(rCard.Name).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+												ui.Text(r.Reason).Style(s.FontSize(9.5), s.TextColor(theme.ColorAccent), s.SingleLine(true))
+											})
+											ui.Button("+").Style(s.Padding(2, 7), s.FontSize(11), s.Shrink(0)).OnClick(func() {
+												a.addCardToDeck(rCard.ID, false)
+											})
+										})
+									}
+								})
+							}
 						})
-					}
+					})
 				})
 			})
 		})
@@ -826,28 +804,18 @@ func (a *App) renderPSCTAnalysis(analysis *data.CardAnalysis, compact bool) {
 
 func (a *App) renderPSCTBlockCard(blk data.PSCTBlock, compact bool) {
 	fontSz := float32(13)
-	pad := float32(5)
+	pad := float32(8)
 	if compact {
 		fontSz = 12.5
-		pad = 4
-	}
-
-	cardBg := theme.ColorCanvas
-	cardBorder := theme.ColorBorder
-	if blk.Kind == data.BlockMaterials {
-		cardBorder = psctMatColor.Alpha(0.55)
-	} else if blk.Kind == data.BlockRestriction {
-		cardBorder = psctHOPTColor.Alpha(0.45)
+		pad = 6
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Background(cardBg),
-		s.BorderWidth(1),
-		s.BorderColor(cardBorder),
-		s.Radius(5),
-		s.Padding(pad),
-		s.Gap(3),
+		s.Background(theme.ColorSurfaceRaised),
+		s.Radius(7),
+		s.Padding(pad, pad+2),
+		s.Gap(5),
 	).Children(func() {
 		// Header row: OCG circled numeral + badges (Quick / HOPT / SOPT / Materials / Summon Cond. / Restriction)
 		if blk.Number != "" || len(blk.Badges) > 0 || blk.Kind == data.BlockFlavor {
@@ -956,11 +924,9 @@ func renderPSCTClauseRow(tag string, body string, accent s.Color, fontSz float32
 				for _, kw := range kws {
 					kc := psctKeywordColor(kw.Kind)
 					ui.Box().Style(
-						s.Background(kc.Alpha(0.14)),
-						s.BorderWidth(1),
-						s.BorderColor(kc.Alpha(0.48)),
+						s.Background(kc.Alpha(0.16)),
 						s.Radius(3),
-						s.Padding(0, 4),
+						s.Padding(1, 5),
 						s.Shrink(0),
 					).Children(func() {
 						ui.Text(kw.Label).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(kc))
@@ -968,7 +934,7 @@ func renderPSCTClauseRow(tag string, body string, accent s.Color, fontSz float32
 				}
 			})
 		}
-		ui.Text(body).Style(s.FontSize(fontSz), s.LineHeight(1.26), s.TextColor(theme.ColorInk))
+		ui.Text(body).Style(s.FontSize(fontSz), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
 	})
 }
 
@@ -988,12 +954,21 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	}
 	artW := float32(102) * scale
 	artH := float32(148) * scale
+	portrait := a.duelLayout() != data.LayoutArena && ui.Current().Size().Get().Height >= 680 && dc.Session != nil && dc.Session.Mode != "online"
+	if portrait {
+		artH = min32(ui.Current().Size().Get().Height*0.32, 350)
+		artW = artH * (59.0 / 86.0)
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Shrink(0)).Children(func() {
 		if card != nil {
 			renderCardFrameBar(card)
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Sp3)).Children(func() {
+		container, align := ui.Row, s.Start
+		if portrait {
+			container, align = ui.Column, s.Center
+		}
+		container().Style(s.Width(s.Fill), s.Align(align), s.Gap(theme.Sp2)).Children(func() {
 			artBox := ui.Box().Style(
 				s.Padding(3),
 				s.Radius(6),
@@ -1013,13 +988,20 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 			})
 
 			if card == nil {
+				if portrait {
+					return
+				}
 				ui.Box().Style(s.Grow(1), s.Height(artH), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text("Click any card to inspect").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
 				})
 				return
 			}
 
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			info := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5))
+			if portrait {
+				info = info.Style(s.Grow(0), s.Width(s.Fill), s.Align(s.Center))
+			}
+			info.Children(func() {
 				ui.Text(card.Name).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.15))
 
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {

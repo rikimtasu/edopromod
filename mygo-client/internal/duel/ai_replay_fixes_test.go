@@ -195,4 +195,3 @@ func TestBotIdleKeepsHandtrapInHandOnEmptyBoard(t *testing.T) {
 		t.Fatalf("expected AI to activate Lightning Storm (cat=5) before Normal Summon, got 0x%x", got)
 	}
 }
-

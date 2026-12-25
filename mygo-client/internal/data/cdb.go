@@ -55,31 +55,31 @@ const (
 
 // Card holds merged datas + texts row from cards.cdb.
 type Card struct {
-	ID         uint32
-	OT         uint32
-	Alias      uint32
-	Setcode    uint64
-	Type       uint32
-	ATK        int32
-	DEF        int32
-	LevelRaw   uint32
-	Race       uint32
-	Attribute  uint32
-	Category       uint32
-	Name           string
-	NameEN         string
-	NameJA         string
-	NameZH         string
-	NameCNNw       string
-	NameCNOfficial string
-	NameCNMD       string
-	CNAliases      []string
-	ENAliases      []string
-	Desc           string
-	DescEN         string
-	DescJA         string
-	DescZH         string
-	Strings        [16]string
+	ID              uint32
+	OT              uint32
+	Alias           uint32
+	Setcode         uint64
+	Type            uint32
+	ATK             int32
+	DEF             int32
+	LevelRaw        uint32
+	Race            uint32
+	Attribute       uint32
+	Category        uint32
+	Name            string
+	NameEN          string
+	NameJA          string
+	NameZH          string
+	NameCNNw        string
+	NameCNOfficial  string
+	NameCNMD        string
+	CNAliases       []string
+	ENAliases       []string
+	Desc            string
+	DescEN          string
+	DescJA          string
+	DescZH          string
+	Strings         [16]string
 	SearchFold      string
 	foldedNames     []string
 	foldedAliases   []string

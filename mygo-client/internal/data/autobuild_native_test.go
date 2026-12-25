@@ -5,11 +5,11 @@ import "testing"
 func buildMiniTestDB() *CardDB {
 	db := &CardDB{
 		Cards: map[uint32]*Card{
-			10001: {ID: 10001, Name: "Blue-Eyes White Dragon", NameEN: "Blue-Eyes White Dragon", Setcode: 0xdd, Type: TypeMonster | TypeNormal, ATK: 3000, DEF: 2500, LevelRaw: 8},
-			10002: {ID: 10002, Name: "Sage with Eyes of Blue", NameEN: "Sage with Eyes of Blue", Setcode: 0xdd, Type: TypeMonster | TypeEffect | TypeTuner, DescEN: "When this card is Normal Summoned: You can add 1 Level 1 LIGHT Tuner from your Deck to your hand."},
-			10003: {ID: 10003, Name: "Maiden of White", NameEN: "Maiden of White", Setcode: 0xdd, Type: TypeMonster | TypeEffect | TypeTuner, DescEN: "You can send this card from your hand or field to the GY; place 1 True Light from your hand or Deck."},
-			10004: {ID: 10004, Name: "Blue-Eyes Alternative White Dragon", NameEN: "Blue-Eyes Alternative White Dragon", Setcode: 0xdd, Type: TypeMonster | TypeEffect, DescEN: "Must first be Special Summoned from your hand by revealing 1 Blue-Eyes White Dragon."},
-			10005: {ID: 10005, Name: "Blue-Eyes Spirit Dragon", NameEN: "Blue-Eyes Spirit Dragon", Setcode: 0xdd, Type: TypeMonster | TypeSynchro | TypeEffect},
+			10001:    {ID: 10001, Name: "Blue-Eyes White Dragon", NameEN: "Blue-Eyes White Dragon", Setcode: 0xdd, Type: TypeMonster | TypeNormal, ATK: 3000, DEF: 2500, LevelRaw: 8},
+			10002:    {ID: 10002, Name: "Sage with Eyes of Blue", NameEN: "Sage with Eyes of Blue", Setcode: 0xdd, Type: TypeMonster | TypeEffect | TypeTuner, DescEN: "When this card is Normal Summoned: You can add 1 Level 1 LIGHT Tuner from your Deck to your hand."},
+			10003:    {ID: 10003, Name: "Maiden of White", NameEN: "Maiden of White", Setcode: 0xdd, Type: TypeMonster | TypeEffect | TypeTuner, DescEN: "You can send this card from your hand or field to the GY; place 1 True Light from your hand or Deck."},
+			10004:    {ID: 10004, Name: "Blue-Eyes Alternative White Dragon", NameEN: "Blue-Eyes Alternative White Dragon", Setcode: 0xdd, Type: TypeMonster | TypeEffect, DescEN: "Must first be Special Summoned from your hand by revealing 1 Blue-Eyes White Dragon."},
+			10005:    {ID: 10005, Name: "Blue-Eyes Spirit Dragon", NameEN: "Blue-Eyes Spirit Dragon", Setcode: 0xdd, Type: TypeMonster | TypeSynchro | TypeEffect},
 			14558127: {ID: 14558127, Name: "Ash Blossom & Joyous Spring", NameEN: "Ash Blossom & Joyous Spring", Type: TypeMonster | TypeEffect | TypeTuner, DescEN: "When a card or effect is activated (Quick Effect): You can discard this card; negate that effect."},
 			10045474: {ID: 10045474, Name: "Infinite Impermanence", NameEN: "Infinite Impermanence", Type: TypeTrap, DescEN: "If you control no cards, you can activate this card from your hand."},
 			24224830: {ID: 24224830, Name: "Called by the Grave", NameEN: "Called by the Grave", Type: TypeSpell | TypeQuickPlay, DescEN: "Target 1 monster in your opponent's GY; banish it, and negate its effects."},

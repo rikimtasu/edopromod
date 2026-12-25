@@ -35,7 +35,7 @@ func (a *App) CloseCardArtLightbox() {
 	a.ArtLightboxCode.Set(0)
 }
 
-// renderClockPill renders the live local clock pill in the top bar and duel HUD.
+// renderClockPill renders a quiet tabular monospace clock readout in the top bar.
 func (a *App) renderClockPill() {
 	ui.Dynamic(func() {
 		nowStr := a.ClockText.Get()
@@ -43,19 +43,16 @@ func (a *App) renderClockPill() {
 			return
 		}
 		ui.Box().Style(
-			s.Padding(4, 9),
-			s.Radius(6),
-			s.Background(theme.ColorCanvas),
-			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
+			s.Padding(2, 6),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Shrink(0),
 		).Children(func() {
 			ui.Text(nowStr).Style(
-				s.FontSize(theme.TypeXS),
-				s.FontWeight(s.Bold),
-				s.TextColor(theme.InkSecondary),
+				s.Font(theme.UIFontMono),
+				s.FontSize(12),
+				s.FontWeight(s.Medium),
+				s.TextColor(theme.InkMuted),
 				s.SingleLine(true),
 			)
 		})
@@ -84,130 +81,130 @@ func (a *App) renderCardArtLightbox() {
 			if code == 0 {
 				return
 			}
-		_ = a.Art.Version.Get()
-		fullArt := a.ArtLightboxFullArt.Get()
-		zoomed := a.ArtLightboxZoom.Get()
-		compact := a.isCompact()
-		lang := a.SetLanguage.Get()
+			_ = a.Art.Version.Get()
+			fullArt := a.ArtLightboxFullArt.Get()
+			zoomed := a.ArtLightboxZoom.Get()
+			compact := a.isCompact()
+			lang := a.SetLanguage.Get()
 
-		title := fmt.Sprintf("Card #%d", code)
-		subtitle := ""
-		cardText := ""
-		frameCol := theme.ColorAccent
-		var card *data.Card
-		if db := a.GetDB(); db != nil {
-			if c := db.Cards[code]; c != nil {
-				card = c
-				if name := c.DisplayName(lang); name != "" {
-					title = name
-				}
-				if desc := strings.TrimSpace(c.DisplayDesc(lang)); desc != "" {
-					cardText = desc
-				}
-				frameCol = cardFrameAccent(c.Type)
-				if c.IsMonster() {
-					subtitle = fmt.Sprintf("%s · %s · %s", c.AttributeName(), c.RaceName(), c.StatSummary())
-				} else {
-					subtitle = c.PrimaryKind()
-				}
-			}
-		}
-
-		bm := a.Art.Get(code)
-		if fullArt {
-			bm = a.Art.GetFullArt(code)
-		}
-
-		// Compute exact aspect-preserving dimensions from the bitmap's native pixel size
-		// so Full Art (1:1 or wide) and Full Card (~59:86) never stretch or distort when enlarged.
-		var maxW, maxH float32
-		if fullArt {
-			maxW, maxH = 460, 460
-			if zoomed {
-				maxW, maxH = 580, 580
-			}
-			if compact {
-				maxW, maxH = 300, 300
-			}
-		} else {
-			maxW, maxH = 380, 540
-			if zoomed {
-				maxW, maxH = 460, 650
-			}
-			if compact {
-				maxW, maxH = 260, 380
-			}
-		}
-		imgW, imgH := maxW, maxH
-		if bm != nil {
-			if bw, bh := bm.Size(); bw > 0 && bh > 0 {
-				aspect := float32(bw) / float32(bh)
-				if maxW/maxH > aspect {
-					imgH = maxH
-					imgW = maxH * aspect
-				} else {
-					imgW = maxW
-					imgH = maxW / aspect
-				}
-			}
-		}
-
-		renderSideTextPanel := func() {
-			panelStyle := []s.Attr{
-				s.Background(theme.ColorCanvas),
-				s.BorderWidth(1),
-				s.BorderColor(theme.ColorBorder),
-				s.Radius(8),
-				s.Padding(12, 14),
-				s.Gap(8),
-				s.Overflow(s.Clip),
-			}
-			if compact {
-				panelStyle = append(panelStyle, s.Width(s.Fill), s.MaxHeight(200))
-			} else {
-				panelStyle = append(panelStyle, s.Width(350), s.Height(imgH+14), s.Shrink(0))
-			}
-
-			ui.Column().Style(panelStyle...).Children(func() {
-				// Card Name & Type Pills
-				ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-				if card != nil {
-					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
-						renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.14), frameCol.Alpha(0.5))
-						if card.IsMonster() {
-							if attr := card.AttributeName(); attr != "" {
-								renderSmallPill(attr, theme.ColorInk, theme.ColorSurface, theme.ColorBorder)
-							}
-							if race := card.RaceName(); race != "" {
-								renderSmallPill(race, theme.InkSecondary, theme.ColorSurface, theme.ColorBorder)
-							}
-							if card.LScale() > 0 || card.RScale() > 0 {
-								renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), theme.ColorAccent, theme.AccentSubtle, theme.AccentBorder)
-							}
-						}
-						if !a.SetHidePasscodes.Get() {
-							renderSmallPill(fmt.Sprintf("#%d", code), theme.InkMuted, theme.ColorSurface, theme.ColorBorder)
-						}
-					})
-					if card.IsMonster() {
-						ui.Text(card.StatSummary()).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			title := fmt.Sprintf("Card #%d", code)
+			subtitle := ""
+			cardText := ""
+			frameCol := theme.ColorAccent
+			var card *data.Card
+			if db := a.GetDB(); db != nil {
+				if c := db.Cards[code]; c != nil {
+					card = c
+					if name := c.DisplayName(lang); name != "" {
+						title = name
+					}
+					if desc := strings.TrimSpace(c.DisplayDesc(lang)); desc != "" {
+						cardText = desc
+					}
+					frameCol = cardFrameAccent(c.Type)
+					if c.IsMonster() {
+						subtitle = fmt.Sprintf("%s · %s · %s", c.AttributeName(), c.RaceName(), c.StatSummary())
+					} else {
+						subtitle = c.PrimaryKind()
 					}
 				}
+			}
 
-				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorBorder), s.Shrink(0))
+			bm := a.Art.Get(code)
+			if fullArt {
+				bm = a.Art.GetFullArt(code)
+			}
 
-				// Scrollable Full Card Text
-				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(0, 4, 4, 0)).Children(func() {
-						if cardText == "" {
-							ui.Text("No card text available.").Style(s.FontSize(12), s.TextColor(theme.InkMuted))
-						} else {
-							ui.Text(cardText).Style(s.FontSize(12.5), s.TextColor(theme.ColorInk))
+			// Compute exact aspect-preserving dimensions from the bitmap's native pixel size
+			// so Full Art (1:1 or wide) and Full Card (~59:86) never stretch or distort when enlarged.
+			var maxW, maxH float32
+			if fullArt {
+				maxW, maxH = 460, 460
+				if zoomed {
+					maxW, maxH = 580, 580
+				}
+				if compact {
+					maxW, maxH = 300, 300
+				}
+			} else {
+				maxW, maxH = 380, 540
+				if zoomed {
+					maxW, maxH = 460, 650
+				}
+				if compact {
+					maxW, maxH = 260, 380
+				}
+			}
+			imgW, imgH := maxW, maxH
+			if bm != nil {
+				if bw, bh := bm.Size(); bw > 0 && bh > 0 {
+					aspect := float32(bw) / float32(bh)
+					if maxW/maxH > aspect {
+						imgH = maxH
+						imgW = maxH * aspect
+					} else {
+						imgW = maxW
+						imgH = maxW / aspect
+					}
+				}
+			}
+
+			renderSideTextPanel := func() {
+				panelStyle := []s.Attr{
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Padding(12, 14),
+					s.Gap(8),
+					s.Overflow(s.Clip),
+				}
+				if compact {
+					panelStyle = append(panelStyle, s.Width(s.Fill), s.MaxHeight(200))
+				} else {
+					panelStyle = append(panelStyle, s.Width(350), s.Height(imgH+14), s.Shrink(0))
+				}
+
+				ui.Column().Style(panelStyle...).Children(func() {
+					// Card Name & Type Pills
+					ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					if card != nil {
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
+							renderSmallPill(card.PrimaryKind(), frameCol, frameCol.Alpha(0.14), frameCol.Alpha(0.5))
+							if card.IsMonster() {
+								if attr := card.AttributeName(); attr != "" {
+									renderSmallPill(attr, theme.ColorInk, theme.ColorSurface, theme.ColorBorder)
+								}
+								if race := card.RaceName(); race != "" {
+									renderSmallPill(race, theme.InkSecondary, theme.ColorSurface, theme.ColorBorder)
+								}
+								if card.LScale() > 0 || card.RScale() > 0 {
+									renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), theme.ColorAccent, theme.AccentSubtle, theme.AccentBorder)
+								}
+							}
+							if !a.SetHidePasscodes.Get() {
+								renderSmallPill(fmt.Sprintf("#%d", code), theme.InkMuted, theme.ColorSurface, theme.ColorBorder)
+							}
+						})
+						if card.IsMonster() {
+							ui.Text(card.StatSummary()).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 						}
+					}
+
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorBorder), s.Shrink(0))
+
+					// Scrollable Full Card Text
+					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(0, 4, 4, 0)).Children(func() {
+							if cardText == "" {
+								ui.Text("No card text available.").Style(s.FontSize(12), s.TextColor(theme.InkMuted))
+							} else {
+								ui.Text(cardText).Style(s.FontSize(12.5), s.TextColor(theme.ColorInk))
+							}
+						})
 					})
 				})
-			})
-		}
+			}
 
 			ui.Column().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 				// Header bar: Card title + Full Card / Full Art mode pills + Zoom + Close

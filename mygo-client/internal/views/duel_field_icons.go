@@ -1,8 +1,6 @@
 package views
 
 import (
-	"math"
-
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 
@@ -168,204 +166,202 @@ func statDeltaColor(current, original int32, baseCol s.Color) s.Color {
 	return baseCol
 }
 
-// paintZoneEmblem renders crisp engraved vector iconography for empty duel field zones
-// (Blue/Red Pendulum scales, Field compass rose, EMZ Link hexagon, and minimalist MON/S/T geometry).
-func paintZoneEmblem(p *ui.Painter, r ui.Rect, con int, loc uint32, seq int, label string, field3D, linked bool) {
+func paintArenaSky(p *ui.Painter, r ui.Rect) {
+	p.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.5, Y: 0.44},
+		Stops: []ui.GradientStop{
+			{Color: s.RGBA(39, 139, 194, 0.80), At: 0},
+			{Color: s.RGBA(20, 59, 102, 0.76), At: 0.56},
+			{Color: s.RGBA(3, 6, 17, 0.94), At: 1},
+		},
+	}, 0)
+	// Fixed positions keep the sky still during hover and layout updates.
+	for i := 1; i <= 84; i++ {
+		x := r.X + r.W*float32(i*317%997)/997
+		y := r.Y + r.H*float32(i*i*43%991)/991
+		if i%7 == 0 {
+			paintDiamond(p, x, y, 1.9, s.RGBA(253, 219, 152, 0.64))
+		} else {
+			p.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: 1.5}, s.RGBA(173, 215, 255, 0.44), 0.75)
+		}
+	}
+}
+
+// Keep the gold inlay in the open spaces either side of the extra monster zones.
+func paintArenaMeridian(p *ui.Painter, r ui.Rect) {
+	cx, cy := r.X+r.W/2, r.Y+r.H*0.496
+	unit := r.W / 812
+	gold := s.Hex("#F4CE88")
+	blue := s.Hex("#83DFFF")
+	for _, side := range []float32{-1, 1} {
+		x := cx + side*228*unit
+		for _, dir := range []float32{-1, 1} {
+			p.Line(x+dir*18*unit, cy, x+dir*54*unit, cy, 1.4, gold.Alpha(0.7))
+			paintDiamond(p, x+dir*42*unit, cy, 2.6*unit, gold)
+		}
+		p.StrokePath(circlePath(x, cy, 19*unit), 1, blue.Alpha(0.32))
+		p.StrokePath(polygonPath(x, cy, 16*unit, 4, 0), 1.3, gold.Alpha(0.74))
+		paintDiamond(p, x, cy, 6*unit, blue.Alpha(0.86))
+	}
+	p.StrokePath(circlePath(cx, cy, 45*unit), 1, gold.Alpha(0.38))
+	p.StrokePath(circlePath(cx, cy, 41*unit), 1, blue.Alpha(0.35))
+}
+
+// Parse once. Painter.Icon caches the mask for each rendered size, including
+// the mirrored Pendulum silhouettes; tints can change without rebuilding it.
+func fieldGlyph(body string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
+}
+
+const scaleGlyph = `
+	<path d="M17 12 51 32 17 52 23 32Z" opacity=".23"/>
+	<path d="M17 12 51 32 17 52 23 32Z" fill="none" stroke="currentColor" stroke-width="3"/>
+	<path d="M18 13 32 32 50 32Z" opacity=".85"/><path d="M18 51 32 32 50 32Z" opacity=".35"/>
+	<path d="M8 17 Q1 32 8 47 M27 7 Q46 5 56 23 M27 57 Q46 59 56 41" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".66"/>
+	<path d="M7 25 11 32 7 39 3 32Z"/>`
+
+var (
+	pendulumRight   = fieldGlyph(scaleGlyph)
+	pendulumLeft    = fieldGlyph(`<g transform="translate(64 0) scale(-1 1)">` + scaleGlyph + `</g>`)
+	fieldSpellGlyph = fieldGlyph(`
+		<path d="M7 37 A25 25 0 1 1 57 37" fill="none" stroke="currentColor" stroke-width="3" opacity=".72"/>
+		<circle cx="41" cy="21" r="5.5"/>
+		<path d="M5 45 25 18 38 36 45 28 59 45Z" opacity=".22"/>
+		<path d="M5 45 25 18 44 45 M35 40 45 28 59 45 M5 45 H59 M15 52 H49 M26 58 H38" stroke="currentColor" stroke-width="3.3" fill="none"/>
+		<path d="M13 35 25 18 35 32 26 29 22 34 20 31Z"/>`)
+	linkGlyph = fieldGlyph(`
+		<path d="M23 7 H41 L57 23 V41 L41 57 H23 L7 41 V23Z" stroke="currentColor" stroke-width="2.4" fill="none" opacity=".52"/>
+		<path d="M25 30 20 35 A7 7 0 0 0 30 45 L36 39 Q40 35 37 30 M39 34 44 29 A7 7 0 0 0 34 19 L28 25 Q24 29 27 34" stroke="currentColor" stroke-width="4.6" fill="none"/>
+		<path d="M32 1 38 8 26 8Z M32 63 38 56 26 56Z M1 32 8 26 8 38Z M63 32 56 26 56 38Z"/>
+		<path d="M10 10 19 11 11 19Z M54 10 45 11 53 19Z M10 54 19 53 11 45Z M54 54 45 53 53 45Z" opacity=".8"/>`)
+	monsterGlyph = fieldGlyph(`
+		<path d="M7 7 24 20 32 14 40 20 57 7 51 28 44 34 46 46 36 55 36 39 47 31 34 34 32 30 30 34 17 31 28 39 28 55 18 46 20 34 13 28Z"/>
+		<path d="M32 4 38 14 32 10 26 14Z M32 37 34 55 32 60 30 55Z"/>`)
+	spellTrapGlyph = fieldGlyph(`
+		<path d="M7 20 Q17 18 32 26 Q47 18 57 20 V49 Q44 48 32 55 Q20 48 7 49Z" opacity=".20"/>
+		<path d="M20 20 Q14 18 7 19 V47 Q21 46 32 53 Q43 46 57 47 V19 Q50 18 44 20 M32 32 V53 M14 28 23 31 M50 28 41 31 M14 36 23 39 M50 36 41 39" fill="none" stroke="currentColor" stroke-width="3.5"/>
+		<path d="M32 2 36 13 46 16 36 20 32 30 28 20 18 16 28 13Z"/>`)
+	graveGlyph = fieldGlyph(`
+		<path d="M14 49 V24 A18 18 0 0 1 50 24 V49Z" opacity=".18"/>
+		<path d="M14 48 V24 A18 18 0 0 1 50 24 V48 M9 48 H55 M5 56 H59 M32 17 V38 M23 25 H41" fill="none" stroke="currentColor" stroke-width="4.5"/>`)
+	banishedGlyph = fieldGlyph(`
+		<path d="M9 42 A25 25 0 0 1 42 9 M55 22 A25 25 0 0 1 22 55" fill="none" stroke="currentColor" stroke-width="4.5"/>
+		<path d="M18 34 A14 14 0 0 1 34 18 M46 30 A14 14 0 0 1 30 46" fill="none" stroke="currentColor" stroke-width="3.5" opacity=".62"/>
+		<path d="M4 60 28 28 60 4 36 36Z"/>`)
+	deckGlyph = fieldGlyph(`<path d="M7 22 32 9 57 22 32 35Z M7 32 32 45 57 32 M7 42 32 55 57 42" fill="none" stroke="currentColor" stroke-width="4"/>`)
+)
+
+func pendulumSymbol(con, seq int) (*ui.SVG, s.Color) {
+	// Color follows the controller's scale; the tip always points into the field.
+	blue := seq == 0 || seq == 6
+	glyph := pendulumLeft
+	if blue == (con == 0) {
+		glyph = pendulumRight
+	}
+	if blue {
+		return glyph, s.Hex("#57CEFF")
+	}
+	return glyph, s.Hex("#FF7585")
+}
+
+func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint32, seq int, label string, field3D, linked bool) {
+	if layout == data.LayoutArena || linked {
+		paintZoneCorners(p, r, loc, field3D, linked)
+	}
+	size := min32(r.W, r.H)
+	if size < 16 {
+		return
+	}
+	var icon *ui.SVG
+	var tint s.Color
+	scale := float32(0.56)
+	switch {
+	case linked || label == "EMZ":
+		icon, tint = linkGlyph, s.Hex("#6AD9FF").Alpha(0.82)
+		if layout == data.LayoutEDOPro {
+			tint = s.Hex("#CEB1FF")
+		}
+		if linked {
+			tint = s.Hex("#9FF5FF")
+		}
+		if layout != data.LayoutArena {
+			p.Fill(r, tint.Alpha(0.09), 6)
+		}
+		scale = 0.61
+	case label == "FLD":
+		icon, tint = fieldSpellGlyph, s.Hex("#68EBC3").Alpha(0.90)
+	case loc == duel.LocSZone && (seq == 0 || seq == 4 || seq == 6 || seq == 7):
+		icon, tint = pendulumSymbol(con, seq)
+	case loc == duel.LocMZone:
+		icon, tint, scale = monsterGlyph, s.RGBA(244, 211, 155, 0.32), 0.36
+	case loc == duel.LocSZone:
+		icon, tint, scale = spellTrapGlyph, s.RGBA(158, 204, 255, 0.35), 0.38
+	default:
+		return
+	}
+	if (icon == monsterGlyph || icon == spellTrapGlyph) && layout != data.LayoutArena {
+		tint = fieldAccent(layout, con).Alpha(0.25)
+	}
+	d := size * scale
+	p.Icon(icon, ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}, tint)
+}
+
+// The arrow tips sit on the card edges. The dark outline separates them from
+// high-contrast artwork and the notch makes the direction visible at small sizes.
+func paintCardLinkArrows(p *ui.Painter, r ui.Rect, markers uint32) {
+	if markers == 0 || r.W < 18 || r.H < 24 {
+		return
+	}
+	length := clampFloat(min32(r.W, r.H)*0.17, 5, 12)
+	for _, dir := range []struct {
+		bit  uint32
+		x, y float32
+	}{
+		{data.LinkTL, -1, -1}, {data.LinkT, 0, -1}, {data.LinkTR, 1, -1},
+		{data.LinkL, -1, 0}, {data.LinkR, 1, 0},
+		{data.LinkBL, -1, 1}, {data.LinkB, 0, 1}, {data.LinkBR, 1, 1},
+	} {
+		if markers&dir.bit == 0 {
+			continue
+		}
+		x, y := r.X+(1+dir.x)*r.W/2, r.Y+(1+dir.y)*r.H/2
+		dx, dy := dir.x*length, dir.y*length
+		if dx != 0 && dy != 0 {
+			dx *= 0.78
+			dy *= 0.78
+		}
+		var arrow ui.Path
+		arrow.MoveTo(x, y).LineTo(x-dx+dy*0.78, y-dy-dx*0.78).LineTo(x-dx*0.67, y-dy*0.67).LineTo(x-dx-dy*0.78, y-dy+dx*0.78).Close()
+		p.StrokePath(&arrow, 3, s.RGBA(3, 11, 31, 0.97))
+		p.FillPath(&arrow, s.Hex("#20C9FF"))
+		p.StrokePath(&arrow, 1, s.Hex("#E0FBFF"))
+	}
+}
+
+func paintZoneCorners(p *ui.Painter, r ui.Rect, loc uint32, field3D, linked bool) {
 	inset := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}
 	if inset.W <= 12 || inset.H <= 12 {
 		return
 	}
 	cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
 
-	// Outer engraved bevel border
-	frameCol := s.RGBA(218, 182, 112, 0.22)
-	if !field3D {
-		frameCol = s.RGBA(218, 182, 112, 0.14)
+	// Short metallic corner marks leave the long edges quiet around card art.
+	frameCol := s.RGBA(153, 201, 238, 0.52)
+	if field3D && loc == duel.LocMZone {
+		frameCol = s.RGBA(244, 206, 136, 0.62)
 	}
+	bLen, weight := min32(inset.W, inset.H)*0.12, float32(1.2)
 	if linked {
-		frameCol = s.RGBA(56, 189, 248, 0.62)
+		frameCol = s.Hex("#54DFFF")
+		bLen, weight = bLen*2, 2.5
+		p.Border(inset, frameCol.Alpha(0.62), 1, 2)
 	}
-	p.Border(inset, frameCol, 1.0, 2)
-
-	// Linked-Zone glowing corner brackets on empty MMZs pointed to by a Link Monster
-	if linked {
-		bLen := min32(inset.W, inset.H) * 0.22
-		linkCol := s.Hex("#38BDF8").Alpha(0.88)
-		x0, y0 := inset.X+1, inset.Y+1
-		x1, y1 := inset.X+inset.W-1, inset.Y+inset.H-1
-		p.Line(x0, y0, x0+bLen, y0, 2.0, linkCol)
-		p.Line(x0, y0, x0, y0+bLen, 2.0, linkCol)
-		p.Line(x1, y0, x1-bLen, y0, 2.0, linkCol)
-		p.Line(x1, y0, x1, y0+bLen, 2.0, linkCol)
-		p.Line(x0, y1, x0+bLen, y1, 2.0, linkCol)
-		p.Line(x0, y1, x0, y1-bLen, 2.0, linkCol)
-		p.Line(x1, y1, x1-bLen, y1, 2.0, linkCol)
-		p.Line(x1, y1, x1, y1-bLen, 2.0, linkCol)
-	}
-
-	// 1. Pendulum Scale Zones: Blue diamond on S0/S6, Red diamond on S4/S7
-	if loc == duel.LocSZone && (seq == 0 || seq == 4 || seq == 6 || seq == 7) {
-		isLeftBlue := seq == 0 || seq == 6
-		col := s.Hex("#38BDF8") // Blue Scale
-		if !isLeftBlue {
-			col = s.Hex("#F87171") // Red Scale
+	for _, dx := range []float32{-1, 1} {
+		for _, dy := range []float32{-1, 1} {
+			x, y := cx+dx*inset.W/2, cy+dy*inset.H/2
+			var corner ui.Path
+			corner.MoveTo(x-dx*bLen, y).LineTo(x, y).LineTo(x, y-dy*bLen)
+			p.StrokePath(&corner, weight, frameCol)
 		}
-		rad := min32(inset.W, inset.H) * 0.28
-		var crystal ui.Path
-		crystal.MoveTo(cx, cy-rad*1.15)
-		crystal.LineTo(cx+rad*0.78, cy)
-		crystal.LineTo(cx, cy+rad*1.15)
-		crystal.LineTo(cx-rad*0.78, cy)
-		crystal.Close()
-		p.FillPath(&crystal, col.Alpha(0.12))
-		p.StrokePath(&crystal, 1.5, col.Alpha(0.72))
-		// Inner facet line
-		p.Line(cx, cy-rad*0.68, cx, cy+rad*0.68, 1.0, col.Alpha(0.45))
-		p.Line(cx-rad*0.44, cy, cx+rad*0.44, cy, 1.0, col.Alpha(0.45))
-		return
-	}
-
-	// 2. Field Spell Zone: Compass Rose / 4-Point Star
-	if label == "FLD" {
-		col := s.Hex("#D4AF5F")
-		if con == 0 {
-			col = s.Hex("#34D399")
-		}
-		rad := min32(inset.W, inset.H) * 0.30
-		p.StrokePath(circlePath(cx, cy, rad*0.72), 1.2, col.Alpha(0.45))
-		var star ui.Path
-		for i := 0; i < 8; i++ {
-			ang := float64(i) * (math.Pi / 4.0)
-			rLen := rad * 0.40
-			if i%2 == 0 {
-				rLen = rad * 1.05
-			}
-			x := cx + float32(math.Cos(ang))*rLen
-			y := cy + float32(math.Sin(ang))*rLen
-			if i == 0 {
-				star.MoveTo(x, y)
-			} else {
-				star.LineTo(x, y)
-			}
-		}
-		star.Close()
-		p.FillPath(&star, col.Alpha(0.14))
-		p.StrokePath(&star, 1.3, col.Alpha(0.68))
-		return
-	}
-
-	// 3. Extra Monster Zone: Hexagonal Link Circuit Emblem
-	if label == "EMZ" {
-		col := s.Hex("#38BDF8")
-		rad := min32(inset.W, inset.H) * 0.33
-		p.StrokePath(polygonPath(cx, cy, rad, 6, math.Pi/6), 1.5, col.Alpha(0.62))
-		p.StrokePath(polygonPath(cx, cy, rad*0.58, 6, math.Pi/6), 1.0, s.Hex("#E5BC61").Alpha(0.45))
-		// Top & bottom link chevrons
-		p.Line(cx-rad*0.28, cy-rad*0.20, cx, cy-rad*0.44, 1.3, col.Alpha(0.70))
-		p.Line(cx+rad*0.28, cy-rad*0.20, cx, cy-rad*0.44, 1.3, col.Alpha(0.70))
-		p.Line(cx-rad*0.28, cy+rad*0.20, cx, cy+rad*0.44, 1.3, col.Alpha(0.70))
-		p.Line(cx+rad*0.28, cy+rad*0.20, cx, cy+rad*0.44, 1.3, col.Alpha(0.70))
-		return
-	}
-
-	// 4. Main Monster Zone & Regular S/T Zone: Subtle engraved diamond motif
-	dx, dy := inset.W*0.30, inset.H*0.30
-	var dia ui.Path
-	dia.MoveTo(cx, cy-dy)
-	dia.LineTo(cx+dx, cy)
-	dia.LineTo(cx, cy+dy)
-	dia.LineTo(cx-dx, cy)
-	dia.Close()
-	diaCol := s.RGBA(218, 182, 112, 0.24)
-	if loc == duel.LocSZone {
-		diaCol = s.RGBA(96, 184, 212, 0.24)
-	}
-	if linked {
-		diaCol = s.Hex("#38BDF8").Alpha(0.55)
-	}
-	p.StrokePath(&dia, 1.1, diaCol)
-	if loc == duel.LocMZone {
-		// Inner mini-diamond for Monster Zones to distinguish from S/T at a glance
-		var inner ui.Path
-		inner.MoveTo(cx, cy-dy*0.48)
-		inner.LineTo(cx+dx*0.48, cy)
-		inner.LineTo(cx, cy+dy*0.48)
-		inner.LineTo(cx-dx*0.48, cy)
-		inner.Close()
-		p.StrokePath(&inner, 0.9, diaCol.Alpha(0.70))
-	}
-}
-
-// paintSocketEmblem engraves a subtle Ankh (GY) or dimensional vortex (BAN) inside round pile sockets.
-func paintSocketEmblem(p *ui.Painter, inner ui.Rect, label string) {
-	cx, cy := inner.X+inner.W*0.5, inner.Y+inner.H*0.5
-	rad := min32(inner.W, inner.H) * 0.34
-	if rad < 6 {
-		return
-	}
-	if label == "GY" {
-		col := s.RGBA(212, 182, 120, 0.38)
-		// Ankh loop + vertical stem + crossbar
-		p.StrokePath(circlePath(cx, cy-rad*0.42, rad*0.32), 1.4, col)
-		p.Line(cx, cy-rad*0.10, cx, cy+rad*0.86, 1.5, col)
-		p.Line(cx-rad*0.48, cy+rad*0.14, cx+rad*0.48, cy+rad*0.14, 1.5, col)
-		return
-	}
-	if label == "BAN" {
-		col := s.RGBA(148, 163, 184, 0.36)
-		p.StrokePath(circlePath(cx, cy, rad*0.72), 1.1, col)
-		p.StrokePath(polygonPath(cx, cy, rad*0.92, 4, math.Pi/4), 1.1, col)
-		p.StrokePath(polygonPath(cx, cy, rad*0.92, 4, 0), 1.0, col.Alpha(0.75))
-	}
-}
-
-// paintCardLinkArrows draws glowing directional Link Arrow pips around a face-up Link Monster's card frame.
-func paintCardLinkArrows(p *ui.Painter, r ui.Rect, screenMarkers uint32) {
-	if screenMarkers == 0 || r.W < 18 || r.H < 24 {
-		return
-	}
-	cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
-	x0, y0 := r.X, r.Y
-	x1, y1 := r.X+r.W, r.Y+r.H
-	sz := min32(r.W, r.H) * 0.14
-	if sz < 4.5 {
-		sz = 4.5
-	}
-	if sz > 9.0 {
-		sz = 9.0
-	}
-	fillCol := s.Hex("#38BDF8")
-	edgeCol := s.Hex("#E0F2FE")
-
-	drawTri := func(ax, ay, bx, by, tx, ty float32) {
-		var tri ui.Path
-		tri.MoveTo(tx, ty).LineTo(ax, ay).LineTo(bx, by).Close()
-		p.FillPath(&tri, fillCol.Alpha(0.95))
-		p.StrokePath(&tri, 1.0, edgeCol.Alpha(0.92))
-	}
-
-	if screenMarkers&data.LinkT != 0 {
-		drawTri(cx-sz*0.85, y0+sz*0.55, cx+sz*0.85, y0+sz*0.55, cx, y0-sz*0.45)
-	}
-	if screenMarkers&data.LinkB != 0 {
-		drawTri(cx-sz*0.85, y1-sz*0.55, cx+sz*0.85, y1-sz*0.55, cx, y1+sz*0.45)
-	}
-	if screenMarkers&data.LinkL != 0 {
-		drawTri(x0+sz*0.55, cy-sz*0.85, x0+sz*0.55, cy+sz*0.85, x0-sz*0.45, cy)
-	}
-	if screenMarkers&data.LinkR != 0 {
-		drawTri(x1-sz*0.55, cy-sz*0.85, x1-sz*0.55, cy+sz*0.85, x1+sz*0.45, cy)
-	}
-	if screenMarkers&data.LinkTL != 0 {
-		drawTri(x0+sz*1.05, y0+sz*0.10, x0+sz*0.10, y0+sz*1.05, x0-sz*0.28, y0-sz*0.28)
-	}
-	if screenMarkers&data.LinkTR != 0 {
-		drawTri(x1-sz*1.05, y0+sz*0.10, x1-sz*0.10, y0+sz*1.05, x1+sz*0.28, y0-sz*0.28)
-	}
-	if screenMarkers&data.LinkBL != 0 {
-		drawTri(x0+sz*1.05, y1-sz*0.10, x0+sz*0.10, y1-sz*1.05, x0-sz*0.28, y1+sz*0.28)
-	}
-	if screenMarkers&data.LinkBR != 0 {
-		drawTri(x1-sz*1.05, y1-sz*0.10, x1-sz*0.10, y1-sz*1.05, x1+sz*0.28, y1+sz*0.28)
 	}
 }

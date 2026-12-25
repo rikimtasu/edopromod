@@ -27,12 +27,15 @@ const (
 
 // EdopbotPaths holds resolved live asset paths for launching edopbot.exe.
 type EdopbotPaths struct {
-	BotExe     string
-	IndexerExe string
-	CDBPath    string
-	ScriptsDir string
-	LflistsDir string
-	IndexDB    string
+	BotExe          string
+	IndexerExe      string
+	CDBPath         string
+	ScriptsDir      string
+	LflistsDir      string
+	IndexDB         string
+	DeckTypesPath   string
+	ComboBookPath   string
+	ChokePointsPath string
 }
 
 // ResolveEdopbotPaths locates edopbot.exe and live EDOPro assets under root.
@@ -50,6 +53,30 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 			p.IndexerExe = runner.IndexerExe
 		}
 	}
+	findSidecarData := func(filename string) string {
+		var dirs []string
+		if p.BotExe != "" {
+			botDir := filepath.Dir(p.BotExe)
+			dirs = append(dirs, filepath.Join(botDir, "data"), botDir)
+		}
+		if root != "" {
+			dirs = append(dirs,
+				filepath.Join(root, "runtime", "sidecars", "edopbot", "data"),
+				filepath.Join(root, "sidecars", "edopbot", "data"),
+				filepath.Join(root, "config"),
+			)
+		}
+		for _, dir := range dirs {
+			cand := filepath.Join(dir, filename)
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() && st.Size() > 0 {
+				return cand
+			}
+		}
+		return ""
+	}
+	p.DeckTypesPath = findSidecarData("deck_types.json")
+	p.ComboBookPath = findSidecarData("combo_book.json")
+	p.ChokePointsPath = findSidecarData("chokepoints.json")
 	for _, cand := range []string{
 		filepath.Join(root, "expansions", "cards.cdb"),
 		filepath.Join(root, "cards.cdb"),
@@ -173,6 +200,15 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	}
 	if paths.IndexDB != "" {
 		args = append(args, "-index", paths.IndexDB)
+	}
+	if paths.DeckTypesPath != "" {
+		args = append(args, "-deck-types", paths.DeckTypesPath)
+	}
+	if paths.ComboBookPath != "" {
+		args = append(args, "-combo-book", paths.ComboBookPath)
+	}
+	if paths.ChokePointsPath != "" {
+		args = append(args, "-chokepoints", paths.ChokePointsPath)
 	}
 	return args
 }

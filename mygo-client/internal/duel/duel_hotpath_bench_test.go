@@ -9,18 +9,18 @@ import (
 func makeBenchDuelCards() []*data.Card {
 	return []*data.Card{
 		{
-			ID:        44362883,
-			Name:      "Branded Fusion",
-			Type:      data.TypeSpell,
-			Setcode:   0x015d,
-			Desc:      "Fusion Summon 1 Fusion Monster that mentions \"Fallen of Albaz\" as material. You cannot Special Summon monsters from the Extra Deck, except Fusion Monsters, the turn you activate this card. You can only activate 1 \"Branded Fusion\" per turn.",
+			ID:      44362883,
+			Name:    "Branded Fusion",
+			Type:    data.TypeSpell,
+			Setcode: 0x015d,
+			Desc:    "Fusion Summon 1 Fusion Monster that mentions \"Fallen of Albaz\" as material. You cannot Special Summon monsters from the Extra Deck, except Fusion Monsters, the turn you activate this card. You can only activate 1 \"Branded Fusion\" per turn.",
 		},
 		{
-			ID:        56003780,
-			Name:      "Welcome Labrynth",
-			Type:      data.TypeTrap,
-			Setcode:   0x017e,
-			Desc:      "Special Summon 1 \"Labrynth\" monster from your Deck, also until the end of the next turn after this card resolves, you cannot Special Summon monsters from the Deck or Extra Deck, except Fiend monsters. You can only use each effect of \"Welcome Labrynth\" once per turn.",
+			ID:      56003780,
+			Name:    "Welcome Labrynth",
+			Type:    data.TypeTrap,
+			Setcode: 0x017e,
+			Desc:    "Special Summon 1 \"Labrynth\" monster from your Deck, also until the end of the next turn after this card resolves, you cannot Special Summon monsters from the Deck or Extra Deck, except Fiend monsters. You can only use each effect of \"Welcome Labrynth\" once per turn.",
 		},
 		{
 			ID:        14558127,

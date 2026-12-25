@@ -277,4 +277,3 @@ func PickSingleTargetAutoSkip(enabled bool, st *DuelState) ([]int, bool) {
 	}
 	return idxs, true
 }
-

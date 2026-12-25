@@ -8,6 +8,29 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
+func TestDrawAnimationEndsAtLastSlotWithoutRevealingHiddenCards(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "", "You", "Opp", 8000)
+	st.Hand[1] = []*FieldCard{{Con: 1, Loc: LocHand}}
+	var got VisualEvent
+	st.OnVisual = func(ev VisualEvent) { got = ev }
+	draw := []byte{1}
+	for _, v := range []uint32{2, 14558127, PosFaceUpAttack, 10045474, PosFaceDownAttack} {
+		draw = binary.LittleEndian.AppendUint32(draw, v)
+	}
+	st.ApplyMessage(MsgDraw, draw, false)
+	if got.Kind != VisualDraw || got.Amount != 2 || got.ToSeq != 2 || got.ToCon != 1 || got.Code != 0 {
+		t.Fatalf("wrong final draw animation: %+v", got)
+	}
+	summon := binary.LittleEndian.AppendUint32(nil, 14558127)
+	summon = append(summon, 1, byte(LocMZone))
+	summon = binary.LittleEndian.AppendUint32(summon, 0)
+	summon = binary.LittleEndian.AppendUint32(summon, PosFaceDownDefense)
+	st.ApplyMessage(MsgSpSummoning, summon, false)
+	if got.Kind != VisualSpSummon || got.Code != 0 {
+		t.Fatalf("hidden special summon exposed in preview: %+v", got)
+	}
+}
+
 func TestHiddenOpponentInfoSanitizationAndConfirmCards(t *testing.T) {
 	db := makeTestDB()
 	st := NewDuelState(db, "Privacy Test", "You", "Opp", 8000)

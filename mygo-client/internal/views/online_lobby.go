@@ -58,15 +58,15 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		ui.Box().Style(
 			s.Direction(dir),
 			s.Width(s.Fill),
-			s.MaxWidth(960),
+			s.MaxWidth(940),
 			boxH,
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
-			s.BorderColor(theme.AccentBorder),
-			s.Radius(10),
+			s.BorderColor(theme.ColorBorder),
+			s.Radius(12),
 			s.Padding(pad),
-			s.Gap(theme.Sp3),
-			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
+			s.Gap(theme.Sp4),
+			s.Shadow(theme.ModalCardShadow),
 		).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
@@ -130,60 +130,97 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 						)
 					})
 				} else {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-					for i := 0; i < slotCount; i++ {
-						slotIdx := i
-						name := lb.Players[i]
-						if name == "" {
-							name = dc.App.T("lobby.waiting_player")
-						}
-						ready := lb.Ready[i]
-						isSelf := lb.SelfSlot == i
-						border := theme.ColorBorder
-						if ready || isSelf {
-							border = theme.ColorAccent
-						}
-						ui.Row().Style(
-							s.Width(s.Fill),
-							s.Padding(theme.Sp2, theme.Sp3),
-							s.Radius(6),
-							s.Background(theme.ColorCanvas),
-							s.BorderWidth(1),
-							s.BorderColor(border),
-							s.Align(s.Center),
-							s.Justify(s.SpaceBetween),
-							s.Gap(theme.Sp2),
-						).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								ui.Text(fmt.Sprintf("P%d", slotIdx+1)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-								nameCol := theme.ColorInk
-								if lb.Players[slotIdx] == "" {
-									nameCol = theme.InkMuted
-								}
-								ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(nameCol))
-								if isSelf {
-									ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-								}
-							})
-							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-								if lb.Players[slotIdx] != "" {
-									badge := dc.App.T("lobby.not_ready")
-									bCol := theme.InkMuted
-									if ready {
-										badge = dc.App.T("lobby.ready")
-										bCol = theme.ColorAccent
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+						for i := 0; i < slotCount; i++ {
+							slotIdx := i
+							name := lb.Players[i]
+							occupied := name != ""
+							if !occupied {
+								name = dc.App.T("lobby.waiting_player")
+							}
+							ready := lb.Ready[i]
+							isSelf := lb.SelfSlot == i
+							border := theme.BorderSubtle
+							bg := theme.ColorSurfaceRaised
+							if ready {
+								border = theme.StatusEmerald.Alpha(0.45)
+							} else if isSelf {
+								border = theme.AccentBorder
+							}
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Padding(12, 16),
+								s.Radius(10),
+								s.Background(bg),
+								s.BorderWidth(1),
+								s.BorderColor(border),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(theme.Sp3),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+									avatarBg := theme.ColorCanvas
+									avatarFg := theme.InkMuted
+									if isSelf {
+										avatarBg = theme.AccentSubtle
+										avatarFg = theme.ColorAccentBright
+									} else if occupied {
+										avatarBg = theme.BlueSubtle
+										avatarFg = theme.CatBlue
 									}
-									ui.Text(badge).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(bCol))
-									if lb.IsHost && !isSelf {
-										ui.Button(dc.App.T("lobby.kick")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											sess.LobbyKick(uint8(slotIdx))
+									ui.Box().Style(
+										s.Width(36), s.Height(36), s.Radius(18),
+										s.Background(avatarBg), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+									).Children(func() {
+										ui.Text(fmt.Sprintf("P%d", slotIdx+1)).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(avatarFg))
+									})
+									ui.Column().Style(s.Gap(2)).Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+											nameCol := theme.ColorInk
+											if !occupied {
+												nameCol = theme.InkMuted
+											}
+											ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(nameCol))
+											if isSelf {
+												ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
+													ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+												})
+											}
 										})
+										subTxt := "Open challenger slot"
+										if occupied {
+											if isSelf && sess.ActiveDeck != nil && sess.ActiveDeck.Name != "" {
+												subTxt = "Deck: " + sess.ActiveDeck.Name
+											} else {
+												subTxt = "Duelist connected"
+											}
+										}
+										ui.Text(subTxt).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
+									})
+								})
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									if occupied {
+										badge := dc.App.T("lobby.not_ready")
+										bCol := theme.InkMuted
+										bBg := theme.ColorCanvas
+										if ready {
+											badge = "● " + dc.App.T("lobby.ready")
+											bCol = theme.StatusEmerald
+											bBg = theme.StatusEmerald.Alpha(0.14)
+										}
+										ui.Box().Style(s.Padding(4, 10), s.Radius(6), s.Background(bBg)).Children(func() {
+											ui.Text(badge).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(bCol))
+										})
+										if lb.IsHost && !isSelf {
+											ui.Button(dc.App.T("lobby.kick")).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+												sess.LobbyKick(uint8(slotIdx))
+											})
+										}
 									}
-								}
+								})
 							})
-						})
-					}
-				})
+						}
+					})
 				}
 
 				openQuickEdit := func() {

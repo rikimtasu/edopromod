@@ -1,9 +1,39 @@
 package data
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestHandPreferencePreservesLegacySkin(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config", "system.conf")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = "skin = Custom legacy skin"
+	if err := os.WriteFile(path, []byte(legacy+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoadSystemConfig(root)
+	if cfg.FanHands {
+		t.Fatal("existing configs must default to straight hands")
+	}
+	cfg.FanHands, cfg.DuelPace = true, "turbo"
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadSystemConfig(root)
+	if !loaded.FanHands || loaded.DuelPace != "turbo" {
+		t.Fatal("duel preferences did not round trip")
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(contents), legacy) {
+		t.Fatalf("legacy setting was lost: %v", err)
+	}
+}
 
 func TestSystemConfigPersistsPlayerAvatarPath(t *testing.T) {
 	root := t.TempDir()

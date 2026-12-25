@@ -29,16 +29,17 @@ func (dc *DuelController) openCustomPile(title string, cards []*duel.FieldCard) 
 
 func (dc *DuelController) renderPileModal() {
 	ui.Dialog(dc.PileModalOpen, func(panel ui.Element) {
-		panel.Style(
-			s.Width(800),
-			s.MaxHeight(680),
-			s.Background(theme.ColorSurface),
-			s.BorderWidth(1.5),
-			s.BorderColor(theme.MillenniumGold),
-			s.Radius(10),
-			s.Padding(18),
-			s.Gap(12),
-		)
+		styleDuelDialog(panel, 816)
+		sz := ui.Current().Size().Get()
+		compact := sz.Width < 620
+		availableW := min32(816, sz.Width-24) - 54
+		cols := max(2, min(6, int((availableW+10)/110)))
+		tileW := (availableW+10)/float32(cols) - 10
+		artW := min32(108, tileW-18)
+		listH := min32(460, sz.Height-216)
+		if compact {
+			listH = min32(450, sz.Height-320)
+		}
 
 		ui.Dynamic(func() {
 			_ = dc.Version.Get()
@@ -90,13 +91,11 @@ func (dc *DuelController) renderPileModal() {
 
 			// Header
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-					if len(playableCards) > 0 {
-						renderSmallPill(fmt.Sprintf("⚡ %d Playable", len(playableCards)), theme.MillenniumGoldBright, s.RGBA(229, 188, 97, 0.20), theme.MillenniumGold)
-					}
-				})
-				ui.Button(dc.App.T("common.close")).Style(s.Padding(5, 12), s.FontSize(theme.TypeSM)).OnClick(func() {
+				duelDialogHeading(theme.IconLayers, title, theme.ColorAccentBright)
+				if len(playableCards) > 0 && !compact {
+					renderSmallPill(fmt.Sprintf("%d playable", len(playableCards)), theme.DuelEmerald, theme.DuelEmerald.Alpha(0.1), theme.DuelEmerald.Alpha(0.3))
+				}
+				ui.Button(dc.App.T("common.close")).Style(s.Shrink(0), s.Padding(6, 12), s.FontSize(theme.TypeSM)).OnClick(func() {
 					dc.PileModalOpen.Set(false)
 				}).KeyShortcuts(0, ui.KeyEscape)
 			})
@@ -108,7 +107,7 @@ func (dc *DuelController) renderPileModal() {
 						dc.renderPileTabBtn(dc.App.T("pile.you"), player == 0, func() { dc.PilePlayer.Set(0) })
 						dc.renderPileTabBtn(dc.App.T("pile.opponent"), player == 1, func() { dc.PilePlayer.Set(1) })
 					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(4)).Children(func() {
 						gyAct := len(st.ActionsForLoc(player, duel.LocGrave))
 						banAct := len(st.ActionsForLoc(player, duel.LocRemoved))
 						exAct := len(st.ActionsForLoc(player, duel.LocExtra))
@@ -133,30 +132,42 @@ func (dc *DuelController) renderPileModal() {
 
 			// Search + Type Filter Bar
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.TextInput(dc.PileQuery).Placeholder(dc.App.T("pile.search_hint")).Style(s.Grow(1), s.MinWidth(180))
-				dc.renderPileTypeBtn("All", "ALL", typeFilter)
-				dc.renderPileTypeBtn("Monsters", "MONSTER", typeFilter)
-				dc.renderPileTypeBtn("Spells", "SPELL", typeFilter)
-				dc.renderPileTypeBtn("Traps", "TRAP", typeFilter)
-				ui.Text(fmt.Sprintf("%d / %d", len(ordered), len(rawCards))).Style(s.FontSize(12), s.TextColor(theme.InkMuted))
+				search := ui.TextInput(dc.PileQuery).Placeholder(dc.App.T("pile.search_hint")).Style(s.Grow(1), s.MinWidth(180))
+				if compact {
+					search.Style(s.Width(s.Fill))
+				}
+				ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					dc.renderPileTypeBtn("All", "ALL", typeFilter)
+					dc.renderPileTypeBtn("Monsters", "MONSTER", typeFilter)
+					dc.renderPileTypeBtn("Spells", "SPELL", typeFilter)
+					dc.renderPileTypeBtn("Traps", "TRAP", typeFilter)
+				})
+				if len(ordered) != len(rawCards) {
+					ui.Text(fmt.Sprintf("%d / %d", len(ordered), len(rawCards))).Style(s.FontSize(12), s.TextColor(theme.TextSecondary))
+				}
 			})
 
 			// Body
 			if len(rawCards) == 0 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(dc.App.T("pile.empty")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+					ui.Icon(theme.IconCards).Style(s.Width(30), s.Height(30), s.TextColor(theme.InkMuted), s.MarginBottom(10))
+					ui.Text(dc.App.T("pile.empty")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextSecondary))
 				})
 				return
 			}
 			if len(ordered) == 0 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(dc.App.T("pile.no_matches")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+					ui.Text(dc.App.T("pile.no_matches")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextSecondary))
+					ui.Button("Clear filters").Style(s.MarginTop(10), s.Padding(6, 12), s.FontSize(12)).OnClick(func() {
+						dc.PileQuery.Set("")
+						dc.PileType.Set("ALL")
+					})
 				})
 				return
 			}
 
-			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(460)).Children(func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(10)).Children(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(max32(90, listH)), s.MinHeight(0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10)).Children(func() {
 					for _, fc := range ordered {
 						card := fc
 						var actions []duel.ActionOption
@@ -187,7 +198,7 @@ func (dc *DuelController) renderPileModal() {
 							bw = 2
 						}
 						ui.Column().Style(
-							s.Width(108),
+							s.Width(tileW),
 							s.Background(bgCol),
 							s.BorderWidth(bw),
 							s.BorderColor(borderCol),
@@ -196,7 +207,7 @@ func (dc *DuelController) renderPileModal() {
 							s.Gap(5),
 							s.Align(s.Center),
 							s.Cursor(s.CursorPointer),
-							s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
+							s.Hover(s.BorderColor(theme.MillenniumGoldBright), s.Background(theme.ColorSurfaceHover)),
 						).OnHover(func(in bool) {
 							if in && !isHidden {
 								dc.SelectedCard.Set(card)
@@ -215,7 +226,7 @@ func (dc *DuelController) renderPileModal() {
 							}
 						}).Children(func() {
 							ui.Box().Style(
-								s.Width(90), s.Height(130), s.Radius(4), s.Overflow(s.Clip),
+								s.Width(artW), s.Height(artW*86/59), s.Radius(4), s.Overflow(s.Clip),
 								s.Direction(s.Stacked),
 							).Children(func() {
 								ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -254,7 +265,7 @@ func (dc *DuelController) renderPileModal() {
 									})
 								}
 							})
-							ui.Text(cardName).Style(s.Width(s.Fill), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true), s.TextAlign(s.Center))
+							ui.Text(cardName).Style(s.Width(s.Fill), s.Height(30), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.TextAlign(s.Center))
 							// Direct 1-click Activate / Special Summon buttons right on playable GY/Extra/Banished cards!
 							if len(actions) > 0 && st != nil {
 								for _, act := range actions {

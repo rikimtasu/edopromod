@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+const (
+	LayoutArena  = "arena"
+	LayoutNexus  = "nexus"
+	LayoutOmega  = "omega"
+	LayoutEDOPro = "edopro"
+)
+
 // SystemConfig reads and updates config/system.conf while preserving unknown keys and comments.
 type SystemConfig struct {
 	Path               string
@@ -31,13 +38,16 @@ type SystemConfig struct {
 	AutoSaveReplay     bool
 	AutoUpdateBot      bool
 	Field3D            bool
+	DuelLayout         string
+	FanHands           bool
 	FieldSpellBackdrop bool
-	DuelPace           string // "slow", "normal", "fast"
+	DuelPace           string // "slow", "normal", "fast", "turbo"
 	DisplayFullscreen  bool
 	DisplayResolution  string
 	CustomBG           string
 	CustomCover        string
 	CustomPlaymat      string
+	DisableAutoPlaymat bool
 	PlayerAvatar       string
 	// EDOPro Client Quick Settings
 	ShowScopeLabels    bool
@@ -48,7 +58,6 @@ type SystemConfig struct {
 	IgnoreDeckLimits   bool
 	NoCheckUpdates     bool
 	ConfirmClearDeck   bool
-	Skin               string
 	// EDOPro Duel Quick Settings
 	MuteOpponents         bool
 	MuteSpectators        bool
@@ -64,9 +73,9 @@ type SystemConfig struct {
 	AutoSTPlace           bool
 	FakeDelay             bool
 	AutoRPS               bool
-	StartDuelChainMode    string // "auto", "off", "on", "smart"
-	AutoResetChainOn      bool   // reset Chain ON back to default after a window/phase
-	MouseHoldChain        bool   // hold RMB to suppress chains, MMB/Side to force chains
+	StartDuelChainMode    string   // "auto", "off", "on", "smart"
+	AutoResetChainOn      bool     // reset Chain ON back to default after a window/phase
+	MouseHoldChain        bool     // hold RMB to suppress chains, MMB/Side to force chains
 	AutoPickBlindFacedown bool     // auto-pick blind random face-down card prompts
 	AutoSkipSingleTarget  bool     // auto-confirm mandatory 1-target card/tribute prompts
 	SelfChainBlacklist    []uint32 // card passcodes that auto-pass when chaining to own effects
@@ -100,6 +109,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoSaveReplay:        true,
 		AutoUpdateBot:         true,
 		Field3D:               true,
+		DuelLayout:            LayoutArena,
 		DisplayFullscreen:     true,
 		DisplayResolution:     DefaultDisplayMode(),
 		FieldSpellBackdrop:    false,
@@ -108,7 +118,6 @@ func LoadSystemConfig(root string) *SystemConfig {
 		FilterBotsByMR:        true,
 		UIScale:               100,
 		ConfirmClearDeck:      true,
-		Skin:                  "Default",
 		StartDuelChainMode:    "auto",
 		AutoPickBlindFacedown: true,
 		AutoSkipSingleTarget:  true,
@@ -203,11 +212,18 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AutoUpdateBot = v != "0"
 		case "field_3d":
 			cfg.Field3D = v != "0"
+		case "duel_layout":
+			switch layout := strings.ToLower(strings.TrimSpace(v)); layout {
+			case LayoutArena, LayoutNexus, LayoutOmega, LayoutEDOPro:
+				cfg.DuelLayout = layout
+			}
+		case "fan_hands":
+			cfg.FanHands = v == "1"
 		case "field_spell_backdrop":
 			cfg.FieldSpellBackdrop = v != "0"
 		case "duel_pace":
 			switch strings.ToLower(strings.TrimSpace(v)) {
-			case "slow", "normal", "fast":
+			case "slow", "normal", "fast", "turbo":
 				cfg.DuelPace = strings.ToLower(strings.TrimSpace(v))
 			}
 		case "display_fullscreen":
@@ -220,6 +236,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.CustomCover = v
 		case "custom_playmat":
 			cfg.CustomPlaymat = v
+		case "disable_auto_playmat":
+			cfg.DisableAutoPlaymat = v == "1"
 		case "player_avatar":
 			cfg.PlayerAvatar = v
 		case "show_scope_labels":
@@ -240,10 +258,6 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.NoCheckUpdates = v != "0"
 		case "confirm_clear_deck":
 			cfg.ConfirmClearDeck = v != "0"
-		case "skin":
-			if v != "" {
-				cfg.Skin = v
-			}
 		case "mute_opponents":
 			cfg.MuteOpponents = v != "0"
 		case "mute_spectators":
@@ -352,6 +366,8 @@ func (c *SystemConfig) Save() error {
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("field_3d", b2s(c.Field3D))
+	set("duel_layout", c.DuelLayout)
+	set("fan_hands", b2s(c.FanHands))
 	set("field_spell_backdrop", b2s(c.FieldSpellBackdrop))
 	set("duel_pace", c.DuelPace)
 	set("display_fullscreen", b2s(c.DisplayFullscreen))
@@ -359,6 +375,7 @@ func (c *SystemConfig) Save() error {
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
 	set("custom_playmat", c.CustomPlaymat)
+	set("disable_auto_playmat", b2s(c.DisableAutoPlaymat))
 	set("player_avatar", c.PlayerAvatar)
 	set("show_scope_labels", b2s(c.ShowScopeLabels))
 	set("hide_archetypes", b2s(c.HideArchetypes))
@@ -368,7 +385,6 @@ func (c *SystemConfig) Save() error {
 	set("ignore_deck_limits", b2s(c.IgnoreDeckLimits))
 	set("no_check_updates", b2s(c.NoCheckUpdates))
 	set("confirm_clear_deck", b2s(c.ConfirmClearDeck))
-	set("skin", c.Skin)
 	set("mute_opponents", b2s(c.MuteOpponents))
 	set("mute_spectators", b2s(c.MuteSpectators))
 	set("quick_animations", b2s(c.QuickAnimations))

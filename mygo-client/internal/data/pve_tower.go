@@ -24,11 +24,11 @@ type PvETowerFloor struct {
 
 // PvETowerProgress stores the player's persistent PvE Tower completion state.
 type PvETowerProgress struct {
-	HighestCleared int            `json:"highest_cleared"`
-	ClearedFloors  map[int]bool   `json:"cleared_floors"`
-	BestTurns      map[int]int    `json:"best_turns,omitempty"`
-	TotalWins      int            `json:"total_wins"`
-	UpdatedAt      string         `json:"updated_at,omitempty"`
+	HighestCleared int          `json:"highest_cleared"`
+	ClearedFloors  map[int]bool `json:"cleared_floors"`
+	BestTurns      map[int]int  `json:"best_turns,omitempty"`
+	TotalWins      int          `json:"total_wins"`
+	UpdatedAt      string       `json:"updated_at,omitempty"`
 }
 
 // DefaultPvETowerFloors returns the 10-floor themed PvE Tower gauntlet updated for the current meta.

@@ -192,6 +192,9 @@ func TestPeekAndTakeOverOpponentLive(t *testing.T) {
 
 	// 4. Enable Take Over Opponent and end Turn 1 -> Turn 2 opponent prompt must pause for human!
 	sess.SetTakeOverOpponent(true)
+	for guard := 0; guard < 8 && sess.State.ActivePrompt.Kind == PromptSelectChain && sess.State.ActivePrompt.Player == sess.State.LocalPlayer; guard++ {
+		sess.SendInt(-1)
+	}
 	if sess.State.ActivePrompt.Kind != PromptIdleCmd || sess.State.ActivePrompt.Player != sess.State.LocalPlayer {
 		t.Fatalf("expected Turn 1 local IdleCmd, got kind=%v player=%d", sess.State.ActivePrompt.Kind, sess.State.ActivePrompt.Player)
 	}

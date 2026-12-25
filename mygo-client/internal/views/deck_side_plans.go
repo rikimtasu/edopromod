@@ -46,7 +46,7 @@ func (a *App) renderSidePlansModal() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
 					ui.Text("Side Deck Matchup Plans").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text("Save Going 1st / Going 2nd side-in & side-out presets for " + deckName).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					ui.Text("Save Going 1st / Going 2nd side-in & side-out presets for "+deckName).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 					if d != nil && len(d.Side) > 0 {

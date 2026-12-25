@@ -112,11 +112,11 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 					clickable := ev.CardCode > 0
 					cardBox := ui.Column().Style(
 						s.Width(s.Fill),
-						s.Padding(5, 7),
-						s.Radius(5),
-						s.Background(theme.ColorCanvas),
-						s.BorderWidth(1, 1, 1, 3),
-						s.BorderColor(sideCol.Alpha(0.75)),
+						s.Padding(6, 8),
+						s.Radius(6),
+						s.Background(theme.ColorSurfaceRaised),
+						s.BorderWidth(0, 0, 0, 3),
+						s.BorderColor(sideCol.Alpha(0.85)),
 						s.Gap(5),
 					)
 					cardBox.Children(func() {
@@ -149,11 +149,9 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
 									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 										ui.Box().Style(
-											s.Padding(1, 5),
-											s.Radius(3),
+											s.Padding(1, 6),
+											s.Radius(4),
 											s.Background(badgeCol.Alpha(0.16)),
-											s.BorderWidth(1),
-											s.BorderColor(badgeCol.Alpha(0.6)),
 										).Children(func() {
 											ui.Text(badge).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(badgeCol))
 										})

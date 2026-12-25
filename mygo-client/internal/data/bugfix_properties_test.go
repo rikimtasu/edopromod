@@ -18,13 +18,13 @@ func TestPropertySmallWorldConnectedSymmetryAndExactMatch(t *testing.T) {
 		rng := rand.New(rand.NewSource(seed))
 		mkMonster := func(id uint32) *Card {
 			return &Card{
-				ID:       id,
-				Type:     TypeMonster | TypeEffect,
-				Race:     races[rng.Intn(len(races))],
+				ID:        id,
+				Type:      TypeMonster | TypeEffect,
+				Race:      races[rng.Intn(len(races))],
 				Attribute: attrs[rng.Intn(len(attrs))],
-				LevelRaw: uint32(1 + rng.Intn(10)),
-				ATK:      int32(rng.Intn(8) * 500),
-				DEF:      int32(rng.Intn(8) * 500),
+				LevelRaw:  uint32(1 + rng.Intn(10)),
+				ATK:       int32(rng.Intn(8) * 500),
+				DEF:       int32(rng.Intn(8) * 500),
 			}
 		}
 		a := mkMonster(1)

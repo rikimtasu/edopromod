@@ -25,22 +25,22 @@ func (a *App) renderServers() {
 			return
 		}
 
-		// Desktop 1440px: 236px flat Server Rail + Rooms Workspace
+		// Desktop 1440px: 274px Server Rail + Rooms Workspace
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 			ui.Column().Style(
-				s.Width(236),
+				s.Width(274),
 				s.Shrink(0),
 				s.Height(s.Fill),
-				s.Background(theme.ColorSurface),
+				s.Background(theme.ColorSurface.Alpha(0.92)),
 				s.BorderWidth(0, 1, 0, 0),
 				s.BorderColor(theme.ColorBorder),
 				s.Gap(0),
 			).Children(func() {
 				ui.Box().Style(
 					s.Width(s.Fill),
-					s.Padding(theme.Sp2, theme.Sp3),
+					s.Padding(theme.Sp3, theme.Sp4),
 					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.ColorBorder),
+					s.BorderColor(theme.BorderSubtle),
 				).Children(func() {
 					ui.Text(a.T("servers.title")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 				})
@@ -48,34 +48,42 @@ func (a *App) renderServers() {
 					ui.Dynamic(func() {
 						srvs := a.Servers.Get()
 						sel := a.SelectedServer.Get()
-						ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp2), s.Gap(4)).Children(func() {
 							for i, sv := range srvs {
 								idx := i
 								srv := sv
 								active := idx == sel
-								bg := theme.ColorSurface
-								borderL := theme.ColorSurface
+								bg := s.Transparent
+								bc := s.Transparent
 								nameColor := theme.ColorInk
 								if active {
 									bg = theme.AccentSubtle
-									borderL = theme.ColorAccent
-									nameColor = theme.ColorAccent
+									bc = theme.AccentBorder
+									nameColor = theme.ColorAccentBright
 								}
 								ui.Row().Style(
 									s.Width(s.Fill),
 									s.Background(bg),
-									s.BorderWidth(0, 0, 1, 0),
-									s.BorderColor(theme.ColorBorder),
+									s.BorderWidth(1),
+									s.BorderColor(bc),
+									s.Radius(8),
+									s.Padding(8, 10),
 									s.Align(s.Center),
+									s.Justify(s.SpaceBetween),
+									s.Gap(theme.Sp2),
 									s.Cursor(s.CursorPointer),
-									s.Hover(s.Background(theme.ColorSurfaceHover)),
+									s.Hover(s.Background(func() s.Color {
+										if active {
+											return theme.AccentSubtle
+										}
+										return theme.ColorSurfaceHover
+									}())),
 								).OnClick(func() {
 									a.SelectedServer.Set(idx)
 									a.CustomRoomPass.Set(data.DefaultRoomCodeForServer(srv))
 									a.RefreshRooms()
 								}).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(46), s.Background(borderL), s.Shrink(0))
-									pingText := "..."
+									pingText := "···"
 									pingCol := theme.InkMuted
 									dotCol := theme.InkMuted
 									if srv.Online && srv.PingMs >= 0 {
@@ -84,7 +92,7 @@ func (a *App) renderServers() {
 										if srv.PingMs < 100 {
 											pingCol = theme.StatusEmerald
 										} else if srv.PingMs < 200 {
-											pingCol = theme.ColorAccent
+											pingCol = theme.ColorAccentBright
 										} else {
 											pingCol = theme.InkSecondary
 										}
@@ -93,31 +101,30 @@ func (a *App) renderServers() {
 										pingCol = theme.StatusCrimson
 										dotCol = theme.StatusCrimson
 									}
-									ui.Row().Style(
-										s.Grow(1),
-										s.MinWidth(0),
-										s.Padding(theme.Sp1, theme.Sp3),
-										s.Align(s.Center),
-										s.Justify(s.SpaceBetween),
-										s.Gap(theme.Sp2),
-									).Children(func() {
-										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
-											ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-												ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.Shrink(0))
-												ui.Text(srv.Name).Style(
-													s.FontSize(theme.TypeSM),
-													s.FontWeight(s.Semibold),
-													s.TextColor(nameColor),
-													s.SingleLine(true),
-												)
-											})
-											ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
-												s.FontSize(theme.TypeXS),
-												s.TextColor(theme.InkMuted),
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+											ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(dotCol), s.Shrink(0))
+											ui.Text(srv.Name).Style(
+												s.FontSize(theme.TypeSM),
+												s.FontWeight(s.Semibold),
+												s.TextColor(nameColor),
 												s.SingleLine(true),
 											)
 										})
-										ui.Text(pingText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(pingCol), s.Shrink(0))
+										ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
+											s.Font(theme.UIFontMono),
+											s.FontSize(11),
+											s.TextColor(theme.InkMuted),
+											s.SingleLine(true),
+										)
+									})
+									ui.Box().Style(
+										s.Padding(2, 6),
+										s.Radius(5),
+										s.Background(theme.ColorCanvas.Alpha(0.65)),
+										s.Shrink(0),
+									).Children(func() {
+										ui.Text(pingText).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(pingCol))
 									})
 								})
 							}
@@ -295,7 +302,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 					).OnClick(func() {
 						a.CustomRoomPass.Set(data.ToggleRoomCode(a.CustomRoomPass.Get(), chip.Code))
 					}).Children(func() {
-						ui.Text(chip.Code + " · " + chip.Label).Style(
+						ui.Text(chip.Code+" · "+chip.Label).Style(
 							s.FontSize(theme.TypeXS),
 							s.FontWeight(s.Semibold),
 							s.TextColor(fg),
@@ -518,10 +525,10 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Background(theme.ColorCanvas),
+		s.Background(theme.ColorSurface.Alpha(0.45)),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.ColorBorder),
-		s.Padding(theme.Sp1, theme.Sp3),
+		s.BorderColor(theme.BorderSubtle),
+		s.Padding(6, theme.Sp3),
 		s.Align(s.Center),
 		s.Gap(theme.Sp2),
 		s.Hover(s.Background(theme.ColorSurfaceHover)),
@@ -533,7 +540,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		ui.Text(lockTxt).Style(s.Width(20), s.Shrink(0), s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent), s.TextAlign(s.Center))
 		ui.Text(room.AllowedCards).Style(s.Width(104), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(secondaryCol), s.SingleLine(true))
 		ui.Text(room.Mode).Style(s.Width(164), s.Shrink(0), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(primaryCol), s.SingleLine(true))
-		ui.Text(room.Rule).Style(s.Width(76), s.Shrink(0), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(ruleCol), s.SingleLine(true))
+		ui.Text(room.Rule).Style(s.Width(76), s.Shrink(0), s.Font(theme.UIFontMono), s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(ruleCol), s.SingleLine(true))
 		ui.Text(room.Banlist).Style(s.Width(132), s.Shrink(0), s.FontSize(theme.TypeSM), s.TextColor(banCol), s.SingleLine(true))
 
 		players := room.Players
@@ -542,13 +549,17 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		}
 		ui.Text(players).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(secondaryCol), s.SingleLine(true))
 		ui.Text(room.Notes).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
-		ui.Text(room.Status).Style(s.Width(58), s.Shrink(0), s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(statusCol), s.SingleLine(true))
+		ui.Box().Style(s.Width(58), s.Shrink(0), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(s.Padding(2, 7), s.Radius(5), s.Background(statusCol.Alpha(0.14))).Children(func() {
+				ui.Text(room.Status).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(statusCol), s.SingleLine(true))
+			})
+		})
 
 		btnText := a.T("servers.join")
 		if room.Started {
 			btnText = a.T("replays.watch")
 		}
-		ui.Button(btnText).Style(s.Width(64), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(onJoin)
+		ui.Button(btnText).Style(s.Width(64), s.Padding(4, 10), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(onJoin)
 	})
 }
 
@@ -843,15 +854,15 @@ func (a *App) renderHostRoomModal() {
 		).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.MaxWidth(680),
-				s.MaxHeight(780),
+				s.MaxWidth(700),
+				s.MaxHeight(840),
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
-				s.BorderColor(theme.AccentBorder),
-				s.Radius(10),
+				s.BorderColor(theme.ColorBorder),
+				s.Radius(12),
 				s.Padding(theme.Sp4),
 				s.Gap(theme.Sp2),
-				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.55)}),
+				s.Shadow(theme.ModalCardShadow),
 			).Children(func() {
 				// Modal Header
 				ui.Row().Style(
@@ -966,7 +977,7 @@ func (a *App) renderHostRoomModal() {
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 					ui.Dynamic(func() {
 						tab := a.HostTab.Get()
-						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3), s.Padding(0, theme.Sp1, 0, 0)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2), s.Padding(0, theme.Sp2, theme.Sp3, 0)).Children(func() {
 							switch tab {
 							case "deck":
 								// EDOPro Deck Options tab
@@ -1113,8 +1124,11 @@ func (a *App) renderHostRoomModal() {
 										ui.Checkbox(a.HostNoCheckSize, "Don't check Deck size")
 									})
 								})
-								formRow(a.T("host.starting_lp"), func() {
-									ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(ctrlW)
+								formRow("Starting LP & Port", func() {
+									ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
+										ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(s.Grow(1), s.MinWidth(0))
+										ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(76))
+									})
 								})
 								formRow(a.T("host.hand_draw_time"), func() {
 									ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
@@ -1123,20 +1137,19 @@ func (a *App) renderHostRoomModal() {
 										ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
 									})
 								})
-								formRow(a.T("host.notes"), func() {
-									ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(ctrlW)
+								formRow("Notes & Password", func() {
+									ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
+										ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(s.Grow(1), s.MinWidth(0))
+										ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(s.Width(96))
+									})
 								})
-								formRow(a.T("host.password"), func() {
-									ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(ctrlW)
-								})
-								formRow("Host Port & Extra Rules", func() {
+								formRow("Extra Rules", func() {
 									ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
-										ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(96))
-										extraLabel := "Extra Rules"
+										extraLabel := "Configure Extra Rules"
 										if er := a.HostExtraRules.Get(); er != 0 {
 											extraLabel = fmt.Sprintf("Extra Rules (0x%X)", er)
 										}
-										ui.Button(extraLabel).Style(s.Grow(1), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(extraLabel).Style(s.Width(s.Fill), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.HostExtraRulesOpen.Set(!a.HostExtraRulesOpen.Get())
 										})
 									})

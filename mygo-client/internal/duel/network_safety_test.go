@@ -65,9 +65,9 @@ func TestMsgSortCardPreservesHighLocationBits(t *testing.T) {
 		if compat {
 			buf.WriteByte(1) // cnt
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(89631139))
-			buf.WriteByte(0)             // con
+			buf.WriteByte(0)              // con
 			buf.WriteByte(byte(LocExtra)) // loc = 0x40
-			buf.WriteByte(2)             // seq
+			buf.WriteByte(2)              // seq
 		} else {
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(1))        // cnt
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(89631139)) // code

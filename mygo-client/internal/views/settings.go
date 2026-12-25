@@ -18,14 +18,64 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// The same picker is used before and during a duel. Decode first, then save
+// only successful selections so a failed load leaves the active image intact.
+func (a *App) applyFieldImage(path string, playmat bool) {
+	load, setting := a.Art.SetCustomBackground, a.SetCustomBG
+	if playmat {
+		load, setting = a.Art.SetCustomPlaymat, a.SetCustomPlaymat
+	}
+	ok := load(path)
+	a.uiDo(func() {
+		if !ok {
+			a.ShowToast("Could not load " + filepath.Base(path) + ". Choose another image.")
+			return
+		}
+		if playmat {
+			a.Config.DisableAutoPlaymat = path == ""
+		}
+		setting.Set(path)
+		a.saveSettings()
+	})
+}
+
+func (a *App) renderFieldImagePicker(playmat bool) {
+	ui.Dynamic(func() {
+		_ = a.Art.Version.Get()
+		title, path, bitmap := "Select Custom Background", a.SetCustomBG.Get(), a.Art.CustomBackground()
+		if playmat {
+			title, path, bitmap = "Select Custom Playmat", a.SetCustomPlaymat.Get(), a.Art.Playmat()
+		}
+		ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+			if bitmap != nil {
+				ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(44), s.Height(26), s.Radius(4), s.BorderWidth(1), s.BorderColor(theme.ColorBorder))
+			} else if path != "" {
+				ui.Text("Unavailable").Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))
+			} else {
+				ui.Text(a.T("common.default")).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+			}
+			ui.Button(a.T("common.browse")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+				go func() {
+					if p, ok := data.PickImageFile(title, filepath.Join(a.Root, "textures")); ok && p != "" {
+						a.applyFieldImage(p, playmat)
+					}
+				}()
+			})
+			if path != "" || bitmap != nil {
+				ui.Button(a.T("common.reset")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() { a.applyFieldImage("", playmat) })
+			}
+		})
+	})
+}
+
 func (a *App) renderSettings() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
 			compact := a.isCompact()
-			outerPad := theme.Sp4
+			outerPad := theme.Sp5
 			cardPad := theme.Sp4
-			ctrlW := s.Width(220)
-			sliderW := s.Width(230)
+			ctrlW := s.Width(244)
+			sliderW := s.Width(244)
 			cols := 2
 			if compact {
 				outerPad = theme.Sp3
@@ -40,7 +90,7 @@ func (a *App) renderSettings() {
 				s.Align(s.Center),
 				s.Padding(outerPad),
 			).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(1320), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(theme.Sp4), s.Align(s.Start)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(1280), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(theme.Sp4), s.Align(s.Start)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
 						// Section 1: Profile & Display
 						ui.Column().Style(
@@ -48,16 +98,17 @@ func (a *App) renderSettings() {
 							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
 							s.BorderColor(theme.ColorBorder),
-							s.Radius(10),
+							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
+							s.Shadow(theme.SoftCardShadow),
 						).Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill),
 								s.Align(s.Center),
 								s.Justify(s.SpaceBetween),
 								s.BorderWidth(0, 0, 1, 0),
-								s.BorderColor(theme.ColorBorder),
+								s.BorderColor(theme.BorderSubtle),
 								s.Padding(0, 0, theme.Sp3, 0),
 								s.Gap(theme.Sp2),
 							).Children(func() {
@@ -145,37 +196,7 @@ func (a *App) renderSettings() {
 							formRow(a.T("settings.vsync"), func() {
 								ui.Switch(a.SetVSync, "")
 							})
-							formRow(a.T("settings.custom_bg"), func() {
-								ui.Dynamic(func() {
-									bgPath := a.SetCustomBG.Get()
-									lbl := a.T("common.default")
-									if bgPath != "" {
-										lbl = filepath.Base(bgPath)
-									}
-									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											go func() {
-												if p, ok := data.PickImageFile("Select Custom Background", filepath.Join(a.Root, "textures")); ok && p != "" {
-													if a.Art.SetCustomBackground(p) {
-														a.uiDo(func() {
-															a.SetCustomBG.Set(p)
-															a.saveSettings()
-														})
-													}
-												}
-											}()
-										})
-										if bgPath != "" {
-											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-												a.Art.SetCustomBackground("")
-												a.SetCustomBG.Set("")
-												a.saveSettings()
-											})
-										}
-									})
-								})
-							})
+							formRow(a.T("settings.custom_bg"), func() { a.renderFieldImagePicker(false) })
 							formRow(a.T("settings.custom_sleeve"), func() {
 								ui.Dynamic(func() {
 									covPath := a.SetCustomCover.Get()
@@ -207,6 +228,8 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
+							a.renderDuelLayoutPicker()
+							formRow("Hand arrangement", a.renderHandArrangement)
 							formRow("3D Duel Field", func() {
 								ui.Switch(a.SetField3D, "")
 							})
@@ -238,37 +261,7 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
-							formRow("Custom Playmat", func() {
-								ui.Dynamic(func() {
-									pmPath := a.SetCustomPlaymat.Get()
-									lbl := a.T("common.default")
-									if pmPath != "" {
-										lbl = filepath.Base(pmPath)
-									}
-									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
-										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-											go func() {
-												if p, ok := data.PickImageFile("Select Custom Playmat", filepath.Join(a.Root, "textures")); ok && p != "" {
-													if a.Art.SetCustomPlaymat(p) {
-														a.uiDo(func() {
-															a.SetCustomPlaymat.Set(p)
-															a.saveSettings()
-														})
-													}
-												}
-											}()
-										})
-										if pmPath != "" {
-											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-												a.Art.SetCustomPlaymat("")
-												a.SetCustomPlaymat.Set("")
-												a.saveSettings()
-											})
-										}
-									})
-								})
-							})
+							formRow("Custom Playmat", func() { a.renderFieldImagePicker(true) })
 							// 1-Click Quick Presets discovered from textures/
 							if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
 								formRow(a.T("settings.quick_presets")+" (BG)", func() {
@@ -292,10 +285,7 @@ func (a *App) renderSettings() {
 													s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
 													s.Cursor(s.CursorPointer),
 												).OnClick(func() {
-													if a.Art.SetCustomBackground(path) {
-														a.SetCustomBG.Set(path)
-														a.saveSettings()
-													}
+													a.applyFieldImage(path, false)
 												}).Children(func() {
 													ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
 												})
@@ -360,10 +350,7 @@ func (a *App) renderSettings() {
 													s.Background(bgCol), s.BorderWidth(1), s.BorderColor(bCol),
 													s.Cursor(s.CursorPointer),
 												).OnClick(func() {
-													if a.Art.SetCustomPlaymat(path) {
-														a.SetCustomPlaymat.Set(path)
-														a.saveSettings()
-													}
+													a.applyFieldImage(path, true)
 												}).Children(func() {
 													ui.Text(name).Style(s.FontSize(theme.TypeXS), s.TextColor(fgCol))
 												})
@@ -467,15 +454,6 @@ func (a *App) renderSettings() {
 									ui.TextInput(a.SetUIScale).Placeholder("100").Style(s.Width(72))
 									ui.Text("%").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 									ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
-								})
-							})
-							formRow("Skin", func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Select(a.SetSkin, []string{"Default", "Obsidian Gold", "Purple - Obsessed", "Midnight Blue", "Crimson Duel"}).Style(s.Width(170))
-									ui.Button("Reload skin").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										a.saveSettings()
-										a.ShowToast("Skin reloaded: " + a.SetSkin.Get())
-									})
 								})
 							})
 							formRow("Hide hands in replays", func() {
@@ -695,14 +673,28 @@ func (a *App) renderSettings() {
 											ui.Column().Style(s.Gap(2)).Children(func() {
 												ui.Text(pack.Name).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
 												var tags []string
-												if pack.HasPics { tags = append(tags, "Art") }
-												if pack.HasTextures { tags = append(tags, "Textures") }
-												if pack.HasSound { tags = append(tags, "Audio") }
-												if pack.HasVoices { tags = append(tags, "Voices") }
-												if pack.HasScripts { tags = append(tags, "Scripts") }
-												if pack.HasCDB { tags = append(tags, "CDB") }
+												if pack.HasPics {
+													tags = append(tags, "Art")
+												}
+												if pack.HasTextures {
+													tags = append(tags, "Textures")
+												}
+												if pack.HasSound {
+													tags = append(tags, "Audio")
+												}
+												if pack.HasVoices {
+													tags = append(tags, "Voices")
+												}
+												if pack.HasScripts {
+													tags = append(tags, "Scripts")
+												}
+												if pack.HasCDB {
+													tags = append(tags, "CDB")
+												}
 												desc := "Overlay Pack"
-												if len(tags) > 0 { desc = strings.Join(tags, " · ") }
+												if len(tags) > 0 {
+													desc = strings.Join(tags, " · ")
+												}
 												ui.Text(desc).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 											})
 											ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -1077,6 +1069,8 @@ func (a *App) saveSettings() {
 		a.SetTopdownField.Set(!a.SetField3D.Get())
 	}
 	a.Config.Field3D = a.SetField3D.Get()
+	a.Config.DuelLayout = a.SetDuelLayout.Get()
+	a.Config.FanHands = a.SetFanHands.Get()
 	a.Config.FieldSpellBackdrop = a.SetFieldSpellBackdrop.Get()
 	if a.SetQuickAnimations.Get() && !a.Config.QuickAnimations {
 		a.SetDuelPace.Set("fast")
@@ -1100,7 +1094,6 @@ func (a *App) saveSettings() {
 	a.Config.IgnoreDeckLimits = a.SetIgnoreDeckLimits.Get()
 	a.Config.NoCheckUpdates = a.SetNoCheckUpdates.Get()
 	a.Config.ConfirmClearDeck = a.SetConfirmClearDeck.Get()
-	a.Config.Skin = a.SetSkin.Get()
 	// EDOPro Duel Quick Settings
 	a.Config.MuteOpponents = a.SetMuteOpponents.Get()
 	a.Config.MuteSpectators = a.SetMuteSpectators.Get()

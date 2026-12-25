@@ -1,13 +1,59 @@
 package views
 
 import (
+	"image/color"
 	"testing"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestFieldGlyphsAtCompactSize(t *testing.T) {
+	for name, glyph := range map[string]*ui.SVG{
+		"blue": pendulumRight, "red": pendulumLeft, "field": fieldSpellGlyph, "link": linkGlyph,
+		"monster": monsterGlyph, "spell": spellTrapGlyph, "grave": graveGlyph, "banish": banishedGlyph, "deck": deckGlyph,
+	} {
+		if unsupported := glyph.Unsupported(); len(unsupported) > 0 {
+			t.Errorf("%s: unsupported SVG shapes: %v", name, unsupported)
+		}
+		img := glyph.Image(20, 20, color.White)
+		pixels := 0
+		for i := 3; i < len(img.Pix); i += 4 {
+			if img.Pix[i] > 64 {
+				pixels++
+			}
+		}
+		if pixels < 32 || pixels > 300 {
+			t.Errorf("%s has %d visible pixels at compact size", name, pixels)
+		}
+	}
+}
+
+func TestPendulumScaleOrientation(t *testing.T) {
+	_, blue := pendulumSymbol(0, 0)
+	_, red := pendulumSymbol(0, 4)
+	if blue == red {
+		t.Fatal("scale colors should differ")
+	}
+	for _, pair := range [][2]int{{0, 4}, {6, 7}} {
+		for con := range 2 {
+			left, lc := pendulumSymbol(con, pair[0])
+			right, rc := pendulumSymbol(con, pair[1])
+			if lc != blue || rc != red {
+				t.Fatalf("controller %d scale colors reversed", con)
+			}
+			if con == 1 {
+				left, right = right, left
+			}
+			if left != pendulumRight || right != pendulumLeft {
+				t.Fatalf("controller %d scale tips must face inward", con)
+			}
+		}
+	}
+}
 
 func TestScreenLinkMarkersRotationForOpponent(t *testing.T) {
 	// Player markers stay unchanged

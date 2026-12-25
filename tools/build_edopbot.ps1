@@ -96,10 +96,10 @@ try {
     go build -trimpath -ldflags="-s -w" -o (Join-Path $AbsOut "edopbot.exe") ./cmd/bot
     go build -trimpath -ldflags="-s -w" -o (Join-Path $AbsOut "indexer.exe") ./cmd/indexer
     go build -trimpath -ldflags="-s -w" -o (Join-Path $AbsOut "deckopt.exe") ./cmd/deckopt
-    if (Test-Path "data\card_overrides.json") {
-        Copy-Item -Force "data\card_overrides.json" (Join-Path (Join-Path $AbsOut "data") "card_overrides.json")
+    foreach ($df in (Get-ChildItem -Path "data" -Filter "*.json" -ErrorAction SilentlyContinue)) {
+        Copy-Item -Force $df.FullName (Join-Path (Join-Path $AbsOut "data") $df.Name)
         if (Test-Path $AbsCfg) {
-            Copy-Item -Force "data\card_overrides.json" (Join-Path $AbsCfg "card_overrides.json")
+            Copy-Item -Force $df.FullName (Join-Path $AbsCfg $df.Name)
         }
     }
     $ver = (git describe --tags --always 2>$null)

@@ -65,11 +65,11 @@ func writeTempBotDeck(key string, deck *data.Deck) string {
 
 // Session manages Solo Bot Duels, Online/SrvPro TCP Duels, Deck Hand Tests, Lua Puzzles, and .yrpX Replays.
 type Session struct {
-	mu          sync.Mutex
-	Root        string
-	Mode        string   // "solo", "online", "handtest", "puzzle", "replay"
-	CoreKind    CoreKind // CoreEDOPro (default) or CoreYGOPro for local duels
-	State       *DuelState
+	mu              sync.Mutex
+	Root            string
+	Mode            string   // "solo", "online", "handtest", "puzzle", "replay"
+	CoreKind        CoreKind // CoreEDOPro (default) or CoreYGOPro for local duels
+	State           *DuelState
 	native          DuelEngine
 	botBridge       *BotBridge
 	playerBotBridge *BotBridge // EDOPBot sidecar driving LocalPlayer in CPU vs CPU mode

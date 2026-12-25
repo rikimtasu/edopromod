@@ -13,10 +13,13 @@ import (
 
 func TestBuildEdopbotArgsAutobuildAndDeck(t *testing.T) {
 	paths := EdopbotPaths{
-		CDBPath:    "expansions/cards.cdb",
-		ScriptsDir: "script",
-		LflistsDir: "lflists",
-		IndexDB:    "config/card_index.db",
+		CDBPath:         "expansions/cards.cdb",
+		ScriptsDir:      "script",
+		LflistsDir:      "lflists",
+		IndexDB:         "config/card_index.db",
+		DeckTypesPath:   "runtime/sidecars/edopbot/data/deck_types.json",
+		ComboBookPath:   "runtime/sidecars/edopbot/data/combo_book.json",
+		ChokePointsPath: "runtime/sidecars/edopbot/data/chokepoints.json",
 	}
 
 	args := BuildEdopbotArgs("127.0.0.1", 7911, "secret12", BotBridgeConfig{
@@ -40,6 +43,9 @@ func TestBuildEdopbotArgsAutobuildAndDeck(t *testing.T) {
 		"-scripts script",
 		"-lflists lflists",
 		"-index config/card_index.db",
+		"-deck-types runtime/sidecars/edopbot/data/deck_types.json",
+		"-combo-book runtime/sidecars/edopbot/data/combo_book.json",
+		"-chokepoints runtime/sidecars/edopbot/data/chokepoints.json",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected %q in args %q", want, joined)

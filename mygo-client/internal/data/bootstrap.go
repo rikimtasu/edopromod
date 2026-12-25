@@ -17,11 +17,11 @@ import (
 // BootstrapSources configures the upstream URLs used by auto-sync on launch.
 // Defaults point to official Project Ignis & MyCard repositories; override in tests.
 type BootstrapSources struct {
-	IgnisDistBase    string
-	BabelCDBBase     string
-	DeltaBagooskaZip string
-	LFListsZip       string
-	CardScriptsZip   string
+	IgnisDistBase     string
+	BabelCDBBase      string
+	DeltaBagooskaZip  string
+	LFListsZip        string
+	CardScriptsZip    string
 	PuzzlesZip        string
 	JapaneseCDBURL    string
 	ChineseCDBURL     string

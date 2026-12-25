@@ -38,8 +38,16 @@ func (a *App) renderReplays() {
 				s.Justify(s.SpaceBetween),
 				s.Gap(theme.Sp2),
 			).Children(func() {
-				// Left: Replays | Match History sub-tabs
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+				// Left: Replays | Match History segmented switcher
+				ui.Row().Style(
+					s.Background(theme.ColorCanvas),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(8),
+					s.Padding(2),
+					s.Align(s.Center),
+					s.Gap(2),
+				).Children(func() {
 					for _, tab := range []struct {
 						id, label string
 					}{
@@ -48,19 +56,15 @@ func (a *App) renderReplays() {
 					} {
 						tb := tab
 						active := subTab == tb.id
-						bg := theme.ColorCanvas
-						border := theme.ColorBorder
+						bg := s.Transparent
 						fg := theme.InkMuted
 						if active {
 							bg = theme.AccentSubtle
-							border = theme.ColorAccent
-							fg = theme.ColorAccent
+							fg = theme.ColorInk
 						}
 						ui.Box().Style(
-							s.Padding(theme.Sp1, theme.Sp3),
+							s.Padding(5, 14),
 							s.Background(bg),
-							s.BorderWidth(1),
-							s.BorderColor(border),
 							s.Radius(6),
 							s.Cursor(s.CursorPointer),
 						).OnClick(func() {
@@ -74,28 +78,28 @@ func (a *App) renderReplays() {
 					}
 				})
 
-				// Right: Contextual actions
+				// Right: Contextual actions (clean secondary button hierarchy)
 				if subTab == "history" {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						ui.Button(a.T("history.clear")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(a.T("history.clear")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							_ = data.ClearMatchHistory(a.Root)
 							a.ReloadMatchHistory()
 							a.ShowToast(a.T("history.cleared"))
 						})
-						ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							a.ReloadMatchHistory()
 						})
 					})
 				} else {
-					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						ui.Button("Combo Roadmap").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Button("Combo Roadmap").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							if a.SelectedReplay.Get() == "" {
 								a.ShowToast(a.T("replays.select_first"))
 								return
 							}
 							a.ReplayRoadmapOpen.Set(!a.ReplayRoadmapOpen.Get())
 						})
-						ui.PrimaryButton(a.T("replays.export_video")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(a.T("replays.export_video")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							sel := a.SelectedReplay.Get()
 							if sel == "" {
 								a.ShowToast(a.T("replays.select_first"))
@@ -318,19 +322,19 @@ func (a *App) renderReplays() {
 							if rm != nil {
 								rMeta = rm.Get(rp.Path)
 							}
-							bg := theme.ColorCanvas
-							borderL := theme.ColorCanvas
+							bg := theme.ColorSurface.Alpha(0.45)
+							borderL := s.Transparent
 							nameC := theme.ColorInk
 							if active {
 								bg = theme.AccentSubtle
 								borderL = theme.ColorAccent
-								nameC = theme.ColorAccent
+								nameC = theme.ColorAccentBright
 							}
 							ui.Row().Style(
 								s.Width(s.Fill),
 								s.Background(bg),
 								s.BorderWidth(0, 0, 1, 0),
-								s.BorderColor(theme.ColorBorder),
+								s.BorderColor(theme.BorderSubtle),
 								s.Align(s.Center),
 								s.Cursor(s.CursorPointer),
 								s.Hover(s.Background(theme.ColorSurfaceHover)),
@@ -393,25 +397,30 @@ func (a *App) renderReplays() {
 										}
 										ui.Box().Style(s.Width(52), s.Shrink(0), s.Align(s.Start)).Children(func() {
 											ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(fmtBg)).Children(func() {
-												ui.Text("."+rp.Format).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(fmtColor))
+												ui.Text("."+rp.Format).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fmtColor))
 											})
 										})
-										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(68), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(126), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.Button("MP4/MKV").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(func() {
+										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(68), s.Font(theme.UIFontMono), s.FontSize(12), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(126), s.Font(theme.UIFontMono), s.FontSize(12), s.TextColor(theme.InkMuted), s.Shrink(0))
+										ui.Button("MP4/MKV").Style(s.Padding(4, 9), s.FontSize(11), s.Shrink(0)).OnClick(func() {
 											a.SelectedReplay.Set(rp.Path)
 											a.VideoProgress.Set("")
 											a.VideoProgressPct.Set(0)
 											a.VideoExportOpen.Set(true)
 										})
-										ui.PrimaryButton(a.T("replays.watch")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM), s.Shrink(0)).OnClick(func() {
+										watchAction := func() {
 											a.SelectedReplay.Set(rp.Path)
 											a.LaunchDuel(DuelLaunchConfig{
 												Mode:       "replay",
 												Title:      "Replay · " + rp.Name,
 												ReplayPath: rp.Path,
 											})
-										})
+										}
+										if active {
+											ui.PrimaryButton("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
+										} else {
+											ui.Button("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
+										}
 									})
 								}
 							})

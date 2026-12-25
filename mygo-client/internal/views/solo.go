@@ -20,69 +20,81 @@ import (
 
 func (a *App) renderSolo() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-		// Flat 2-mode bar: Bot Duel | Puzzles
-		ui.Row().Style(
+		// Centered Segmented Mode Bar: Bot Duel | PvE Tower | Puzzles
+		ui.Box().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorSurface),
+			s.Background(theme.ColorSurface.Alpha(0.75)),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorder),
+			s.BorderColor(theme.BorderSubtle),
 			s.Padding(theme.Sp2, theme.Sp4),
 			s.Align(s.Center),
-			s.Gap(theme.Sp2),
 			s.Shrink(0),
 		).Children(func() {
-			for _, mode := range []struct {
-				id   string
-				icon *ui.SVG
-			}{
-				{"Bot Duel", theme.IconBot},
-				{"PvE Tower", theme.IconSparkles},
-				{"Puzzles", theme.IconSparkles},
-			} {
-				m := mode
-				ui.Dynamic(func() {
-					active := a.SoloSubMode.Get() == m.id
-					label := a.T("solo.bot_duel")
-					if m.id == "PvE Tower" {
-						cleared := 0
-						if prog := a.TowerProgress.Get(); prog != nil {
-							cleared = len(prog.ClearedFloors)
+			ui.Row().Style(
+				s.Background(theme.ColorCanvas),
+				s.BorderWidth(1),
+				s.BorderColor(theme.ColorBorder),
+				s.Radius(9),
+				s.Padding(3),
+				s.Align(s.Center),
+				s.Gap(3),
+			).Children(func() {
+				for _, mode := range []struct {
+					id   string
+					icon *ui.SVG
+				}{
+					{"Bot Duel", theme.IconBot},
+					{"PvE Tower", theme.IconTrophy},
+					{"Puzzles", theme.IconSparkles},
+				} {
+					m := mode
+					ui.Dynamic(func() {
+						active := a.SoloSubMode.Get() == m.id
+						label := a.T("solo.bot_duel")
+						if m.id == "PvE Tower" {
+							cleared := 0
+							if prog := a.TowerProgress.Get(); prog != nil {
+								cleared = len(prog.ClearedFloors)
+							}
+							if i18n.NormalizeCode(a.SetUILang.Get()) == "zh" {
+								label = fmt.Sprintf("PvE 爬塔 (%d/10)", cleared)
+							} else {
+								label = fmt.Sprintf("PvE Tower (%d/10)", cleared)
+							}
+						} else if m.id == "Puzzles" {
+							label = a.T("solo.puzzles")
+							if n := len(a.Puzzles.Get()); n > 0 {
+								label = a.Tf("solo.puzzles_count", n)
+							}
 						}
-						if i18n.NormalizeCode(a.SetUILang.Get()) == "zh" {
-							label = fmt.Sprintf("PvE 爬塔 (%d/10)", cleared)
-						} else {
-							label = fmt.Sprintf("PvE Tower (%d/10)", cleared)
+						bg := s.Transparent
+						fg := theme.InkMuted
+						iconCol := theme.InkMuted
+						if active {
+							bg = theme.AccentSubtle
+							fg = theme.ColorInk
+							iconCol = theme.ColorAccentBright
 						}
-					} else if m.id == "Puzzles" {
-						label = a.T("solo.puzzles")
-						if n := len(a.Puzzles.Get()); n > 0 {
-							label = a.Tf("solo.puzzles_count", n)
-						}
-					}
-					bg := theme.ColorCanvas
-					border := theme.ColorBorder
-					fg := theme.InkSecondary
-					if active {
-						bg = theme.AccentSubtle
-						border = theme.ColorAccent
-						fg = theme.ColorAccent
-					}
-					ui.Box().Style(
-						s.Padding(theme.Sp1, theme.Sp3),
-						s.Background(bg),
-						s.BorderWidth(1),
-						s.BorderColor(border),
-						s.Radius(6),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.BorderColor(theme.ColorAccent)),
-					).OnClick(func() { a.SoloSubMode.Set(m.id) }).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-							ui.Icon(m.icon).Style(s.Width(14), s.Height(14), s.TextColor(fg))
-							ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+						ui.Box().Style(
+							s.Padding(6, 16),
+							s.Background(bg),
+							s.Radius(6),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(func() s.Color {
+								if active {
+									return theme.AccentSubtle
+								}
+								return theme.ColorSurfaceHover
+							}())),
+						).OnClick(func() { a.SoloSubMode.Set(m.id) }).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+								ui.Icon(m.icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
+								ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
+							})
 						})
 					})
-				})
-			}
+				}
+			})
 		})
 
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
@@ -104,9 +116,9 @@ func (a *App) renderSoloBotForm() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
 			compact := a.isCompact()
-			outerPad := theme.Sp4
-			cardPad := theme.Sp4
-			ctrlW := s.Width(280)
+			outerPad := theme.Sp5
+			cardPad := theme.Sp5
+			ctrlW := s.Width(356)
 			if compact {
 				outerPad = theme.Sp3
 				cardPad = theme.Sp3
@@ -120,13 +132,14 @@ func (a *App) renderSoloBotForm() {
 			).Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill),
-					s.MaxWidth(1040),
+					s.MaxWidth(1120),
 					s.Background(theme.ColorSurface),
 					s.BorderWidth(1),
 					s.BorderColor(theme.ColorBorder),
-					s.Radius(8),
+					s.Radius(12),
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
+					s.Shadow(theme.SoftCardShadow),
 				).Children(func() {
 					ui.Row().Style(
 						s.Width(s.Fill),
@@ -134,7 +147,7 @@ func (a *App) renderSoloBotForm() {
 						s.Align(s.Center),
 						s.Justify(s.SpaceBetween),
 						s.BorderWidth(0, 0, 1, 0),
-						s.BorderColor(theme.ColorBorder),
+						s.BorderColor(theme.BorderSubtle),
 						s.Padding(0, 0, theme.Sp3, 0),
 						s.Gap(theme.Sp2),
 					).Children(func() {
@@ -258,7 +271,7 @@ func (a *App) renderSoloBotForm() {
 									eng := a.SoloBotEngine.Get()
 									if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
 										ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
-											ui.Select(a.SoloBotEngine, engineOpts).Style(s.Grow(1), s.MinWidth(0))
+											ui.Select(a.SoloBotEngine, engineOpts).Style(s.Width(134), s.Shrink(0))
 											ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(s.Grow(1), s.MinWidth(0))
 										})
 									} else {
@@ -266,7 +279,7 @@ func (a *App) renderSoloBotForm() {
 									}
 								})
 							})
-							formRow("Casual AI (Trim Staples)", func() {
+							formRow("Casual AI", func() {
 								ui.Row().Style(ctrlW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Switch(a.SoloCasualAI, "")
 									ui.Text("Strip Ash/Maxx C/floodgates from bot deck").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
@@ -574,18 +587,19 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 	})
 }
 
-// formRow automatically switches between horizontal (desktop) and stacked (390px) layout.
+// formRow automatically switches between horizontal (desktop) and stacked (390px) layout,
+// using whisper-quiet subtle dividers instead of harsh wireframe borders.
 func formRow(label string, control func()) {
 	compact := ui.Current().Size().Get().Width < 720
 	if compact {
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorder),
-			s.Padding(0, 0, theme.Sp3, 0),
-			s.Gap(theme.Sp2),
+			s.BorderColor(theme.BorderSubtle),
+			s.Padding(2, 0, 8, 0),
+			s.Gap(theme.Sp1),
 		).Children(func() {
-			ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+			ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Medium), s.TextColor(theme.InkSecondary))
 			control()
 		})
 		return
@@ -595,11 +609,11 @@ func formRow(label string, control func()) {
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.ColorBorder),
-		s.Padding(0, 0, theme.Sp3, 0),
+		s.BorderColor(theme.BorderSubtle),
+		s.Padding(2, 0, 9, 0),
 		s.Gap(theme.Sp3),
 	).Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkSecondary))
+		ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(theme.InkSecondary))
 		control()
 	})
 }
