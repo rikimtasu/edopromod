@@ -363,6 +363,7 @@ type DuelState struct {
 	PlayerNames      [2]string
 	LocalPlayer      int // which raw team (0 or 1) is the bottom player ("You")
 	IsOnline         bool
+	IsReplay         bool // Keep the full history for seekable replay statistics.
 	RevealAll        bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
 	PeekOpponentHand bool // Practice mode: visually show opponent's hand without triggering ocgcore reveal effects
 	TakeOverOpponent bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
@@ -385,14 +386,15 @@ type DuelState struct {
 	StartTime     time.Time
 	EndTime       time.Time
 
-	MZone      [2][7]*FieldCard // 0..4 MMZ, 5..6 EMZ
-	SZone      [2][8]*FieldCard // 0..4 STZ, 5 Field, 6..7 Pendulum
-	Hand       [2][]*FieldCard
-	Grave      [2][]*FieldCard
-	Removed    [2][]*FieldCard
-	Extra      [2][]*FieldCard
-	DeckCount  [2]int
-	ExtraCount [2]int
+	MZone              [2][7]*FieldCard // 0..4 MMZ, 5..6 EMZ
+	SZone              [2][8]*FieldCard // 0..4 STZ, 5 Field, 6..7 Pendulum
+	Hand               [2][]*FieldCard
+	Grave              [2][]*FieldCard
+	Removed            [2][]*FieldCard
+	Extra              [2][]*FieldCard
+	DeckCount          [2]int
+	ExtraCount         [2]int
+	ReplayMissingSetup bool // old recordings can omit the starting deck sizes
 
 	ActivePrompt       Prompt
 	LastPrompt         Prompt
@@ -779,6 +781,7 @@ const (
 	LogDraw          LogKind = "draw"
 	LogSummon        LogKind = "summon"
 	LogChain         LogKind = "chain"
+	LogChainDetail   LogKind = "chain_detail" // targets and resolution, not new activations
 	LogNegate        LogKind = "negate"
 	LogAttack        LogKind = "attack"
 	LogAttackNegated LogKind = "attack_negated"
@@ -788,15 +791,20 @@ const (
 
 // LPSnapshot records both players' Life Points at a duel milestone for the LP Graph.
 type LPSnapshot struct {
-	Turn  int
-	Phase string
-	LP0   int
-	LP1   int
-	Note  string
+	Turn      int
+	Phase     string
+	LP0       int
+	LP1       int
+	Note      string
+	NonDamage bool // setup, payments and explicit LP resets
 }
 
 // RecordLP appends an LP snapshot (deduplicating identical consecutive LP values unless forced by a note).
 func (s *DuelState) RecordLP(note string) {
+	s.recordLP(note, false)
+}
+
+func (s *DuelState) recordLP(note string, nonDamage bool) {
 	if n := len(s.LPHistory); n > 0 {
 		last := s.LPHistory[n-1]
 		if last.LP0 == s.LP[0] && last.LP1 == s.LP[1] && last.Turn == s.Turn && note == "" {
@@ -804,13 +812,14 @@ func (s *DuelState) RecordLP(note string) {
 		}
 	}
 	s.LPHistory = append(s.LPHistory, LPSnapshot{
-		Turn:  s.Turn,
-		Phase: s.PhaseLabel(),
-		LP0:   s.LP[0],
-		LP1:   s.LP[1],
-		Note:  note,
+		NonDamage: nonDamage,
+		Turn:      s.Turn,
+		Phase:     s.PhaseLabel(),
+		LP0:       s.LP[0],
+		LP1:       s.LP[1],
+		Note:      note,
 	})
-	if len(s.LPHistory) > 200 {
+	if !s.IsReplay && len(s.LPHistory) > 200 {
 		s.LPHistory = s.LPHistory[len(s.LPHistory)-200:]
 	}
 }
@@ -872,6 +881,7 @@ type LogEntry struct {
 	Kind         LogKind
 	Player       int    // -1 = neutral/system, 0 = You, 1 = Opponent
 	CardCode     uint32 // 0 if no specific card
+	DrawCount    int    // one draw event may contain several cards
 	Text         string
 	SummonMethod string        // Optional: Fusion, Synchro, Xyz, Link, Ritual, Tribute
 	Materials    []LogMaterial // Optional nested material cards used for this summon
@@ -917,7 +927,7 @@ func (s *DuelState) addLogEntry(entry LogEntry) {
 		s.Log = s.Log[len(s.Log)-200:]
 	}
 	s.LogEntries = append(s.LogEntries, entry)
-	if len(s.LogEntries) > 200 {
+	if !s.IsReplay && len(s.LogEntries) > 200 {
 		s.LogEntries = s.LogEntries[len(s.LogEntries)-200:]
 	}
 	if entry.Kind != LogSystem && entry.Text != "" {
@@ -1396,6 +1406,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 
 	case MsgStart:
+		s.ReplayMissingSetup = false
 		pt := r.u8()
 		if compat {
 			_ = r.u8()
@@ -1409,8 +1420,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		lp1 := int(r.u32())
 		s.LP[s.mapPlayer(0)] = lp0
 		s.LP[s.mapPlayer(1)] = lp1
-		if lp0 > 0 {
-			s.StartLP = lp0
+		if s.LP[0] > 0 {
+			s.StartLP = s.LP[0]
 		}
 		d0 := int(r.u16())
 		e0 := int(r.u16())
@@ -1454,7 +1465,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.EndTime = time.Time{}
 		s.LastBanner = "Duel Start!"
 		s.LPHistory = nil
-		s.RecordLP("Start")
+		s.recordLP("Start", true)
 		s.AddLogEvent(LogSystem, -1, 0, "Duel started! Starting LP: "+fmt.Sprintf("%d", s.StartLP))
 
 	case MsgWin:
@@ -1587,8 +1598,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.DeckCount[p]--
 			}
 		}
-		s.AddLogEvent(LogDraw, p, lastCode, fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt))
 		if cnt > 0 {
+			s.addLogEntry(LogEntry{Turn: s.Turn, Phase: s.PhaseLabel(), Kind: LogDraw, Player: p, CardCode: lastCode, DrawCount: cnt, Text: fmt.Sprintf("%s drew %d card(s)", s.PlayerNames[p], cnt)})
 			s.emitAudio("draw", "")
 			// The final hand slot can be hidden even when a previous draw was public.
 			last := len(s.Hand[p]) - 1
@@ -1919,7 +1930,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				clPlayer = s.ChainStack[i].Con
 			}
 		}
-		s.AddLogEvent(LogChain, clPlayer, clCode, fmt.Sprintf("Resolving CL%d", cl))
+		s.AddLogEvent(LogChainDetail, clPlayer, clCode, fmt.Sprintf("Resolving CL%d", cl))
 
 	case MsgChainSolved:
 		cl := int(r.u8())
@@ -2130,9 +2141,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 			zoneTag := ZoneShortLabel(loc)
 			if zoneTag != "" {
-				s.AddLogEvent(LogChain, p, code, fmt.Sprintf("%s %s (%s · %s)", verb, name, s.PlayerNames[p], zoneTag))
+				s.AddLogEvent(LogChainDetail, p, code, fmt.Sprintf("%s %s (%s · %s)", verb, name, s.PlayerNames[p], zoneTag))
 			} else {
-				s.AddLogEvent(LogChain, p, code, fmt.Sprintf("%s %s", verb, name))
+				s.AddLogEvent(LogChainDetail, p, code, fmt.Sprintf("%s %s", verb, name))
 			}
 		}
 
@@ -2164,7 +2175,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		srcCard := s.getCard(pSrc, uint32(src.loc), int(src.seq))
 		dstCard := s.getCard(pDst, uint32(dst.loc), int(dst.seq))
 		if srcCard != nil && dstCard != nil {
-			s.AddLogEvent(LogChain, pSrc, srcCard.Code, fmt.Sprintf("%s continuously targets %s", s.cardName(srcCard.Code), s.cardName(dstCard.Code)))
+			s.AddLogEvent(LogChainDetail, pSrc, srcCard.Code, fmt.Sprintf("%s continuously targets %s", s.cardName(srcCard.Code), s.cardName(dstCard.Code)))
 			s.emitVisual(VisualEvent{
 				Kind: VisualTarget, Code: srcCard.Code, CardName: s.cardName(srcCard.Code),
 				FromCon: pSrc, FromLoc: uint32(src.loc) &^ LocOverlay, FromSeq: int(src.seq),
@@ -2268,6 +2279,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 
 	case MsgReloadField:
+		s.ReplayMissingSetup = false
 		s.KnownZoneCards = nil
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
@@ -2497,7 +2509,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.LP[p] = 0
 		}
 		note := fmt.Sprintf("%s paid %d LP", s.PlayerNames[p], val)
-		s.RecordLP(note)
+		s.recordLP(note, true)
 		s.AddLogEvent(LogLP, p, 0, fmt.Sprintf("%s paid %d LP (%d)", s.PlayerNames[p], val, s.LP[p]))
 		s.emitAudio("damage", s.lpMoodHint())
 		s.emitVisual(VisualEvent{Kind: VisualDamage, ToCon: p, Amount: val})
@@ -2505,7 +2517,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 	case MsgLPUpdate:
 		p := s.mapPlayer(r.u8())
 		s.LP[p] = int(r.u32())
-		s.RecordLP(fmt.Sprintf("%s LP=%d", s.PlayerNames[p], s.LP[p]))
+		s.recordLP(fmt.Sprintf("%s LP=%d", s.PlayerNames[p], s.LP[p]), true)
 		s.emitAudio("", s.lpMoodHint())
 
 	case MsgSelectIdleCmd:

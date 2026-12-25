@@ -499,29 +499,30 @@ func (dc *DuelController) startHoldWatcher(sess *duel.Session) {
 	}
 	stop := make(chan struct{})
 	dc.holdWatchStop = stop
+	dispatch := dc.App.Dispatch
+	var pending atomic.Bool
+	// Even Signal.Get registers dependencies on MyGo's active UI effect.
+	// Reading it on the ticker thread can corrupt the board during a rebuild.
+	poll := func() {
+		defer pending.Store(false)
+		if dc.holdWatchStop != stop || dc.Session != sess {
+			return // queued before leaving or restarting the duel
+		}
+		inputBusy := dc.ChatInput.Get() != "" || dc.AnnounceQuery.Get() != "" || dc.PileQuery.Get() != "" || dc.SaveReplayOpen.Get() || dc.SavePuzzleOpen.Get()
+		sess.SetChainHoldInputPaused(inputBusy)
+		dc.ChainHoldBadge.Set(sess.ActiveChainHold())
+		dc.ChainMode.Set(sess.GetChainMode())
+	}
 	go func() {
 		ticker := time.NewTicker(60 * time.Millisecond)
 		defer ticker.Stop()
-		lastHold := ""
-		lastChain := sess.GetChainMode()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
-				inputBusy := dc.ChatInput.Get() != "" || dc.AnnounceQuery.Get() != "" || dc.PileQuery.Get() != "" || dc.SaveReplayOpen.Get() || dc.SavePuzzleOpen.Get()
-				sess.SetChainHoldInputPaused(inputBusy)
-				curHold := sess.ActiveChainHold()
-				curChain := sess.GetChainMode()
-				if curHold != lastHold || curChain != lastChain {
-					lastHold = curHold
-					lastChain = curChain
-					vHold := curHold
-					vChain := curChain
-					dc.App.Dispatch(func() {
-						dc.ChainHoldBadge.Set(vHold)
-						dc.ChainMode.Set(vChain)
-					})
+				if pending.CompareAndSwap(false, true) {
+					dispatch(poll)
 				}
 			}
 		}
@@ -586,7 +587,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 
 	switch cfg.Mode {
 	case "replay":
-		sess, err := duel.StartReplay(dc.App.Root, db, cfg.ReplayPath, dc.bump)
+		sess, err := duel.StartReplayWithDispatch(dc.App.Root, db, cfg.ReplayPath, dc.bump, dc.App.Dispatch)
 		if err != nil {
 			dc.App.DuelActive.Set(false)
 			dc.App.ShowToast("Replay error: " + err.Error())
@@ -3557,7 +3558,11 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 				s.Radius(4),
 				s.Padding(1, 0),
 			).Children(func() {
-				ui.Text(fmt.Sprintf("%s %d", label, count)).Style(s.FontSize(clampFloat(pw/6, 7, 12)), s.FontWeight(s.Bold), s.TextColor(accent), s.SingleLine(true))
+				countText := fmt.Sprint(count)
+				if st != nil && st.ReplayMissingSetup {
+					countText = "?"
+				}
+				ui.Text(label+" "+countText).Style(s.FontSize(clampFloat(pw/6, 7, 12)), s.FontWeight(s.Bold), s.TextColor(accent), s.SingleLine(true))
 			})
 		} else {
 			countText := fmt.Sprintf("%d", count)
@@ -4285,6 +4290,9 @@ func (dc *DuelController) renderFloatingLPPill(name string, targetLP [2]int, pla
 		}
 	}
 	suppress := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
+	// Show the exact packet value in replays. Rolling from the previous
+	// playhead position disagrees with the LP graph after a jump or pause.
+	suppress = suppress || (dc.Session != nil && dc.Session.Mode == "replay")
 	borderCol := s.RGBA(255, 255, 255, 0.16)
 	if isActiveTurn {
 		borderCol = accent
@@ -6404,6 +6412,11 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						s.Padding(10, 0, 0, 0), s.Shrink(0),
 					).Children(func() {
 						isSolo := dc.Session != nil && dc.Session.Mode == "solo"
+						if dc.Session != nil && dc.Session.Mode == "replay" {
+							ui.PrimaryButton(dc.App.T("duel.restart")).OnClick(dc.Session.ReplayRestart)
+							ui.Button(dc.App.T("nav.replays")).OnClick(dc.Leave)
+							return
+						}
 						if isSolo {
 							ui.PrimaryButton("Play Again").OnClick(func() {
 								dc.Start(dc.LastConfig)

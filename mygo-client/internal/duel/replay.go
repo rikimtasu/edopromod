@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"edopromod/mygo-client/internal/data"
 	"github.com/ulikunitz/xz/lzma"
 )
 
@@ -49,7 +50,7 @@ type ReplayFile struct {
 	Path           string
 	Name           string
 	IsYRP1         bool
-	IsCompatStream bool // true for classic YGOPro/Neos .yrp3d streams
+	IsCompatStream bool // classic YGOPro/SrvPro packets, including those stored in .yrpX
 	Players        []string
 	Decks          []ReplayDeck
 	StartLP        uint32
@@ -61,6 +62,83 @@ type ReplayFile struct {
 	Timestamp      time.Time
 	TurnCount      int
 	Packets        []RawPacket
+}
+
+// The local core starts with draws. Record the same starting information
+// a server sends, before any cards have left the decks.
+func startPayload(bottom uint8, compat bool, rule uint8, lp uint32, deck0, extra0, deck1, extra1 uint16) []byte {
+	b := []byte{bottom}
+	if compat {
+		b = append(b, rule)
+	}
+	b = binary.LittleEndian.AppendUint32(b, lp)
+	b = binary.LittleEndian.AppendUint32(b, lp)
+	for _, n := range []uint16{deck0, extra0, deck1, extra1} {
+		b = binary.LittleEndian.AppendUint16(b, n)
+	}
+	return b
+}
+
+// YRPX describes the container, not the protocol used by the server.
+// Classic START has a rules byte between the seat and the first LP.
+func replayStart(payload []byte) (bottom int, lp [2]int, ok bool) {
+	if len(payload) != 17 && len(payload) != 18 {
+		return 0, lp, false
+	}
+	if payload[0]&0xf != 0 {
+		bottom = 1
+	}
+	off := len(payload) - 16
+	for i := range lp {
+		lp[i] = int(binary.LittleEndian.Uint32(payload[off+i*4:]))
+	}
+	return bottom, lp, true
+}
+
+func replayCompat(packets []RawPacket) bool {
+	for _, p := range packets {
+		switch p.Type {
+		case MsgStart:
+			if _, _, ok := replayStart(p.Data); ok {
+				return len(p.Data) == 18
+			}
+		case MsgMove:
+			if len(p.Data) == 16 || len(p.Data) == 28 {
+				return len(p.Data) == 16
+			}
+		case MsgDraw:
+			// Older local recordings can begin with a draw instead of START.
+			if len(p.Data) >= 2 && len(p.Data) == 2+4*int(p.Data[1]) {
+				return true
+			}
+			if len(p.Data) >= 5 && uint64(len(p.Data)) == 5+8*uint64(binary.LittleEndian.Uint32(p.Data[1:])) {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func (rf *ReplayFile) readOpening() {
+	rf.IsCompatStream = rf.IsCompatStream || replayCompat(rf.Packets)
+	for _, p := range rf.Packets {
+		if p.Type != MsgStart {
+			continue
+		}
+		if bottom, lp, ok := replayStart(p.Data); ok && lp[bottom] > 0 {
+			rf.StartLP = uint32(lp[bottom])
+		}
+		break
+	}
+}
+
+func (rf *ReplayFile) newState(db *data.CardDB, title, p0, p1 string) *DuelState {
+	st := NewDuelState(db, title, p0, p1, int(rf.StartLP))
+	st.RevealAll = true
+	st.IsReplay = true
+	st.ReplayMissingSetup = true
+	st.CompatMode = rf.IsCompatStream
+	return st
 }
 
 // ReplayDir returns the replay directory under root.
@@ -180,6 +258,7 @@ func parseYRP3DBytes(path string, raw []byte) (*ReplayFile, error) {
 	if len(rf.Packets) == 0 {
 		return nil, fmt.Errorf("yrp3d replay contains no duel packets")
 	}
+	rf.readOpening()
 	return rf, nil
 }
 
@@ -415,7 +494,21 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 	if len(rf.Packets) == 0 {
 		return nil, fmt.Errorf("replay contains no duel packets")
 	}
+	rf.readOpening()
 	return rf, nil
+}
+
+// These prompts are answered by the recording, never by the viewer.
+func replayPrompt(kind uint8) bool {
+	switch kind {
+	case MsgSelectBattleCmd, MsgSelectIdleCmd, MsgSelectEffectYN, MsgSelectYesNo,
+		MsgSelectOption, MsgSelectCard, MsgSelectChain, MsgSelectPlace, MsgSelectDisfield,
+		MsgSelectPosition, MsgSelectTribute, MsgSelectCounter, MsgSelectSum, MsgSelectUnselect,
+		MsgAnnounceRace, MsgAnnounceAttrib, MsgAnnounceCard, MsgAnnounceNumber, MsgRockPaperScissors,
+		MsgSortCard, MsgSortChain:
+		return true
+	}
+	return false
 }
 
 // SaveYRPX writes a vanilla EDOPro-compatible .yrpX replay file (uncompressed stream format,
@@ -450,11 +543,7 @@ func SaveYRPX(path, p0Name, p1Name string, packets []RawPacket) error {
 
 	// Stream packets (omit interactive waiting/select prompts so replay flows smoothly)
 	for _, p := range packets {
-		switch p.Type {
-		case MsgSelectBattleCmd, MsgSelectIdleCmd, MsgSelectEffectYN, MsgSelectYesNo,
-			MsgSelectOption, MsgSelectCard, MsgSelectChain, MsgSelectPlace, MsgSelectDisfield,
-			MsgSelectPosition, MsgSelectTribute, MsgSelectCounter, MsgSelectSum, MsgSelectUnselect,
-			MsgAnnounceRace, MsgAnnounceAttrib, MsgAnnounceCard, MsgAnnounceNumber, MsgRockPaperScissors:
+		if replayPrompt(p.Type) {
 			continue
 		}
 		body.WriteByte(p.Type)

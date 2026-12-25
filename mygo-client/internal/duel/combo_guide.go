@@ -51,6 +51,7 @@ func ExtractComboGuide(db *data.CardDB, pkts []RawPacket, title string) *ComboGu
 	}
 	st := NewDuelState(db, cleanTitle, "Player 1", "Player 2", 8000)
 	st.RevealAll = true
+	st.CompatMode = replayCompat(pkts)
 
 	g := &ComboGuide{
 		Title:       cleanTitle,
@@ -147,7 +148,7 @@ func ExtractComboGuide(db *data.CardDB, pkts []RawPacket, title string) *ComboGu
 				}
 			}
 		}
-		st.ApplyMessage(p.Type, p.Data, false)
+		st.ApplyMessage(p.Type, p.Data, st.CompatMode)
 	}
 
 	g.TotalTurns = st.Turn

@@ -272,7 +272,7 @@ func matchesLogFilter(kind duel.LogKind, filter string) bool {
 	case "battle":
 		return kind == duel.LogAttack || kind == duel.LogAttackNegated
 	case "chain":
-		return kind == duel.LogChain || kind == duel.LogNegate
+		return kind == duel.LogChain || kind == duel.LogChainDetail || kind == duel.LogNegate
 	case "summon":
 		return kind == duel.LogSummon
 	case "lp":
@@ -301,7 +301,7 @@ func logKindBadge(kind duel.LogKind, text string, summonMethod string) (string, 
 		default:
 			return "SUMMON", s.Hex("#5B9BD5")
 		}
-	case duel.LogChain:
+	case duel.LogChain, duel.LogChainDetail:
 		return "CHAIN", theme.DuelViolet
 	case duel.LogNegate, duel.LogAttackNegated:
 		return "NEGATE", s.Hex("#E06666")

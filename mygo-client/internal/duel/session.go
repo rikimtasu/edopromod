@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -618,6 +619,7 @@ func StartLocalSoloWithOptions(
 	sess := &Session{
 		Root:            root,
 		Mode:            "solo",
+		Recorded:        []RawPacket{{Type: MsgStart, Data: startPayload(playerTeam, nd.CompatMode(), duelRule, uint32(opts.StartLP), deck0, extra0, deck1, extra1)}},
 		CoreKind:        coreKind,
 		State:           st,
 		native:          nd,
@@ -848,6 +850,12 @@ func StartReplay(
 	replayPath string,
 	onChange func(),
 ) (*Session, error) {
+	return StartReplayWithDispatch(root, db, replayPath, onChange, nil)
+}
+
+// StartReplayWithDispatch serializes automatic playback with the UI's manual
+// steps, seeks and stats rendering. Headless callers can omit the dispatcher.
+func StartReplayWithDispatch(root string, db *data.CardDB, replayPath string, onChange func(), dispatch func(func())) (*Session, error) {
 	rf, err := LoadReplay(replayPath)
 	if err != nil {
 		return nil, err
@@ -868,13 +876,7 @@ func StartReplay(
 	if len(rf.Players) >= 2 && rf.Players[1] != "" {
 		p1 = rf.Players[1]
 	}
-	startLP := int(rf.StartLP)
-	if startLP <= 0 {
-		startLP = 8000
-	}
-	st := NewDuelState(db, "Replay · "+rf.Name, p0, p1, startLP)
-	st.RevealAll = true
-	st.CompatMode = rf.IsCompatStream
+	st := rf.newState(db, "Replay · "+rf.Name, p0, p1)
 	sess := &Session{
 		Root:         root,
 		Mode:         "replay",
@@ -889,8 +891,17 @@ func StartReplay(
 	st.AddLog(fmt.Sprintf("Loaded Replay %s (%d events, %d turns)", rf.Name, len(rf.Packets), rf.TurnCount))
 	// Step initial setup packets (Start + opening draws) immediately so board renders populated!
 	sess.stepReplaySetupLocked()
-	go sess.replayLoop()
+	go sess.replayLoop(sess.replayStop, dispatch)
 	return sess, nil
+}
+
+// YRP1 stores cards in the order they were inserted into the core. AddDeck
+// expects a top-first deck and iterates it backwards, so adapt a copy.
+func legacyReplayDeck(d ReplayDeck) *data.Deck {
+	deck := &data.Deck{Main: slices.Clone(d.Main), Extra: slices.Clone(d.Extra)}
+	slices.Reverse(deck.Main)
+	slices.Reverse(deck.Extra)
+	return deck
 }
 
 // simulateYRP1 replays a legacy .yrp seed+decks+responses file natively on ocgcore64.dll.
@@ -909,19 +920,30 @@ func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, in
 	}
 	defer nd.Close()
 
-	d0 := &data.Deck{Main: rf.Decks[0].Main, Extra: rf.Decks[0].Extra}
-	d1 := &data.Deck{Main: rf.Decks[1].Main, Extra: rf.Decks[1].Extra}
+	d0 := legacyReplayDeck(rf.Decks[0])
+	d1 := legacyReplayDeck(rf.Decks[1])
 	nd.AddDeck(0, d0)
 	nd.AddDeck(1, d1)
 	nd.Start()
 
-	var packets []RawPacket
+	packets := []RawPacket{{Type: MsgStart, Data: startPayload(0, false, 0, rf.StartLP, uint16(len(d0.Main)), uint16(len(d0.Extra)), uint16(len(d1.Main)), uint16(len(d1.Extra)))}}
 	respIdx := 0
 	turns := 0
-	for iter := 0; iter < 500; iter++ {
+	// A single long duel can take thousands of process calls. Bound a
+	// stalled core between responses instead of cutting off the whole game.
+	for sinceResponse := 0; ; sinceResponse++ {
+		if sinceResponse > 4096 {
+			return nil, 0, fmt.Errorf("replay stopped progressing after response %d", respIdx)
+		}
 		status := nd.Process()
 		msgs := nd.PopMessages()
 		for _, m := range msgs {
+			if m.Type == MsgRetry {
+				return nil, 0, fmt.Errorf("duel core rejected replay response %d on turn %d", respIdx, turns)
+			}
+			if replayPrompt(m.Type) {
+				continue
+			}
 			if m.Type == MsgNewTurn {
 				turns++
 			}
@@ -936,32 +958,58 @@ func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, in
 			}
 			nd.SetResponse(rf.Responses[respIdx])
 			respIdx++
+			sinceResponse = 0
 		}
 	}
 	return packets, turns, nil
+}
+
+func (s *Session) applyNextReplayPacket() uint8 {
+	p := s.ReplayFile.Packets[s.ReplayIdx]
+	s.ReplayIdx++
+	s.State.ApplyMessage(p.Type, p.Data, s.ReplayFile.IsCompatStream)
+	if s.ReplayIdx == len(s.ReplayFile.Packets) && s.State.Winner < 0 {
+		// A recording can stop before the server announces a winner.
+		s.State.LastBanner = "Replay finished without a recorded result"
+		s.State.ActivePrompt = Prompt{Kind: PromptGameOver, Title: s.State.LastBanner}
+	}
+	return p.Type
+}
+
+// Seeking reconstructs state instantly. Short-lived notifications from
+// earlier turns shouldn't appear as events at the destination.
+func (s *Session) clearReplayNotices() {
+	s.State.LastNegateAt = time.Time{}
+	s.State.LastDiceAt = time.Time{}
+	s.State.LastCoinAt = time.Time{}
 }
 
 func (s *Session) stepReplaySetupLocked() {
 	if s.ReplayFile == nil {
 		return
 	}
-	for s.ReplayIdx < len(s.ReplayFile.Packets) && s.ReplayIdx < 12 {
-		p := s.ReplayFile.Packets[s.ReplayIdx]
-		s.ReplayIdx++
-		s.State.ApplyMessage(p.Type, p.Data, false)
-		if p.Type == MsgNewPhase && s.State.Phase == PhaseMain1 {
-			break
+	// Open on the dealt hands. The number of zone updates varies by server.
+	for s.ReplayIdx < len(s.ReplayFile.Packets) {
+		switch s.ReplayFile.Packets[s.ReplayIdx].Type {
+		case MsgStart, MsgDraw, MsgUpdateData, MsgUpdateCard, MsgHint, MsgWaiting:
+			s.applyNextReplayPacket()
+		case MsgNewTurn:
+			s.applyNextReplayPacket()
+			return
+		default:
+			return
 		}
 	}
 }
 
-func (s *Session) replayLoop() {
+func (s *Session) replayLoop(stop <-chan struct{}, dispatch func(func())) {
 	for {
 		s.mu.Lock()
 		if s.closed || s.ReplayFile == nil {
 			s.mu.Unlock()
 			return
 		}
+		idx := s.ReplayIdx
 		paused := s.ReplayPaused
 		spd := s.ReplaySpeed
 		done := s.ReplayIdx >= len(s.ReplayFile.Packets)
@@ -977,37 +1025,46 @@ func (s *Session) replayLoop() {
 			delay = 160 * time.Millisecond
 		}
 		select {
-		case <-s.replayStop:
+		case <-stop:
 			return
 		case <-time.After(delay):
 		}
 		if paused || done {
 			continue
 		}
-		s.ReplayStep()
+		if dispatch == nil {
+			s.replayStep(idx)
+			continue
+		}
+		advanced := make(chan struct{})
+		dispatch(func() { defer close(advanced); s.replayStep(idx) })
+		select {
+		case <-stop:
+			return
+		case <-advanced:
+		}
 	}
 }
 
 // ReplayStep advances one meaningful event in replay playback mode.
 func (s *Session) ReplayStep() {
+	s.replayStep(-1)
+}
+
+func (s *Session) replayStep(expectedIdx int) {
 	s.mu.Lock()
-	if s.closed || s.ReplayFile == nil || s.ReplayIdx >= len(s.ReplayFile.Packets) {
+	if s.closed || s.ReplayFile == nil || s.ReplayIdx >= len(s.ReplayFile.Packets) || (expectedIdx >= 0 && (s.ReplayPaused || expectedIdx != s.ReplayIdx)) {
 		s.mu.Unlock()
 		return
 	}
 	// Apply packets until a visible game state update occurs
 	for steps := 0; steps < 6 && s.ReplayIdx < len(s.ReplayFile.Packets); steps++ {
-		p := s.ReplayFile.Packets[s.ReplayIdx]
-		s.ReplayIdx++
-		s.State.ApplyMessage(p.Type, p.Data, false)
-		if p.Type == MsgMove || p.Type == MsgDraw || p.Type == MsgNewPhase || p.Type == MsgNewTurn ||
-			p.Type == MsgSummoning || p.Type == MsgSpSummoning || p.Type == MsgAttack || p.Type == MsgDamage ||
-			p.Type == MsgChaining || p.Type == MsgWin {
+		kind := s.applyNextReplayPacket()
+		if kind == MsgMove || kind == MsgDraw || kind == MsgNewPhase || kind == MsgNewTurn ||
+			kind == MsgSummoning || kind == MsgSpSummoning || kind == MsgAttack || kind == MsgDamage ||
+			kind == MsgChaining || kind == MsgWin || kind == MsgRecover || kind == MsgLPUpdate || kind == MsgPayLPCost {
 			break
 		}
-	}
-	if s.ReplayIdx >= len(s.ReplayFile.Packets) && s.State.Winner < 0 {
-		s.State.LastBanner = "Replay Finished"
 	}
 	cb := s.onChange
 	s.mu.Unlock()
@@ -1048,19 +1105,18 @@ func (s *Session) ReplayStepTurn() {
 		return
 	}
 	origAudio := s.State.OnAudio
+	origVisual := s.State.OnVisual
 	s.State.OnAudio = nil
+	s.State.OnVisual = nil
 	for s.ReplayIdx < len(s.ReplayFile.Packets) {
-		p := s.ReplayFile.Packets[s.ReplayIdx]
-		s.ReplayIdx++
-		s.State.ApplyMessage(p.Type, p.Data, false)
-		if p.Type == MsgNewTurn || p.Type == MsgWin {
+		kind := s.applyNextReplayPacket()
+		if kind == MsgNewTurn || kind == MsgWin {
 			break
 		}
 	}
 	s.State.OnAudio = origAudio
-	if s.ReplayIdx >= len(s.ReplayFile.Packets) && s.State.Winner < 0 {
-		s.State.LastBanner = "Replay Finished"
-	}
+	s.State.OnVisual = origVisual
+	s.clearReplayNotices()
 	cb := s.onChange
 	s.mu.Unlock()
 	if cb != nil {
@@ -1072,7 +1128,7 @@ func (s *Session) ReplayStepTurn() {
 type ReplayTurnMarker struct {
 	Turn   int
 	PktIdx int // packet index right after MsgNewTurn
-	Player int // raw turn player (0 or 1)
+	Player int // displayed turn player (0 = bottom, 1 = top)
 }
 
 // ReplayTurnMarkers returns all turn boundaries in the active replay for clickable timeline scrubbing.
@@ -1084,12 +1140,16 @@ func (s *Session) ReplayTurnMarkers() []ReplayTurnMarker {
 	}
 	var out []ReplayTurnMarker
 	turn := 0
+	bottom := 0
 	for i, p := range s.ReplayFile.Packets {
+		if p.Type == MsgStart {
+			bottom, _, _ = replayStart(p.Data)
+		}
 		if p.Type == MsgNewTurn {
 			turn++
 			pl := 0
 			if len(p.Data) > 0 {
-				pl = int(p.Data[0])
+				pl = (int(p.Data[0]) & 1) ^ bottom
 			}
 			out = append(out, ReplayTurnMarker{
 				Turn:   turn,
@@ -1118,12 +1178,7 @@ func (s *Session) ReplayJumpTo(targetIdx int) {
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
 	if targetIdx < s.ReplayIdx {
-		startLP := int(s.ReplayFile.StartLP)
-		if startLP <= 0 {
-			startLP = 8000
-		}
-		s.State = NewDuelState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1], startLP)
-		s.State.RevealAll = true
+		s.State = s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
 		s.ReplayIdx = 0
 	} else {
 		s.State.OnAudio = nil
@@ -1133,16 +1188,12 @@ func (s *Session) ReplayJumpTo(targetIdx int) {
 		s.stepReplaySetupLocked()
 	} else {
 		for s.ReplayIdx < targetIdx && s.ReplayIdx < total {
-			p := s.ReplayFile.Packets[s.ReplayIdx]
-			s.ReplayIdx++
-			s.State.ApplyMessage(p.Type, p.Data, false)
+			s.applyNextReplayPacket()
 		}
 	}
 	s.State.OnAudio = origAudio
 	s.State.OnVisual = origVisual
-	if s.ReplayIdx >= total && s.State.Winner < 0 {
-		s.State.LastBanner = "Replay Finished"
-	}
+	s.clearReplayNotices()
 	cb := s.onChange
 	s.mu.Unlock()
 	if cb != nil {
@@ -1160,7 +1211,7 @@ func (s *Session) ReplayRewindTurn() {
 	// Find the start of the previous turn before current ReplayIdx.
 	targetIdx := 0
 	seenTurns := 0
-	for i := s.ReplayIdx - 2; i >= 0; i-- {
+	for i := s.ReplayIdx - 1; i >= 0; i-- {
 		if s.ReplayFile.Packets[i].Type == MsgNewTurn {
 			seenTurns++
 			if seenTurns >= 2 {
@@ -1216,8 +1267,7 @@ func (s *Session) ReplayRestart() {
 	}
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
-	st := NewDuelState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1], 8000)
-	st.RevealAll = true
+	st := s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
 	st.OnAudio = origAudio
 	st.OnVisual = origVisual
 	s.State = st
@@ -2774,9 +2824,10 @@ func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
 		return
 	}
 	botTeam := b.BotTeam
-	// Skip interactive prompts during historical catch-up; live prompt is forwarded on demand.
+	// The bot already received its own START. The recorded one is for
+	// the player's perspective. Live prompts are forwarded on demand.
 	switch pkt.Type {
-	case MsgSelectIdleCmd, MsgSelectBattleCmd, MsgSelectChain, MsgSelectCard, MsgSelectTribute,
+	case MsgStart, MsgSelectIdleCmd, MsgSelectBattleCmd, MsgSelectChain, MsgSelectCard, MsgSelectTribute,
 		MsgSelectPosition, MsgSelectEffectYN, MsgSelectYesNo, MsgSelectOption, MsgSelectPlace,
 		MsgSelectDisfield, MsgSelectUnselect, MsgSelectSum, MsgSelectCounter,
 		MsgAnnounceRace, MsgAnnounceAttrib, MsgAnnounceCard, MsgAnnounceNumber,

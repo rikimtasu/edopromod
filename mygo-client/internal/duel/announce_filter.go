@@ -306,12 +306,19 @@ func (s *DuelState) applyUpdateData(player int, loc uint32, payload []byte, comp
 	if compat {
 		cards = s.parseCompatQueryList(player, loc, payload)
 	} else {
+		// Native location queries include a 32-bit stream length. Individual
+		// MSG_UPDATE_CARD packets and already unwrapped TLVs have no prefix.
+		if len(payload) >= 4 && int(binary.LittleEndian.Uint32(payload)) == len(payload)-4 {
+			payload = payload[4:]
+		}
 		cards = s.parseNativeTLVList(player, loc, payload)
 	}
 	if len(cards) == 0 {
 		return
 	}
 	switch loc {
+	case LocDeck:
+		s.DeckCount[player] = len(cards)
 	case LocMZone:
 		for i := range s.MZone[player] {
 			if i >= len(cards) {

@@ -22,6 +22,8 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 	outcomeCol := theme.ColorAccent
 	outcomeBg := theme.ColorAccent.Alpha(0.14)
 	switch sum.Winner {
+	case -1:
+		outcomeText = dc.App.T("summary.no_result")
 	case 0:
 		outcomeText = dc.App.T("summary.victory")
 		outcomeCol = s.Hex("#3FA982")
@@ -105,10 +107,14 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 						col = s.Hex("#E06666")
 						lbl = dc.App.T("pile.opponent")
 					}
+					deck, extra := fmt.Sprint(pl.DeckLeft), fmt.Sprint(pl.ExtraLeft)
+					if st.ReplayMissingSetup {
+						deck, extra = "?", "?"
+					}
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 						ui.Text(lbl).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.TextColor(col))
-						ui.Text(fmt.Sprintf("Deck %d · EX %d · Hand %d · GY %d · Ban %d",
-							pl.DeckLeft, pl.ExtraLeft, pl.HandLeft, pl.GraveCount, pl.BanishedCount,
+						ui.Text(fmt.Sprintf("Deck %s · EX %s · Hand %d · GY %d · Ban %d",
+							deck, extra, pl.HandLeft, pl.GraveCount, pl.BanishedCount,
 						)).Style(s.FontSize(13.5), s.TextColor(theme.InkSecondary))
 					})
 				}

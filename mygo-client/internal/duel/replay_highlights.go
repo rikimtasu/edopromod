@@ -27,6 +27,7 @@ func ExtractReplayHighlights(packets []RawPacket, db *data.CardDB) []ReplayHighl
 	chainDepth := 0
 	chainPeakPkt := 0
 	lp := [2]int{8000, 8000}
+	initial := lp
 	turnDmg := [2]int{}
 	bossCount := 0
 	lastBossTurn := -1
@@ -47,9 +48,12 @@ func ExtractReplayHighlights(packets []RawPacket, db *data.CardDB) []ReplayHighl
 	for i, pkt := range packets {
 		switch pkt.Type {
 		case MsgStart:
-			if len(pkt.Data) >= 9 {
-				lp[0] = int(binary.LittleEndian.Uint32(pkt.Data[1:5]))
-				lp[1] = int(binary.LittleEndian.Uint32(pkt.Data[5:9]))
+			if _, opening, ok := replayStart(pkt.Data); ok {
+				lp, initial = opening, opening
+			}
+		case MsgLPUpdate:
+			if len(pkt.Data) >= 5 {
+				lp[int(pkt.Data[0])&1] = int(binary.LittleEndian.Uint32(pkt.Data[1:]))
 			}
 		case MsgNewTurn:
 			flushChain()
@@ -91,7 +95,7 @@ func ExtractReplayHighlights(packets []RawPacket, db *data.CardDB) []ReplayHighl
 				turnDmg[p] += amt
 				if lp[p] == 0 {
 					tag := "Lethal"
-					if turnDmg[p] >= 8000 || turn <= 2 {
+					if turnDmg[p] >= initial[p] || turn <= 2 {
 						tag = "OTK"
 					}
 					out = append(out, ReplayHighlight{

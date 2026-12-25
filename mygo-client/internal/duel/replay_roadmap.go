@@ -76,6 +76,7 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 	phase := "M1"
 	chainDepth := 0
 	stepNo := 0
+	bottom := 0
 
 	ensureTurn := func(tp int) {
 		if cur == nil {
@@ -96,10 +97,12 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 
 	for i, pkt := range packets {
 		switch pkt.Type {
+		case MsgStart:
+			bottom, _, _ = replayStart(pkt.Data)
 		case MsgNewTurn:
 			tp := 0
 			if len(pkt.Data) >= 1 {
-				tp = int(pkt.Data[0]) & 1
+				tp = (int(pkt.Data[0]) & 1) ^ bottom
 			}
 			turns = append(turns, ReplayTurnRoadmap{
 				Turn:       len(turns) + 1,
@@ -116,11 +119,11 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 				phase = shortPhaseLabel(binary.LittleEndian.Uint16(pkt.Data[0:2]))
 			}
 
-		case MsgSummoning:
+		case MsgSummoning, MsgFlipSummoning:
 			if len(pkt.Data) >= 5 {
 				ensureTurn(0)
 				code := binary.LittleEndian.Uint32(pkt.Data[0:4])
-				p := int(pkt.Data[4]) & 1
+				p := (int(pkt.Data[4]) & 1) ^ bottom
 				stepNo++
 				cur.SummonCount++
 				addKeyCard(code)
@@ -140,7 +143,7 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 			if len(pkt.Data) >= 5 {
 				ensureTurn(0)
 				code := binary.LittleEndian.Uint32(pkt.Data[0:4])
-				p := int(pkt.Data[4]) & 1
+				p := (int(pkt.Data[4]) & 1) ^ bottom
 				stepNo++
 				cur.SummonCount++
 				addKeyCard(code)
@@ -160,7 +163,7 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 			if len(pkt.Data) >= 5 {
 				ensureTurn(0)
 				code := binary.LittleEndian.Uint32(pkt.Data[0:4])
-				p := int(pkt.Data[4]) & 1
+				p := (int(pkt.Data[4]) & 1) ^ bottom
 				chainDepth++
 				cur.ChainCount++
 				if chainDepth > cur.PeakChain {
@@ -187,9 +190,9 @@ func BuildReplayComboRoadmap(packets []RawPacket, db *data.CardDB) []ReplayTurnR
 		case MsgDamage:
 			if len(pkt.Data) >= 5 {
 				ensureTurn(0)
-				victim := int(pkt.Data[0]) & 1
+				victim := (int(pkt.Data[0]) & 1) ^ bottom
 				amt := int(binary.LittleEndian.Uint32(pkt.Data[1:5]))
-				cur.DamageDealt[victim] += amt
+				cur.DamageDealt[1-victim] += amt
 				if amt >= 1500 {
 					stepNo++
 					cur.Steps = append(cur.Steps, ReplayComboStep{

@@ -129,12 +129,14 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 	}
 	sum.Winner = st.Winner
 	sum.WinReason = st.WinReason
-	sum.WinReasonText = WinReasonLabel(st.WinReason)
+	if st.Winner >= 0 {
+		sum.WinReasonText = WinReasonLabel(st.WinReason)
+	}
 	sum.TotalTurns = st.Turn
 	if sum.TotalTurns < 1 {
 		sum.TotalTurns = 1
 	}
-	if !st.StartTime.IsZero() {
+	if !st.IsReplay && !st.StartTime.IsZero() {
 		end := st.EndTime
 		if end.IsZero() {
 			end = time.Now()
@@ -167,7 +169,7 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 			BanishedCount: len(st.Removed[p]),
 			DeckLeft:      st.DeckCount[p],
 			HandLeft:      len(st.Hand[p]),
-			ExtraLeft:     len(st.Extra[p]),
+			ExtraLeft:     st.ExtraCount[p],
 		}
 		if st.LP[p] < sum.Players[p].LowestLP {
 			sum.Players[p].LowestLP = st.LP[p]
@@ -180,10 +182,10 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 	// Compute damage dealt and LP extremes from LP history.
 	prev0, prev1 := startLP, startLP
 	for _, snap := range st.LPHistory {
-		if snap.LP1 < prev1 {
+		if !snap.NonDamage && snap.LP1 < prev1 {
 			sum.Players[0].DamageDealt += prev1 - snap.LP1
 		}
-		if snap.LP0 < prev0 {
+		if !snap.NonDamage && snap.LP0 < prev0 {
 			sum.Players[1].DamageDealt += prev0 - snap.LP0
 		}
 		if snap.LP0 < sum.Players[0].LowestLP {
@@ -282,7 +284,7 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 				cs.Score += 3
 			}
 		case LogDraw:
-			sum.Players[p].Draws++
+			sum.Players[p].Draws += max(1, e.DrawCount)
 		}
 	}
 
@@ -299,7 +301,10 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 		if ti != tj {
 			return ti > tj
 		}
-		return all[i].Code < all[j].Code
+		if all[i].Code != all[j].Code {
+			return all[i].Code < all[j].Code
+		}
+		return all[i].Player < all[j].Player
 	})
 
 	// Pick MVP: prefer the winner's top-scoring card if available, otherwise highest overall.
@@ -334,12 +339,12 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 	biggestHitPlayer := -1
 	p0, p1 := startLP, startLP
 	for _, snap := range st.LPHistory {
-		if d := p1 - snap.LP1; d > biggestHit {
+		if d := p1 - snap.LP1; !snap.NonDamage && d > biggestHit {
 			biggestHit = d
 			biggestHitTurn = snap.Turn
 			biggestHitPlayer = 0
 		}
-		if d := p0 - snap.LP0; d > biggestHit {
+		if d := p0 - snap.LP0; !snap.NonDamage && d > biggestHit {
 			biggestHit = d
 			biggestHitTurn = snap.Turn
 			biggestHitPlayer = 1
@@ -355,7 +360,7 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 	if sum.Players[0].Negates+sum.Players[1].Negates > 0 {
 		sum.Highlights = append(sum.Highlights, fmt.Sprintf("Interactions negated: %s %d · %s %d", sum.Players[0].Name, sum.Players[0].Negates, sum.Players[1].Name, sum.Players[1].Negates))
 	}
-	for i := len(st.LogEntries) - 1; i >= 0; i-- {
+	for i := len(st.LogEntries) - 1; sum.Winner >= 0 && i >= 0; i-- {
 		e := st.LogEntries[i]
 		if (e.Kind == LogAttack || e.Kind == LogChain || e.Kind == LogSummon) && e.Text != "" {
 			sum.Highlights = append(sum.Highlights, fmt.Sprintf("Deciding play (T%d): %s", maxIntLocal(e.Turn, 1), e.Text))

@@ -330,10 +330,6 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	if len(rf.Players) >= 2 && rf.Players[1] != "" {
 		p1 = rf.Players[1]
 	}
-	startLP := int(rf.StartLP)
-	if startLP <= 0 {
-		startLP = 8000
-	}
 
 	// Pre-calculate keyframe event indices & frame holds so progress bar is accurate.
 	type frameStep struct {
@@ -397,7 +393,7 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 		return "", err
 	}
 
-	st := NewDuelState(db, rf.Name, p0, p1, startLP)
+	st := rf.newState(db, rf.Name, p0, p1)
 	artCache := map[uint32]*image.RGBA{}
 	yBuf := make([]byte, opts.Width*opts.Height)
 	uBuf := make([]byte, (opts.Width/2)*(opts.Height/2))
@@ -419,7 +415,7 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 		}
 		for nextPkt <= step.pktIdx && nextPkt < len(rf.Packets) {
 			pkt := rf.Packets[nextPkt]
-			st.ApplyMessage(pkt.Type, pkt.Data, false)
+			st.ApplyMessage(pkt.Type, pkt.Data, rf.IsCompatStream)
 			nextPkt++
 		}
 		frame := RenderDuelFrame(st, root, artCache, opts.Width, opts.Height)
@@ -644,7 +640,7 @@ func RenderDuelFrame(st *DuelState, root string, artCache map[uint32]*image.RGBA
 			col = vidGold
 		case LogSummon:
 			col = vidBlue
-		case LogChain:
+		case LogChain, LogChainDetail:
 			col = vidViolet
 		case LogNegate, LogAttack, LogAttackNegated:
 			col = vidRed

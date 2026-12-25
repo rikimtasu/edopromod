@@ -686,15 +686,7 @@ func (b *BotBridge) readLoop(conn net.Conn) {
 
 // SendStartMsg sends the 18-byte MSG_START packet to edopbot with its assigned team perspective.
 func (b *BotBridge) SendStartMsg(startLP uint32, deck0, extra0, deck1, extra1 uint16) error {
-	payload := make([]byte, 17)
-	payload[0] = b.BotTeam
-	binary.LittleEndian.PutUint32(payload[1:5], startLP)
-	binary.LittleEndian.PutUint32(payload[5:9], startLP)
-	binary.LittleEndian.PutUint16(payload[9:11], deck0)
-	binary.LittleEndian.PutUint16(payload[11:13], extra0)
-	binary.LittleEndian.PutUint16(payload[13:15], deck1)
-	binary.LittleEndian.PutUint16(payload[15:17], extra1)
-	return b.SendGameMsg(MsgStart, payload)
+	return b.SendGameMsg(MsgStart, startPayload(b.BotTeam, false, 0, startLP, deck0, extra0, deck1, extra1))
 }
 
 // SendGameMsg wraps a duel message [msgType][payload...] in STOC_GAME_MSG.
