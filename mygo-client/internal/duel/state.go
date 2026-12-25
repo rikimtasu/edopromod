@@ -210,8 +210,10 @@ type ChainLink struct {
 
 // ChatMessage stores a line in the duel chat log.
 type ChatMessage struct {
-	Sender string
-	Text   string
+	Sender  string
+	Text    string
+	Failed  bool
+	localAt time.Time
 }
 
 func (c *FieldCard) IsFaceUp() bool  { return c != nil && c.Pos&PosFaceUp != 0 }
@@ -771,16 +773,17 @@ func (s *DuelState) fillStats(fc *FieldCard) {
 type LogKind string
 
 const (
-	LogSystem LogKind = "system"
-	LogTurn   LogKind = "turn"
-	LogPhase  LogKind = "phase"
-	LogDraw   LogKind = "draw"
-	LogSummon LogKind = "summon"
-	LogChain  LogKind = "chain"
-	LogNegate LogKind = "negate"
-	LogAttack LogKind = "attack"
-	LogLP     LogKind = "lp"
-	LogMove   LogKind = "move"
+	LogSystem        LogKind = "system"
+	LogTurn          LogKind = "turn"
+	LogPhase         LogKind = "phase"
+	LogDraw          LogKind = "draw"
+	LogSummon        LogKind = "summon"
+	LogChain         LogKind = "chain"
+	LogNegate        LogKind = "negate"
+	LogAttack        LogKind = "attack"
+	LogAttackNegated LogKind = "attack_negated"
+	LogLP            LogKind = "lp"
+	LogMove          LogKind = "move"
 )
 
 // LPSnapshot records both players' Life Points at a duel milestone for the LP Graph.
@@ -853,6 +856,15 @@ type LogMaterial struct {
 	Name string
 }
 
+// LogAttackTarget captures only what was visible at declaration. Looking up
+// the zone later could reveal a hidden card or point to a different monster.
+type LogAttackTarget struct {
+	AttackerName string
+	Player       int
+	Code         uint32
+	Name         string
+}
+
 // LogEntry stores one structured duel play-log event with optional clickable card reference and nested summon materials.
 type LogEntry struct {
 	Turn         int
@@ -863,6 +875,7 @@ type LogEntry struct {
 	Text         string
 	SummonMethod string        // Optional: Fusion, Synchro, Xyz, Link, Ritual, Tribute
 	Materials    []LogMaterial // Optional nested material cards used for this summon
+	Target       *LogAttackTarget
 }
 
 func (s *DuelState) AddLog(line string) {
@@ -2343,7 +2356,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		attCard := s.getCard(pAtt, uint32(att.loc), int(att.seq))
 		attName := "Monster"
 		var attCode uint32
-		if attCard != nil {
+		if attCard != nil && attCard.Code != 0 && s.IsCardVisibleToLocal(pAtt, uint32(att.loc), int(att.seq), attCard.Pos) {
 			attCode = attCard.Code
 			attName = s.cardName(attCard.Code)
 		}
@@ -2358,11 +2371,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			toLoc = uint32(def.loc)
 			toSeq = int(def.seq)
 			defCard := s.getCard(pDef, uint32(def.loc), int(def.seq))
-			defName := "face-down monster"
-			if defCard != nil && defCard.Code != 0 && s.IsCardVisibleToLocal(defCard.Con, defCard.Loc, defCard.Seq, defCard.Pos) {
-				defName = s.cardName(defCard.Code)
+			target := &LogAttackTarget{AttackerName: attName, Player: pDef, Name: "face-down monster"}
+			if defCard != nil && defCard.Code != 0 && s.IsCardVisibleToLocal(pDef, toLoc, toSeq, defCard.Pos) {
+				target.Code = defCard.Code
+				target.Name = s.cardName(defCard.Code)
 			}
-			s.AddLogEvent(LogAttack, pAtt, attCode, fmt.Sprintf("%s attacks %s!", attName, defName))
+			s.addLogEntry(LogEntry{Turn: s.Turn, Phase: s.PhaseLabel(), Kind: LogAttack, Player: pAtt,
+				CardCode: attCode, Target: target, Text: fmt.Sprintf("%s attacks %s!", attName, target.Name)})
 		}
 		s.emitAudio("attack", "")
 		s.emitVisual(VisualEvent{
@@ -2406,7 +2421,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgAttackDisabled:
 		s.LastBanner = "Attack negated!"
-		s.AddLogEvent(LogNegate, -1, 0, "Attack was negated!")
+		s.AddLogEvent(LogAttackNegated, -1, 0, "Attack was negated!")
 		s.emitAudio("negate", "")
 		s.emitVisual(VisualEvent{Kind: VisualAttackDisabled, Title: s.LastBanner})
 

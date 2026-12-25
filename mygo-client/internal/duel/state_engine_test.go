@@ -467,6 +467,31 @@ func TestMsgSelectTributeDoubleValueAndMissingMessages(t *testing.T) {
 	}
 }
 
+func TestBattleLogCapturesOnlyVisibleTargets(t *testing.T) {
+	st := NewDuelState(makeTestDB(), "", "You", "Opp", 8000)
+	st.MZone[0][0] = &FieldCard{Code: 89631139, Loc: LocMZone, Pos: PosFaceUpAttack}
+	def := &FieldCard{Code: 14558127, Con: 1, Loc: LocMZone, Seq: 2, Pos: PosFaceDownDefense}
+	st.MZone[1][2] = def
+	attack := []byte{0, byte(LocMZone), 0, byte(PosFaceUpAttack), 1, byte(LocMZone), 2, byte(PosFaceDownDefense)}
+	st.ApplyMessage(MsgAttack, attack, true)
+	hidden := st.LogEntries[len(st.LogEntries)-1]
+	def.Pos = PosFaceUpDefense
+	attack[7] = byte(def.Pos)
+	st.ApplyMessage(MsgAttack, attack, true)
+	visible := st.LogEntries[len(st.LogEntries)-1]
+	def.Code = 0
+	if hidden.Target == nil || hidden.Target.Code != 0 || hidden.Target.Name != "face-down monster" || hidden.Text != "Blue-Eyes White Dragon attacks face-down monster!" {
+		t.Fatalf("hidden target leaked: %+v", hidden)
+	}
+	if visible.Target == nil || visible.Target.Code != 14558127 || visible.Target.Player != 1 || visible.CardCode != 89631139 {
+		t.Fatalf("wrong card link: %+v", visible)
+	}
+	st.ApplyMessage(MsgAttack, append(attack[:4:4], 0, 0, 0, 0), true)
+	if st.LogEntries[len(st.LogEntries)-1].Target != nil {
+		t.Fatal("direct attack retained previous target")
+	}
+}
+
 func TestAttackDeclarationNegationAndDirectBattle(t *testing.T) {
 	st := NewDuelState(makeTestDB(), "", "You", "Opp", 8000)
 	var events []VisualEvent

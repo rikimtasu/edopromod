@@ -84,6 +84,8 @@ type Session struct {
 	onlineBotStep   int     // per-phase loop guard counter for online AutoPilot
 	onlineRetries   int     // consecutive MsgRetry counter to auto-pause online AutoPilot if server rejects moves
 	netCli          *NetClient
+	chatOut         chan ChatMessage
+	disconnected    bool
 	closed          bool
 	onChange        func()
 
@@ -539,6 +541,15 @@ func StartLocalSoloWithOptions(
 			botDeckCache[key] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
 			botDeckCacheMu.Unlock()
 		}
+	}
+	if botDeck == nil && botArch != "" {
+		if bridge != nil {
+			bridge.Close()
+		}
+		if playerBridge != nil {
+			playerBridge.Close()
+		}
+		return nil, fmt.Errorf("could not build a deck for %q; try another archetype or select a deck file", botArch)
 	}
 	if botDeck == nil {
 		botDeck = playerDeck.Clone()
@@ -1303,11 +1314,12 @@ func StartOnlineWithDispatch(
 		}
 		st.SrvProVersion = srvProVersion
 	}
-	st.LastBanner = fmt.Sprintf("Connecting to %s:%d (%s)...", host, port, pass)
+	st.LastBanner = fmt.Sprintf("Connecting to %s:%d...", host, port)
 
 	sess := &Session{
 		Root:       data.ResolveRuntimeRoot(),
 		Mode:       "online",
+		chatOut:    make(chan ChatMessage, 16),
 		State:      st,
 		stopCh:     make(chan struct{}),
 		onChange:   onChange,
@@ -1318,7 +1330,7 @@ func StartOnlineWithDispatch(
 			StatusText: fmt.Sprintf("Connecting to %s:%d...", host, port),
 		},
 	}
-	TraceOnline(sess.Root, "StartOnline host=%s:%d gameID=%d pass=%q srvpro=%v", host, port, gameID, pass, isSrvPro)
+	TraceOnline(sess.Root, "StartOnline host=%s:%d gameID=%d srvpro=%v", host, port, gameID, isSrvPro)
 
 	sessStopCh := sess.stopCh
 	runOnUI := func(fn func()) {
@@ -1412,12 +1424,7 @@ func StartOnlineWithDispatch(
 		OnChat: func(sender, text string) {
 			runOnUI(func() {
 				sess.mu.Lock()
-				st.Chat = append(st.Chat, ChatMessage{Sender: sender, Text: text})
-				if len(st.Chat) > 80 {
-					st.Chat = st.Chat[len(st.Chat)-80:]
-				}
-				st.AddLog(fmt.Sprintf("[%s] %s", sender, text))
-				st.emitAudio("chatmessage", "")
+				sess.receiveChat(sender, text, playerName)
 				sess.mu.Unlock()
 			})
 			if onChange != nil {
@@ -1484,6 +1491,8 @@ func StartOnlineWithDispatch(
 			runOnUI(func() {
 				sess.mu.Lock()
 				st.LastBanner = "Disconnected: " + err.Error()
+				sess.disconnected = true
+				sess.Lobby.StatusText = st.LastBanner
 				st.AddLog("Network: " + err.Error())
 				sess.mu.Unlock()
 			})
@@ -1693,9 +1702,11 @@ func StartOnlineWithDispatch(
 	sess.netCli = cli
 	if err := cli.Connect(); err != nil {
 		st.LastBanner = "Connection failed: " + err.Error()
+		sess.disconnected = true
 		st.AddLog(st.LastBanner)
 		return sess, err
 	}
+	go sess.writeChat(cli, runOnUI)
 	return sess, nil
 }
 
@@ -2524,24 +2535,96 @@ func (s *Session) LobbyKick(slot uint8) {
 	}
 }
 
-// SendChat sends a chat message in online duels (or logs locally in solo duels).
-func (s *Session) SendChat(msg string) {
-	if msg == "" {
-		return
-	}
-	s.mu.Lock()
-	cli := s.netCli
-	s.State.Chat = append(s.State.Chat, ChatMessage{Sender: s.State.PlayerNames[0], Text: msg})
+func (s *Session) appendChat(m ChatMessage) {
+	s.State.Chat = append(s.State.Chat, m)
 	if len(s.State.Chat) > 80 {
 		s.State.Chat = s.State.Chat[len(s.State.Chat)-80:]
 	}
-	s.mu.Unlock()
-	if cli != nil {
-		go func() { _ = cli.SendChat(msg) }()
+}
+
+// Some servers echo the sender's own chat and others do not. Reconcile
+// each echo once, without discarding matching messages from other players.
+func (s *Session) receiveChat(sender, text, self string) {
+	for i, name := range s.Lobby.Players {
+		if sender == fmt.Sprintf("P%d", i) {
+			if i == s.Lobby.SelfSlot {
+				sender = self
+			} else if name != "" {
+				sender = name
+			}
+			break
+		}
 	}
+	if sender == self {
+		for i := range s.State.Chat {
+			m := &s.State.Chat[i]
+			if !m.localAt.IsZero() && !m.Failed && m.Text == text && time.Since(m.localAt) < 15*time.Second {
+				m.localAt = time.Time{}
+				return
+			}
+		}
+	}
+	s.appendChat(ChatMessage{Sender: sender, Text: text})
+	s.State.AddLog(fmt.Sprintf("[%s] %s", sender, text))
+	s.State.emitAudio("chatmessage", "")
+}
+
+// Serialize chat writes off the UI thread, in the order the user sent them.
+func (s *Session) writeChat(cli *NetClient, runOnUI func(func())) {
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case m := <-s.chatOut:
+			if err := cli.SendChat(m.Text); err == nil {
+				continue
+			}
+			runOnUI(func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				for i := range s.State.Chat {
+					if s.State.Chat[i].localAt == m.localAt {
+						s.State.Chat[i].Failed = true
+						break
+					}
+				}
+			})
+			if s.onChange != nil {
+				s.onChange()
+			}
+		}
+	}
+}
+
+func (s *Session) SendChat(msg string) error {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return nil
+	}
+	if err := validateChat(msg); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.closed || s.disconnected || s.State == nil || (s.Mode == "online" && s.netCli == nil) {
+		s.mu.Unlock()
+		return fmt.Errorf("Chat is disconnected. Rejoin the room to send messages.")
+	}
+	m := ChatMessage{Sender: s.State.PlayerNames[0], Text: msg, localAt: time.Now()}
+	if s.Mode == "online" {
+		m.Sender = s.netCli.Name
+		select {
+		case s.chatOut <- m:
+		default:
+			s.mu.Unlock()
+			return fmt.Errorf("Chat is busy. Try sending again shortly.")
+		}
+	}
+	s.appendChat(m)
+	s.mu.Unlock()
 	if s.onChange != nil {
 		s.onChange()
 	}
+	return nil
 }
 
 // SetChainMode sets the active duel chain preset (auto, on, smart, off).

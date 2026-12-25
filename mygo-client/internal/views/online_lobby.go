@@ -38,7 +38,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		return
 	}
 
-	compact := dc.App.isCompact()
+	compact := ui.Current().Size().Get().Width < 850
 	ui.Box().Style(
 		s.Position(s.Absolute),
 		s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
@@ -48,11 +48,11 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		s.Justify(s.Center),
 	).Children(func() {
 		dir := s.Horizontal
-		boxH := s.Height(540)
+		boxH := s.Height(min32(540, ui.Current().Size().Get().Height-24))
 		pad := theme.Sp4
 		if compact {
 			dir = s.Vertical
-			boxH = s.MaxHeight(720)
+			boxH = s.Height(min32(740, ui.Current().Size().Get().Height-24))
 			pad = theme.Sp3
 		}
 		ui.Box().Style(
@@ -69,237 +69,238 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 			s.Shadow(theme.ModalCardShadow),
 		).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-					ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
-						title := st.Title
-						if title == "" {
-							title = dc.App.T("lobby.title")
-						}
-						ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-						status := lb.StatusText
-						if lb.WaitingSide {
-							status = dc.App.T("lobby.waiting_side")
-						}
-						ui.Text(status).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-						if lb.RoomID != 0 {
-							ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-						}
-					})
-					ui.Box().Style(
-						s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
-						s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-					).Children(func() {
-						ui.Text(dc.App.Tf("lobby.spectators", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
-					})
-				})
-
-				slotCount := lb.PlayerCount
-				if slotCount <= 0 {
-					slotCount = 2
-				}
-				if slotCount > len(lb.Players) {
-					slotCount = len(lb.Players)
-				}
-				if lb.WaitingSide {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(theme.Sp4),
-						s.Radius(8),
-						s.Background(theme.ColorCanvas),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorAccent),
-						s.Gap(theme.Sp2),
-					).Children(func() {
-						heading := dc.App.T("lobby.waiting_side")
-						if lb.IsMatch && lb.MatchGame > 1 {
-							heading = fmt.Sprintf("Game %d · %s", lb.MatchGame, heading)
-						}
-						ui.Text(heading).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-						if lb.IsMatch {
-							ui.Text(fmt.Sprintf("Match Score: %s %d – %d %s", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
-								s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
-							)
-						}
-						waitDesc := "Your side deck is submitted. The next game will begin automatically once your opponent finishes."
-						if lb.SelfSlot == 7 {
-							waitDesc = "Players are side decking. The next game will begin automatically once both players are ready."
-						}
-						ui.Text(waitDesc).Style(
-							s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
-						)
-					})
-				} else {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-						for i := 0; i < slotCount; i++ {
-							slotIdx := i
-							name := lb.Players[i]
-							occupied := name != ""
-							if !occupied {
-								name = dc.App.T("lobby.waiting_player")
-							}
-							ready := lb.Ready[i]
-							isSelf := lb.SelfSlot == i
-							border := theme.BorderSubtle
-							bg := theme.ColorSurfaceRaised
-							if ready {
-								border = theme.StatusEmerald.Alpha(0.45)
-							} else if isSelf {
-								border = theme.AccentBorder
-							}
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Padding(12, 16),
-								s.Radius(10),
-								s.Background(bg),
-								s.BorderWidth(1),
-								s.BorderColor(border),
-								s.Align(s.Center),
-								s.Justify(s.SpaceBetween),
-								s.Gap(theme.Sp3),
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+							ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
+								title := st.Title
+								if title == "" {
+									title = dc.App.T("lobby.title")
+								}
+								ui.Text(title).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								status := lb.StatusText
+								if lb.WaitingSide {
+									status = dc.App.T("lobby.waiting_side")
+								}
+								ui.Text(status).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+								if lb.RoomID != 0 {
+									ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								}
+							})
+							ui.Box().Style(
+								s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
+								s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 							).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
-									avatarBg := theme.ColorCanvas
-									avatarFg := theme.InkMuted
-									if isSelf {
-										avatarBg = theme.AccentSubtle
-										avatarFg = theme.ColorAccentBright
-									} else if occupied {
-										avatarBg = theme.BlueSubtle
-										avatarFg = theme.CatBlue
+								ui.Text(dc.App.Tf("lobby.spectators", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+							})
+						})
+
+						slotCount := lb.PlayerCount
+						if slotCount <= 0 {
+							slotCount = 2
+						}
+						if slotCount > len(lb.Players) {
+							slotCount = len(lb.Players)
+						}
+						if lb.WaitingSide {
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Padding(theme.Sp4),
+								s.Radius(8),
+								s.Background(theme.ColorCanvas),
+								s.BorderWidth(1),
+								s.BorderColor(theme.ColorAccent),
+								s.Gap(theme.Sp2),
+							).Children(func() {
+								heading := dc.App.T("lobby.waiting_side")
+								if lb.IsMatch && lb.MatchGame > 1 {
+									heading = fmt.Sprintf("Game %d · %s", lb.MatchGame, heading)
+								}
+								ui.Text(heading).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								if lb.IsMatch {
+									ui.Text(fmt.Sprintf("Match Score: %s %d – %d %s", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
+										s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
+									)
+								}
+								waitDesc := "Your side deck is submitted. The next game will begin automatically once your opponent finishes."
+								if lb.SelfSlot == 7 {
+									waitDesc = "Players are side decking. The next game will begin automatically once both players are ready."
+								}
+								ui.Text(waitDesc).Style(
+									s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
+								)
+							})
+						} else {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+								for i := 0; i < slotCount; i++ {
+									slotIdx := i
+									name := lb.Players[i]
+									occupied := name != ""
+									if !occupied {
+										name = dc.App.T("lobby.waiting_player")
 									}
-									ui.Box().Style(
-										s.Width(36), s.Height(36), s.Radius(18),
-										s.Background(avatarBg), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+									ready := lb.Ready[i]
+									isSelf := lb.SelfSlot == i
+									border := theme.BorderSubtle
+									bg := theme.ColorSurfaceRaised
+									if ready {
+										border = theme.StatusEmerald.Alpha(0.45)
+									} else if isSelf {
+										border = theme.AccentBorder
+									}
+									ui.Row().Style(
+										s.Width(s.Fill),
+										s.Padding(12, 16),
+										s.Radius(10),
+										s.Background(bg),
+										s.BorderWidth(1),
+										s.BorderColor(border),
+										s.Align(s.Center),
+										s.Justify(s.SpaceBetween),
+										s.Gap(theme.Sp3),
 									).Children(func() {
-										ui.Text(fmt.Sprintf("P%d", slotIdx+1)).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(avatarFg))
-									})
-									ui.Column().Style(s.Gap(2)).Children(func() {
-										ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-											nameCol := theme.ColorInk
-											if !occupied {
-												nameCol = theme.InkMuted
-											}
-											ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(nameCol))
+										ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+											avatarBg := theme.ColorCanvas
+											avatarFg := theme.InkMuted
 											if isSelf {
-												ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
-													ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+												avatarBg = theme.AccentSubtle
+												avatarFg = theme.ColorAccentBright
+											} else if occupied {
+												avatarBg = theme.BlueSubtle
+												avatarFg = theme.CatBlue
+											}
+											ui.Box().Style(
+												s.Width(36), s.Height(36), s.Radius(18),
+												s.Background(avatarBg), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+											).Children(func() {
+												ui.Text(fmt.Sprintf("P%d", slotIdx+1)).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(avatarFg))
+											})
+											ui.Column().Style(s.Gap(2)).Children(func() {
+												ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+													nameCol := theme.ColorInk
+													if !occupied {
+														nameCol = theme.InkMuted
+													}
+													ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(nameCol))
+													if isSelf {
+														ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
+															ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+														})
+													}
 												})
+												subTxt := "Open challenger slot"
+												if occupied {
+													if isSelf && sess.ActiveDeck != nil && sess.ActiveDeck.Name != "" {
+														subTxt = "Deck: " + sess.ActiveDeck.Name
+													} else {
+														subTxt = "Duelist connected"
+													}
+												}
+												ui.Text(subTxt).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
+											})
+										})
+										ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+											if occupied {
+												badge := dc.App.T("lobby.not_ready")
+												bCol := theme.InkMuted
+												bBg := theme.ColorCanvas
+												if ready {
+													badge = "● " + dc.App.T("lobby.ready")
+													bCol = theme.StatusEmerald
+													bBg = theme.StatusEmerald.Alpha(0.14)
+												}
+												ui.Box().Style(s.Padding(4, 10), s.Radius(6), s.Background(bBg)).Children(func() {
+													ui.Text(badge).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(bCol))
+												})
+												if lb.IsHost && !isSelf {
+													ui.Button(dc.App.T("lobby.kick")).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+														sess.LobbyKick(uint8(slotIdx))
+													})
+												}
 											}
 										})
-										subTxt := "Open challenger slot"
-										if occupied {
-											if isSelf && sess.ActiveDeck != nil && sess.ActiveDeck.Name != "" {
-												subTxt = "Deck: " + sess.ActiveDeck.Name
-											} else {
-												subTxt = "Duelist connected"
-											}
-										}
-										ui.Text(subTxt).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
 									})
-								})
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									if occupied {
-										badge := dc.App.T("lobby.not_ready")
-										bCol := theme.InkMuted
-										bBg := theme.ColorCanvas
-										if ready {
-											badge = "● " + dc.App.T("lobby.ready")
-											bCol = theme.StatusEmerald
-											bBg = theme.StatusEmerald.Alpha(0.14)
+								}
+							})
+						}
+
+						openQuickEdit := func() {
+							if sess.ActiveDeck != nil {
+								dc.QuickDeckDraft = sess.ActiveDeck.Clone()
+							} else {
+								nm := dc.App.SelectedDeck.Get()
+								if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
+									dc.QuickDeckDraft = d
+								} else {
+									dc.QuickDeckDraft = &data.Deck{Name: nm}
+								}
+							}
+							dc.QuickDeckQuery.Set("")
+							dc.QuickDeckOpen.Set(true)
+							dc.bump()
+						}
+
+						if lb.DeckError != "" && !lb.WaitingSide {
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Padding(theme.Sp2, theme.Sp3),
+								s.Radius(6),
+								s.Background(s.RGBA(90, 20, 30, 0.38)),
+								s.BorderWidth(1),
+								s.BorderColor(theme.DuelCrimson),
+								s.Gap(theme.Sp2),
+							).Children(func() {
+								ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
+								ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.PrimaryButton("Quick Deck Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
+									if lb.DeckErrorCard != 0 && sess.ActiveDeck != nil {
+										copies := countCardInDeck(sess.ActiveDeck, lb.DeckErrorCard)
+										if copies > 0 {
+											ui.Button("Remove 1x").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												d := sess.ActiveDeck.Clone()
+												if removeOneFromDeck(d, lb.DeckErrorCard) {
+													sess.LobbyUpdateDeck(d)
+													dc.App.ShowToast("Removed 1 copy and resent deck")
+												}
+											})
 										}
-										ui.Box().Style(s.Padding(4, 10), s.Radius(6), s.Background(bBg)).Children(func() {
-											ui.Text(badge).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(bCol))
-										})
-										if lb.IsHost && !isSelf {
-											ui.Button(dc.App.T("lobby.kick")).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
-												sess.LobbyKick(uint8(slotIdx))
+										if copies > 1 {
+											ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												d := sess.ActiveDeck.Clone()
+												removeAllFromDeck(d, lb.DeckErrorCard)
+												sess.LobbyUpdateDeck(d)
+												dc.App.ShowToast("Removed offending card and resent deck")
 											})
 										}
 									}
 								})
 							})
 						}
-					})
-				}
 
-				openQuickEdit := func() {
-					if sess.ActiveDeck != nil {
-						dc.QuickDeckDraft = sess.ActiveDeck.Clone()
-					} else {
-						nm := dc.App.SelectedDeck.Get()
-						if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
-							dc.QuickDeckDraft = d
-						} else {
-							dc.QuickDeckDraft = &data.Deck{Name: nm}
-						}
-					}
-					dc.QuickDeckQuery.Set("")
-					dc.QuickDeckOpen.Set(true)
-					dc.bump()
-				}
-
-				if lb.DeckError != "" && !lb.WaitingSide {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(theme.Sp2, theme.Sp3),
-						s.Radius(6),
-						s.Background(s.RGBA(90, 20, 30, 0.38)),
-						s.BorderWidth(1),
-						s.BorderColor(theme.DuelCrimson),
-						s.Gap(theme.Sp2),
-					).Children(func() {
-						ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
-						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-							ui.PrimaryButton("Quick Deck Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
-							if lb.DeckErrorCard != 0 && sess.ActiveDeck != nil {
-								copies := countCardInDeck(sess.ActiveDeck, lb.DeckErrorCard)
-								if copies > 0 {
-									ui.Button("Remove 1x").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										d := sess.ActiveDeck.Clone()
-										if removeOneFromDeck(d, lb.DeckErrorCard) {
-											sess.LobbyUpdateDeck(d)
-											dc.App.ShowToast("Removed 1 copy and resent deck")
-										}
-									})
-								}
-								if copies > 1 {
-									ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-										d := sess.ActiveDeck.Clone()
-										removeAllFromDeck(d, lb.DeckErrorCard)
+						if !lb.WaitingSide {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								ui.Text(dc.App.T("deck.tab_deck")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+								ui.Dynamic(func() {
+									names := dc.App.DeckNames.Get()
+									if len(names) == 0 {
+										names = []string{dc.App.T("common.default")}
+									}
+									ui.Select(dc.App.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(0))
+								})
+								ui.Button(dc.App.T("common.use")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+									nm := dc.App.SelectedDeck.Get()
+									if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
 										sess.LobbyUpdateDeck(d)
-										dc.App.ShowToast("Removed offending card and resent deck")
-									})
-								}
-							}
-						})
-					})
-				}
+										dc.App.ShowToast("Sent deck: " + nm)
+									}
+								})
+								ui.Button("Quick Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(openQuickEdit)
+							})
+						}
 
-				if !lb.WaitingSide {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-						ui.Text(dc.App.T("deck.tab_deck")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
-						ui.Dynamic(func() {
-							names := dc.App.DeckNames.Get()
-							if len(names) == 0 {
-								names = []string{dc.App.T("common.default")}
-							}
-							ui.Select(dc.App.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(0))
-						})
-						ui.Button(dc.App.T("common.use")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-							nm := dc.App.SelectedDeck.Get()
-							if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
-								sess.LobbyUpdateDeck(d)
-								dc.App.ShowToast("Sent deck: " + nm)
-							}
-						})
-						ui.Button("Quick Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(openQuickEdit)
 					})
-				}
-
-				if !compact {
-					ui.Spacer()
-				}
+				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 					ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
@@ -329,7 +330,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 			chatH := s.Height(s.Fill)
 			if compact {
 				chatW = s.Width(s.Fill)
-				chatH = s.Height(180)
+				chatH = s.Height(clampFloat(ui.Current().Size().Get().Height*0.30, 140, 242))
 			}
 			ui.Column().Style(
 				chatW,
@@ -342,29 +343,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 				s.Padding(theme.Sp3),
 				s.Gap(theme.Sp2),
 			).Children(func() {
-				ui.Text(dc.App.T("lobby.chat_title")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
-						if len(st.Chat) == 0 {
-							ui.Text(dc.App.T("lobby.no_messages")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
-							return
-						}
-						for _, m := range st.Chat {
-							ui.Text(fmt.Sprintf("%s: %s", m.Sender, m.Text)).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
-						}
-					})
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-					sendLobbyChat := func() {
-						msg := strings.TrimSpace(dc.ChatInput.Get())
-						if msg != "" && dc.Session != nil {
-							dc.ChatInput.Set("")
-							dc.Session.SendChat(msg)
-						}
-					}
-					ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("lobby.chat_hint")).OnSubmit(sendLobbyChat).Style(s.Grow(1), s.MinWidth(0))
-					ui.PrimaryButton(dc.App.T("common.send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(sendLobbyChat)
-				})
+				dc.renderChat(st, dc.App.T("lobby.chat_title"))
 			})
 		})
 	})

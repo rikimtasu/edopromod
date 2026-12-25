@@ -10,7 +10,43 @@ import (
 	"time"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/deckopt"
 )
+
+func TestSoloAutoBuildWithInstalledBot(t *testing.T) {
+	arch := os.Getenv("EDOPROMOD_TEST_AUTOBUILD")
+	if arch == "" {
+		t.Skip("set EDOPROMOD_TEST_AUTOBUILD to a bot archetype")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, _, ok := data.LoadInstalledBotVersion(root)
+	if !ok {
+		t.Fatal("bot sidecars unavailable")
+	}
+	db, err := data.LoadCardDB(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deck, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := StartLocalSoloWithOptions(root, db, deckopt.NewRunner(root), SoloOptions{Title: "Auto-build test", PlayerName: "Tester", PlayerDeck: deck, BotArchetype: arch, BotEngine: "edopbot", Format: "ocg", GoFirstMode: "first", StartLP: 8000}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.botBridge == nil || s.botBridge.BotDeck == nil || len(s.botBridge.BotDeck.Main) == 0 || reflect.DeepEqual(s.botBridge.BotDeck.Main, deck.Main) {
+		t.Fatal("EDOPBot did not deliver a distinct opponent deck")
+	}
+	if len(s.State.Hand[0]) < 5 {
+		t.Fatal("missing opening hand")
+	}
+	t.Logf("EDOPBot %s built %s: %d main, %d extra; player hand %d", meta.Version, arch, len(s.botBridge.BotDeck.Main), len(s.botBridge.BotDeck.Extra), len(s.State.Hand[0]))
+}
 
 func TestShuffleDeckMainRandomizesWithoutMutatingSource(t *testing.T) {
 	orig := &data.Deck{Name: "Test40"}

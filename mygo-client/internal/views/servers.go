@@ -14,7 +14,7 @@ import (
 
 func (a *App) renderServers() {
 	ui.Dynamic(func() {
-		compact := a.isCompact()
+		compact := ui.Current().Size().Get().Width < 940
 		if compact {
 			// Mobile 390px: Server selector strip on top + wrapped toolbar + clean 2-line room cards
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
@@ -108,7 +108,7 @@ func (a *App) renderServers() {
 												s.FontSize(theme.TypeSM),
 												s.FontWeight(s.Semibold),
 												s.TextColor(nameColor),
-												s.SingleLine(true),
+												s.MaxLines(2),
 											)
 										})
 										ui.Text(fmt.Sprintf("%s:%d", srv.Address, srv.DuelPort)).Style(
@@ -135,7 +135,7 @@ func (a *App) renderServers() {
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
 				a.renderRoomsToolbar(false)
-				a.renderRoomsList(false)
+				a.renderRoomsList(ui.Current().Size().Get().Width < 1190)
 			})
 		})
 	})
@@ -180,6 +180,14 @@ func (a *App) renderCompactServerBar() {
 		).Children(func() {
 			ui.Text(a.T("servers.server")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.Shrink(0))
 			ui.Select(selSig, names).Style(s.Grow(1), s.MinWidth(0))
+			if sel >= 0 && sel < len(srvs) {
+				srv := srvs[sel]
+				if srv.Online {
+					ui.Text(fmt.Sprintf("%d ms", srv.PingMs)).Style(s.FontSize(12), s.TextColor(theme.StatusEmerald))
+				} else if srv.PingMs < 0 {
+					ui.Text("Offline").Style(s.FontSize(12), s.TextColor(theme.StatusCrimson))
+				}
+			}
 		})
 	})
 }
@@ -209,7 +217,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 		// Row 1: Nickname, SrvPro quick-join (when SrvPro server selected), Host, Direct IP, Refresh
 		ui.Row().Style(
 			s.Width(s.Fill),
-			s.Padding(theme.Sp1, padH),
+			s.Padding(theme.Sp2, padH),
 			s.Wrap(true),
 			s.Align(s.Center),
 			s.Gap(theme.Sp2),
@@ -231,8 +239,9 @@ func (a *App) renderRoomsToolbar(compact bool) {
 					a.DirectOpen.Set(true)
 				})
 				ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
-					a.RefreshRooms()
+					a.refreshSelectedServer()
 				})
+				ui.Button("Filters").Style(s.Padding(4, 8), s.FontSize(theme.TypeSM)).OnClick(func() { a.RoomFiltersOpen.Set(!a.RoomFiltersOpen.Get()) })
 				return
 			}
 
@@ -253,11 +262,14 @@ func (a *App) renderRoomsToolbar(compact bool) {
 			})
 			ui.Spacer()
 			ui.TextInput(a.RoomFilter).Placeholder(a.T("servers.filter")).Style(s.Width(180))
-			ui.Button(a.T("common.refresh")).OnClick(func() { a.RefreshRooms() })
+			ui.Button(a.T("common.refresh")).OnClick(a.refreshSelectedServer)
 		})
 
 		// Server-Scoped Room-Code Preset Builder (only shown on servers that support password room codes)
 		ui.Dynamic(func() {
+			if compact && !a.RoomFiltersOpen.Get() {
+				return
+			}
 			srv, ok := a.selectedServerConfig()
 			if !ok || !srv.SupportsRoomCodeBar() {
 				return
@@ -328,7 +340,13 @@ func (a *App) renderRoomsToolbar(compact bool) {
 		})
 
 		// Row 2: Vanilla EDOPro Filter Bar (Allowed Cards, Forbidden List, Relay, Show locked/started rooms)
-		if !compact {
+		ui.Dynamic(func() {
+			if compact && !a.RoomFiltersOpen.Get() {
+				return
+			}
+			if compact {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(4, padH)).Children(func() { ui.TextInput(a.RoomFilter).Placeholder(a.T("servers.filter")).Style(s.Width(s.Fill)) })
+			}
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.Padding(2, padH, theme.Sp1, padH),
@@ -379,12 +397,25 @@ func (a *App) renderRoomsToolbar(compact bool) {
 				ui.Checkbox(a.ShowLockedRoom, a.T("servers.locked"))
 				ui.Checkbox(a.ShowStartedRoom, a.T("servers.started"))
 			})
-		}
+		})
 	})
 }
 
 func (a *App) renderRoomsList(compact bool) {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(0)).Children(func() {
+		ui.Dynamic(func() {
+			if a.RoomsLoading.Get() || a.RoomError.Get() != "" {
+				return
+			}
+			source := a.RoomSource.Get()
+			if source == "" {
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Shrink(0), s.Padding(8, 14), s.Background(theme.ColorCanvas), s.Align(s.Center), s.Gap(7)).Children(func() {
+				ui.Icon(theme.IconGlobe).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccent))
+				ui.Text(source).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+			})
+		})
 		// Sticky Vanilla EDOPro Column Headers (desktop)
 		if !compact {
 			ui.Row().Style(
@@ -403,7 +434,13 @@ func (a *App) renderRoomsList(compact bool) {
 				ui.Text(a.T("servers.col_mode")).Style(append([]s.Attr{s.Width(164), s.Shrink(0)}, hdrStyle...)...)
 				ui.Text(a.T("servers.col_rule")).Style(append([]s.Attr{s.Width(76), s.Shrink(0)}, hdrStyle...)...)
 				ui.Text(a.T("servers.col_banlist")).Style(append([]s.Attr{s.Width(132), s.Shrink(0)}, hdrStyle...)...)
-				ui.Text(a.T("servers.col_players")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+				ui.Dynamic(func() {
+					label := a.T("servers.col_players")
+					if rooms := a.Rooms.Get(); len(rooms) > 0 && rooms[0].IsPreset {
+						label = "Room code"
+					}
+					ui.Text(label).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+				})
 				ui.Text(a.T("servers.col_notes")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
 				ui.Text(a.T("servers.col_status")).Style(append([]s.Attr{s.Width(58), s.Shrink(0)}, hdrStyle...)...)
 				ui.Box().Style(s.Width(64), s.Shrink(0))
@@ -415,6 +452,14 @@ func (a *App) renderRoomsList(compact bool) {
 				if a.RoomsLoading.Get() {
 					ui.Box().Style(s.Padding(theme.Sp5)).Children(func() {
 						ui.Text(a.T("servers.loading")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+					})
+					return
+				}
+				if msg := a.RoomError.Get(); msg != "" {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Align(s.Center), s.Gap(10)).Children(func() {
+						ui.Text("Could not load rooms").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(msg).Style(s.FontSize(12), s.TextColor(theme.InkSecondary), s.MaxLines(3))
+						ui.Button("Retry").OnClick(a.refreshSelectedServer)
 					})
 					return
 				}
@@ -455,7 +500,19 @@ func (a *App) renderRoomsList(compact bool) {
 				if len(filtered) == 0 {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 						ui.Icon(theme.IconGlobe).Style(s.Width(26), s.Height(26), s.TextColor(theme.InkMuted))
-						ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
+						if len(rooms) == 0 {
+							ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkSecondary))
+						} else {
+							ui.Text("No rooms match your filters").Style(s.FontSize(14), s.TextColor(theme.InkSecondary))
+							ui.Button("Show all rooms").OnClick(func() {
+								a.RoomFilter.Set("")
+								a.RoomRelayOnly.Set(false)
+								a.RoomAllowedFilter.Set("All Cards")
+								a.RoomBanlistFilter.Set("All Banlists")
+								a.ShowStartedRoom.Set(true)
+								a.ShowLockedRoom.Set(true)
+							})
+						}
 					})
 					return
 				}
@@ -487,6 +544,9 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
 				title := room.Mode + " · " + room.Rule
+				if room.IsPreset && room.Notes != "" {
+					title = room.Notes
+				}
 				if room.Locked {
 					title = "🔒 " + title
 				}
@@ -495,7 +555,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 				if room.Players != "" {
 					meta = room.Players + " · " + room.Banlist
 				}
-				ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
+				ui.Text(meta).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 			})
 			btnText := a.T("servers.join")
 			if room.Started {
@@ -528,7 +588,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		s.Background(theme.ColorSurface.Alpha(0.45)),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.BorderSubtle),
-		s.Padding(6, theme.Sp3),
+		s.Padding(10, theme.Sp3),
 		s.Align(s.Center),
 		s.Gap(theme.Sp2),
 		s.Hover(s.Background(theme.ColorSurfaceHover)),
@@ -548,10 +608,15 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 			players = room.Name
 		}
 		ui.Text(players).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(secondaryCol), s.SingleLine(true))
-		ui.Text(room.Notes).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
+		ui.Text(room.Notes).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(theme.InkSecondary), s.MaxLines(2))
+		status := room.Status
+		if room.IsPreset {
+			status = "Preset"
+			statusCol = theme.ColorAccentBright
+		}
 		ui.Box().Style(s.Width(58), s.Shrink(0), s.Align(s.Start)).Children(func() {
 			ui.Box().Style(s.Padding(2, 7), s.Radius(5), s.Background(statusCol.Alpha(0.14))).Children(func() {
-				ui.Text(room.Status).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(statusCol), s.SingleLine(true))
+				ui.Text(status).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(statusCol), s.SingleLine(true))
 			})
 		})
 
@@ -1252,13 +1317,7 @@ func (a *App) applyDirectEntry(e data.DirectServerEntry) {
 
 func (a *App) currentDirectEntry(name string) data.DirectServerEntry {
 	host := strings.TrimSpace(a.DirectHost.Get())
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(a.DirectPort.Get()))
-	if err != nil || port <= 0 {
-		port = 7911
-	}
+	port, _ := strconv.Atoi(strings.TrimSpace(a.DirectPort.Get()))
 	return data.DirectServerEntry{
 		Name:     strings.TrimSpace(name),
 		Host:     host,
@@ -1268,7 +1327,18 @@ func (a *App) currentDirectEntry(name string) data.DirectServerEntry {
 	}
 }
 
+func (a *App) validDirectEntry(e data.DirectServerEntry) bool {
+	if strings.TrimSpace(e.Host) == "" || e.Port < 1 || e.Port > 65535 {
+		a.ShowToast("Enter a host and a port from 1 to 65535.")
+		return false
+	}
+	return true
+}
+
 func (a *App) connectDirectEntry(e data.DirectServerEntry) {
+	if !a.validDirectEntry(e) {
+		return
+	}
 	if updated, err := data.RecordRecentDirectServer(a.Root, e); err == nil {
 		a.DirectStore.Set(updated)
 	}
@@ -1284,6 +1354,7 @@ func (a *App) connectDirectEntry(e data.DirectServerEntry) {
 		Port:       e.Port,
 		Pass:       e.Pass,
 		IsSrvPro:   e.IsSrvPro,
+		PlayerName: a.SetNickname.Get(),
 		PlayerDeck: a.CurrentDeck.Get(),
 	})
 }
@@ -1441,6 +1512,9 @@ func (a *App) renderDirectConnectModal() {
 					ui.Button("★ "+a.T("direct.save_bookmark")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						bmName := strings.TrimSpace(a.DirectBookmarkName.Get())
 						entry := a.currentDirectEntry(bmName)
+						if !a.validDirectEntry(entry) {
+							return
+						}
 						if updated, err := data.SaveDirectBookmark(a.Root, entry); err == nil {
 							a.DirectStore.Set(updated)
 							a.DirectBookmarkName.Set("")

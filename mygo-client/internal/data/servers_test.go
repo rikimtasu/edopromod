@@ -7,6 +7,23 @@ import (
 	"testing"
 )
 
+func TestEvolutionRoomListSignedBanlist(t *testing.T) {
+	var list edoproRoomListResp
+	if err := json.Unmarshal([]byte(`{"rooms":[{"roomid":5,"banlist_hash":-1955926822},{"roomid":"6","banlist_hash":2339040474}]}`), &list); err != nil {
+		t.Fatal(err)
+	}
+	rooms := ParseEDOProRoomsJSON(list.Rooms, nil)
+	if len(rooms) != 2 || rooms[0].NumericID != 5 || rooms[1].NumericID != 6 || rooms[0].BanlistHash != rooms[1].BanlistHash || rooms[0].BanlistHash != 2339040474 {
+		t.Fatalf("inconsistent room list: %+v", rooms)
+	}
+	for _, raw := range []string{`{"banlist_hash":-2147483649}`, `{"banlist_hash":4294967296}`} {
+		var room edoproRoomJSON
+		if json.Unmarshal([]byte(raw), &room) == nil {
+			t.Fatalf("accepted invalid ID: %s", raw)
+		}
+	}
+}
+
 func TestFormatEDOProRuleMatchesVanilla(t *testing.T) {
 	cases := []struct {
 		name     string

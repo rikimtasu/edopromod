@@ -646,7 +646,7 @@ func RenderDuelFrame(st *DuelState, root string, artCache map[uint32]*image.RGBA
 			col = vidBlue
 		case LogChain:
 			col = vidViolet
-		case LogNegate, LogAttack:
+		case LogNegate, LogAttack, LogAttackNegated:
 			col = vidRed
 		case LogLP:
 			col = vidGreen

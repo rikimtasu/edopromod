@@ -19,6 +19,7 @@ import (
 )
 
 func (a *App) renderSolo() {
+	compact := a.isCompact()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 		// Centered Segmented Mode Bar: Bot Duel | PvE Tower | Puzzles
 		ui.Box().Style(
@@ -67,16 +68,26 @@ func (a *App) renderSolo() {
 								label = a.Tf("solo.puzzles_count", n)
 							}
 						}
+						pad := float32(16)
+						if compact {
+							pad = 7
+							if m.id == "Puzzles" {
+								label = a.T("solo.puzzles")
+							}
+							if m.id == "PvE Tower" {
+								label = strings.Split(label, " (")[0]
+							}
+						}
 						bg := s.Transparent
-						fg := theme.InkMuted
-						iconCol := theme.InkMuted
+						fg := theme.InkSecondary
+						iconCol := theme.InkSecondary
 						if active {
 							bg = theme.AccentSubtle
 							fg = theme.ColorInk
 							iconCol = theme.ColorAccentBright
 						}
 						ui.Box().Style(
-							s.Padding(6, 16),
+							s.Padding(7, pad),
 							s.Background(bg),
 							s.Radius(6),
 							s.Cursor(s.CursorPointer),
@@ -88,7 +99,9 @@ func (a *App) renderSolo() {
 							}())),
 						).OnClick(func() { a.SoloSubMode.Set(m.id) }).Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-								ui.Icon(m.icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
+								if ui.Current().Size().Get().Width >= 370 {
+									ui.Icon(m.icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
+								}
 								ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(fg))
 							})
 						})
@@ -194,7 +207,7 @@ func (a *App) renderSoloBotForm() {
 					})
 
 					cols := 2
-					if compact {
+					if ui.Current().Size().Get().Width < 1110 {
 						cols = 1
 					}
 					ui.Box().Style(
@@ -204,6 +217,7 @@ func (a *App) renderSoloBotForm() {
 					).Children(func() {
 						// Left column: Decks & Matchup
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+							soloSectionHeading(theme.IconCards, "Matchup")
 							formRow(a.T("solo.your_deck"), func() {
 								ui.Dynamic(func() {
 									names := a.DeckNames.Get()
@@ -251,6 +265,7 @@ func (a *App) renderSoloBotForm() {
 
 						// Right column: Engine, Core & Format Rules
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+							soloSectionHeading(theme.IconSliders, "Duel settings")
 							formRow("Sim Core", func() {
 								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 									ui.Select(a.SoloCore, []string{"EDOPro (ocgcore64)", "Fluorohydride (YGOPro)"}).Style(s.Width(s.Fill))
@@ -282,7 +297,7 @@ func (a *App) renderSoloBotForm() {
 							formRow("Casual AI", func() {
 								ui.Row().Style(ctrlW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Switch(a.SoloCasualAI, "")
-									ui.Text("Strip Ash/Maxx C/floodgates from bot deck").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text("Remove common hand traps and floodgates").Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 								})
 							})
 							formRow(a.T("solo.format_order"), func() {
@@ -618,32 +633,54 @@ func formRow(label string, control func()) {
 	})
 }
 
+func soloSectionHeading(icon *ui.SVG, title string) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorAccentBright))
+		ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+	})
+}
+
+// The practice hand picker and the engine must use the same opponent.
+func (a *App) soloOpponent() (path, archetype string) {
+	switch a.SoloBotMode.Get() {
+	case "Meta Rival":
+		value, local := a.resolveMetaRival(a.SoloMetaRival.Get())
+		if local {
+			return value, ""
+		}
+		return "", value
+	case "AI Auto-Build":
+		return "", strings.TrimSpace(a.SoloBotArchetype.Get())
+	default:
+		return filepath.Join(data.DeckDir(a.Root), a.SoloBotDeck.Get()+".ydk"), ""
+	}
+}
+
 func (a *App) startSoloDuel() {
+	a.SoloStatus.Set("")
 	pDeckName := a.SoloPlayerDeck.Get()
 	pDeck, err := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
-	if err != nil {
-		pDeck = a.CurrentDeck.Get()
+	if err != nil || pDeck == nil || len(pDeck.Main) == 0 {
+		a.SoloStatus.Set("Select a saved player deck with cards in its Main Deck.")
+		return
 	}
 	lp, _ := strconv.Atoi(a.SoloStartLP.Get())
 	if lp <= 0 {
 		lp = 8000
 	}
-	botMode := "deck"
-	botPath := filepath.Join(data.DeckDir(a.Root), a.SoloBotDeck.Get()+".ydk")
-	botArch := ""
-	switch a.SoloBotMode.Get() {
-	case "Meta Rival":
-		rivalVal, isLocal := a.resolveMetaRival(a.SoloMetaRival.Get())
-		if isLocal {
-			botMode = "deck"
-			botPath = rivalVal
-		} else {
-			botMode = "autobuild"
-			botArch = rivalVal
+	botPath, botArch := a.soloOpponent()
+	botMode := "autobuild"
+	var botDeck *data.Deck
+	if botPath != "" {
+		botMode = "deck"
+		botDeck, err = data.LoadDeck(botPath)
+		if err != nil || botDeck == nil || len(botDeck.Main) == 0 {
+			a.SoloStatus.Set("Select an opponent deck with cards in its Main Deck.")
+			return
 		}
-	case "AI Auto-Build":
-		botMode = "autobuild"
-		botArch = a.SoloBotArchetype.Get()
+	} else if botArch == "" {
+		a.SoloStatus.Set("Choose an opponent archetype or rival preset.")
+		return
 	}
 	goMode := "first"
 	switch a.SoloTurnOrder.Get() {
@@ -690,10 +727,8 @@ func (a *App) startSoloDuel() {
 	if rawOpp := a.SoloBotStartHand.Get(); len(rawOpp) > 0 {
 		if injectOpp {
 			botStartHand = append([]uint32(nil), rawOpp...)
-		} else if botMode == "deck" {
-			if bDeck, bErr := data.LoadDeck(botPath); bErr == nil {
-				botStartHand = filterHandForDeck(bDeck, rawOpp)
-			}
+		} else {
+			botStartHand = filterHandForDeck(botDeck, rawOpp)
 		}
 	}
 	a.LaunchDuel(DuelLaunchConfig{
@@ -745,12 +780,11 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 	ui.Dynamic(func() {
 		open := a.SoloCustomHandsOpen.Get()
 		pDeckName := a.SoloPlayerDeck.Get()
-		bDeckName := a.SoloBotDeck.Get()
-		botMode := a.SoloBotMode.Get()
+		botPath, _ := a.soloOpponent()
 		pDeck, _ := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
 		var bDeck *data.Deck
-		if botMode != "AI Auto-Build" {
-			bDeck, _ = data.LoadDeck(filepath.Join(data.DeckDir(a.Root), bDeckName+".ydk"))
+		if botPath != "" {
+			bDeck, _ = data.LoadDeck(botPath)
 		}
 		pSel := filterHandForDeck(pDeck, a.SoloPlayerStartHand.Get())
 		bSel := filterHandForDeck(bDeck, a.SoloBotStartHand.Get())
@@ -793,7 +827,11 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 				a.SoloCustomHandsOpen.Set(!open)
 			}).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					ui.Text(arrow+" Practice Options · Custom Starting Hands & Opponent Control").Style(
+					title := "Practice Options · Custom Starting Hands & Opponent Control"
+					if compact {
+						title = "Practice Options"
+					}
+					ui.Text(arrow+" "+title).Style(
 						s.FontSize(theme.TypeSM),
 						s.FontWeight(s.Semibold),
 						s.TextColor(theme.ColorInk),
@@ -846,7 +884,7 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 				s.Gap(theme.Sp3),
 			).Children(func() {
 				a.renderCustomHandPicker("Your Starting Hand", pDeck, a.SoloPlayerStartHand, 5, 132)
-				if botMode == "AI Auto-Build" {
+				if botPath == "" {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Background(theme.ColorSurface),
@@ -1187,8 +1225,5 @@ func (a *App) resolveMetaRival(selection string) (string, bool) {
 			return preset.Archetype, false
 		}
 	}
-	for _, p := range local {
-		return p, true
-	}
-	return "Branded", false
+	return "", false
 }

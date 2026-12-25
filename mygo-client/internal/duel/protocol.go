@@ -419,14 +419,21 @@ func (c *NetClient) SendTPResult(goFirst bool) error {
 	return c.sendPacket(CTOSTPResult, []byte{v})
 }
 
+func validateChat(msg string) error {
+	if strings.IndexByte(msg, 0) >= 0 || len(utf16.Encode([]rune(msg))) > 255 {
+		return fmt.Errorf("Chat messages must fit in 255 UTF-16 units and cannot contain a null character.")
+	}
+	return nil
+}
+
 func (c *NetClient) SendChat(msg string) error {
 	if msg == "" {
 		return nil
 	}
-	u16 := utf16.Encode([]rune(msg))
-	if len(u16) > 255 {
-		u16 = u16[:255]
+	if err := validateChat(msg); err != nil {
+		return err
 	}
+	u16 := utf16.Encode([]rune(msg))
 	buf := make([]byte, (len(u16)+1)*2)
 	for i, ch := range u16 {
 		binary.LittleEndian.PutUint16(buf[i*2:], ch)

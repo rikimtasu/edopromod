@@ -265,7 +265,7 @@ func ComputeMatchSummary(st *DuelState, useJA bool) *MatchSummary {
 				cs.Chains++
 				cs.Score += 2
 			}
-		case LogNegate:
+		case LogNegate, LogAttackNegated:
 			sum.Players[p].Negates++
 			sum.Players[p].TotalActions++
 			if e.CardCode != 0 {

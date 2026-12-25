@@ -2,6 +2,7 @@ package data
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,7 +110,7 @@ func LoadInstalledBotVersion(root string) (BotVersionMeta, string, bool) {
 	meta := BotVersionMeta{Repo: DefaultBotRepo}
 	if raw, err := os.ReadFile(filepath.Join(sidecarDir, "version.json")); err == nil {
 		var parsed BotVersionMeta
-		if json.Unmarshal(raw, &parsed) == nil {
+		if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &parsed) == nil {
 			meta = parsed
 			if meta.Repo == "" {
 				meta.Repo = DefaultBotRepo

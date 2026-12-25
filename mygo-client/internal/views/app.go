@@ -107,6 +107,11 @@ type App struct {
 	RoomBanlistFilter *ui.Signal[string]
 	RoomRelayOnly     *ui.Signal[bool]
 	RoomsLoading      *ui.Signal[bool]
+	RoomSource        *ui.Signal[string]
+	RoomError         *ui.Signal[string]
+	RoomFiltersOpen   *ui.Signal[bool]
+	roomRequest       uint64
+	cancelRooms       context.CancelFunc
 	CustomRoomPass    *ui.Signal[string]
 	ShowStartedRoom   *ui.Signal[bool]
 	ShowLockedRoom    *ui.Signal[bool]
@@ -521,6 +526,15 @@ func NewApp(root string, dispatch func(func())) *App {
 		}
 	}
 	servers := data.LoadServers(root)
+	var initialRooms []data.RoomInfo
+	var roomCode, roomSource string
+	if len(servers) > 0 {
+		roomCode = data.DefaultRoomCodeForServer(servers[0])
+		if servers[0].IsSrvPro() {
+			initialRooms = data.PresetsForServer(servers[0])
+			roomSource = "Quick-join presets"
+		}
+	}
 	deckNames := data.ListDecks(root)
 
 	defaultDeck := cfg.LastDeck
@@ -588,13 +602,16 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		Servers:           newSliceSignal(servers),
 		SelectedServer:    ui.NewSignal(0),
-		Rooms:             newSliceSignal(data.SrvProPresets()),
+		Rooms:             newSliceSignal(initialRooms),
 		RoomFilter:        ui.NewSignal(""),
 		RoomAllowedFilter: ui.NewSignal("All Cards"),
 		RoomBanlistFilter: ui.NewSignal("All Banlists"),
 		RoomRelayOnly:     ui.NewSignal(false),
 		RoomsLoading:      ui.NewSignal(false),
-		CustomRoomPass:    ui.NewSignal("M#"),
+		CustomRoomPass:    ui.NewSignal(roomCode),
+		RoomSource:        ui.NewSignal(roomSource),
+		RoomError:         ui.NewSignal(""),
+		RoomFiltersOpen:   ui.NewSignal(false),
 		ShowStartedRoom:   ui.NewSignal(false),
 		ShowLockedRoom:    ui.NewSignal(false),
 		LockedRoomOpen:    ui.NewSignal(false),
@@ -775,7 +792,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloBotMode:         ui.NewSignal("Deck File"),
 		SoloBotDeck:         ui.NewSignal(botDeck),
 		SoloBotArchetype:    ui.NewSignal("Blue-Eyes"),
-		SoloMetaRival:       ui.NewSignal("Maliss @Ignister (OCG)"),
+		SoloMetaRival:       ui.NewSignal("Maliss (Auto-Build)"),
 		SoloFormat:          ui.NewSignal("ocg"),
 		SoloStartLP:         ui.NewSignal("8000"),
 		SoloTurnOrder:       ui.NewSignal("Go First"),
@@ -1123,6 +1140,7 @@ func (a *App) StartAsync() {
 		}
 	}()
 
+	a.RefreshRooms()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
@@ -1130,7 +1148,6 @@ func (a *App) StartAsync() {
 		a.uiDo(func() {
 			a.Servers.Set(probed)
 		})
-		a.RefreshRooms()
 	}()
 }
 
@@ -1678,27 +1695,65 @@ func (a *App) RunSearch() {
 	a.SearchResults.Set(res)
 }
 
-func (a *App) RefreshRooms() {
-	srvs := a.Servers.Get()
-	idx := a.SelectedServer.Get()
-	if idx < 0 || idx >= len(srvs) {
+// Manual refresh also rechecks the selected duel service. Preset lists
+// are local data and can load even when the server is unreachable.
+func (a *App) refreshSelectedServer() {
+	a.RefreshRooms()
+	srv, ok := a.selectedServerConfig()
+	if !ok {
 		return
 	}
-	srv := srvs[idx]
-	a.uiDo(func() {
-		a.RoomsLoading.Set(true)
-	})
+	request, idx := a.roomRequest, a.SelectedServer.Get()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		rooms, _, err := data.FetchRooms(ctx, srv, a.GetDB())
+		result := data.ProbeServers(ctx, []data.ServerConfig{srv})[0]
 		a.uiDo(func() {
-			a.RoomsLoading.Set(false)
-			if err != nil {
-				a.Rooms.Set(nil)
-				a.ShowToast(fmt.Sprintf("Rooms error: %v", err))
+			if a.roomRequest != request || a.SelectedServer.Get() != idx {
 				return
 			}
+			srvs := append([]data.ServerConfig(nil), a.Servers.Get()...)
+			if idx < len(srvs) {
+				srvs[idx] = result
+				a.Servers.Set(srvs)
+			}
+		})
+	}()
+}
+
+func (a *App) RefreshRooms() {
+	// Only the newest request owns the displayed rooms, including when the
+	// user switches back to the original server before a response arrives.
+	a.roomRequest++
+	request := a.roomRequest
+	if a.cancelRooms != nil {
+		a.cancelRooms()
+	}
+	a.Rooms.Set(nil)
+	a.RoomError.Set("")
+	a.RoomSource.Set("")
+	srv, ok := a.selectedServerConfig()
+	if !ok {
+		a.RoomsLoading.Set(false)
+		return
+	}
+	a.RoomsLoading.Set(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	a.cancelRooms = cancel
+	go func() {
+		defer cancel()
+		rooms, source, err := data.FetchRooms(ctx, srv, a.GetDB())
+		a.uiDo(func() {
+			if request != a.roomRequest {
+				return
+			}
+			a.cancelRooms = nil
+			a.RoomsLoading.Set(false)
+			if err != nil {
+				a.RoomError.Set(err.Error())
+				return
+			}
+			a.RoomSource.Set(source)
 			a.Rooms.Set(rooms)
 		})
 	}()

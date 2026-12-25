@@ -831,6 +831,24 @@ type edoproRoomListResp struct {
 	Rooms []edoproRoomJSON `json:"rooms"`
 }
 
+// Evolution serializes some banlist IDs as signed 32-bit integers. Preserve
+// the same 32 bits used by EDOPro when looking up a local banlist.
+func (r *edoproRoomJSON) UnmarshalJSON(raw []byte) error {
+	type room edoproRoomJSON
+	wire := struct {
+		*room
+		Hash int64 `json:"banlist_hash"`
+	}{room: (*room)(r)}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return err
+	}
+	if wire.Hash < -1<<31 || wire.Hash > 1<<32-1 {
+		return fmt.Errorf("banlist ID out of range: %d", wire.Hash)
+	}
+	r.BanlistHash = uint32(wire.Hash)
+	return nil
+}
+
 type mycardWatchRoomJSON struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -931,9 +949,9 @@ func ParseMyCardWatchJSON(raw []byte) ([]RoomInfo, error) {
 // FetchRooms queries live EDOPro JSON rooms, MyCard watch rooms, or returns SrvPro quick-join presets.
 func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, string, error) {
 	if srv.IsSrvPro() && strings.EqualFold(srv.RoomListType, "preset_only") {
-		label := "Quick-Join Presets (TCP Verified)"
+		label := "Quick-join presets · TCP"
 		if srv.IsWebSocket() {
-			label = "Quick-Join Presets (WebSocket)"
+			label = "Quick-join presets · WebSocket"
 		}
 		return PresetsForServer(srv), label, nil
 	}
@@ -958,7 +976,10 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 				defer resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					if body, berr := io.ReadAll(io.LimitReader(resp.Body, 4<<20)); berr == nil {
-						if watchRooms, perr := ParseMyCardWatchJSON(body); perr == nil && len(watchRooms) > 0 {
+						if watchRooms, perr := ParseMyCardWatchJSON(body); perr == nil {
+							if len(watchRooms) == 0 {
+								return PresetsForServer(srv), "No live duels · Quick-join presets", nil
+							}
 							return watchRooms, fmt.Sprintf("MyCard Watch List (%d live duels)", len(watchRooms)), nil
 						}
 					}
@@ -1019,7 +1040,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	var parsed edoproRoomListResp
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		if srv.IsSrvPro() {
-			return SrvProPresets(), "SrvPro Quick-Join Fallback", nil
+			return PresetsForServer(srv), "Invalid room list · Quick-join presets", nil
 		}
 		return nil, "", err
 	}
@@ -1027,7 +1048,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	rooms := ParseEDOProRoomsJSON(parsed.Rooms, db)
 
 	if len(rooms) == 0 && srv.IsSrvPro() {
-		return SrvProPresets(), "SrvPro Quick-Join Rooms", nil
+		return PresetsForServer(srv), "No live rooms · Quick-join presets", nil
 	}
 	return rooms, fmt.Sprintf("%d live rooms", len(rooms)), nil
 }

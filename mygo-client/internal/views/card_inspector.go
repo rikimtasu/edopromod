@@ -955,7 +955,11 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	artW := float32(102) * scale
 	artH := float32(148) * scale
 	portrait := a.duelLayout() != data.LayoutArena && ui.Current().Size().Get().Height >= 680 && dc.Session != nil && dc.Session.Mode != "online"
-	if portrait {
+	if dc.RailTab.Get() == "log" && (compactDuel() || a.duelLayout() != data.LayoutArena) {
+		portrait = false
+		artH = 102 * scale
+		artW = artH * (59.0 / 86.0)
+	} else if portrait {
 		artH = min32(ui.Current().Size().Get().Height*0.32, 350)
 		artW = artH * (59.0 / 86.0)
 	}
@@ -1132,7 +1136,7 @@ func (dc *DuelController) renderDuelCardInspector(card *data.Card, fc *duel.Fiel
 	frameCol := cardFrameAccent(card.Type)
 	analysis := data.AnalyzeCard(card, a.GetDB())
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(theme.Sp2)).Children(func() {
 		// Frame accent top bar
 		renderCardFrameBar(card)
 
@@ -1191,7 +1195,7 @@ func (dc *DuelController) renderDuelCardInspector(card *data.Card, fc *duel.Fiel
 		}
 
 		// Scrollable PSCT breakdown (now includes Pendulum + Monster effects cleanly!)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(168)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			a.renderPSCTAnalysis(analysis, true)
 		})
 

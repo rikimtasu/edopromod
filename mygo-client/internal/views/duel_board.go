@@ -80,7 +80,7 @@ type DuelController struct {
 	// Side rail tab ("log", "lp", "tracker", or "chat"), log filter, + chat input
 	RailTab         *ui.Signal[string]
 	TrackerTab      *ui.Signal[string] // "my" or "opp"
-	LogFilter       *ui.Signal[string] // "all", "chain", "summon", "lp"
+	LogFilter       *ui.Signal[string] // "all", "battle", "chain", "summon", "lp"
 	ChatInput       *ui.Signal[string]
 	historyRecorded bool
 	linkedZones     map[duel.ZoneRef]bool
@@ -541,6 +541,8 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.LastConfig = cfg
 	dc.historyRecorded = false
 	dc.LogFilter.Set("all")
+	dc.ChatInput.Set("")
+	dc.App.DuelMobileSheet.Set(false)
 	dc.MenuCardKey.Set("")
 	dc.SelectedCard.Set(nil)
 	dc.DraggingCard.Set(nil)
@@ -660,21 +662,37 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		return
 
 	case "online":
-		sess, err := duel.StartOnlineWithDispatch(
-			db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
-			cfg.IsSrvPro, cfg.PlayerName, pDeck,
-			dc.bump,
-			dc.App.Dispatch,
-			cfg.CreateRoom,
-			cfg.SrvProVersion,
-		)
-		dc.Session = sess
-		dc.wireSessionAudio(sess)
-		if err != nil {
-			dc.App.DuelActive.Set(false)
-			dc.App.ShowToast("Online connect error: " + err.Error())
+		connect := func() {
+			sess, err := duel.StartOnlineWithDispatch(
+				db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
+				cfg.IsSrvPro, cfg.PlayerName, pDeck,
+				dc.bump,
+				dc.App.Dispatch,
+				cfg.CreateRoom,
+				cfg.SrvProVersion,
+			)
+			dc.App.uiDo(func() {
+				if dc.startSeq.Load() != seq || err != nil {
+					if sess != nil {
+						sess.Close()
+					}
+					if dc.startSeq.Load() == seq {
+						dc.App.DuelActive.Set(false)
+						dc.App.SwitchTab(TabServers)
+						dc.App.ShowToast("Connection failed: " + err.Error())
+					}
+					return
+				}
+				dc.Session = sess
+				dc.wireSessionAudio(sess)
+				dc.bump()
+			})
 		}
-		dc.bump()
+		if dc.App.Dispatch != nil {
+			go connect()
+		} else {
+			connect()
+		}
 		return
 	}
 
@@ -721,6 +739,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 			dc.App.DuelActive.Set(false)
 			dc.App.ShowToast("Failed starting Solo Duel: " + err.Error())
 			dc.App.SoloStatus.Set("Error: " + err.Error())
+			dc.App.SwitchTab(TabSolo)
 			return
 		}
 		sess.AutoSaveReplay = dc.App.SetAutoSaveReplay.Get()
@@ -749,8 +768,8 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	// boot ocgcore immediately on the first click while EDOPBot attaches asynchronously in the background.
 	canInstantStart := !cfg.CPUvsCPU && (cfg.GoFirstMode == "" || cfg.GoFirstMode == "first") &&
 		(botDeck != nil || duel.HasCachedBotDeck(cfg.BotArchetype, cfg.Format))
-	if cfg.BotEngine != "builtin" && cfg.Core != duel.CoreYGOPro && dc.App.Dispatch != nil && !canInstantStart {
-		dc.App.SoloStatus.Set("Starting EDOPBot...")
+	if dc.App.Dispatch != nil && (!canInstantStart || cfg.BotArchetype != "") {
+		dc.App.SoloStatus.Set("Preparing duel…")
 		go func() {
 			sess, err := duel.StartLocalSoloWithOptions(dc.App.Root, db, dc.App.DeckOpt, soloOpts, dc.bump)
 			dc.App.Dispatch(func() {
@@ -764,8 +783,11 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 }
 
 func (dc *DuelController) Leave() {
+	dc.startSeq.Add(1)
 	dc.stopHoldWatcher()
-	mode := ""
+	mode := dc.LastConfig.Mode
+	dc.ChatInput.Set("")
+	dc.App.SoloStatus.Set("")
 	if dc.Session != nil {
 		mode = dc.Session.Mode
 		dc.Session.Close()
@@ -871,6 +893,21 @@ func (dc *DuelController) Render() {
 			_ = dc.Version.Get()
 			_ = dc.App.Art.Version.Get()
 			if dc.Session == nil || dc.Session.State == nil {
+				if dc.App.DuelActive.Get() {
+					label := "Preparing duel…"
+					icon := theme.IconBot
+					if dc.LastConfig.Mode == "online" {
+						label = "Connecting to server…"
+						icon = theme.IconGlobe
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(16)).Children(func() {
+						ui.Icon(icon).Style(s.Width(30), s.Height(30), s.TextColor(theme.ColorAccentBright))
+						ui.Text(label).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(dc.LastConfig.Title).Style(s.FontSize(13), s.TextColor(theme.InkSecondary))
+						ui.Button(dc.App.T("common.cancel")).OnClick(dc.Leave)
+					})
+					return
+				}
 				dc.App.renderDuelPlaceholder()
 				return
 			}
@@ -931,8 +968,8 @@ func (dc *DuelController) Render() {
 								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
 								s.Align(s.Center), s.Justify(s.SpaceBetween),
 							).Children(func() {
-								ui.Text("Card & Duel Log").Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-								ui.Button("Close").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+								ui.Text(dc.App.T("duel.battle_log")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								ui.Button(dc.App.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 									dc.App.DuelMobileSheet.Set(false)
 								})
 							})
@@ -1287,10 +1324,16 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 								}
 							})
 						}
-						ui.Button(dc.App.T("duel.log")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-							dc.App.DuelMobileSheet.Set(!dc.App.DuelMobileSheet.Get())
-						})
 					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(5, 8), s.Radius(6),
+						s.Background(theme.AccentSubtle), s.BorderWidth(1), s.BorderColor(theme.ColorAccent.Alpha(0.48)),
+						s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.ColorAccent))).OnClick(func() {
+						dc.RailTab.Set("log")
+						dc.App.DuelMobileSheet.Set(true)
+					}).Children(func() {
+						ui.Icon(theme.IconHistory).Style(s.Width(14), s.Height(14), s.TextColor(theme.MillenniumGoldBright))
+						ui.Text(dc.App.T("duel.log")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					})
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 					ui.Button(dc.App.T("nav.settings")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -5411,39 +5454,38 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 		railW = s.Width(s.Fill)
 		borderEdge = s.BorderWidth(0)
 	}
-	ui.Column().Style(
+	rail := ui.Column().Style(
 		railW,
-		s.Grow(func() float32 {
-			if fullWidth {
-				return 1
-			}
-			return 0
-		}()),
-		s.Shrink(0),
-		s.Height(s.Fill),
+		s.MinHeight(0),
 		s.Background(theme.ColorSurface),
 		borderEdge,
 		s.BorderColor(theme.ColorBorder),
 		s.Padding(theme.Sp3),
 		s.Gap(theme.Sp2),
-	).Children(func() {
-		// 1. Pinned Top-Left Large Card Artwork Preview (classic EDOPro layout)
-		ui.Dynamic(func() {
+	)
+	if fullWidth {
+		rail = rail.Style(s.Grow(1))
+	} else {
+		rail = rail.Style(s.Shrink(0), s.Height(s.Fill))
+	}
+	rail.Children(func() {
+		// Keep the compact tabs above the preview, so changing tabs or
+		// selecting a card never moves the controls under the pointer.
+		preview := func() {
+			if fullWidth && dc.RailTab.Get() != "log" {
+				return
+			}
 			_ = dc.App.Art.Version.Get()
 			fc := dc.SelectedCard.Get()
 			var card *data.Card
 			if fc != nil && fc.Code != 0 && dc.App.GetDB() != nil {
 				card = dc.App.GetDB().Cards[fc.Code]
 			}
-			if fullWidth {
-				if card != nil {
-					dc.renderDuelCardInspector(card, fc)
-					ui.Divider()
-				}
-				return
-			}
 			dc.renderDuelCardHero(card, sc)
-		})
+		}
+		if !fullWidth {
+			ui.Dynamic(preview)
+		}
 
 		// 2. Classic EDOPro Tab Bar: Card | Log | LP | Deck (Chat is pinned & always visible below on desktop)
 		ui.Row().Style(
@@ -5461,13 +5503,13 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 				id, label string
 			}{
 				{"info", "Card"},
-				{"log", dc.App.T("duel.log")},
+				{"log", dc.App.T("duel.battle_log")},
 				{"lp", "LP"},
 				{"tracker", "Deck"},
 			}
 			if fullWidth {
-				// Compact mobile sheet already shows inspector above tabs, and includes Chat tab
-				tabs = append(tabs[1:], struct{ id, label string }{"chat", dc.App.T("duel.chat")})
+				tabs[1].label = dc.App.T("duel.log")
+				tabs = append(tabs, struct{ id, label string }{"chat", dc.App.T("duel.chat")})
 			}
 			for _, tab := range tabs {
 				tb := tab
@@ -5477,8 +5519,9 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 						cur = "info"
 					}
 					active := cur == tb.id
-					if fullWidth && cur == "info" && tb.id == "log" {
-						active = true
+					grow := float32(1)
+					if tb.id == "log" && !fullWidth {
+						grow = 2.1
 					}
 					bg := s.Transparent
 					fg := theme.TextSecondary
@@ -5486,9 +5529,9 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 						bg = theme.ColorAccent.Alpha(0.16)
 						fg = theme.MillenniumGoldBright
 					}
-					ui.Box().Style(
-						s.Grow(1), s.MinWidth(0),
-						s.Padding(7, 2),
+					ui.Row().Style(
+						s.Grow(grow), s.MinWidth(0),
+						s.Padding(7, 2), s.Gap(4),
 						s.Radius(4),
 						s.Background(bg),
 						s.Hover(s.Background(theme.ColorSurfaceHover)),
@@ -5498,19 +5541,25 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 					).OnClick(func() {
 						dc.RailTab.Set(tb.id)
 					}).Children(func() {
+						if tb.id == "log" {
+							ui.Icon(theme.IconHistory).Style(s.Width(14), s.Height(14), s.TextColor(fg), s.Shrink(0))
+						}
 						ui.Text(tb.label).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(fg), s.SingleLine(true))
 					})
 				})
 			}
 		})
 
+		if fullWidth {
+			ui.Dynamic(preview)
+		}
+
 		// 3. Active Tab Content (Card Info / Clean Play Log / LP Graph / Deck Tracker)
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
-				_ = dc.App.Art.Version.Get()
 				tab := dc.RailTab.Get()
-				if fullWidth && tab == "info" {
-					tab = "log"
+				if tab != "log" {
+					_ = dc.App.Art.Version.Get()
 				}
 				if !fullWidth && tab == "chat" {
 					tab = "info"
@@ -5522,7 +5571,11 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 					if fc != nil && fc.Code != 0 && dc.App.GetDB() != nil {
 						card = dc.App.GetDB().Cards[fc.Code]
 					}
-					dc.renderDuelCardInfoTab(card, fc)
+					if fullWidth && card != nil {
+						dc.renderDuelCardInspector(card, fc)
+					} else {
+						dc.renderDuelCardInfoTab(card, fc)
+					}
 				case "tracker":
 					dc.renderDeckTrackerTab(st)
 				case "chat":
@@ -5537,7 +5590,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 
 		// 4. Live Chat Dock at bottom of left sidebar — shown in Online matches (or when messages exist),
 		// reclaiming 190px of prime vertical space for Card Info & Play Log during Solo / Hand Test / Puzzle / Replay!
-		if !fullWidth && ((dc.Session != nil && dc.Session.Mode == "online") || len(st.Chat) > 0) {
+		if !fullWidth && !dc.Session.Lobby.InLobby && ((dc.Session.Mode == "online") || len(st.Chat) > 0) {
 			dc.renderDuelChatBox(st, true)
 		}
 		if !fullWidth && dc.App.duelLayout() != data.LayoutArena {
@@ -5547,13 +5600,6 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 }
 
 func (dc *DuelController) renderDuelChatBox(st *duel.DuelState, pinned bool) {
-	sendChat := func() {
-		txt := strings.TrimSpace(dc.ChatInput.Get())
-		if txt != "" && dc.Session != nil {
-			dc.ChatInput.Set("")
-			dc.Session.SendChat(txt)
-		}
-	}
 	boxAttrs := []s.Attr{
 		s.Width(s.Fill),
 		s.Gap(6),
@@ -5573,29 +5619,7 @@ func (dc *DuelController) renderDuelChatBox(st *duel.DuelState, pinned bool) {
 		boxAttrs = append(boxAttrs, s.Grow(1))
 	}
 	ui.Column().Style(boxAttrs...).Children(func() {
-		if pinned {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
-				ui.Text(dc.App.T("duel.chat")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-				if len(st.Chat) > 0 {
-					ui.Text(fmt.Sprintf("%d", len(st.Chat))).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
-				}
-			})
-		}
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				if len(st.Chat) == 0 {
-					ui.Text(dc.App.T("duel.no_messages")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
-					return
-				}
-				for _, m := range st.Chat {
-					ui.Text(m.Sender+": "+m.Text).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(theme.TextPrimary))
-				}
-			})
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
-			ui.TextInput(dc.ChatInput).Placeholder(dc.App.T("duel.chat_hint")).OnSubmit(sendChat).Style(s.Grow(1))
-			ui.Button(dc.App.T("common.send")).Style(s.Padding(4, 9), s.FontSize(11)).OnClick(sendChat)
-		})
+		dc.renderChat(st, dc.App.T("duel.chat"))
 	})
 }
 

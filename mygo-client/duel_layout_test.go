@@ -93,6 +93,30 @@ func TestBattleShots(t *testing.T) {
 		}
 		return
 	}
+	st.AddLogEvent(duel.LogTurn, 0, 0, "Turn 3")
+	st.Phase = duel.PhaseMain1
+	app.Art.GetSync(81439173)
+	st.AddLogEvent(duel.LogChain, 0, 81439173, "CL1: Player activated Foolish Burial")
+	st.AddLogEvent(duel.LogChain, 1, 14558127, "CL2: EDOPBot activated Ash Blossom & Joyous Spring")
+	st.AddLogEvent(duel.LogSummon, 0, attacker.Code, "Player summoned Blue-Eyes White Dragon")
+	st.Phase = duel.PhaseBattle
+	st.AddLogEvent(duel.LogPhase, 0, 0, st.PhaseFullName())
+	st.ApplyMessage(duel.MsgAttack, []byte{0, byte(duel.LocMZone), 1, 1, 1, byte(duel.LocMZone), 1, 1}, true)
+	dc.RailTab.Set("log")
+	dc.SelectedCard.Set(defender)
+	shot("log", 0)
+	app.SetDuelLayout.Set(data.LayoutEDOPro)
+	tr.Resize(1024, 700)
+	shot("log-narrow", 0)
+	app.SetDuelLayout.Set(data.LayoutArena)
+	tr.Resize(390, 844)
+	shot("log-button", 0)
+	app.DuelMobileSheet.Set(true)
+	shot("log-compact", 0)
+	app.DuelMobileSheet.Set(false)
+	tr.Resize(1280, 720)
+	dc.RailTab.Set("info")
+	dc.SelectedCard.Set(attacker)
 	dc.FX.PushAt(attack, start)
 	shot("aim", 350)
 	attack.Kind, attack.ATK = duel.VisualBattle, attacker.ATK

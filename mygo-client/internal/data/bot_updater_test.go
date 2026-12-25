@@ -58,6 +58,25 @@ func TestCompareSemver(t *testing.T) {
 	}
 }
 
+func TestBundledBotVersionWithBOM(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sidecars", "edopbot")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range botBinaryNames("") {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "version.json"), []byte("\ufeff"+`{"version":"v1.13.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if info, _, ok := LoadInstalledBotVersion(root); !ok || info.Version != "v1.13.0" {
+		t.Fatalf("version read as %+v", info)
+	}
+}
+
 func TestSelectPlatformBotAsset(t *testing.T) {
 	assets := []BotReleaseAsset{
 		{Name: "edopbot-v1.8.0-windows-amd64.zip", BrowserDownloadURL: "https://example/win.zip"},

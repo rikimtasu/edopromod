@@ -14,13 +14,13 @@ import (
 // renderStructuredPlayLog renders a clean, newest-first, scannable, clickable Play Log.
 func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(6), s.MinHeight(0)).Children(func() {
-		// Quick filter chips: All | Chain | Summon | LP
 		curFilter := dc.LogFilter.Get()
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Shrink(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(3), s.Shrink(0)).Children(func() {
 			for _, f := range []struct {
 				id, label string
 			}{
 				{"all", dc.App.T("duel.log_all")},
+				{"battle", dc.App.T("duel.log_battle")},
 				{"chain", dc.App.T("duel.log_chain")},
 				{"summon", dc.App.T("duel.log_summon")},
 				{"lp", dc.App.T("duel.log_lp")},
@@ -29,19 +29,20 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 				active := curFilter == flt.id
 				bg := theme.ColorCanvas
 				border := theme.ColorBorder
-				fg := theme.InkMuted
+				fg := theme.InkSecondary
 				if active {
 					bg = theme.AccentSubtle
 					border = theme.ColorAccent
 					fg = theme.ColorAccent
 				}
 				ui.Box().Style(
-					s.Padding(2, 8),
+					s.Padding(5, 5), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(bg),
 					s.BorderWidth(1),
 					s.BorderColor(border),
 					s.Radius(4),
 					s.Cursor(s.CursorPointer),
+					s.Hover(s.BorderColor(theme.ColorAccent.Alpha(0.7))),
 				).OnClick(func() {
 					dc.LogFilter.Set(flt.id)
 				}).Children(func() {
@@ -53,7 +54,7 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 		// Filter structured entries and skip raw technical bot/handshake lines.
 		var filtered []duel.LogEntry
 		for _, e := range st.LogEntries {
-			if isNoisyInternalLog(e) {
+			if e.Kind == duel.LogTurn || isNoisyInternalLog(e) {
 				continue
 			}
 			if matchesLogFilter(e.Kind, curFilter) {
@@ -64,167 +65,149 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 			filtered = filtered[len(filtered)-120:]
 		}
 
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-				if len(filtered) == 0 {
-					ui.Text(dc.App.T("duel.log_empty")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
-					return
-				}
-
-				// Show newest plays first so the latest action is always immediately readable at the top.
-				lastTurnShown := -1
-				for i := len(filtered) - 1; i >= 0; i-- {
-					ev := filtered[i]
-					if ev.Kind == duel.LogTurn {
-						continue
-					}
-					if ev.Turn > 0 && ev.Turn != lastTurnShown {
-						lastTurnShown = ev.Turn
-						turnOwner := turnOwnerForTurn(filtered, ev.Turn)
-						dc.renderLogTurnHeader(ev.Turn, turnOwner, st)
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			// Keep the scroll view mounted when a link changes the selection
+			// or a card thumbnail finishes loading.
+			ui.Dynamic(func() {
+				_ = dc.App.Art.Version.Get()
+				ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					if len(filtered) == 0 {
+						ui.Text(dc.App.T("duel.log_empty")).Style(s.FontSize(12), s.TextColor(theme.InkSecondary), s.Padding(8, 4))
+						return
 					}
 
-					if ev.Kind == duel.LogPhase {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 4)).Children(func() {
-							ui.Box().Style(
-								s.Padding(1, 5), s.Radius(3),
-								s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-							).Children(func() {
-								ui.Text(ev.Phase).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					// Show newest plays first so the latest action is always immediately readable at the top.
+					lastTurnShown := -1
+					for i := len(filtered) - 1; i >= 0; i-- {
+						ev := filtered[i]
+						if ev.Turn > 0 && ev.Turn != lastTurnShown {
+							lastTurnShown = ev.Turn
+							turnOwner := turnOwnerForTurn(st.LogEntries, ev.Turn)
+							dc.renderLogTurnHeader(ev.Turn, turnOwner, st)
+						}
+
+						if ev.Kind == duel.LogPhase {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 4)).Children(func() {
+								ui.Box().Style(
+									s.Padding(1, 5), s.Radius(3),
+									s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+								).Children(func() {
+									ui.Text(ev.Phase).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+								})
+								ui.Text(ev.Text).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 							})
-							ui.Text(ev.Text).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
-						})
-						continue
-					}
+							continue
+						}
 
-					badge, badgeCol := logKindBadge(ev.Kind, ev.Text, ev.SummonMethod)
-					sideCol := theme.ColorBorder
-					whoLbl := ""
-					switch ev.Player {
-					case 0:
-						sideCol = s.Hex("#3FA982")
-						whoLbl = "YOU"
-					case 1:
-						sideCol = s.Hex("#E06666")
-						whoLbl = "OPP"
+						dc.renderLogEntry(ev)
 					}
+				})
+			})
+		})
+	})
+}
 
-					clickable := ev.CardCode > 0
-					cardBox := ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(6, 8),
-						s.Radius(6),
-						s.Background(theme.ColorSurfaceRaised),
-						s.BorderWidth(0, 0, 0, 3),
-						s.BorderColor(sideCol.Alpha(0.85)),
-						s.Gap(5),
-					)
-					cardBox.Children(func() {
-						row := ui.Row().Style(
-							s.Width(s.Fill),
-							s.Align(s.Center),
-							s.Gap(7),
+func (dc *DuelController) renderLogEntry(ev duel.LogEntry) {
+	badge, badgeCol := logKindBadge(ev.Kind, ev.Text, ev.SummonMethod)
+	badgeCol = badgeCol.Mix(theme.ColorInk, 0.22)
+	sideCol := theme.ColorBorder
+	whoLbl := ""
+	switch ev.Player {
+	case 0:
+		sideCol = s.Hex("#64D7AF")
+		whoLbl = "YOU"
+	case 1:
+		sideCol = s.Hex("#FF8D94")
+		whoLbl = "OPP"
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Radius(6),
+		s.Background(theme.ColorSurfaceRaised),
+		s.BorderWidth(0, 0, 0, 3),
+		s.BorderColor(sideCol.Alpha(0.85)),
+	).Children(func() {
+		dc.logCardRow(ev.CardCode, ev.Player, 38, func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						ui.Box().Style(
+							s.Padding(1, 6),
 							s.Radius(4),
-							s.Hover(s.Background(theme.BgElevated)),
-						)
-						if clickable {
-							code := ev.CardCode
-							player := ev.Player
-							if player < 0 {
-								player = 0
-							}
-							row = row.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
-								dc.SelectedCard.Set(&duel.FieldCard{
-									Code: code,
-									Con:  player,
-									Pos:  duel.PosFaceUpAttack,
-								})
-							})
-						}
-						row.Children(func() {
-							if ev.CardCode > 0 && dc.App != nil && dc.App.Art != nil {
-								ui.Image(dc.App.Art.Get(ev.CardCode)).Fit(ui.Cover).Style(s.Width(22), s.Height(32), s.Radius(2), s.Shrink(0))
-							}
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
-									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-										ui.Box().Style(
-											s.Padding(1, 6),
-											s.Radius(4),
-											s.Background(badgeCol.Alpha(0.16)),
-										).Children(func() {
-											ui.Text(badge).Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(badgeCol))
-										})
-										if whoLbl != "" {
-											ui.Text(whoLbl).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(sideCol))
-										}
-									})
-									if ev.Phase != "" && ev.Turn > 0 {
-										ui.Text(ev.Phase).Style(s.FontSize(9), s.TextColor(theme.TextDim))
-									}
-								})
-								txtCol := theme.ColorInk
-								if ev.Kind == duel.LogMove || ev.Kind == duel.LogSystem {
-									txtCol = theme.InkSecondary
-								}
-								ui.Text(cleanLogText(ev.Text)).Style(s.FontSize(12), s.LineHeight(1.35), s.TextColor(txtCol))
-							})
+							s.Background(badgeCol.Alpha(0.16)),
+						).Children(func() {
+							ui.Text(badge).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(badgeCol))
 						})
-
-						// Nested Summon Materials (Master Duel-style indented material tree under Fusion/Synchro/Xyz/Link/Ritual/Tribute Summons)
-						if len(ev.Materials) > 0 {
-							ui.Column().Style(
-								s.Width(s.Fill),
-								s.Padding(3, 0, 1, 8),
-								s.BorderWidth(0, 0, 0, 2),
-								s.BorderColor(badgeCol.Alpha(0.55)),
-								s.Gap(3),
-							).Children(func() {
-								ui.Text(fmt.Sprintf("└ Materials (%d)", len(ev.Materials))).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.TextDim))
-								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
-									for _, mat := range ev.Materials {
-										m := mat
-										mPlayer := ev.Player
-										if mPlayer < 0 {
-											mPlayer = 0
-										}
-										chip := ui.Row().Style(
-											s.Align(s.Center),
-											s.Gap(4),
-											s.Padding(2, 5),
-											s.Radius(4),
-											s.Background(theme.BgElevated),
-											s.BorderWidth(1),
-											s.BorderColor(theme.ColorBorder),
-											s.Hover(s.BorderColor(badgeCol.Alpha(0.8))),
-										)
-										if m.Code > 0 {
-											chip = chip.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
-												dc.SelectedCard.Set(&duel.FieldCard{
-													Code: m.Code,
-													Con:  mPlayer,
-													Pos:  duel.PosFaceUpAttack,
-												})
-											})
-										}
-										chip.Children(func() {
-											if m.Code > 0 && dc.App != nil && dc.App.Art != nil {
-												ui.Image(dc.App.Art.Get(m.Code)).Fit(ui.Cover).Style(s.Width(14), s.Height(20), s.Radius(2), s.Shrink(0))
-											}
-											matLabel := m.Name
-											if matLabel == "" && m.Code > 0 {
-												matLabel = fmt.Sprintf("#%d", m.Code)
-											}
-											ui.Text(matLabel).Style(s.FontSize(10), s.TextColor(theme.InkSecondary), s.SingleLine(true))
-										})
-									}
-								})
-							})
+						if whoLbl != "" {
+							ui.Text(whoLbl).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(sideCol))
 						}
+					})
+					if ev.Phase != "" && ev.Turn > 0 {
+						ui.Text(ev.Phase).Style(s.FontSize(10.5), s.TextColor(theme.InkSecondary))
+					}
+				})
+				txtCol := theme.ColorInk
+				if ev.Kind == duel.LogMove || ev.Kind == duel.LogSystem {
+					txtCol = theme.InkSecondary
+				}
+				text := cleanLogText(ev.Text)
+				if ev.Target != nil {
+					text = ev.Target.AttackerName
+				}
+				ui.Text(text).Style(s.FontSize(12.5), s.LineHeight(1.32), s.TextColor(txtCol))
+			})
+		})
+
+		if target := ev.Target; target != nil {
+			dc.logCardRow(target.Code, target.Player, 26, func() {
+				ui.Text(dc.App.T("duel.log_target")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(badgeCol))
+				ui.Text(target.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(theme.ColorInk))
+			})
+		}
+		if len(ev.Materials) > 0 {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(3, 4, 3, 14),
+			).Children(func() {
+				ui.Text(dc.App.Tf("duel.log_materials", len(ev.Materials))).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+				for _, m := range ev.Materials {
+					dc.logCardRow(m.Code, ev.Player, 26, func() {
+						name := m.Name
+						if name == "" && m.Code > 0 {
+							name = fmt.Sprintf("#%d", m.Code)
+						}
+						ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(theme.InkSecondary))
 					})
 				}
 			})
+		}
+	})
+}
+
+// Use the recorded card, even after a field zone changes hands or empties.
+// Only rows with an inspectable card get a pointer and a chevron.
+func (dc *DuelController) logCardRow(code uint32, player int, height float32, content func()) {
+	row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7), s.Padding(5, 7), s.Radius(5))
+	accent := theme.InkSecondary
+	player = max(0, player)
+	if code != 0 {
+		row = row.Style(s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover))).OnClick(func() {
+			dc.SelectedCard.Set(&duel.FieldCard{Code: code, Con: player, Pos: duel.PosFaceUpAttack})
 		})
+		if selected := dc.SelectedCard.Get(); selected != nil && selected.Code == code && selected.Con == player {
+			accent = theme.MillenniumGoldBright
+			row = row.Style(s.Background(theme.AccentSubtle))
+		}
+	}
+	row.Children(func() {
+		if code != 0 {
+			ui.Image(dc.App.Art.Get(code)).Fit(ui.Contain).Style(s.Width(height*59/86), s.Height(height), s.Radius(2), s.Shrink(0))
+		}
+		content()
+		if code != 0 {
+			ui.Icon(theme.IconChevronRight).Style(s.Width(14), s.Height(14), s.Shrink(0), s.TextColor(accent))
+		}
 	})
 }
 
@@ -235,7 +218,7 @@ func (dc *DuelController) renderLogTurnHeader(turn int, player int, st *duel.Due
 		whoCol = s.Hex("#E06666")
 		whoTag = "OPPONENT"
 		if st != nil && st.PlayerNames[1] != "" {
-			whoTag = strings.ToUpper(st.PlayerNames[1])
+			whoTag = strings.ToUpper(dc.App.DisplayPlayerName(st.PlayerNames[1], true))
 		}
 	}
 	ui.Row().Style(
@@ -248,8 +231,10 @@ func (dc *DuelController) renderLogTurnHeader(turn int, player int, st *duel.Due
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 	).Children(func() {
-		ui.Text(fmt.Sprintf("TURN %d", turn)).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-		ui.Text(whoTag).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(whoCol))
+		ui.Text(dc.App.Tf("duel.turn_fmt", turn)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent), s.Shrink(0))
+		if player >= 0 {
+			ui.Text(whoTag).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(whoCol), s.SingleLine(true), s.MinWidth(0))
+		}
 	})
 }
 
@@ -259,7 +244,7 @@ func turnOwnerForTurn(entries []duel.LogEntry, turn int) int {
 			return e.Player
 		}
 	}
-	return 0
+	return -1
 }
 
 func isNoisyInternalLog(e duel.LogEntry) bool {
@@ -283,16 +268,15 @@ func matchesLogFilter(kind duel.LogKind, filter string) bool {
 	if filter == "" || filter == "all" {
 		return true
 	}
-	if kind == duel.LogTurn {
-		return true
-	}
 	switch filter {
+	case "battle":
+		return kind == duel.LogAttack || kind == duel.LogAttackNegated
 	case "chain":
 		return kind == duel.LogChain || kind == duel.LogNegate
 	case "summon":
-		return kind == duel.LogSummon || kind == duel.LogAttack
+		return kind == duel.LogSummon
 	case "lp":
-		return kind == duel.LogLP || kind == duel.LogAttack
+		return kind == duel.LogLP
 	default:
 		return true
 	}
@@ -319,7 +303,7 @@ func logKindBadge(kind duel.LogKind, text string, summonMethod string) (string, 
 		}
 	case duel.LogChain:
 		return "CHAIN", theme.DuelViolet
-	case duel.LogNegate:
+	case duel.LogNegate, duel.LogAttackNegated:
 		return "NEGATE", s.Hex("#E06666")
 	case duel.LogAttack:
 		return "ATTACK", s.Hex("#E07A5F")
