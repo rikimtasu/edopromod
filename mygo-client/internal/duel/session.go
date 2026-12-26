@@ -2406,7 +2406,9 @@ func encodeSumResponse(mustCount int, optIndices []int, compat bool) []byte {
 			buf[1+i] = uint8(i)
 		}
 		for i, idx := range sorted {
-			buf[1+mustCount+i] = uint8(mustCount + idx)
+			// select_with_sum_limit rejects optional indices >= len(select_cards);
+			// the leading must-card placeholders exist only to fill the total count.
+			buf[1+mustCount+i] = uint8(idx)
 		}
 		return buf
 	}
@@ -3404,6 +3406,7 @@ func (s *Session) pumpLocal() {
 			s.native.SetResponseInt(0)
 		}
 	}
+	continuePumping := !s.closed && s.native != nil && s.State.Winner < 0 && (s.State.CPUvsCPU || s.AutoPilot)
 	s.openingDone = true
 	s.pumping = false
 	cb := s.onChange
@@ -3411,6 +3414,9 @@ func (s *Session) pumpLocal() {
 
 	if cb != nil {
 		cb()
+	}
+	if continuePumping {
+		go s.pumpLocal()
 	}
 }
 

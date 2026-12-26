@@ -3,9 +3,13 @@
 package duel
 
 import (
+	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"edopromod/mygo-client/internal/data"
@@ -150,6 +154,49 @@ func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
 	}
 	if !hasPair("-scripts", scrDir) {
 		t.Fatalf("missing -scripts %s in %v", scrDir, args)
+	}
+	if !hasPair("-core", "ygopro") {
+		t.Fatalf("missing -core ygopro in %v", args)
+	}
+	if !hasPair("-core-dll", dllPath) {
+		t.Fatalf("missing -core-dll %s in %v", dllPath, args)
+	}
+}
+
+func TestStartBotBridgeYGOProRequiresCoreDLL(t *testing.T) {
+	root := t.TempDir()
+	scrDir := filepath.Join(root, "profiles", "ygopro", "script")
+	if err := os.MkdirAll(scrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scrDir, "constant.lua"), []byte("-- stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := StartBotBridge(ctx, BotBridgeConfig{Root: root, Core: CoreYGOPro})
+	if err == nil || !strings.Contains(err.Error(), "ygopro-core DLL") {
+		t.Fatalf("StartBotBridge without Fluorohydride DLL error = %v, want ygopro-core DLL error", err)
+	}
+}
+
+func TestEncodeClassicHostInfoRules(t *testing.T) {
+	flags, forbidden, rule := SoloFormatDuelRules("goat")
+	buf := EncodeClassicHostInfoWithRules(8000, true, flags, forbidden, rule)
+	if len(buf) != 32 {
+		t.Fatalf("expected 32-byte classic HostInfo, got %d", len(buf))
+	}
+	if buf[6] != 1 || buf[8] != 1 {
+		t.Fatalf("unexpected rule/no_shuffle bytes: %v", buf[4:9])
+	}
+	if got := binary.LittleEndian.Uint32(buf[12:16]); got != 8000 {
+		t.Fatalf("StartLP = %d, want 8000", got)
+	}
+	if got := binary.LittleEndian.Uint32(buf[20:24]); got != uint32(flags) {
+		t.Fatalf("DuelFlag = %#x, want %#x", got, uint32(flags))
+	}
+	if got := binary.LittleEndian.Uint32(buf[24:28]); got != forbidden {
+		t.Fatalf("ForbiddenTypes = %#x, want %#x", got, forbidden)
 	}
 }
 

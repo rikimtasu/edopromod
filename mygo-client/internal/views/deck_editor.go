@@ -1075,106 +1075,96 @@ func (a *App) renderCardPool(fullWidth bool) {
 			})
 		})
 
-		// Flat virtualized list (zero card chrome!)
+		// Virtualized card image grid for fast visual browsing and deck building.
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			ui.List(a.SearchResults, func(c *data.Card) uint32 { return c.ID }, func(c *data.Card, _ ui.ListRow) {
-				card := c
-				frameC := theme.CardFrameColor(card.Type)
-
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.Height(58),
-					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.BorderSubtle),
-					s.Align(s.Center),
-					s.Gap(8),
-					s.Padding(3, 8, 3, 0),
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.ColorSurfaceHover)),
-				).OnClick(func() {
-					a.InspectedCard.Set(card)
-				}).OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind != ui.PointerPress {
-						return
-					}
-					if ev.Button == 1 || (ev.Button == 0 && ev.Clicks == 2) {
-						a.InspectedCard.Set(card)
-						a.addCardToDeck(card.ID, false)
-					} else if ev.Button == 2 {
-						a.InspectedCard.Set(card)
-						a.addCardToDeck(card.ID, true)
-					}
-				}).Children(func() {
-					ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(frameC), s.Shrink(0))
-					ui.Dynamic(func() {
-						_ = a.Art.Version.Get()
-						ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(36), s.Height(52), s.Radius(2), s.Shrink(0))
-					})
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-						ui.Text(card.Name).Style(
-							s.FontSize(12),
-							s.FontWeight(s.Medium),
-							s.LineHeight(1.2),
-							s.TextColor(theme.TextPrimary),
-						)
-						ui.Text(card.CompactRowStats()).Style(
-							s.FontSize(10.5),
-							s.TextColor(theme.TextMuted),
-							s.SingleLine(true),
-						)
-					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
-						ui.Dynamic(func() {
-							_ = a.DeckVersion.Get()
-							if d := a.CurrentDeck.Get(); d != nil {
-								if cnt := d.CountCopies(a.GetDB(), card.ID); cnt > 0 {
-									ui.Text(fmt.Sprintf("×%d", cnt)).Style(
-										s.Font(theme.UIFontMono),
-										s.FontSize(11), s.FontWeight(s.Bold),
-										s.TextColor(theme.ColorAccentBright), s.Padding(0, 2),
-									)
-									ui.Box().Style(
-										s.Width(22), s.Height(22), s.Radius(5),
-										s.Background(theme.StatusCrimson.Alpha(0.14)),
-										s.Align(s.Center), s.Justify(s.Center),
-										s.Cursor(s.CursorPointer),
-										s.Hover(s.Background(theme.StatusCrimson.Alpha(0.28))),
-									).OnClick(func() {
-										a.InspectedCard.Set(card)
-										a.removeOneCopyFromDeck(card.ID)
-									}).Children(func() {
-										ui.Text("−").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.StatusCrimson))
-									})
+			ui.List(a.SearchGridRows, func(row []*data.Card) uint32 {
+				if len(row) == 0 || row[0] == nil {
+					return 0
+				}
+				return row[0].ID
+			}, func(row []*data.Card, _ ui.ListRow) {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Justify(s.Start), s.Gap(6), s.Padding(6, 5)).Children(func() {
+					for _, result := range row {
+						if result == nil {
+							continue
+						}
+						card := result
+						frameC := theme.CardFrameColor(card.Type)
+						ui.Column().Style(
+							s.Width(92), s.Shrink(0), s.Gap(3),
+							s.Padding(4), s.Radius(6),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
+							s.Hover(s.Background(theme.ColorSurfaceHover)),
+						).Children(func() {
+							ui.Box().Style(
+								s.Width(s.Fill), s.Height(124), s.Radius(4), s.Overflow(s.Clip),
+								s.Background(theme.ColorCanvas),
+								s.BorderWidth(1), s.BorderColor(frameC),
+								s.Cursor(s.CursorPointer),
+							).OnClick(func() {
+								a.InspectedCard.Set(card)
+							}).OnPointer(func(ev ui.PointerEvent) {
+								if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+									a.InspectedCard.Set(card)
+									a.addCardToDeck(card.ID, false)
+								} else if ev.Kind == ui.PointerPress && ev.Button == 2 {
+									a.InspectedCard.Set(card)
+									a.addCardToDeck(card.ID, true)
 								}
-							}
+							}).Children(func() {
+								ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								ui.Dynamic(func() {
+									_ = a.DeckVersion.Get()
+									if d := a.CurrentDeck.Get(); d != nil {
+										if count := d.CountCopies(a.GetDB(), card.ID); count > 0 {
+											ui.Box().Style(
+												s.Position(s.Absolute), s.Top(3), s.Right(3),
+												s.Padding(1, 4), s.Radius(4),
+												s.Background(theme.ColorCanvas.Alpha(0.9)),
+												s.Cursor(s.CursorPointer),
+											).OnClick(func() {
+												a.InspectedCard.Set(card)
+												a.removeOneCopyFromDeck(card.ID)
+											}).Children(func() {
+												ui.Text(fmt.Sprintf("×%d", count)).Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+											})
+										}
+									}
+								})
+							})
+							ui.Text(card.Name).Style(
+								s.Width(s.Fill), s.Height(28), s.FontSize(10),
+								s.FontWeight(s.Medium), s.LineHeight(1.15),
+								s.TextColor(theme.TextPrimary), s.Overflow(s.Clip),
+							)
+							ui.Text(card.CompactRowStats()).Style(s.Width(s.Fill), s.FontSize(9), s.TextColor(theme.TextMuted), s.SingleLine(true))
+							ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Box().Style(
+									s.Grow(1), s.Height(23), s.Radius(4), s.Background(theme.ColorSurfaceRaised),
+									s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(theme.AccentSubtle)),
+								).OnClick(func() {
+									a.InspectedCard.Set(card)
+									a.addCardToDeck(card.ID, false)
+								}).Children(func() {
+									ui.Text("+ Main").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+								})
+								ui.Box().Style(
+									s.Width(26), s.Height(23), s.Radius(4), s.Background(theme.ColorSurfaceRaised),
+									s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(theme.BlueSubtle)),
+								).OnClick(func() {
+									a.InspectedCard.Set(card)
+									a.addCardToDeck(card.ID, true)
+								}).Children(func() {
+									ui.Text("S").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.CatBlue))
+								})
+							})
 						})
-						ui.Box().Style(
-							s.Width(24), s.Height(22), s.Radius(5),
-							s.Background(theme.ColorSurfaceRaised),
-							s.Align(s.Center), s.Justify(s.Center),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(theme.AccentSubtle)),
-						).OnClick(func() {
-							a.InspectedCard.Set(card)
-							a.addCardToDeck(card.ID, false)
-						}).Children(func() {
-							ui.Text("+").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
-						})
-						ui.Box().Style(
-							s.Width(22), s.Height(22), s.Radius(5),
-							s.Background(theme.ColorSurfaceRaised),
-							s.Align(s.Center), s.Justify(s.Center),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(theme.BlueSubtle)),
-						).OnClick(func() {
-							a.InspectedCard.Set(card)
-							a.addCardToDeck(card.ID, true)
-						}).Children(func() {
-							ui.Text("S").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.CatBlue))
-						})
-					})
+					}
 				})
-			}).RowHeight(68).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}).RowHeight(220).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
 }

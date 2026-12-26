@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
@@ -31,6 +32,7 @@ type EdopbotPaths struct {
 	IndexerExe      string
 	CDBPath         string
 	ScriptsDir      string
+	CoreDLLPath     string
 	LflistsDir      string
 	IndexDB         string
 	DeckTypesPath   string
@@ -174,6 +176,16 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 		args = append(args, "-go-first=false")
 	}
 	args = append(args, "-think", fmt.Sprintf("%dms", thinkMs))
+	if isYGOPro {
+		dllPath := strings.TrimSpace(paths.CoreDLLPath)
+		if dllPath == "" {
+			dllPath = FindYGOProCoreDLL(cfg.Root)
+		}
+		args = append(args, "-core", "ygopro")
+		if dllPath != "" {
+			args = append(args, "-core-dll", dllPath)
+		}
+	}
 
 	if strings.TrimSpace(cfg.BotArchetype) != "" {
 		args = append(args, "-autobuild", strings.TrimSpace(cfg.BotArchetype), "-format", format)
@@ -271,7 +283,7 @@ func EncodeHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, f
 }
 
 // EncodeClassicHostInfoWithRules encodes the 32-byte classic YGOPro HostInfo wire struct with custom Master Rule flags.
-func EncodeClassicHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, duelRule uint8) []byte {
+func EncodeClassicHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, forbiddenTypes uint32, duelRule uint8) []byte {
 	if startLP == 0 {
 		startLP = 8000
 	}
@@ -295,6 +307,7 @@ func EncodeClassicHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags ui
 	buf[17] = 1 // draw_count
 	binary.LittleEndian.PutUint16(buf[18:20], 0)
 	binary.LittleEndian.PutUint32(buf[20:24], uint32(duelFlags))
+	binary.LittleEndian.PutUint32(buf[24:28], forbiddenTypes)
 	return buf
 }
 
@@ -337,15 +350,16 @@ func DecodeUpdateDeck(payload []byte, db *data.CardDB) *data.Deck {
 
 // BotBridge hosts a loopback-only EDOPro server for a managed edopbot.exe process.
 type BotBridge struct {
-	mu       sync.Mutex
-	listener net.Listener
-	conn     net.Conn
-	cmd      *exec.Cmd
-	job      *sidecarJob
-	closed   bool
-	doneCh   chan struct{}
-	respCh   chan []byte
-	onLog    func(string)
+	mu        sync.Mutex
+	listener  net.Listener
+	conn      net.Conn
+	cmd       *exec.Cmd
+	job       *sidecarJob
+	closed    bool
+	doneCh    chan struct{}
+	respCh    chan []byte
+	onLog     func(string)
+	responses atomic.Uint64
 
 	BotName    string
 	BotDeck    *data.Deck
@@ -362,6 +376,11 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		} else {
 			return nil, fmt.Errorf("missing Fluorohydride card scripts under profiles/ygopro/script")
 		}
+		dllPath := FindYGOProCoreDLL(cfg.Root)
+		if dllPath == "" {
+			return nil, fmt.Errorf("missing Fluorohydride ygopro-core DLL under profiles/ygopro")
+		}
+		paths.CoreDLLPath = dllPath
 		profile := filepath.Join(cfg.Root, "profiles", "ygopro")
 		cdb := filepath.Join(profile, "cards.cdb")
 		if st, err := os.Stat(cdb); err == nil && !st.IsDir() {
@@ -550,7 +569,7 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 			}
 			hostPayload := EncodeHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.ForbiddenTypes, cfg.DuelRule)
 			if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
-				hostPayload = EncodeClassicHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.DuelRule)
+				hostPayload = EncodeClassicHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.ForbiddenTypes, cfg.DuelRule)
 			}
 			if err := b.sendFrame(STOCJoinGame, hostPayload); err != nil {
 				return err
@@ -684,6 +703,7 @@ func (b *BotBridge) readLoop(conn net.Conn) {
 		}
 		switch proto {
 		case CTOSResponse:
+			b.responses.Add(1)
 			cp := append([]byte(nil), payload...)
 			select {
 			case b.respCh <- cp:
@@ -726,6 +746,9 @@ func (b *BotBridge) SendUpdateData(player, loc uint8, rawQuery []byte) error {
 	copy(body[3:], rawQuery)
 	return b.sendFrame(STOCGameMsg, body)
 }
+
+// ResponseCount returns how many CTOS_RESPONSE packets edopbot has sent on this bridge.
+func (b *BotBridge) ResponseCount() uint64 { return b.responses.Load() }
 
 // WaitResponse waits for edopbot's next CTOS_RESPONSE packet up to timeout.
 func (b *BotBridge) WaitResponse(timeout time.Duration) ([]byte, error) {

@@ -259,6 +259,7 @@ type App struct {
 	InspectorDossierOpen *ui.Signal[bool]
 	SearchSort           *ui.Signal[string]
 	SearchResults        *ui.Signal[[]*data.Card]
+	SearchGridRows       *ui.Signal[[][]*data.Card]
 	DeckDirty            *ui.Signal[bool]
 
 	// Hand Test Settings Dialog (Vanilla EDOPro parity + Custom Starting Hand)
@@ -757,6 +758,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		InspectorDossierOpen: ui.NewSignal(false),
 		SearchSort:           ui.NewSignal("Name"),
 		SearchResults:        newSliceSignal([]*data.Card{}),
+		SearchGridRows:       newSliceSignal([][]*data.Card{}),
 		DeckDirty:            ui.NewSignal(false),
 		HandTestOpen:         ui.NewSignal(false),
 		HandTestHand:         ui.NewSignal("5"),
@@ -1716,6 +1718,15 @@ func (a *App) RunSearch() {
 		res = favRes
 	}
 	a.SearchResults.Set(res)
+	gridRows := make([][]*data.Card, 0, (len(res)+2)/3)
+	for i := 0; i < len(res); i += 3 {
+		end := i + 3
+		if end > len(res) {
+			end = len(res)
+		}
+		gridRows = append(gridRows, res[i:end])
+	}
+	a.SearchGridRows.Set(gridRows)
 }
 
 // Manual refresh also rechecks the selected duel service. Preset lists

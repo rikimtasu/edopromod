@@ -326,7 +326,7 @@ func TestMsgSelectSumMustSelectAndRitualMinimality(t *testing.T) {
 		t.Fatalf("unexpected native sum response: %x", nat)
 	}
 	cmp := encodeSumResponse(st.ActivePrompt.MustCount, botOpt, true)
-	if len(cmp) != 3 || cmp[0] != 2 || cmp[1] != 0 || cmp[2] != 1 {
+	if len(cmp) != 3 || cmp[0] != 2 || cmp[1] != 0 || cmp[2] != 0 {
 		t.Fatalf("unexpected compat sum response: %x", cmp)
 	}
 
