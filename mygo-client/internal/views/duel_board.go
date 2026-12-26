@@ -2996,6 +2996,16 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 			dc.handlePlaceClick(st, con, loc, seq)
 			return
 		}
+		// In Battle Phase, click an opponent monster after selecting your attacker
+		// to attack that exact target without requiring a drag gesture.
+		if st.ActivePrompt.Kind == duel.PromptBattleCmd && con == 1 && loc == duel.LocMZone {
+			if act, ok := selectedAttackAction(st, dc.MenuCardKey.Get()); ok {
+				dc.PendingAttackTarget = &duel.ZoneRef{Con: con, Loc: loc, Seq: seq}
+				dc.MenuCardKey.Set("")
+				dc.executeAction(st, act)
+				return
+			}
+		}
 		// Allow clicking glowing target cards directly on the 3D field during target selection!
 		if isPromptChoice {
 			// When multiple effects or multiple Xyz Overlay materials share this same slot,
@@ -5893,7 +5903,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 					}
 					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(300)).Children(func() {
 						ui.Row().Style(s.Wrap(true), s.Gap(10), s.Justify(s.Center), s.Padding(4, 0)).Children(func() {
-							for _, ch := range pr.Cards {
+							for _, ch := range stablePromptChoices(pr.Cards) {
 								c := ch
 								picked := st.SelectedIdxs[c.Index]
 								bCol := theme.BorderDefault
@@ -6813,6 +6823,31 @@ func (dc *DuelController) handleDirectFieldChoiceClick(st *duel.DuelState, c due
 		}
 		dc.bump()
 	}
+}
+
+// stablePromptChoices gives each engine choice a fixed visual slot even if a
+// prompt is rebuilt after the local selected-card set changes.
+func stablePromptChoices(choices []duel.CardChoice) []duel.CardChoice {
+	ordered := append([]duel.CardChoice(nil), choices...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Index < ordered[j].Index })
+	return ordered
+}
+
+func selectedAttackAction(st *duel.DuelState, key string) (duel.ActionOption, bool) {
+	if st == nil || st.ActivePrompt.Kind != duel.PromptBattleCmd || key == "" {
+		return duel.ActionOption{}, false
+	}
+	var con, seq int
+	var loc uint32
+	if _, err := fmt.Sscanf(key, "%d:%d:%d", &con, &loc, &seq); err != nil || con != 0 || loc != duel.LocMZone || seq < 0 {
+		return duel.ActionOption{}, false
+	}
+	for _, action := range st.ActionsForCard(con, loc, seq) {
+		if action.Category == 8 {
+			return action, true
+		}
+	}
+	return duel.ActionOption{}, false
 }
 
 func (dc *DuelController) choiceCardName(st *duel.DuelState, c duel.CardChoice) string {

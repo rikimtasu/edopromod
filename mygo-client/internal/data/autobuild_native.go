@@ -19,8 +19,10 @@ var (
 		14558127, // Ash Blossom & Joyous Spring
 		23434538, // Maxx "C"
 		42141493, // Mulcharmy Fuwalos
+		84192580, // Mulcharmy Purulia
 		10045474, // Infinite Impermanence
 		97268402, // Effect Veiler
+		59438930, // Ghost Ogre & Snow Rabbit
 		94145021, // Droll & Lock Bird
 		27204311, // Nibiru, the Primal Being
 	}
@@ -101,6 +103,10 @@ func legalMaxCopies(code uint32, db *CardDB, bl *Banlist) int {
 // ApplyStaplePackage adds legal copies from a named competitive package into Main (or Side)
 // while respecting the active Banlist and target deck size.
 func ApplyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain int) (int, string) {
+	return applyStaplePackage(d, db, bl, pkg, targetMain, nil)
+}
+
+func applyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain int, metaCounts map[uint32]int) (int, string) {
 	if d == nil || db == nil {
 		return 0, "No active deck or card database"
 	}
@@ -142,7 +148,12 @@ func ApplyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain
 	label := "Staple"
 	switch pkg {
 	case PackageHandtraps:
-		list = handtrapPackageCodes
+		list = append([]uint32(nil), handtrapPackageCodes...)
+		if len(metaCounts) > 0 {
+			sort.SliceStable(list, func(i, j int) bool {
+				return metaCardBonus(list[i], metaCounts) > metaCardBonus(list[j], metaCounts)
+			})
+		}
 		label = "Handtrap"
 	case PackageBreakers:
 		list = breakerPackageCodes
@@ -599,6 +610,22 @@ func computeComboBudgets(totalSlots, n int) []int {
 // When casual/pure is true, builds a strict, purer archetype (or pure combination) deck
 // with zero generic staples and fair per-archetype slot budgeting.
 func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, nil, "")
+}
+
+// AutoBuildArchetypeNativeWithTCGMeta uses a dated sample of curated YGOPRODeck
+// TCG tournament lists to order observed Main Deck staples in competitive builds.
+func AutoBuildArchetypeNativeWithTCGMeta(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, tcgMetaStapleCounts, tcgMetaBuildReport())
+}
+
+// AutoBuildArchetypeNativeWithOCGMeta ranks competitive OCG builds against a
+// dated sample of curated YGOPRODeck OCG tournament lists.
+func AutoBuildArchetypeNativeWithOCGMeta(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, ocgMetaStapleCounts, ocgMetaBuildReport())
+}
+
+func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool, metaCounts map[uint32]int, metaReport string) (*Deck, string) {
 	if db == nil {
 		return nil, "Card database not loaded"
 	}
@@ -662,6 +689,9 @@ func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 			roleScore += 10
 		case RoleGarnet:
 			roleScore -= 8
+		}
+		if len(metaCounts) > 0 && !pure && !c.IsExtra() {
+			roleScore += metaCardBonus(c.ID, metaCounts)
 		}
 		// Bridge cards that belong to 2+ archetypes in a combination get a strong synergy boost.
 		bridgeBonus := (len(matchedTerms) - 1) * 35
@@ -783,7 +813,11 @@ func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 
 	// Competitive mode: fill remaining Main slots with legal Handtrap + Anti-HT staples.
 	if !pure && len(d.Main) < targetMain {
-		_, _ = ApplyStaplePackage(d, db, bl, PackageHandtraps, targetMain)
+		if len(metaCounts) > 0 {
+			_, _ = applyStaplePackage(d, db, bl, PackageHandtraps, targetMain, metaCounts)
+		} else {
+			_, _ = ApplyStaplePackage(d, db, bl, PackageHandtraps, targetMain)
+		}
 		if len(d.Main) < targetMain {
 			_, _ = ApplyStaplePackage(d, db, bl, PackageAntiHT, targetMain)
 		}
@@ -909,6 +943,9 @@ func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Native Auto-Build (%s)\nQuery: %s\nMain: %d · Extra: %d · Side: %d", mode, strings.Join(terms, " + "), len(d.Main), len(d.Extra), len(d.Side))
+	if len(metaCounts) > 0 && !pure {
+		b.WriteString(metaReport)
+	}
 	if nTerms > 1 {
 		b.WriteString("\nCombination Breakdown:")
 		for i, term := range terms {

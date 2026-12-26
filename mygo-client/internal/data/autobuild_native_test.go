@@ -1,6 +1,9 @@
 package data
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func buildMiniTestDB() *CardDB {
 	db := &CardDB{
@@ -69,6 +72,60 @@ func TestAutoBuildArchetypeNativeAndDiffAndSidePlans(t *testing.T) {
 	if len(plans) == 0 {
 		t.Fatalf("expected auto-generated side plans when Side Deck is non-empty")
 	}
+}
+
+func TestTCGMetaBuildUsesObservedStaplesAndReportsSources(t *testing.T) {
+	db := buildMiniTestDB()
+	db.Cards[42141493] = &Card{ID: 42141493, Name: "Mulcharmy Fuwalos", NameEN: "Mulcharmy Fuwalos", Type: TypeMonster | TypeEffect}
+	db.Cards[84192580] = &Card{ID: 84192580, Name: "Mulcharmy Purulia", NameEN: "Mulcharmy Purulia", Type: TypeMonster | TypeEffect}
+	db.Sorted = append(db.Sorted, db.Cards[42141493], db.Cards[84192580])
+
+	deck, report := AutoBuildArchetypeNativeWithTCGMeta("Blue-Eyes", db, nil, 40, 0, false)
+	if deck == nil {
+		t.Fatal("expected a TCG meta build")
+	}
+	if !containsCard(deck.Main, 42141493) || !containsCard(deck.Main, 84192580) {
+		t.Fatalf("expected the observed Mulcharmy staples in the TCG Main Deck, got %v", deck.Main)
+	}
+	if !strings.Contains(report, "YGOPRODeck") || !strings.Contains(report, "primite-blue-eyes-751111") {
+		t.Fatalf("expected report to include clickable source evidence, got %q", report)
+	}
+	if metaCardBonus(42141493, tcgMetaStapleCounts) <= metaCardBonus(14558127, tcgMetaStapleCounts) {
+		t.Fatal("observed Fuwalos frequency should rank above a staple absent from the sample")
+	}
+	if metaCardBonus(84192580, tcgMetaStapleCounts) != 8 {
+		t.Fatalf("expected Purulia Main Deck evidence score from two sampled lists, got %d", metaCardBonus(84192580, tcgMetaStapleCounts))
+	}
+}
+
+func TestOCGMetaBuildUsesOCGStaplesAndReportsOCGSources(t *testing.T) {
+	db := buildMiniTestDB()
+	db.Cards[23434538] = &Card{ID: 23434538, Name: `Maxx "C"`, NameEN: `Maxx "C"`, Type: TypeMonster | TypeEffect}
+	db.Cards[42141493] = &Card{ID: 42141493, Name: "Mulcharmy Fuwalos", NameEN: "Mulcharmy Fuwalos", Type: TypeMonster | TypeEffect}
+	db.Sorted = append(db.Sorted, db.Cards[23434538], db.Cards[42141493])
+
+	deck, report := AutoBuildArchetypeNativeWithOCGMeta("Blue-Eyes", db, nil, 40, 0, false)
+	if deck == nil {
+		t.Fatal("expected an OCG meta build")
+	}
+	if !containsCard(deck.Main, 23434538) || !containsCard(deck.Main, 42141493) {
+		t.Fatalf("expected the observed OCG staples in the Main Deck, got %v", deck.Main)
+	}
+	if !strings.Contains(report, "OCG meta evidence") || !strings.Contains(report, "harpie-amazoness-750784") {
+		t.Fatalf("expected report to include OCG-specific source evidence, got %q", report)
+	}
+	if metaCardBonus(23434538, ocgMetaStapleCounts) != 36 {
+		t.Fatalf("expected Maxx C in all nine sampled OCG Main Decks, got score %d", metaCardBonus(23434538, ocgMetaStapleCounts))
+	}
+}
+
+func containsCard(cards []uint32, code uint32) bool {
+	for _, card := range cards {
+		if card == code {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAutoBuildComboUnlimitedAndPureArchetype(t *testing.T) {

@@ -1784,7 +1784,7 @@ func (a *App) renderDeckAIModal() {
 				q := a.effectiveDeckAIQuery()
 				terms := data.ParseArchetypeComboTerms(q)
 				pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
-				if q != "" && (pure || len(terms) >= 3) {
+				if q != "" && (pure || a.DeckAIFormat.Get() == "tcg" || a.DeckAIFormat.Get() == "ocg" || len(terms) >= 3) {
 					a.runOfflineNativeAutoBuildWithPure(pure)
 					return
 				}
@@ -2114,7 +2114,15 @@ func (a *App) runOfflineNativeAutoBuildWithPure(pure bool) {
 		a.runNativeCompleteDeck()
 		return
 	}
-	out, rep := data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, pure)
+	var out *data.Deck
+	var rep string
+	if !pure && a.DeckAIFormat.Get() == "tcg" {
+		out, rep = data.AutoBuildArchetypeNativeWithTCGMeta(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, false)
+	} else if !pure && a.DeckAIFormat.Get() == "ocg" {
+		out, rep = data.AutoBuildArchetypeNativeWithOCGMeta(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, false)
+	} else {
+		out, rep = data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, pure)
+	}
 	if out == nil {
 		a.DeckAIReport.Set(rep)
 		a.ShowToast(rep)
