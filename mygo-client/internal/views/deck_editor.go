@@ -1113,7 +1113,10 @@ func (a *App) renderCardPool(fullWidth bool) {
 									a.addCardToDeck(card.ID, true)
 								}
 							}).Children(func() {
-								ui.Image(a.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								ui.Image(func() ui.ImageSource {
+									_ = a.Art.Version.Get()
+									return a.Art.Get(card.ID)
+								}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 								ui.Dynamic(func() {
 									_ = a.DeckVersion.Get()
 									if d := a.CurrentDeck.Get(); d != nil {
