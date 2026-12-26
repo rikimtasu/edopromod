@@ -267,6 +267,7 @@ const (
 	VisualWin
 	VisualBattle
 	VisualAttackDisabled
+	VisualPosChange
 )
 
 // VisualEvent carries structured animation metadata from DuelState to the GPU VFX layer.
@@ -279,9 +280,11 @@ type VisualEvent struct {
 	FromCon  int
 	FromLoc  uint32
 	FromSeq  int
+	FromPos  uint32
 	ToCon    int
 	ToLoc    uint32
 	ToSeq    int
+	ToPos    uint32
 	Amount   int
 	LinkNo   int
 	Turn     int
@@ -1688,8 +1691,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			if uint32(prev.loc) != 0 {
 				s.emitVisual(VisualEvent{
 					Kind: VisualMove, Code: card.Code, CardName: s.cardName(card.Code),
-					FromCon: pPrev, FromLoc: prevBaseLoc, FromSeq: int(prev.seq),
-					ToCon: pCurr, ToLoc: currBaseLoc, ToSeq: int(curr.seq),
+					FromCon: pPrev, FromLoc: prevBaseLoc, FromSeq: int(prev.seq), FromPos: prev.pos,
+					ToCon: pCurr, ToLoc: currBaseLoc, ToSeq: int(curr.seq), ToPos: curr.pos,
 				})
 			}
 			break
@@ -1765,8 +1768,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				}
 				s.emitVisual(VisualEvent{
 					Kind: VisualMove, Code: visCode, CardName: visName,
-					FromCon: pPrev, FromLoc: fromLoc, FromSeq: int(prev.seq),
-					ToCon: pCurr, ToLoc: toLoc, ToSeq: int(curr.seq),
+					FromCon: pPrev, FromLoc: fromLoc, FromSeq: int(prev.seq), FromPos: prev.pos,
+					ToCon: pCurr, ToLoc: toLoc, ToSeq: int(curr.seq), ToPos: curr.pos,
 				})
 			}
 		}
@@ -1781,6 +1784,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if s.Phase == PhaseDamage && s.DamageSubStep == DamageSubStart && (prevPos&PosFaceDown != 0) && (newPos&PosFaceUp != 0) {
 			s.DamageSubStep = DamageSubBeforeCalc
 		}
+		visCode := uint32(0)
 		if fc := s.getCard(con, loc, seq); fc != nil {
 			prevCode := fc.Code
 			if prevCode == 0 {
@@ -1791,6 +1795,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				if con == 1 && prevCode != 0 {
 					s.SetKnownZoneCard(con, loc, seq, prevCode)
 				}
+				// Preserve the public card art for the face-up -> face-down flip animation.
+				visCode = prevCode
 			} else if newPos&PosFaceUp != 0 {
 				s.ClearKnownZoneCard(con, loc, seq)
 			}
@@ -1802,9 +1808,27 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 					fc.Code = code
 				}
 				s.fillStats(fc)
+				if visCode == 0 {
+					visCode = fc.Code
+				}
 			}
+		} else if newPos&PosFaceUp != 0 {
+			visCode = code
 		}
 		s.emitAudio("flip", "")
+		if prevPos != newPos && (loc == LocMZone || loc == LocSZone) {
+			visName := ""
+			if visCode != 0 {
+				visName = s.cardName(visCode)
+			}
+			s.emitVisual(VisualEvent{
+				Kind:     VisualPosChange,
+				Code:     visCode,
+				CardName: visName,
+				FromCon:  con, FromLoc: loc, FromSeq: seq, FromPos: prevPos,
+				ToCon:    con, ToLoc: loc, ToSeq: seq, ToPos: newPos,
+			})
+		}
 
 	case MsgSet:
 		code := r.u32()

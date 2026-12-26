@@ -14,9 +14,13 @@ import (
 // Normalized against the event lifetime, so the face, label and field artwork
 // stay in sync when the duel speed changes.
 const (
-	summonHold    = 0.38
-	summonLanding = 0.61
-	summonEnd     = 0.68
+	summonHold        = 0.38
+	summonLanding     = 0.61
+	summonEnd         = 0.68
+	moveLandingStart  = 0.78
+	moveLandingEnd    = 0.92
+	posChangeFadeIn   = 0.84
+	posChangeFadeDone = 0.94
 )
 
 func isSummon(k duel.VisualEventKind) bool {
@@ -46,6 +50,31 @@ func (fx *DuelFX) hasSummon(con, seq int, code uint32) bool {
 	return false
 }
 
+// hasSlotTransition reports whether a field slot currently has an active
+// summon reveal, incoming card flight (VisualMove), or in-place flip/rotation
+// (VisualPosChange) so the static board card can yield cleanly until handoff.
+func (fx *DuelFX) hasSlotTransition(con int, loc uint32, seq int, code uint32) bool {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	now := fx.fixedNow
+	for _, it := range fx.events {
+		if !now.IsZero() && !it.cutoff.IsZero() && !now.Before(it.cutoff) {
+			continue
+		}
+		switch it.ev.Kind {
+		case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
+			if loc == duel.LocMZone && code != 0 && it.ev.ToCon == con && it.ev.ToSeq == seq && it.ev.Code == code {
+				return true
+			}
+		case duel.VisualMove, duel.VisualPosChange:
+			if (loc == duel.LocMZone || loc == duel.LocSZone) && it.ev.ToCon == con && it.ev.ToLoc == loc && it.ev.ToSeq == seq {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (fx *DuelFX) summonOpacity(p *ui.Painter, con, seq int, code uint32) float32 {
 	if p.ReduceMotion() || fx.suppressHeavy() {
 		return 1
@@ -56,6 +85,10 @@ func (fx *DuelFX) summonOpacity(p *ui.Painter, con, seq int, code uint32) float3
 	if now.IsZero() {
 		now = p.Now()
 	}
+	return fx.summonOpacityLocked(p, now, con, seq, code)
+}
+
+func (fx *DuelFX) summonOpacityLocked(p *ui.Painter, now time.Time, con, seq int, code uint32) float32 {
 	// Only the current center preview owns a slot. If a chain or another
 	// summon takes over mid-flight, immediately restore the previous card.
 	for i := len(fx.events) - 1; i >= 0; i-- {
@@ -76,6 +109,56 @@ func (fx *DuelFX) summonOpacity(p *ui.Painter, con, seq int, code uint32) float3
 		return clamp01((t - summonLanding) / (summonEnd - summonLanding))
 	}
 	return 1
+}
+
+// slotOpacity hides or cross-fades the stationary field card while an overlay
+// summon, incoming VisualMove flight, or VisualPosChange flip/rotation owns
+// that zone, preventing cards from teleporting or duplicating mid-animation.
+func (fx *DuelFX) slotOpacity(p *ui.Painter, con int, loc uint32, seq int, code uint32) float32 {
+	if p.ReduceMotion() {
+		return 1
+	}
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	now := fx.fixedNow
+	if now.IsZero() {
+		now = p.Now()
+	}
+	opacity := float32(1)
+	if loc == duel.LocMZone && code != 0 && !fx.suppressHeavy() {
+		opacity = min32(opacity, fx.summonOpacityLocked(p, now, con, seq, code))
+	}
+	if loc != duel.LocMZone && loc != duel.LocSZone {
+		return opacity
+	}
+	for i := len(fx.events) - 1; i >= 0; i-- {
+		it := fx.events[i]
+		if now.Before(it.start) || (!it.cutoff.IsZero() && !now.Before(it.cutoff)) {
+			continue
+		}
+		if it.ev.ToCon != con || it.ev.ToLoc != loc || it.ev.ToSeq != seq {
+			continue
+		}
+		switch it.ev.Kind {
+		case duel.VisualPosChange:
+			t := float32(now.Sub(it.start)) / float32(it.duration)
+			if t < posChangeFadeDone {
+				if fx.fixedNow.IsZero() {
+					p.AnimationFrame()
+				}
+				opacity = min32(opacity, clamp01((t-posChangeFadeIn)/(posChangeFadeDone-posChangeFadeIn)))
+			}
+		case duel.VisualMove:
+			t := float32(now.Sub(it.start)) / float32(it.duration)
+			if t < moveLandingEnd {
+				if fx.fixedNow.IsZero() {
+					p.AnimationFrame()
+				}
+				opacity = min32(opacity, clamp01((t-moveLandingStart)/(moveLandingEnd-moveLandingStart)))
+			}
+		}
+	}
+	return opacity
 }
 
 // Measure the same element the player sees. Near and far rows have different

@@ -217,6 +217,12 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 	case duel.VisualMove:
 		dur = 610 * time.Millisecond
 		accent = theme.ColorAccent
+	case duel.VisualPosChange:
+		dur = 520 * time.Millisecond
+		accent = theme.DuelCyan
+		if ev.ToCon == 1 {
+			accent = theme.DuelCrimson
+		}
 	case duel.VisualDestroy:
 		dur = 660 * time.Millisecond
 		accent = theme.ColorInk
@@ -248,7 +254,9 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 		// MSG_MOVE can precede MSG_SUMMONING by a fraction of a second.
 		// Stop the travelling copy as soon as the centered reveal takes over.
 		endMove := isSummon(ev.Kind) && old.ev.Kind == duel.VisualMove && old.ev.ToCon == ev.ToCon && old.ev.ToLoc == ev.ToLoc && old.ev.ToSeq == ev.ToSeq && old.ev.Code == ev.Code
-		if endAim || endMove {
+		// Replace an older flip/position change on the same slot if another change or summon arrives.
+		endPosChange := (ev.Kind == duel.VisualPosChange || isSummon(ev.Kind)) && old.ev.Kind == duel.VisualPosChange && old.ev.ToCon == ev.ToCon && old.ev.ToLoc == ev.ToLoc && old.ev.ToSeq == ev.ToSeq
+		if endAim || endMove || endPosChange {
 			if !now.After(old.start) {
 				continue
 			}
@@ -584,8 +592,10 @@ func (fx *DuelFX) paintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 						card.ev.ToSeq -= count - 1 - n
 						card.ev.Code = 0
 					}
-					fx.paintFlightTrail(p, r, card, u, reduce, anchor)
+					fx.paintFlightTrail(p, r, card, u, reduce, anchor, zones)
 				}
+			case duel.VisualPosChange:
+				fx.paintPosChange(p, r, it, t, reduce, anchor, zones)
 			case duel.VisualDestroy:
 				fx.paintDestroyShatter(p, r, it, t, reduce, anchor)
 			case duel.VisualChain:
@@ -749,7 +759,7 @@ func clampDrawCount(ev duel.VisualEvent) int {
 	return max(1, min(5, ev.Amount, ev.ToSeq+1))
 }
 
-func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32)) {
+func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32), zones map[duel.ZoneRef]ui.Element) {
 	sx, sy := anchor(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)
 	tx, ty := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 
@@ -769,7 +779,7 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	head := u * u * (3 - 2*u)
 	px, py := path(head)
 	lift := float32(math.Sin(float64(head) * math.Pi))
-	fade := clamp01(t/0.09) * clamp01((1-t)/0.22)
+	fade := clamp01(t/0.07) * clamp01((0.98-t)/0.14)
 	lastX, lastY := px, py
 	for i := 1; i <= 9; i++ {
 		v := float32(i) / 10
@@ -784,17 +794,65 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 		p.StrokePath(circlePath(tx, ty, (19+23*land)*unit), 2*unit, it.accent.Alpha(0.8*(1-land)))
 	}
 
-	ch := (68 + lift*23) * unit
-	cw := ch * (59.0 / 86.0)
+	fromDef := it.ev.FromLoc == duel.LocMZone && (it.ev.FromPos&duel.PosDefense != 0)
+	toDef := it.ev.ToLoc == duel.LocMZone && (it.ev.ToPos&duel.PosDefense != 0)
+	defaultH := 68 * unit
+	defaultW := defaultH * (59.0 / 86.0)
+	startW, startH := defaultW, defaultH
+	endW, endH := defaultW, defaultH
+	if zones != nil {
+		if zone, ok := zones[zoneAnchorRef(it.ev.FromCon, it.ev.FromLoc, it.ev.FromSeq)]; ok {
+			if zw, zh := summonSize(zone, fromDef); zw > 0 && zh > 0 {
+				startW, startH = zw, zh
+			}
+		}
+		if zone, ok := zones[zoneAnchorRef(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)]; ok {
+			if zw, zh := summonSize(zone, toDef); zw > 0 && zh > 0 {
+				endW, endH = zw, zh
+			}
+		}
+	}
+	liftScale := 1 + 0.16*lift
+	cw := (startW + (endW-startW)*head) * liftScale
+	ch := (startH + (endH-startH)*head) * liftScale
+
 	back := it.ev.Code == 0
 	if !back && it.ev.Kind == duel.VisualDraw {
 		// Reveal known draws edge-on at the top of the arc.
 		flip := float32(math.Cos(math.Pi * float64(clamp01((u-0.26)/0.42))))
 		back = flip > 0
 		cw *= max32(0.04, float32(math.Abs(float64(flip))))
+	} else if it.ev.Kind == duel.VisualMove {
+		fromDown := it.ev.FromPos&duel.PosFaceDown != 0
+		if it.ev.FromPos == 0 {
+			fromDown = it.ev.FromLoc == duel.LocDeck || it.ev.FromLoc == duel.LocExtra || (it.ev.FromLoc == duel.LocHand && it.ev.FromCon == 1)
+		}
+		toDown := it.ev.ToPos&duel.PosFaceDown != 0
+		if it.ev.ToPos == 0 {
+			toDown = it.ev.Code == 0
+		}
+		if it.ev.Code != 0 && fromDown != toDown {
+			flip := float32(math.Cos(math.Pi * float64(clamp01((u-0.22)/0.44))))
+			if flip >= 0 {
+				back = fromDown
+			} else {
+				back = toDown
+			}
+			cw *= max32(0.04, float32(math.Abs(float64(flip))))
+		} else {
+			back = toDown || it.ev.Code == 0
+		}
 	}
 	cardBox := ui.Rect{X: px - cw*0.5, Y: py - ch*0.5, W: cw, H: ch}
-	rot := clampFloat(dx/(900*unit), -0.25, 0.25) * lift
+	startRot := float32(0)
+	if fromDef {
+		startRot = -math.Pi / 2
+	}
+	endRot := float32(0)
+	if toDef {
+		endRot = -math.Pi / 2
+	}
+	rot := startRot + (endRot-startRot)*head + clampFloat(dx/(900*unit), -0.25, 0.25)*lift
 	p.Transform(rotateAround(px, py, rot), func() {
 		if lift > 0.05 {
 			shY := lift * 14
@@ -813,6 +871,104 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 			}
 		}
 		p.Border(cardBox, it.accent.Alpha(fade), 1.5, 4)
+	})
+}
+
+// paintPosChange renders an EDOPro-style in-place card flip and/or ATK<->DEF
+// 90-degree rotation with a subtle vertical lift and specular reveal glint.
+func (fx *DuelFX) paintPosChange(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32), zones map[duel.ZoneRef]ui.Element) {
+	cx, cy := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
+	unit := clampFloat(min32(r.W/940, r.H/800), 0.56, 1.4)
+	if reduce {
+		p.StrokePath(circlePath(cx, cy, (22+18*t)*unit), 2, it.accent.Alpha(1-t))
+		return
+	}
+
+	fromDown := it.ev.FromPos&duel.PosFaceDown != 0
+	toDown := it.ev.ToPos&duel.PosFaceDown != 0
+	flipsFace := fromDown != toDown
+	fromDef := it.ev.ToLoc == duel.LocMZone && (it.ev.FromPos&duel.PosDefense != 0)
+	toDef := it.ev.ToLoc == duel.LocMZone && (it.ev.ToPos&duel.PosDefense != 0)
+
+	u := clamp01(t / 0.84)
+	ease := u * u * (3 - 2*u)
+	lift := float32(math.Sin(float64(ease) * math.Pi))
+	fade := clamp01((0.96 - t) / 0.12)
+	if fade <= 0 {
+		return
+	}
+
+	defaultH := min32(r.W/10, r.H/8.6)
+	defaultW := defaultH * (59.0 / 86.0)
+	startW, startH := defaultW, defaultH
+	endW, endH := defaultW, defaultH
+	if zones != nil {
+		if zone, ok := zones[zoneAnchorRef(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)]; ok {
+			if zw, zh := summonSize(zone, fromDef); zw > 0 && zh > 0 {
+				startW, startH = zw, zh
+			}
+			if zw, zh := summonSize(zone, toDef); zw > 0 && zh > 0 {
+				endW, endH = zw, zh
+			}
+		}
+	}
+	liftScale := 1 + 0.14*lift
+	w := (startW + (endW-startW)*ease) * liftScale
+	h := (startH + (endH-startH)*ease) * liftScale
+
+	showBack := toDown
+	if flipsFace {
+		flipCos := float32(math.Cos(math.Pi * float64(ease)))
+		if flipCos >= 0 {
+			showBack = fromDown
+		} else {
+			showBack = toDown
+		}
+		w *= max32(0.04, float32(math.Abs(float64(flipCos))))
+	}
+	if !showBack && it.ev.Code == 0 {
+		showBack = true
+	}
+
+	startRot := float32(0)
+	if fromDef {
+		startRot = -math.Pi / 2
+	}
+	endRot := float32(0)
+	if toDef {
+		endRot = -math.Pi / 2
+	}
+	rot := startRot + (endRot-startRot)*ease
+
+	if flipsFace && !toDown && ease > 0.45 {
+		ringU := clamp01((ease - 0.45) / 0.55)
+		p.StrokePath(circlePath(cx, cy, (20+28*ringU)*unit), 2.2*unit, it.accent.Alpha(0.75*(1-ringU)*fade))
+	}
+
+	box := ui.Rect{X: cx - w*0.5, Y: cy - h*0.5 - lift*8*unit, W: w, H: h}
+	p.Transform(rotateAround(cx, cy-lift*8*unit, rot), func() {
+		shOff := (4 + 10*lift) * unit
+		p.Fill(ui.Rect{X: box.X + 3*lift*unit, Y: box.Y + shOff, W: box.W, H: box.H}, theme.ColorCanvas.Alpha(0.5*fade), 4)
+		p.Fill(box, theme.ColorSurface.Alpha(0.95*fade), 4)
+		if fx.art != nil {
+			bm := fx.art.CardBack()
+			if !showBack {
+				bm = fx.art.Get(it.ev.Code)
+			}
+			if bm != nil {
+				p.Clip(box, 3, func() {
+					paintFadingCard(p, bm, box, fade)
+					if flipsFace && !toDown && ease >= 0.50 && ease < 0.88 {
+						glint := (ease - 0.50) / 0.38
+						x := box.X + box.W*(glint*1.6-0.2)
+						var shine ui.Path
+						shine.MoveTo(x, box.Y).LineTo(x+box.W*0.18, box.Y).LineTo(x-box.W*0.28, box.Y+box.H).LineTo(x-box.W*0.46, box.Y+box.H).Close()
+						p.FillPath(&shine, theme.ColorInk.Alpha(0.22*(1-glint)*fade))
+					}
+				})
+			}
+		}
+		p.Border(box, it.accent.Alpha(0.85*fade), 1.6, 4)
 	})
 }
 

@@ -543,12 +543,30 @@ func TestVisualTargetAndMoveArrowsAndSelectChainSpeCount(t *testing.T) {
 
 	foundMove := false
 	for _, ev := range events {
-		if ev.Kind == VisualMove && ev.FromLoc == LocHand && ev.ToLoc == LocMZone && ev.ToSeq == 2 {
+		if ev.Kind == VisualMove && ev.FromLoc == LocHand && ev.ToLoc == LocMZone && ev.ToSeq == 2 && ev.ToPos == PosFaceUpAttack {
 			foundMove = true
 		}
 	}
 	if !foundMove {
-		t.Fatalf("expected VisualMove from Hand to MZone[2], got %+v", events)
+		t.Fatalf("expected VisualMove from Hand to MZone[2] with ToPos=PosFaceUpAttack, got %+v", events)
+	}
+
+	// 1b. MSG_POS_CHANGE emits VisualPosChange with FromPos/ToPos and preserves face-up art when flipping face-down.
+	events = nil
+	var pc []byte
+	binary.LittleEndian.PutUint32(u32[:], 89631139)
+	pc = append(pc, u32[:]...)
+	pc = append(pc, 0, uint8(LocMZone), 2, uint8(PosFaceUpAttack), uint8(PosFaceDownDefense))
+	st.ApplyMessage(MsgPosChange, pc, false)
+	foundPosChange := false
+	for _, ev := range events {
+		if ev.Kind == VisualPosChange && ev.ToCon == 0 && ev.ToLoc == LocMZone && ev.ToSeq == 2 &&
+			ev.FromPos == PosFaceUpAttack && ev.ToPos == PosFaceDownDefense && ev.Code == 89631139 {
+			foundPosChange = true
+		}
+	}
+	if !foundPosChange {
+		t.Fatalf("expected VisualPosChange for ATK -> FaceDownDefense flip, got %+v", events)
 	}
 
 	// 2. MSG_CHAINING + MSG_BECOME_TARGET records ChainLink.Targets and emits VisualTarget arrow

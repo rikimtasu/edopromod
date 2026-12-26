@@ -546,7 +546,8 @@ func NormalizeDBProfile(p DBProfile) DBProfile {
 	}
 }
 
-// HasYGOProProfileDB reports whether profiles/ygopro contains any .cdb or lflist.conf files.
+// HasYGOProProfileDB reports whether profiles/ygopro or the bundled mycard/ygopro-database
+// provides YGOPro .cdb or lflist.conf files.
 func HasYGOProProfileDB(root string) bool {
 	ygoDir := filepath.Join(root, "profiles", "ygopro")
 	for _, pat := range []string{
@@ -555,6 +556,7 @@ func HasYGOProProfileDB(root string) bool {
 		filepath.Join(ygoDir, "lflist.conf"),
 		filepath.Join(ygoDir, "expansions", "lflist.conf"),
 		filepath.Join(ygoDir, "lflists", "*.conf"),
+		filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"),
 	} {
 		if matches, err := filepath.Glob(pat); err == nil && len(matches) > 0 {
 			return true
@@ -732,7 +734,14 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	if profile == DBProfileYGOPro {
 		ygoDir := filepath.Join(root, "profiles", "ygopro")
 		db.loadStrings(filepath.Join(ygoDir, "strings.conf"))
-		db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
+		if !IsJapaneseLang(lang) && !IsChineseLang(lang) {
+			// Restore English YGOPro !system and !setname strings when profiles/ygopro/strings.conf
+			// comes from the upstream Chinese ygopro-room repo; prefer ETag-synced profiles/ygopro/config/strings.conf last.
+			db.loadStrings(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "strings.conf"))
+			db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
+		} else {
+			db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
+		}
 	} else {
 		if matches, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "strings.conf")); err == nil {
 			for _, m := range matches {
@@ -765,7 +774,12 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 				}
 			}
 		}
-		// Graceful fallback to base cards.cdb when profiles/ygopro has no .cdb yet.
+		// Prefer the bundled mycard/ygopro-database English CDB when profiles/ygopro has no .cdb yet
+		// so Fluorohydride scripts get matching YGOPro setcodes (e.g. Yummy 0x1ca) and str1..str16 tables.
+		if len(cdbFiles) == 0 {
+			addIfNew(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"))
+		}
+		// Graceful fallback to base cards.cdb only when no YGOPro CDB is installed anywhere.
 		if len(cdbFiles) == 0 {
 			addIfNew(filepath.Join(root, "expansions", "cards.cdb"))
 		}

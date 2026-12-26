@@ -71,6 +71,10 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 			_, _ = w.Write(puzzlesZip)
 		case r.URL.Path == "/ja/cards.cdb":
 			_, _ = w.Write([]byte("SQLite format 3\x00dummy-ja"))
+		case r.URL.Path == "/ygopro/cards.cdb":
+			_, _ = w.Write([]byte("SQLite format 3\x00dummy-ygopro-en"))
+		case r.URL.Path == "/ygopro/strings.conf":
+			_, _ = w.Write([]byte("!system 1 Normal Summon\n!setname 0x1ca Yummy\n"))
 		case strings.HasPrefix(r.URL.Path, "/dist/"):
 			_, _ = w.Write([]byte("dummy-asset-" + r.URL.Path))
 		case strings.HasPrefix(r.URL.Path, "/delta-raw/"):
@@ -80,6 +84,14 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+
+	defaults := DefaultBootstrapSources()
+	if !strings.HasSuffix(defaults.YGOProCDBURL, "/locales/en-US/cards.cdb") {
+		t.Fatalf("unexpected default YGOProCDBURL: %q", defaults.YGOProCDBURL)
+	}
+	if !strings.HasSuffix(defaults.YGOProStringsURL, "/locales/en-US/strings.conf") {
+		t.Fatalf("unexpected default YGOProStringsURL: %q", defaults.YGOProStringsURL)
+	}
 
 	root := t.TempDir()
 	if !NeedsInitialBootstrap(root) {
@@ -93,6 +105,8 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 		LFListsZip:       srv.URL + "/lflists.zip",
 		EDOProScriptsZip: srv.URL + "/scripts.zip",
 		PuzzlesZip:       srv.URL + "/puzzles.zip",
+		YGOProCDBURL:     srv.URL + "/ygopro/cards.cdb",
+		YGOProStringsURL: srv.URL + "/ygopro/strings.conf",
 		JapaneseCDBURL:   srv.URL + "/ja/cards.cdb",
 		DeltaRawBase:     srv.URL + "/delta-raw/",
 	}
@@ -118,6 +132,10 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 	// Verify key files exist in expected runtime locations.
 	mustExist := []string{
 		"expansions/cards.cdb",
+		"profiles/ygopro/cards.cdb",
+		"profiles/ygopro/.cards.cdb.etag",
+		"profiles/ygopro/config/strings.conf",
+		"profiles/ygopro/config/.strings.conf.etag",
 		"config/strings.conf",
 		"config/mappings.json",
 		"config/languages/ja/cards.cdb",
@@ -154,8 +172,8 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 	if res3.Skipped || res3.Failed != 0 || res3.Downloaded != 0 {
 		t.Fatalf("expected forced ETag re-sync to get 304 for all assets, got %+v", res3)
 	}
-	if etagHits.Load() < 8 {
-		t.Fatalf("expected >= 8 ETag 304 hits, got %d", etagHits.Load())
+	if etagHits.Load() < 10 {
+		t.Fatalf("expected >= 10 ETag 304 hits, got %d", etagHits.Load())
 	}
 
 	// Custom user BGM in a scene folder must never be overwritten or supplemented.

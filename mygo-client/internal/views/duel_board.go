@@ -3072,18 +3072,19 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		w, h := fieldCardSize(slotW, slotH, isDefRotated)
 		cardLeft := (slotW - w) * 0.5
 		cardTop := (slotH - h) * 0.5
+		useSlotFade := st.Winner < 0 && dc.FX != nil && dc.FX.hasSlotTransition(con, loc, seq, card.Code)
 		renderCardBody := func() {
-			if loc == duel.LocMZone && card.IsFaceUp() && st.Winner < 0 && dc.FX != nil && dc.FX.hasSummon(con, seq, card.Code) {
-				// Fade the stationary artwork in as the overlay reaches the slot.
+			if useSlotFade {
+				// Fade the stationary artwork in as the overlay flight, flip, or summon reaches the slot.
 				// The zone continues to own input, metadata and target markers.
 				code := card.Code
 				ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-					paintFadingCard(p, bm, r, dc.FX.summonOpacity(p, con, seq, code))
+					paintFadingCard(p, bm, r, dc.FX.slotOpacity(p, con, loc, seq, code))
 				})
 			} else {
 				ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 			}
-			if knownMemCode != 0 {
+			if knownMemCode != 0 && !useSlotFade {
 				// Known-Card Zone Memory ghost overlay: shows remembered card art cleanly inside the face-down back.
 				ui.Box().Style(
 					s.Position(s.Absolute),
@@ -3097,6 +3098,11 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 				})
 			}
 		}
+		cardShadow := s.BoxShadow{Y: 4, Blur: 8, Color: s.RGBA(0, 0, 0, 0.72)}
+		if useSlotFade {
+			// Overlay animation draws its own elevated shadow until handoff completes.
+			cardShadow = s.BoxShadow{}
+		}
 		if isDefRotated {
 			// Position at exact geometric center of the zone square so -90 deg rotation stays dead-center.
 			ui.Box().Style(
@@ -3107,7 +3113,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 				s.Height(h),
 				s.Radius(3),
 				s.Rotate(-90),
-				s.Shadow(s.BoxShadow{Y: 4, Blur: 8, Color: s.RGBA(0, 0, 0, 0.72)}),
+				s.Shadow(cardShadow),
 			).Children(renderCardBody)
 		} else {
 			ui.Box().Style(
@@ -3118,7 +3124,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 				s.Height(h),
 				s.Radius(3),
 				s.Overflow(s.Clip),
-				s.Shadow(s.BoxShadow{Y: 4, Blur: 8, Color: s.RGBA(0, 0, 0, 0.72)}),
+				s.Shadow(cardShadow),
 			).Children(renderCardBody)
 		}
 

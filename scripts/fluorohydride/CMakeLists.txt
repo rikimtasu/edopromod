@@ -39,7 +39,7 @@ foreach(unit gframe game file_system deck_manager data_manager replay netserver 
   file(READ "${server}/${unit}.cpp" text)
   if(unit STREQUAL game)
     string(REPLACE "deckManager.LoadLFList();" "deckManager.LoadLFList();\n#ifdef YGOPRO_SERVER_MODE\n\tconst auto expected = std::getenv(\"EDOPROMOD_ROOM_HASH\");\n\tif(!expected || (game_info.lflist == 0 && (deckManager._lfList.empty() || deckManager._lfList[0].hash != std::strtoul(expected, nullptr, 10)))) return;\n#endif" text "${text}")
-    string(REPLACE "dataManager.LoadDB(\"cards.cdb\");" "if(!dataManager.LoadDB(\"cards.cdb\") && !dataManager.LoadDB(\"../../expansions/cards.cdb\")) return;" text "${text}")
+    string(REPLACE "dataManager.LoadDB(\"cards.cdb\");" "if(!dataManager.LoadDB(\"cards.cdb\") && !dataManager.LoadDB(\"../../config/languages/ja/locales/en-US/cards.cdb\") && !dataManager.LoadDB(\"../../expansions/cards.cdb\")) return;" text "${text}")
     string(REPLACE "constexpr unsigned int listen_ip = INADDR_ANY;" "const unsigned int listen_ip = std::getenv(\"EDOPROMOD_ROOM_PUBLIC\") ? INADDR_ANY : INADDR_LOOPBACK;" text "${text}")
     if(NOT text MATCHES "EDOPROMOD_ROOM_HASH" OR NOT text MATCHES "EDOPROMOD_ROOM_PUBLIC")
       message(FATAL_ERROR "Check upstream room initialization before updating")

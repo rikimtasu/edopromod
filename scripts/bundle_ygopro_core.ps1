@@ -28,3 +28,55 @@ foreach ($part in @(
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
     [IO.File]::WriteAllText($dest, $rev)
 }
+
+# Bundle the Fluorohydride English cards.cdb and strings.conf into profiles/ygopro/
+# so clean installs and offline launches match ygopro-core/ygopro-scripts immediately.
+$bootstrapPath = Join-Path $root 'mygo-client\internal\data\bootstrap.go'
+$enCdbUrl = ''
+$enStrUrl = ''
+if (Test-Path $bootstrapPath) {
+    $m = [regex]::Match((Get-Content -Raw $bootstrapPath), 'jaURL\s*:=\s*"([^"]+)"')
+    if ($m.Success) {
+        $enCdbUrl = $m.Groups[1].Value.Replace('ja-JP', 'en-US')
+        $enStrUrl = $enCdbUrl.Replace('cards.cdb', 'strings.conf')
+    }
+}
+$dbAssets = @(
+    @{
+        Name     = 'cards.cdb'
+        Url      = $enCdbUrl
+        LocalSrc = Join-Path $root 'build\gframe\config\languages\ja\locales\en-US\cards.cdb'
+        Target   = Join-Path $profile 'cards.cdb'
+    },
+    @{
+        Name     = 'strings.conf'
+        Url      = $enStrUrl
+        LocalSrc = Join-Path $root 'build\gframe\config\languages\ja\locales\en-US\strings.conf'
+        Target   = Join-Path $profile 'config\strings.conf'
+    }
+)
+foreach ($asset in $dbAssets) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $asset.Target) | Out-Null
+    $bundled = $false
+    if (!$Offline -and $asset.Url) {
+        $tmp = "$($asset.Target).tmp"
+        try {
+            Invoke-WebRequest -Uri $asset.Url -OutFile $tmp -UseBasicParsing -TimeoutSec 60
+            if ((Test-Path $tmp) -and (Get-Item $tmp).Length -gt 0) {
+                Move-Item -Force $tmp $asset.Target
+                $bundled = $true
+            }
+        } catch {
+            if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
+            Write-Warning "Failed to download $($asset.Name): $_"
+        }
+    }
+    if (!$bundled) {
+        if (Test-Path $asset.LocalSrc) {
+            Copy-Item -Force $asset.LocalSrc $asset.Target
+            $bundled = $true
+        } else {
+            throw "Could not bundle $($asset.Name): download failed/skipped and local fallback $($asset.LocalSrc) was not found."
+        }
+    }
+}

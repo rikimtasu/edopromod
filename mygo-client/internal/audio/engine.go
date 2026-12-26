@@ -107,10 +107,18 @@ type Engine struct {
 	player *oto.Player
 }
 
+const (
+	// Hardware audio buffer duration and per-player ring buffer size tuned for
+	// low-latency SFX (~45ms total) without underruns on Windows WASAPI/WinMM.
+	hardwareBufferDuration = 25 * time.Millisecond
+	playerBufferBytes      = 4096 // 1024 stereo int16 frames (~23.2ms at 44.1kHz)
+)
+
 // NewEngine creates and starts the pure-Go audio engine rooted at EDOProMod's runtime directory.
 func NewEngine(root string, cfg Config) *Engine {
 	e := newBaseEngine(root, cfg, false)
 	go e.startHardware()
+	go e.PreloadSFX()
 	return e
 }
 
@@ -140,6 +148,51 @@ func newBaseEngine(root string, cfg Config, headless bool) *Engine {
 	return e
 }
 
+// PreloadSFX decodes all discovered SFX files into memory so first-time triggers
+// enqueue immediately without waiting on disk I/O or audio decoding.
+func (e *Engine) PreloadSFX() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	pending := make(map[string]string, len(e.sfxFiles))
+	for k, p := range e.sfxFiles {
+		if _, cached := e.sfxCache[k]; !cached && p != "" {
+			pending[k] = p
+		}
+	}
+	e.mu.Unlock()
+
+	for key, path := range pending {
+		e.mu.Lock()
+		closed := e.closed
+		_, cached := e.sfxCache[key]
+		curPath := e.sfxFiles[key]
+		e.mu.Unlock()
+		if closed {
+			return
+		}
+		if cached || curPath != path {
+			continue
+		}
+		pcm, err := DecodeFile(path)
+		if err != nil || len(pcm) == 0 {
+			continue
+		}
+		e.mu.Lock()
+		if !e.closed && e.sfxFiles[key] == path {
+			if _, exists := e.sfxCache[key]; !exists {
+				e.sfxCache[key] = pcm
+			}
+		}
+		e.mu.Unlock()
+	}
+}
+
 // RescanAssets refreshes sound/ and sound/BGM/ discovery after runtime assets finish downloading.
 // If music is enabled and nothing is currently playing, starts the requested fallback BGM category.
 func (e *Engine) RescanAssets(fallbackCat BGMCategory) {
@@ -151,7 +204,11 @@ func (e *Engine) RescanAssets(fallbackCat BGMCategory) {
 	e.applyCustomOverridesLocked()
 	e.rebuildJukeboxListLocked()
 	shouldStart := e.enableMusic && len(e.bgmSamples) == 0 && e.currentTrack == "" && fallbackCat != BGMNone
+	headless := e.headless
 	e.mu.Unlock()
+	if !headless {
+		go e.PreloadSFX()
+	}
 	if shouldStart {
 		e.PlayBGM(fallbackCat)
 	}
@@ -165,6 +222,7 @@ func (e *Engine) startHardware() {
 		SampleRate:   TargetSampleRate,
 		ChannelCount: 2,
 		Format:       oto.FormatSignedInt16LE,
+		BufferSize:   hardwareBufferDuration,
 	}
 	ctx, readyChan, err := oto.NewContext(op)
 	if err != nil {
@@ -179,6 +237,7 @@ func (e *Engine) startHardware() {
 	}
 	e.ctx = ctx
 	e.player = ctx.NewPlayer(&mixerReader{e: e})
+	e.player.SetBufferSize(playerBufferBytes)
 	e.player.Play()
 	e.started = true
 	e.mu.Unlock()
@@ -290,10 +349,14 @@ func (e *Engine) Rescan() {
 		return
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.scanAssetsLocked()
 	e.applyCustomOverridesLocked()
 	e.sfxCache = map[string][]int16{}
+	headless := e.headless
+	e.mu.Unlock()
+	if !headless {
+		go e.PreloadSFX()
+	}
 }
 
 func (e *Engine) applyCustomOverridesLocked() {

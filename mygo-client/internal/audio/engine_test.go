@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAudioEngineDiscoveryAndMixing(t *testing.T) {
@@ -156,6 +157,32 @@ func TestJukeboxSeekAndStateAssignment(t *testing.T) {
 	}
 	if eng.IsTrackAssignedTo(BGMDuel, tr.Path) {
 		t.Fatalf("expected BGMDuel override to be cleared")
+	}
+}
+
+func TestLowLatencyBufferConfigAndPreloadSFX(t *testing.T) {
+	if hardwareBufferDuration <= 0 || hardwareBufferDuration > 50*time.Millisecond {
+		t.Fatalf("hardwareBufferDuration = %v, want in (0, 50ms]", hardwareBufferDuration)
+	}
+	if playerBufferBytes <= 0 || playerBufferBytes%4 != 0 || playerBufferBytes > 8192 {
+		t.Fatalf("playerBufferBytes = %d, want 4-byte aligned in (0, 8192]", playerBufferBytes)
+	}
+
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	eng := NewHeadlessEngine(root, Config{
+		EnableSound: true,
+		EnableMusic: false,
+		SoundVolume: 0.8,
+	})
+	defer eng.Close()
+
+	eng.PreloadSFX()
+	eng.mu.Lock()
+	cached := len(eng.sfxCache)
+	total := len(eng.sfxFiles)
+	eng.mu.Unlock()
+	if total == 0 || cached != total {
+		t.Fatalf("PreloadSFX cached %d/%d SFX files", cached, total)
 	}
 }
 

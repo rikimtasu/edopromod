@@ -111,3 +111,50 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 		}
 	}
 }
+
+func TestYGOProProfilePrefersBundledYGOProDatabaseOverBabelCDB(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	if !fileExists(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb")) {
+		t.Skip("bundled ygopro-database en-US cards.cdb not present")
+	}
+
+	ygoDB, err := LoadCardDBWithProfile(root, "English", DBProfileYGOPro)
+	if err != nil {
+		t.Fatalf("LoadCardDBWithProfile(ygopro): %v", err)
+	}
+
+	// Fluorohydride Yummy scripts filter on setcode 0x1ca (BabelCDB uses 0x1c1).
+	for _, tc := range []struct {
+		id   uint32
+		name string
+	}{
+		{31425736, "Cupsy☆Yummy"},
+		{30581601, "Yummy★Snatchy"},
+	} {
+		c := ygoDB.Cards[tc.id]
+		if c == nil {
+			t.Fatalf("missing card %d (%s) in YGOPro DB", tc.id, tc.name)
+		}
+		found := false
+		for _, sc := range c.SetcodeList() {
+			if sc == 0x1ca {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("card %d (%s) setcodes=%x, want 0x1ca for Fluorohydride scripts", tc.id, c.Name, c.SetcodeList())
+		}
+	}
+
+	// Fluorohydride Magicians' Souls calls SelectOption(Stringid(97631303,0), Stringid(97631303,1)).
+	if got := ygoDB.ResolveDesc((97631303 << 4) | 0); got != "Special Summon this card" {
+		t.Fatalf("Magicians' Souls desc 0 = %q, want %q", got, "Special Summon this card")
+	}
+	if got := ygoDB.ResolveDesc((97631303 << 4) | 1); got != "Send this card to the GY" {
+		t.Fatalf("Magicians' Souls desc 1 = %q, want %q", got, "Send this card to the GY")
+	}
+	if got := ygoDB.SystemStrs[1]; got != "Normal Summon" {
+		t.Fatalf("YGOPro English system string 1 = %q, want %q", got, "Normal Summon")
+	}
+}

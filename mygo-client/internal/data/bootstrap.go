@@ -23,6 +23,8 @@ type BootstrapSources struct {
 	LFListsZip        string
 	EDOProScriptsZip  string // separate v11 scripts for puzzles and EDOPro mode
 	PuzzlesZip        string
+	YGOProCDBURL      string
+	YGOProStringsURL  string
 	JapaneseCDBURL    string
 	ChineseCDBURL     string
 	ChineseStringsURL string
@@ -32,6 +34,8 @@ type BootstrapSources struct {
 // DefaultBootstrapSources returns the official upstream asset URLs.
 func DefaultBootstrapSources() BootstrapSources {
 	jaURL := "https://raw.githubusercontent.com/mycard/ygopro-database/master/locales/ja-JP/cards.cdb"
+	enURL := strings.Replace(jaURL, "ja-JP", "en-US", 1)
+	enStrURL := strings.Replace(enURL, "cards.cdb", "strings.conf", 1)
 	zhURL := strings.Replace(jaURL, "ja-JP", "zh-CN", 1)
 	zhStrURL := strings.Replace(zhURL, "cards.cdb", "strings.conf", 1)
 	return BootstrapSources{
@@ -41,6 +45,8 @@ func DefaultBootstrapSources() BootstrapSources {
 		LFListsZip:        "https://codeload.github.com/ProjectIgnis/LFLists/zip/refs/heads/master",
 		EDOProScriptsZip:  "https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
 		PuzzlesZip:        "https://codeload.github.com/ProjectIgnis/Puzzles/zip/refs/heads/master",
+		YGOProCDBURL:      enURL,
+		YGOProStringsURL:  enStrURL,
 		JapaneseCDBURL:    jaURL,
 		ChineseCDBURL:     zhURL,
 		ChineseStringsURL: zhStrURL,
@@ -221,6 +227,22 @@ func BootstrapRuntimeAssets(ctx context.Context, root string, opts BootstrapOpti
 			urls:     []string{src.BabelCDBBase + name},
 			dest:     filepath.Join(root, "expansions", name),
 			etagPath: filepath.Join(root, "expansions", "."+name+".etag"),
+		})
+	}
+	if src.YGOProCDBURL != "" {
+		stage1Files = append(stage1Files, dlTask{
+			label:    "ygopro/cards.cdb",
+			urls:     []string{src.YGOProCDBURL},
+			dest:     filepath.Join(root, "profiles", "ygopro", "cards.cdb"),
+			etagPath: filepath.Join(root, "profiles", "ygopro", ".cards.cdb.etag"),
+		})
+	}
+	if src.YGOProStringsURL != "" {
+		stage1Files = append(stage1Files, dlTask{
+			label:    "ygopro/strings.conf",
+			urls:     []string{src.YGOProStringsURL},
+			dest:     filepath.Join(root, "profiles", "ygopro", "config", "strings.conf"),
+			etagPath: filepath.Join(root, "profiles", "ygopro", "config", ".strings.conf.etag"),
 		})
 	}
 	if !hasAnyFileWithExt(filepath.Join(root, "deck"), ".ydk") {
@@ -503,6 +525,7 @@ func ensureRuntimeDirs(root string) {
 		"config/languages/ja",
 		"config/languages/zh-CN",
 		"expansions",
+		"profiles/ygopro/config",
 		"script",
 		"sound",
 		"sound/BGM/menu",
