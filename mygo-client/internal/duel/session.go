@@ -3876,7 +3876,7 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 			if ch.Code == 91800273 && (st.Phase == PhaseStandby || st.Phase == PhaseMain1) && !alreadyChained(ch.Code) {
 				return i
 			}
-			if ch.Code == 27204311 && (st.Phase == PhaseMain1 || st.Phase == PhaseBattleSt || st.Phase == PhaseBattle) {
+			if ch.Code == 27204311 && !alreadyChained(ch.Code) && (st.Phase == PhaseMain1 || st.Phase == PhaseBattleSt || st.Phase == PhaseBattle) {
 				return i
 			}
 		}
