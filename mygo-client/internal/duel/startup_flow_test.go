@@ -125,19 +125,67 @@ func TestOnlineRPSHandshakeSendsHandAndTurnOrder(t *testing.T) {
 	for _, choice := range []uint8{2, 3, 1} { // Rock, Paper, Scissors
 		writeNetPacket(t, server, STOCSelectHand, nil)
 		waitPrompt(PromptRPS)
+		sess.SendRPS(0)
 		sess.SendRPS(choice)
+		sess.SendRPS(choice) // redraws must not submit a second choice
 		proto, payload := readNetPacket(t, server)
 		if proto != CTOSHandResult || len(payload) != 1 || payload[0] != choice {
 			t.Fatalf("RPS response = (%#x, %v), want CTOS_HAND_RESULT [%d]", proto, payload, choice)
 		}
+		if choice != 1 {
+			writeNetPacket(t, server, STOCHandResult, []byte{choice, choice})
+		}
 	}
 
+	writeNetPacket(t, server, STOCHandResult, []byte{1, 3})
 	writeNetPacket(t, server, STOCSelectTP, nil)
 	waitPrompt(PromptSelectTP)
 	sess.SendTP(false)
 	proto, payload := readNetPacket(t, server)
 	if proto != CTOSTPResult || len(payload) != 1 || payload[0] != 0 {
 		t.Fatalf("turn-order response = (%#x, %v), want CTOS_TP_RESULT [0]", proto, payload)
+	}
+	start := append([]byte{MsgStart}, startPayload(1, false, 0, 8000, 40, 0, 40, 0)...)
+	checkGame := func(known, won bool) {
+		t.Helper()
+		writeNetPacket(t, server, STOCGameMsg, start)
+		writeNetPacket(t, server, STOCGameMsg, []byte{MsgRockPaperScissors, 1})
+		waitPrompt(PromptRPS)
+		sess.mu.Lock()
+		gotKnown, gotWon := sess.State.CoinKnown, sess.State.WonCoin
+		sess.mu.Unlock()
+		if gotKnown != known || gotWon != won {
+			t.Fatalf("opening outcome known=%v won=%v, want %v/%v", gotKnown, gotWon, known, won)
+		}
+		sess.SendRPS(2)
+		proto, payload := readNetPacket(t, server)
+		if proto != CTOSResponse || len(payload) != 4 || binary.LittleEndian.Uint32(payload) != 2 {
+			t.Fatalf("in-game RPS used lobby protocol: %d %x", proto, payload)
+		}
+	}
+	checkGame(true, true)
+	checkGame(false, false)
+	writeNetPacket(t, server, STOCSelectHand, nil)
+	waitPrompt(PromptRPS)
+	sess.SendRPS(2)
+	readNetPacket(t, server)
+	writeNetPacket(t, server, STOCHandResult, []byte{2, 3})
+	checkGame(true, false)
+}
+
+func TestBotRPSUsesAllThreeHands(t *testing.T) {
+	st := NewDuelState(nil, "", "", "", 8000)
+	st.ApplyMessage(MsgRockPaperScissors, []byte{1}, false)
+	var seen [4]bool
+	for i := range 256 {
+		v := binary.LittleEndian.Uint32(computeBotResponse(st, i))
+		if v < 1 || v > 3 {
+			t.Fatalf("invalid RPS answer %d", v)
+		}
+		seen[v] = true
+	}
+	if !seen[1] || !seen[2] || !seen[3] || st.CoinKnown {
+		t.Fatalf("hands %v, opening result known=%v", seen, st.CoinKnown)
 	}
 }
 

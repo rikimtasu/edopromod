@@ -2124,10 +2124,7 @@ func (a *App) View() {
 			_ = a.Art.Version.Get()
 			texName := "bg_menu.png"
 			opacity := float32(0.14)
-			if tab == TabHome {
-				texName = "bg.png"
-				opacity = 0.22
-			} else if tab == TabDeck {
+			if tab == TabDeck {
 				texName = "bg_deck.png"
 				opacity = 0.11
 			}

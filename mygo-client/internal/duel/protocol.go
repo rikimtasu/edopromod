@@ -118,6 +118,7 @@ type NetClient struct {
 	OnStatus       func(status string)
 	OnChat         func(sender, text string)
 	OnSelectHand   func()
+	OnHandResult   func(local, opponent uint8)
 	OnSelectTP     func()
 	OnGameMsg      func(msgType uint8, payload []byte, compat bool)
 	OnError        func(err error)
@@ -712,10 +713,16 @@ func (c *NetClient) readLoop() {
 			if c.OnSelectHand != nil {
 				c.OnSelectHand()
 			} else {
-				_ = c.SendHandResult(1)
+				_ = c.SendHandResult(RandomRPS())
 			}
 			if c.OnStatus != nil {
 				c.OnStatus("Rock-Paper-Scissors...")
+			}
+
+		case STOCHandResult:
+			// The server sends the recipient's team first, before turn order is set.
+			if len(payload) >= 2 && c.OnHandResult != nil && validRPS(payload[0]) && validRPS(payload[1]) {
+				c.OnHandResult(payload[0], payload[1])
 			}
 
 		case STOCSelectTP:

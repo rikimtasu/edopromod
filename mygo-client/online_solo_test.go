@@ -29,12 +29,23 @@ func TestOnlineSoloScreens(t *testing.T) {
 	tr := ui.NewTester(a.View, 1280, 800)
 	defer tr.Close()
 	shot := func(name string) { tr.Advance(220 * time.Millisecond); saveShot(t, tr, out, name+".png") }
-	for _, tab := range []views.NavTab{views.TabServers, views.TabSolo} {
+	for _, tab := range []views.NavTab{views.TabHome, views.TabServers, views.TabSolo, views.TabReplays} {
 		a.ActiveTab.Set(tab)
 		tr.Resize(1280, 800)
 		shot(string(tab))
 		tr.Resize(390, 844)
 		shot(string(tab) + "-compact")
+		if tab == views.TabHome {
+			for _, key := range []string{"home.online", "home.duel", "home.decks", "home.replays"} {
+				r, ok := tr.Find(a.T(key))
+				if !ok || r.X < 0 || r.X+r.W > 390 || r.Y+r.H > 844 {
+					t.Errorf("compact %s out of view: %v", key, r)
+				}
+			}
+			if err := tr.Click(a.T("home.duel")); err != nil || a.ActiveTab.Get() != views.TabSolo {
+				t.Fatalf("Solo shortcut: %v, tab %v", err, a.ActiveTab.Get())
+			}
+		}
 	}
 	st := duel.NewDuelState(a.GetDB(), "Practice room", "Player", "Rival", 8000)
 	st.IsOnline = true
@@ -62,5 +73,25 @@ func TestOnlineSoloScreens(t *testing.T) {
 	shot("chat")
 	if !tr.HasExactText("Good luck, have fun!") {
 		t.Error("last message missing from duel chat")
+	}
+	tr.Resize(390, 844)
+	a.SetAutoRPS.Set(false)
+	st.ActivePrompt = duel.Prompt{Kind: duel.PromptRPS, OpeningRPS: true, Title: "Rock · Paper · Scissors"}
+	dc.Version.Set(dc.Version.Get() + 1)
+	shot("rps-compact")
+	for _, key := range []string{"duel.rock", "duel.paper", "duel.scissors"} {
+		r, ok := tr.Find(a.T(key))
+		if !ok || r.X < 0 || r.X+r.W > 390 || r.Y < 0 || r.Y+r.H > 844 {
+			t.Errorf("RPS button %s: %v", key, r)
+		}
+	}
+	st.ActivePrompt = duel.Prompt{}
+	st.ApplyMessage(duel.MsgTossDice, []byte{1, 1, 6}, false)
+	st.ApplyMessage(duel.MsgTossDice, []byte{0, 5, 1, 2, 3, 4, 5}, false)
+	st.LastDiceAt = time.Now().Add(-time.Second)
+	dc.Version.Set(dc.Version.Get() + 1)
+	shot("dice-compact")
+	if !tr.HasExactText("Rival rolled 6\nPlayer rolled 1, 2, 3, 4, 5") {
+		t.Error("paired dice results missing")
 	}
 }

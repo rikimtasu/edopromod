@@ -302,7 +302,8 @@ type LiveAction struct {
 }
 
 type ActionOption struct {
-	Category int // 0=Summon, 1=SpSummon, 2=Repos, 3=MSet, 4=SSet, 5=Activate, 6=ToBP, 7=ToEP, 8=Attack
+	Direct   bool // Attack can bypass monsters, as reported by the core.
+	Category int  // 0=Summon, 1=SpSummon, 2=Repos, 3=MSet, 4=SSet, 5=Activate, 6=ToBP, 7=ToEP, 8=Attack
 	Index    int
 	Code     uint32
 	Con      int
@@ -328,6 +329,8 @@ type CardChoice struct {
 }
 
 type Prompt struct {
+	OpeningRPS      bool   // Lobby hand result, distinct from an in-duel core response.
+	SelectHint      uint64 // HINT_SELECTMSG before localization
 	Kind            PromptKind
 	Player          int // raw engine player (0 or 1)
 	Title           string
@@ -402,6 +405,7 @@ type DuelState struct {
 	ChainStack         []ChainLink
 	HintBanner         string
 	HintSelectMsg      string
+	selectHintID       uint64
 	NeedsSync          bool
 	Log                []string
 	LogEntries         []LogEntry
@@ -423,16 +427,18 @@ type DuelState struct {
 	LastNegateBanner   string            // transient source-of-negation ping shown on duel field
 	LastNegateAt       time.Time         // timestamp for LastNegateBanner fadeout
 	LastDiceResults    []int             // transient dice roll results shown on duel field
-	LastDicePlayer     int               // 0=local, 1=opponent
-	LastDiceAt         time.Time         // timestamp for LastDiceResults display
-	LastCoinResults    []bool            // transient coin toss results (true=Heads, false=Tails)
-	LastCoinPlayer     int               // 0=local, 1=opponent
-	LastCoinAt         time.Time         // timestamp for LastCoinResults display
-	MutedPromptCodes   map[uint32]bool   // card codes auto-passed for optional chains this turn
-	SelfChainBlacklist map[uint32]bool   // card codes auto-passed when chaining to own chain links
-	TurnTimer          [2]int            // seconds remaining per player from STOC_TIME_LIMIT
-	CoinKnown          bool              // true when an RPS/coin flip occurred for this duel
-	WonCoin            bool              // true when the local player won RPS/coin flip
+	PairedDiceResults  []int             // first player's roll when the core sends two consecutive rolls
+	previousWasDice    bool
+	LastDicePlayer     int             // 0=local, 1=opponent
+	LastDiceAt         time.Time       // timestamp for LastDiceResults display
+	LastCoinResults    []bool          // transient coin toss results (true=Heads, false=Tails)
+	LastCoinPlayer     int             // 0=local, 1=opponent
+	LastCoinAt         time.Time       // timestamp for LastCoinResults display
+	MutedPromptCodes   map[uint32]bool // card codes auto-passed for optional chains this turn
+	SelfChainBlacklist map[uint32]bool // card codes auto-passed when chaining to own chain links
+	TurnTimer          [2]int          // seconds remaining per player from STOC_TIME_LIMIT
+	CoinKnown          bool            // true when an RPS/coin flip occurred for this duel
+	WonCoin            bool            // true when the local player won RPS/coin flip
 
 	pendingMaterials    []LogMaterial
 	pendingSummonMethod string
@@ -752,6 +758,7 @@ func formatPromptDesc(tmpl, cardName, locName string) string {
 }
 
 func (s *DuelState) consumeSelectHint(fallback string) string {
+	s.selectHintID = 0
 	if s.HintSelectMsg != "" {
 		msg := s.HintSelectMsg
 		s.HintSelectMsg = ""
@@ -1342,6 +1349,8 @@ func (r *byteReader) readLoc(compat bool) wireLoc {
 // Returns true if this packet is an interactive prompt requiring a response for rawPlayer.
 func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needsResponse bool, rawPlayer int) {
 	r := &byteReader{b: data}
+	pairedDice := s.previousWasDice && msgType == MsgTossDice
+	s.previousWasDice = msgType == MsgTossDice
 	switch msgType {
 	case MsgRetry:
 		s.LastBanner = "Invalid selection — please choose again"
@@ -1365,9 +1374,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.AddLogEvent(LogSystem, player, 0, txt)
 			}
 		case 3: // HINT_SELECTMSG
-			if txt := s.ResolveDesc(val); txt != "" {
-				s.HintSelectMsg = txt
-			}
+			s.selectHintID = val
+			s.HintSelectMsg = s.ResolveDesc(val)
 		case 4: // HINT_OPSELECTED
 			if txt := s.ResolveDesc(val); txt != "" {
 				s.AddLogEvent(LogSystem, player, 0, fmt.Sprintf("%s chose: %s", s.PlayerNames[player], txt))
@@ -1454,6 +1462,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.ActiveTurnLocks = nil
 		s.MutedPromptCodes = nil
 		s.LastDiceResults = nil
+		s.PairedDiceResults = nil
 		s.LastDiceAt = time.Time{}
 		s.LastCoinResults = nil
 		s.LastCoinAt = time.Time{}
@@ -2251,6 +2260,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		for i := 0; i < cnt; i++ {
 			res = append(res, int(r.u8()))
 		}
+		s.PairedDiceResults = nil
+		if pairedDice && p != s.LastDicePlayer && time.Since(s.LastDiceAt) < 2600*time.Millisecond {
+			s.PairedDiceResults = s.LastDiceResults
+			s.previousWasDice = false
+		}
 		s.LastDiceResults = res
 		s.LastDicePlayer = p
 		s.LastDiceAt = time.Now()
@@ -2444,24 +2458,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgHandRes:
 		res := r.u8()
-		handName := func(v uint8) string {
-			switch v {
-			case 1:
-				return "Scissors"
-			case 2:
-				return "Rock"
-			case 3:
-				return "Paper"
-			default:
-				return "?"
-			}
-		}
-		h0 := handName(res & 0x3)
-		h1 := handName((res >> 2) & 0x3)
+		h0, h1 := res&3, (res>>2)&3
 		if s.LocalPlayer == 1 {
 			h0, h1 = h1, h0
 		}
-		s.AddLogEvent(LogSystem, -1, 0, fmt.Sprintf("RPS Result: %s (%s) vs %s (%s)", s.PlayerNames[0], h0, s.PlayerNames[1], h1))
+		s.logRPS(h0, h1)
 
 	case MsgRemoveCards:
 		cnt := r.count(false)
@@ -2640,14 +2641,17 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		// 1: Attackable
 		cnt = r.count(compat)
+		// v11 writes an 8-byte entry. Some streams widen sequence to u32;
+		// exactly two phase flags follow the last entry in either format.
+		wideSeq := !compat && r.rem() == cnt*11+2
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			con := s.mapPlayer(r.u8())
 			loc := uint32(r.u8())
-			seq := r.seq(compat)
-			_ = r.u8() // direct attack flag
+			seq := r.seq(!wideSeq)
+			direct := r.u8() != 0
 			pr.Actions = append(pr.Actions, ActionOption{
-				Category: 8, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Attack",
+				Category: 8, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Direct: direct, Label: "Attack",
 			})
 		}
 		pr.CanM2 = r.u8() != 0
@@ -2668,8 +2672,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			kind = PromptSelectTribute
 			fallbackTitle = fmt.Sprintf("Select %d–%d Tribute(s)", minSel, maxSel)
 		}
+		hint := s.selectHintID
 		title := s.consumeSelectHint(fallbackTitle)
 		pr := Prompt{
+			SelectHint: hint,
 			Kind:       kind,
 			Player:     rp,
 			Title:      title,
@@ -2981,7 +2987,6 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgRockPaperScissors:
 		rp := int(r.u8())
-		s.CoinKnown = true
 		s.ActivePrompt = Prompt{
 			Kind:   PromptRPS,
 			Player: rp,

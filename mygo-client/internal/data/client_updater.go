@@ -20,7 +20,7 @@ import (
 
 const (
 	DefaultClientReleaseAPI = "https://api.github.com/repos/rikimtasu/edopromod/releases/latest"
-	ClientVersion           = "v0.1.13"
+	ClientVersion           = "v0.1.14"
 	maxClientUpdateBytes    = int64(1024 * 1024 * 1024)
 )
 

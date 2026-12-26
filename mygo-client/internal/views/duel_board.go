@@ -2484,10 +2484,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 	if len(st.LastDiceResults) > 0 && !st.LastDiceAt.IsZero() && time.Since(st.LastDiceAt) < diceDur {
 		diceVals := append([]int(nil), st.LastDiceResults...)
 		diceAt := st.LastDiceAt
-		roller := st.PlayerNames[0]
-		if st.LastDicePlayer == 1 {
-			roller = st.PlayerNames[1]
-		}
+		roller := st.PlayerNames[st.LastDicePlayer]
 		ui.Box().IgnoreInput(true).Style(
 			s.Position(s.Absolute),
 			s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
@@ -2514,8 +2511,9 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 			} else if t > 0.85 {
 				alpha = 1.0 - (t-0.85)/0.15
 			}
-			dieSize := float32(66)
-			gap := float32(14)
+			// Leave room for the border and the 4% animation overshoot.
+			step := min(float32(80), max(float32(1), (r.W*0.94-44)/float32(len(diceVals))))
+			dieSize, gap := step*0.825, step*0.175
 			totalW := float32(len(diceVals))*dieSize + float32(maxInt(0, len(diceVals)-1))*gap
 			panelW := totalW + 44
 			if panelW < 220 {
@@ -2536,15 +2534,17 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 						face = int((elapsed.Milliseconds()/60+int64(i*2+1))%6) + 1
 					}
 					dr := ui.Rect{X: startX + float32(i)*(dieSize+gap), Y: dieY, W: dieSize, H: dieSize}
-					paintSixSidedDie(p, dr, face, alpha)
+					if face >= 1 && face <= 6 {
+						paintSixSidedDie(p, dr, face, alpha)
+					}
 				}
 			})
 			p.AnimationFrame()
 		})
 		// Crisp header & numeric readout layered over the painted dice card
-		nums := make([]string, len(diceVals))
-		for i, v := range diceVals {
-			nums[i] = fmt.Sprintf("%d", v)
+		label := diceLabel(roller, diceVals)
+		if len(st.PairedDiceResults) > 0 {
+			label = diceLabel(st.PlayerNames[1-st.LastDicePlayer], st.PairedDiceResults) + "\n" + label
 		}
 		ui.Box().IgnoreInput(true).Style(
 			s.Position(s.Absolute),
@@ -2560,7 +2560,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 				s.Radius(6),
 				s.Padding(3, 12),
 			).Children(func() {
-				ui.Text(fmt.Sprintf("%s rolled %s", roller, strings.Join(nums, ", "))).Style(
+				ui.Text(label).Style(
 					s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright),
 				)
 			})
@@ -6153,15 +6153,17 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 
 				case duel.PromptRPS:
 					if dc.App.SetAutoRPS.Get() && dc.Session != nil {
-						choice := uint8((time.Now().UnixNano() % 3) + 1)
-						go dc.Session.SendRPS(choice)
+						go dc.Session.SendRPS(duel.RandomRPS())
 						ui.Text("Auto-choosing Rock · Paper · Scissors…").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 						break
 					}
-					ui.Row().Style(s.Gap(12)).Children(func() {
-						ui.PrimaryButton(dc.App.T("duel.rock")).Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(2) })
-						ui.PrimaryButton(dc.App.T("duel.paper")).Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(3) })
-						ui.PrimaryButton(dc.App.T("duel.scissors")).Style(s.Padding(10, 22)).OnClick(func() { dc.Session.SendRPS(1) })
+					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+						for _, hand := range []struct {
+							label string
+							value uint8
+						}{{"duel.rock", 2}, {"duel.paper", 3}, {"duel.scissors", 1}} {
+							ui.Button(dc.App.T(hand.label)).Style(s.Padding(10, 12), s.Grow(1)).OnClick(func() { dc.Session.SendRPS(hand.value) })
+						}
 					})
 
 				case duel.PromptSelectTP:
@@ -7007,12 +7009,15 @@ func pickActionForDrop(st *duel.DuelState, drag *duelCardDrag, target *duel.Zone
 }
 
 // paintSixSidedDie paints a crisp 6-sided ivory/gold die with standard pip layouts for faces 1..6.
-func paintSixSidedDie(p *ui.Painter, r ui.Rect, face int, alpha float32) {
-	if face < 1 {
-		face = 1
-	} else if face > 6 {
-		face = ((face - 1) % 6) + 1
+func diceLabel(roller string, values []int) string {
+	nums := make([]string, len(values))
+	for i, v := range values {
+		nums[i] = fmt.Sprint(v)
 	}
+	return roller + " rolled " + strings.Join(nums, ", ")
+}
+
+func paintSixSidedDie(p *ui.Painter, r ui.Rect, face int, alpha float32) {
 	// Outer drop shadow + ivory die body + gold bevel border
 	p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 4, W: r.W, H: r.H}, s.RGBA(0, 0, 0, 0.45*alpha), 12)
 	p.FillGradient(r, ui.LinearGradient{

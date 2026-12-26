@@ -3,6 +3,7 @@
 package duel
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,101 @@ import (
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/deckopt"
 )
+
+func TestNativeDiceAndSoloReplayShuffle(t *testing.T) {
+	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
+		t.Skip("native test runtime unavailable")
+	}
+	db, err := data.LoadCardDB(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("dice", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "rolls.lua")
+		const script = `Debug.ReloadFieldBegin(DUEL_MODE_MR5)
+Debug.SetPlayerInfo(0,8000,0,0)
+Debug.SetPlayerInfo(1,8000,0,0)
+Debug.ReloadFieldEnd()
+local e=Effect.GlobalEffect()
+e:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+e:SetCode(EVENT_PREDRAW)
+e:SetOperation(function(e)
+ e:Reset()
+ for i=1,32 do Duel.TossDice(0,5,1) end
+ Duel.Win(0,0)
+end)
+Duel.RegisterEffect(e,0)`
+		if err := os.WriteFile(path, []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := StartPuzzle(root, db, "Player", data.PuzzleEntry{Path: path}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var faces [6]int
+		var rolls [2]int
+		for _, p := range s.Recorded {
+			if p.Type != MsgTossDice {
+				continue
+			}
+			if len(p.Data) < 2 || p.Data[0] > 1 || int(p.Data[1]) != len(p.Data)-2 {
+				t.Fatalf("dice packet %x", p.Data)
+			}
+			for _, face := range p.Data[2:] {
+				if face < 1 || face > 6 {
+					t.Fatalf("die %d", face)
+				}
+				faces[face-1]++
+				rolls[p.Data[0]]++
+			}
+		}
+		t.Logf("faces 1–6: %v", faces)
+		if rolls != [2]int{160, 32} {
+			t.Fatalf("rolls %v, log %v", rolls, s.State.Log)
+		}
+		if len(s.State.PairedDiceResults) != 5 || len(s.State.LastDiceResults) != 1 || s.State.LastDicePlayer != 1 {
+			t.Fatalf("paired roll lost: %v / %v", s.State.PairedDiceResults, s.State.LastDiceResults)
+		}
+		for _, count := range faces {
+			if count == 0 {
+				t.Fatal("missing die face")
+			}
+		}
+	})
+	t.Run("opening", func(t *testing.T) {
+		deck, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk"))
+		if err != nil {
+			t.Skip(err)
+		}
+		s, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{PlayerDeck: deck, BotDeck: deck, BotEngine: "builtin", GoFirstMode: "second", DualControl: true}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.AutoSaveReplay = false
+		defer s.Close()
+		path := filepath.Join(t.TempDir(), "duel.yrpX")
+		if err := saveYRPX(path, "A", "B", s.Recorded, s.openingShuffle); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckOpeningShuffle(path); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range s.Recorded {
+			if p.Type == MsgDraw {
+				binary.LittleEndian.PutUint32(p.Data[5:], 0)
+				break
+			}
+		}
+		if err := saveYRPX(path, "A", "B", s.Recorded, s.openingShuffle); err != nil {
+			t.Fatal(err)
+		}
+		if CheckOpeningShuffle(path) == nil {
+			t.Fatal("accepted changed opening hand")
+		}
+	})
+}
 
 func TestSoloAutoBuildWithInstalledBot(t *testing.T) {
 	arch := os.Getenv("EDOPROMOD_TEST_AUTOBUILD")

@@ -92,6 +92,22 @@ func (a *App) renderReplays() {
 					})
 				} else {
 					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Button(a.T("replays.check_shuffle")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+							path := a.SelectedReplay.Get()
+							if path == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
+							}
+							err := duel.CheckOpeningShuffle(path)
+							switch {
+							case err == nil:
+								a.ShowToast(a.T("replays.shuffle_ok"))
+							case os.IsNotExist(err):
+								a.ShowToast(a.T("replays.shuffle_missing"))
+							default:
+								a.ShowToast(a.Tf("replays.shuffle_error", err.Error()))
+							}
+						})
 						ui.Button("Combo Roadmap").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							if a.SelectedReplay.Get() == "" {
 								a.ShowToast(a.T("replays.select_first"))

@@ -19,7 +19,7 @@
 <summary><strong>Full Technical Feature Breakdown</strong></summary>
 
 ### Pure-Go GPU Client & Home Dashboard
-- **Responsive UI & Typography:** Flat Catppuccin Mocha design system with HiDPI fonts (`Inter`, `JetBrains Mono`, `BIZ UDPGothic`, `Noto Sans JP`), live local clock, multi-language UI (English / 日本語 / 中文), and a Home dashboard featuring active deck quick-launch (**Test Hand**), Session & Match Stats, Recent Matches with 1-click replay watch, Quick Switch Deck pills, and Recent Replays.
+- **Home:** Switch between saved decks, test a hand, review recent matches and replays, or reset the session record. The layout adapts to narrow windows and supports English, 日本語, and 中文.
 - **Dual-Core & Protocol Coverage:** Runs Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`), covering native EDOPro and SrvPro/YGOPro wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`).
 - **Hardened Online Stability:** Duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
 
@@ -94,6 +94,18 @@ EDOProMod downloads card artwork on demand and caches it locally in `pics/` and 
 3. Custom card backs, backgrounds, and playmats can also be picked directly inside **Settings**.
 
 ---
+
+## Checking a Solo opening hand
+
+Select a replay under **Replays → Check shuffle**. For a standard shuffled Solo duel, the client saves `name.yrpX.shuffle.json` beside `name.yrpX` when the duel ends. Keep these files together. The JSON reveals both Main Decks and their entire draw order. A manual save during play omits it, as do custom starting hands and **No Shuffle** games.
+
+The host draws a separate 32-byte seed for each Main Deck using Go's `crypto/rand`. In `go-rand-v2-chacha8-fisher-yates-v1`, teams are in turn order. For each team, copy `original`, decode `seed_hex` into a `[32]byte`, and initialize `rng := rand.New(rand.NewChaCha8(seed))` using `math/rand/v2`. For each `i` from `len(deck)-1` down to `1`, swap `deck[i]` with `deck[rng.Uint64N(uint64(i+1))]`. Index zero is drawn first. The checker compares both recomputed permutations with `top_first`, then checks the deck sizes and both five-card draws against the replay. A SHA-256 digest associates the JSON with its replay.
+
+This checks reproducibility. A host can still choose seeds or rewrite both files. Independent verification of a remote server's fairness would require a protocol that binds the deck lists and randomness before dealing. Older replays and online recordings without those inputs cannot establish how the initial order was chosen. The core's own seed controls separate in-duel events such as dice rolls.
+
+## Solo CPU decisions
+
+The client adapts the legal-action ranking and visible combat features from [sts2_coaching](https://github.com/jkomiyama/sts2_coaching) to local Yu-Gi-Oh! battle prompts. EDOPBot still chooses its own effects and combos. The client checks battle command legality, looks for a missed direct finish when the bot passes, and reviews the actual target choices for lethal damage or avoidable losses. These estimates use visible battle stats; effects and responses can change the result. No Slay the Spire model or Python service is required.
 
 ## Building from Source
 

@@ -107,6 +107,7 @@ type Session struct {
 
 	// Replay recording (all local & online game packets)
 	Recorded            []RawPacket
+	openingShuffle      *openingShuffle
 	ServerReplay        []byte
 	AutoSaveReplay      bool
 	LastSavedReplayPath string
@@ -433,12 +434,23 @@ func StartLocalSoloWithOptions(
 	}
 	st := NewDuelState(db, opts.Title, playerDisplayName, botDisplayName, opts.StartLP)
 
+	// Decide Random once, before starting either CPU. A sidecar's turn-order
+	// preference or a failed startup must not change the host's draw.
+	var rpsBit uint8
+	if opts.GoFirstMode == "rps" {
+		rpsBit = uint8(rand.IntN(2))
+	}
+	playerTeam, botTeam := localSoloTeams(opts.GoFirstMode, rpsBit)
+	opponentOrder, playerOrder := "first", "second"
+	if playerTeam == 1 {
+		opponentOrder, playerOrder = "second", "first"
+	}
 	// Fast path: when human goes first and we already have both decks, boot ocgcore immediately (~15ms)
 	// and connect EDOPBot concurrently in the background while Turn 1 renders!
 	canInstantAsyncBot := useEDOPBot &&
 		!opts.CPUvsCPU &&
 		opts.AsyncPump &&
-		(opts.GoFirstMode == "" || opts.GoFirstMode == "first") &&
+		playerTeam == 0 &&
 		botDeck != nil && len(botDeck.Main) > 0
 
 	flags, forbiddenTypes, duelRule := SoloFormatDuelRules(opts.Format)
@@ -466,7 +478,7 @@ func StartLocalSoloWithOptions(
 			BotArchetype:   botArch,
 			Format:         opts.Format,
 			StartLP:        opts.StartLP,
-			GoFirstMode:    opts.GoFirstMode,
+			GoFirstMode:    opponentOrder,
 			NoShuffle:      opts.NoShuffle,
 			DuelFlags:      flags,
 			ForbiddenTypes: forbiddenTypes,
@@ -507,7 +519,7 @@ func StartLocalSoloWithOptions(
 			BotDeckPath:    pDeckPath,
 			Format:         "none",
 			StartLP:        opts.StartLP,
-			GoFirstMode:    "first",
+			GoFirstMode:    playerOrder,
 			NoShuffle:      opts.NoShuffle,
 			DuelFlags:      flags,
 			ForbiddenTypes: forbiddenTypes,
@@ -570,16 +582,6 @@ func StartLocalSoloWithOptions(
 	}
 	st.CompatMode = nd.CompatMode()
 
-	// Assign team 0/1 based on bridge negotiation or GoFirst preference.
-	var rpsBit uint8
-	if bridge == nil && opts.GoFirstMode == "rps" {
-		rpsBit = uint8(rand.IntN(2))
-	}
-	playerTeam, botTeam := localSoloTeams(opts.GoFirstMode, rpsBit)
-	if bridge != nil {
-		playerTeam = bridge.PlayerTeam
-		botTeam = bridge.BotTeam
-	}
 	st.LocalPlayer = int(playerTeam)
 	st.DeckCount[0] = len(playerDeck.Main)
 	st.ExtraCount[0] = len(playerDeck.Extra)
@@ -588,8 +590,17 @@ func StartLocalSoloWithOptions(
 
 	// Vanilla EDOPro shuffles main decks host-side before OCG_DuelNewCard (unless NoShuffle is checked).
 	// When custom starting hands are specified, matched cards are placed at Main[0..] while remaining cards still shuffle.
-	dealPlayer := PrepareDeckWithStartingHand(playerDeck, opts.PlayerStartingHand, !opts.NoShuffle)
-	dealBot := PrepareDeckWithStartingHandForce(botDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand)
+	var shuffle *openingShuffle
+	var dealPlayer, dealBot *data.Deck
+	if !hasCustomHands && !opts.NoShuffle {
+		shuffle = newOpeningShuffle(playerTeam, playerDeck, botDeck)
+		dealPlayer, dealBot = playerDeck.Clone(), botDeck.Clone()
+		dealPlayer.Main = shuffle.Teams[playerTeam].Dealt
+		dealBot.Main = shuffle.Teams[botTeam].Dealt
+	} else {
+		dealPlayer = PrepareDeckWithStartingHand(playerDeck, opts.PlayerStartingHand, !opts.NoShuffle)
+		dealBot = PrepareDeckWithStartingHandForce(botDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand)
+	}
 	nd.AddDeck(playerTeam, dealPlayer)
 	nd.AddDeck(botTeam, dealBot)
 
@@ -619,6 +630,7 @@ func StartLocalSoloWithOptions(
 	sess := &Session{
 		Root:            root,
 		Mode:            "solo",
+		openingShuffle:  shuffle,
 		Recorded:        []RawPacket{{Type: MsgStart, Data: startPayload(playerTeam, nd.CompatMode(), duelRule, uint32(opts.StartLP), deck0, extra0, deck1, extra1)}},
 		CoreKind:        coreKind,
 		State:           st,
@@ -1288,6 +1300,10 @@ func (s *Session) SaveReplay(name string) (string, error) {
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
 	serverReplay := append([]byte(nil), s.ServerReplay...)
+	var shuffle *openingShuffle
+	if s.State.Winner >= 0 || s.closed {
+		shuffle = s.openingShuffle
+	}
 	s.mu.Unlock()
 
 	if len(pkts) == 0 && len(serverReplay) == 0 {
@@ -1302,11 +1318,11 @@ func (s *Session) SaveReplay(name string) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(dest, serverReplay, 0o644); err != nil {
+		if err := writeReplay(dest, serverReplay, nil); err != nil {
 			return "", err
 		}
 	} else {
-		if err := SaveYRPX(dest, p0, p1, pkts); err != nil {
+		if err := saveYRPX(dest, p0, p1, pkts, shuffle); err != nil {
 			return "", err
 		}
 	}
@@ -1407,6 +1423,9 @@ func StartOnlineWithDispatch(
 		}
 	}
 
+	// Opening RPS precedes MSG_START. Consume the result once, so later
+	// games in a match don't inherit a win from the turn-order prompt.
+	var playedRPS, wonRPS bool
 	cli := &NetClient{
 		Root:          sess.Root,
 		Host:          host,
@@ -1486,22 +1505,36 @@ func StartOnlineWithDispatch(
 			var stopCh chan struct{}
 			runOnUI(func() {
 				sess.mu.Lock()
-				st.CoinKnown = true
+				playedRPS, wonRPS = true, false
 				if sess.AutoPilot && !sess.closed && sess.netCli != nil {
 					st.ActivePrompt = Prompt{Kind: PromptNone}
 					st.AddLog("CPU Take Over: choosing RPS")
 					autoCli = sess.netCli
 					stopCh = sess.stopCh
 				} else {
-					st.ActivePrompt = Prompt{Kind: PromptRPS, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
+					st.ActivePrompt = Prompt{Kind: PromptRPS, OpeningRPS: true, Player: st.LocalPlayer, Title: "Rock · Paper · Scissors"}
 				}
 				sess.mu.Unlock()
 			})
 			if autoCli != nil {
 				if sleepPaced(300*time.Millisecond, stopCh) {
-					_ = autoCli.SendHandResult(uint8(1 + rand.IntN(3)))
+					_ = autoCli.SendHandResult(RandomRPS())
 				}
 			}
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnHandResult: func(local, opponent uint8) {
+			runOnUI(func() {
+				sess.mu.Lock()
+				defer sess.mu.Unlock()
+				st.logRPS(local, opponent)
+				if playedRPS {
+					playedRPS = local != opponent
+					wonRPS = local == opponent%3+1
+				}
+			})
 			if onChange != nil {
 				onChange()
 			}
@@ -1512,15 +1545,17 @@ func StartOnlineWithDispatch(
 			runOnUI(func() {
 				sess.mu.Lock()
 				st.Winner = -1
-				st.CoinKnown = true
-				st.WonCoin = true
+				wonRPS = playedRPS // Some servers omit STOC_HAND_RESULT.
 				if sess.AutoPilot && !sess.closed && sess.netCli != nil {
 					st.ActivePrompt = Prompt{Kind: PromptNone}
 					st.AddLog("CPU Take Over: going first")
 					autoCli = sess.netCli
 					stopCh = sess.stopCh
 				} else {
-					title := "You won RPS! Choose turn order:"
+					title := "Choose turn order:"
+					if wonRPS {
+						title = "You won RPS! Choose turn order:"
+					}
 					if sess.Lobby.IsMatch && sess.Lobby.MatchGame > 1 {
 						title = fmt.Sprintf("Choose turn order for Game %d:", sess.Lobby.MatchGame)
 					}
@@ -1599,8 +1634,8 @@ func StartOnlineWithDispatch(
 					sess.openingDone = false
 					sess.onlineBotStep = 0
 					sess.onlineRetries = 0
-					st.CoinKnown = false
-					st.WonCoin = false
+					st.CoinKnown, st.WonCoin = playedRPS, wonRPS
+					playedRPS, wonRPS = false, false
 					if sess.StartDuelChainMode != "" {
 						sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
 					}
@@ -1675,7 +1710,7 @@ func StartOnlineWithDispatch(
 					return
 				}
 				// Online CPU Take Over (AutoPilot): let the local AI answer server prompts automatically for live testing.
-				if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && st.ActivePrompt.Kind != PromptRPS && st.ActivePrompt.Kind != PromptSelectTP {
+				if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && !st.ActivePrompt.OpeningRPS && st.ActivePrompt.Kind != PromptSelectTP {
 					if sess.onlineRetries >= 3 {
 						sess.AutoPilot = false
 						st.AutoPilot = false
@@ -2092,13 +2127,11 @@ func (s *Session) SetAutoPilot(on bool) bool {
 	if on && s.Mode == "online" && s.netCli != nil && s.State.ActivePrompt.Kind != PromptNone && s.State.ActivePrompt.Kind != PromptGameOver {
 		cli := s.netCli
 		kind := s.State.ActivePrompt.Kind
+		openingRPS := s.State.ActivePrompt.OpeningRPS
 		var resp []byte
-		switch kind {
-		case PromptRPS:
+		if openingRPS || kind == PromptSelectTP {
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
-		case PromptSelectTP:
-			s.State.ActivePrompt = Prompt{Kind: PromptNone}
-		default:
+		} else {
 			var panicked bool
 			resp, panicked = safeComputeBotResponse(s.Root, s.State, s.onlineBotStep)
 			if panicked {
@@ -2120,10 +2153,10 @@ func (s *Session) SetAutoPilot(on bool) bool {
 					appendCrashLog(s.Root, fmt.Sprintf("SetAutoPilot goroutine panic: %v\n%s", r, debug.Stack()))
 				}
 			}()
-			switch kind {
-			case PromptRPS:
-				_ = cli.SendHandResult(uint8(1 + rand.IntN(3)))
-			case PromptSelectTP:
+			switch {
+			case openingRPS:
+				_ = cli.SendHandResult(RandomRPS())
+			case kind == PromptSelectTP:
 				_ = cli.SendTPResult(true)
 			default:
 				if resp != nil {
@@ -2172,6 +2205,11 @@ func (s *Session) SendInt(val int32) {
 // SendBytes sends raw response bytes to ocgcore.dll or the online server.
 func (s *Session) SendBytes(resp []byte) {
 	s.mu.Lock()
+	s.sendBytesLocked(resp)
+}
+
+// sendBytesLocked consumes the prompt and releases s.mu before pumping or writing.
+func (s *Session) sendBytesLocked(resp []byte) {
 	if s.closed || (s.native != nil && s.pumping) {
 		s.mu.Unlock()
 		return
@@ -2393,17 +2431,32 @@ func (s *Session) SendSortSelection(pickOrder []int, autoOrder bool) {
 	s.SendBytes(encodeSortResponse(pickOrder, autoOrder))
 }
 
-// SendRPS sends Rock (2) / Scissors (1) / Paper (3) for both online STOC_SELECT_HAND and native MSG_ROCK_PAPER_SCISSORS.
+func validRPS(hand uint8) bool { return hand >= 1 && hand <= 3 }
+
+// RandomRPS chooses uniformly among scissors (1), rock (2) and paper (3).
+func RandomRPS() uint8 { return uint8(1 + rand.IntN(3)) }
+
+func (s *DuelState) logRPS(local, opponent uint8) {
+	if validRPS(local) && validRPS(opponent) {
+		names := [...]string{"", "Scissors", "Rock", "Paper"}
+		s.AddLogEvent(LogSystem, -1, 0, fmt.Sprintf("RPS: %s (%s) vs %s (%s)", s.PlayerNames[0], names[local], s.PlayerNames[1], names[opponent]))
+	}
+}
+
+// SendRPS consumes a pending hand exactly once, even if auto-pick and a click race.
 func (s *Session) SendRPS(choice uint8) {
 	s.mu.Lock()
-	cli := s.netCli
-	isNative := s.native != nil
-	s.State.ActivePrompt = Prompt{Kind: PromptNone}
-	s.mu.Unlock()
-	if isNative {
-		s.SendInt(int32(choice))
+	if s.closed || !validRPS(choice) || s.State.ActivePrompt.Kind != PromptRPS {
+		s.mu.Unlock()
 		return
 	}
+	if !s.State.ActivePrompt.OpeningRPS {
+		s.sendBytesLocked(binary.LittleEndian.AppendUint32(nil, uint32(choice)))
+		return
+	}
+	cli := s.netCli
+	s.State.ActivePrompt = Prompt{Kind: PromptNone}
+	s.mu.Unlock()
 	if cli != nil {
 		_ = cli.SendHandResult(choice)
 	}
@@ -2757,7 +2810,7 @@ func (s *Session) Close() {
 				pBridge.Close()
 			}
 			if autoSave {
-				_ = SaveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts)
+				_ = saveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts, s.openingShuffle)
 			}
 		}()
 	}
@@ -2831,7 +2884,7 @@ func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
 		MsgSelectPosition, MsgSelectEffectYN, MsgSelectYesNo, MsgSelectOption, MsgSelectPlace,
 		MsgSelectDisfield, MsgSelectUnselect, MsgSelectSum, MsgSelectCounter,
 		MsgAnnounceRace, MsgAnnounceAttrib, MsgAnnounceCard, MsgAnnounceNumber,
-		MsgSortCard, MsgSortChain, MsgRetry:
+		MsgSortCard, MsgSortChain, MsgRockPaperScissors, MsgRetry:
 		return
 	}
 	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
@@ -3040,6 +3093,7 @@ func (s *Session) pumpLocal() {
 		return
 	}
 	s.pumping = true
+	var attack botAttack
 	for steps := 0; steps < 400; steps++ {
 		status := s.native.Process()
 		pkts := s.native.PopMessages()
@@ -3100,7 +3154,7 @@ func (s *Session) pumpLocal() {
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
 			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && len(s.Recorded) > 4 {
 				dest := filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX")
-				if err := SaveYRPX(dest, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded); err == nil {
+				if err := saveYRPX(dest, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, s.openingShuffle); err == nil {
 					s.LastSavedReplayPath = dest
 				}
 			}
@@ -3200,6 +3254,7 @@ func (s *Session) pumpLocal() {
 				}
 			}
 			var resp []byte
+			fromSidecar := false
 			thinkStart := time.Now()
 			activeBridge := s.botBridge
 			thinkLabel := "EDOPBot is thinking..."
@@ -3228,6 +3283,11 @@ func (s *Session) pumpLocal() {
 					cb()
 				}
 				botResp, err := bridge.WaitResponse(15 * time.Second)
+				if err != nil {
+					// Replies have no prompt ID. A late reply after timeout would
+					// otherwise be applied to the next decision.
+					bridge.Close()
+				}
 				s.mu.Lock()
 				if s.closed || s.native == nil {
 					s.pumping = false
@@ -3238,9 +3298,15 @@ func (s *Session) pumpLocal() {
 					resp = computeBotResponse(s.State, steps)
 				} else {
 					resp = botResp
+					fromSidecar = true
 				}
 			} else {
 				resp = computeBotResponse(s.State, steps)
+			}
+			if sawRetry {
+				attack = botAttack{}
+			} else if s.Mode == "solo" && !s.State.PassOnlyWall {
+				resp = attack.review(s.State, resp, fromSidecar)
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.
@@ -3380,27 +3446,7 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return intResp(7) // End Phase
 
 	case PromptBattleCmd:
-		me := st.mapPlayer(uint8(pr.Player))
-		opp := 1 - (me & 0x1)
-		bestIdx := -1
-		bestScore := int32(-1)
-		for _, a := range pr.Actions {
-			if a.Category != 8 { // Attack
-				continue
-			}
-			myATK := botActionATK(st, a)
-			if ok, score := botCanAttackProfitably(st, opp, myATK); ok && score > bestScore {
-				bestScore = score
-				bestIdx = a.Index
-			}
-		}
-		if bestIdx >= 0 {
-			return intResp(int32((bestIdx << 16) | 1))
-		}
-		if pr.CanM2 {
-			return intResp(2) // Main Phase 2
-		}
-		return intResp(3) // End Phase
+		return intResp(botBattleCommand(st))
 
 	case PromptSelectChain:
 		if pr.Forced && len(pr.Cards) > 0 {
@@ -3542,6 +3588,9 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		}
 		return intResp(0)
 
+	case PromptRPS:
+		return intResp(int32(RandomRPS()))
+
 	case PromptSelectOption, PromptAnnounceNumber:
 		return intResp(0)
 
@@ -3604,63 +3653,6 @@ func botActionATK(st *DuelState, a ActionOption) int32 {
 	return 0
 }
 
-func botCanAttackProfitably(st *DuelState, opp int, myATK int32) (bool, int32) {
-	if st == nil || opp < 0 || opp > 1 || myATK <= 0 {
-		return false, 0
-	}
-	oppCount := 0
-	hasFaceUpATK := false
-	minFaceUpATK := int32(1 << 30)
-	hasFaceUpDEF := false
-	minFaceUpDEF := int32(1 << 30)
-	hasFaceDown := false
-	for _, fc := range st.MZone[opp] {
-		if fc == nil {
-			continue
-		}
-		oppCount++
-		if !fc.IsFaceUp() {
-			hasFaceDown = true
-			continue
-		}
-		if fc.IsDefense() {
-			hasFaceUpDEF = true
-			def := fc.DEF
-			if def < 0 {
-				def = 0
-			}
-			if def < minFaceUpDEF {
-				minFaceUpDEF = def
-			}
-		} else {
-			hasFaceUpATK = true
-			atk := fc.ATK
-			if atk < 0 {
-				atk = 0
-			}
-			if atk < minFaceUpATK {
-				minFaceUpATK = atk
-			}
-		}
-	}
-	if oppCount == 0 {
-		return true, 10000 + myATK
-	}
-	if hasFaceUpATK && myATK > minFaceUpATK {
-		return true, 6000 + (myATK - minFaceUpATK)
-	}
-	if hasFaceUpDEF && myATK > minFaceUpDEF {
-		return true, 4000 + (myATK - minFaceUpDEF)
-	}
-	if hasFaceDown && myATK >= 1500 {
-		return true, 2000 + myATK
-	}
-	if hasFaceUpATK && myATK == minFaceUpATK && myATK >= 2000 {
-		return true, 1500 + myATK
-	}
-	return false, 0
-}
-
 func botHasProfitableAttack(st *DuelState, me int) bool {
 	if st == nil || me < 0 || me > 1 {
 		return false
@@ -3676,7 +3668,7 @@ func botHasProfitableAttack(st *DuelState, me int) bool {
 				atk = c.ATK
 			}
 		}
-		if ok, _ := botCanAttackProfitably(st, opp, atk); ok {
+		if bestBattleRank(st, opp, atk, false).outcome >= trade {
 			return true
 		}
 	}

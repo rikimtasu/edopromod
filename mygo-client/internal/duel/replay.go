@@ -204,12 +204,25 @@ func RenameReplay(oldPath, newName string) (string, error) {
 	if err := os.Rename(oldPath, newPath); err != nil {
 		return "", err
 	}
+	if err := os.Rename(oldPath+shuffleSuffix, newPath+shuffleSuffix); err != nil {
+		if !os.IsNotExist(err) {
+			_ = os.Rename(newPath, oldPath)
+			return "", err
+		}
+		_ = os.Remove(newPath + shuffleSuffix)
+	}
 	return newPath, nil
 }
 
 // DeleteReplay deletes a replay file from disk.
 func DeleteReplay(path string) error {
-	return os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	if err := os.Remove(path + shuffleSuffix); !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // LoadYRPX parses a vanilla EDOPro .yrpX replay file (compressed or uncompressed).
@@ -514,6 +527,10 @@ func replayPrompt(kind uint8) bool {
 // SaveYRPX writes a vanilla EDOPro-compatible .yrpX replay file (uncompressed stream format,
 // directly readable by both EDOPro C++ and EDOProMod MyGo).
 func SaveYRPX(path, p0Name, p1Name string, packets []RawPacket) error {
+	return saveYRPX(path, p0Name, p1Name, packets, nil)
+}
+
+func saveYRPX(path, p0Name, p1Name string, packets []RawPacket, shuffle *openingShuffle) error {
 	if len(packets) == 0 {
 		return fmt.Errorf("no duel packets to save")
 	}
@@ -564,5 +581,5 @@ func SaveYRPX(path, p0Name, p1Name string, packets []RawPacket) error {
 	var out bytes.Buffer
 	out.Write(hdr[:])
 	out.Write(body.Bytes())
-	return os.WriteFile(path, out.Bytes(), 0o644)
+	return writeReplay(path, out.Bytes(), shuffle)
 }

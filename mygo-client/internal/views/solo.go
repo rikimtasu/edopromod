@@ -174,11 +174,11 @@ func (a *App) renderSoloBotForm() {
 							updating := a.BotUpdating.Get()
 							badge := "EDOPBot"
 							dotCol := theme.StatusEmerald
-							if ver != "" && ver != "bundled" {
-								badge = "EDOPBot " + ver
-							} else if !ok {
+							if !ok {
 								badge = "EDOPBot · " + a.T("settings.bot_missing")
 								dotCol = theme.InkMuted
+							} else if ver != "" && ver != "bundled" {
+								badge = "EDOPBot " + ver
 							}
 							btnLbl := a.T("settings.bot_update")
 							if updating {
@@ -217,7 +217,7 @@ func (a *App) renderSoloBotForm() {
 					).Children(func() {
 						// Left column: Decks & Matchup
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
-							soloSectionHeading(theme.IconCards, "Matchup")
+							soloSectionHeading(theme.IconCards, a.T("solo.matchup"))
 							formRow(a.T("solo.your_deck"), func() {
 								ui.Dynamic(func() {
 									names := a.DeckNames.Get()
@@ -238,9 +238,9 @@ func (a *App) renderSoloBotForm() {
 										ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 											ui.Select(a.SoloMetaRival, rivals).Style(s.Width(s.Fill))
 											if _, isLocal := a.resolveMetaRival(a.SoloMetaRival.Get()); isLocal {
-												ui.Text("Offline preset (.ydk) · Instant launch").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
+												ui.Text("Local deck file").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 											} else {
-												ui.Text("EDOPBot Auto-Build rival · Cached after 1st duel").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+												ui.Text("EDOPBot builds this deck on first use.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 											}
 										})
 									})
@@ -265,8 +265,8 @@ func (a *App) renderSoloBotForm() {
 
 						// Right column: Engine, Core & Format Rules
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
-							soloSectionHeading(theme.IconSliders, "Duel settings")
-							formRow("Sim Core", func() {
+							soloSectionHeading(theme.IconSliders, a.T("solo.rules"))
+							formRow(a.T("solo.core"), func() {
 								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 									ui.Select(a.SoloCore, []string{"EDOPro (ocgcore64)", "Fluorohydride (YGOPro)"}).Style(s.Width(s.Fill))
 									ui.Dynamic(func() {
@@ -282,17 +282,15 @@ func (a *App) renderSoloBotForm() {
 							})
 							formRow(a.T("solo.ai_engine"), func() {
 								engineOpts := []string{"EDOPBot", "CPU vs CPU (EDOPBot)", "Built-in AI", "Dual-Control (左右互搏)", "Pass-Only Wall (木桩)"}
-								ui.Dynamic(func() {
-									eng := a.SoloBotEngine.Get()
-									if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
-										ui.Row().Style(ctrlW, s.Gap(theme.Sp2)).Children(func() {
-											ui.Select(a.SoloBotEngine, engineOpts).Style(s.Width(134), s.Shrink(0))
-											ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(s.Grow(1), s.MinWidth(0))
-										})
-									} else {
-										ui.Select(a.SoloBotEngine, engineOpts).Style(ctrlW)
-									}
-								})
+								ui.Select(a.SoloBotEngine, engineOpts).Style(ctrlW)
+							})
+							ui.Dynamic(func() {
+								eng := a.SoloBotEngine.Get()
+								if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
+									formRow(a.T("solo.think"), func() {
+										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(ctrlW)
+									})
+								}
 							})
 							formRow("Casual AI", func() {
 								ui.Row().Style(ctrlW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
@@ -822,15 +820,13 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 				s.Width(s.Fill),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
+				s.Wrap(true), s.Gap(theme.Sp2),
 				s.Cursor(s.CursorPointer),
 			).OnClick(func() {
 				a.SoloCustomHandsOpen.Set(!open)
 			}).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					title := "Practice Options · Custom Starting Hands & Opponent Control"
-					if compact {
-						title = "Practice Options"
-					}
+					title := a.T("solo.practice")
 					ui.Text(arrow+" "+title).Style(
 						s.FontSize(theme.TypeSM),
 						s.FontWeight(s.Semibold),
@@ -847,8 +843,6 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 					).Children(func() {
 						ui.Text(strings.Join(summaryParts, " · ")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 					})
-				} else {
-					ui.Text("Optional").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				}
 			})
 
