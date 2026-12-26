@@ -33,6 +33,35 @@ func TestOnlineSoloScreens(t *testing.T) {
 		a.ActiveTab.Set(tab)
 		tr.Resize(1280, 800)
 		shot(string(tab))
+		if tab == views.TabServers {
+			a.HostOpen.Set(true)
+			shot("host-ygo")
+			if !tr.HasExactText(data.January2027OCG) || !tr.HasExactText("Match (Bo3)") || !tr.HasExactText("This PC · Fluorohydride (YGOPro)") {
+				t.Error("missing default match options")
+			}
+			tr.Resize(390, 844)
+			shot("host-ygo-compact")
+			if r, ok := tr.Find(a.T("host.create_room")); !ok || r.Y+r.H > 844 || r.X+r.W > 390 {
+				t.Errorf("host button clipped: %v", r)
+			}
+			a.HostOpen.Set(false)
+		}
+		if tab == views.TabSolo {
+			if !tr.HasExactText("Fluorohydride (YGOPro)") {
+				t.Error("default core missing from Solo selector")
+			}
+			if err := tr.Click("N/A (Unlimited)"); err != nil {
+				t.Fatal(err)
+			}
+			tr.Frame()
+			if err := tr.Click(data.January2027OCG); err != nil {
+				t.Fatal(err)
+			}
+			shot("solo-january")
+			if a.SoloBanlist.Get() != data.January2027OCG {
+				t.Fatal("banlist dropdown failed")
+			}
+		}
 		tr.Resize(390, 844)
 		shot(string(tab) + "-compact")
 		if tab == views.TabHome {
@@ -94,4 +123,14 @@ func TestOnlineSoloScreens(t *testing.T) {
 	if !tr.HasExactText("Rival rolled 6\nPlayer rolled 1, 2, 3, 4, 5") {
 		t.Error("paired dice results missing")
 	}
+	st.LastDiceAt = time.Time{}
+	st.Turn = 0
+	st.ApplyMessage(duel.MsgWin, []byte{0, 0x10}, false)
+	dc.Version.Set(dc.Version.Get() + 1)
+	shot("exodia-compact")
+	if r, ok := tr.Find("Exodia the Forbidden One"); !ok || r.X < 0 || r.X+r.W > 390 || r.Y < 0 || r.Y+r.H > 844 {
+		t.Errorf("Exodia reason out of view: %v", r)
+	}
+	tr.Resize(1280, 800)
+	shot("exodia")
 }

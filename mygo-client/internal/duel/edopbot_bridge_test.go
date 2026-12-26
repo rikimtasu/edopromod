@@ -23,6 +23,7 @@ func TestBuildEdopbotArgsAutobuildAndDeck(t *testing.T) {
 	}
 
 	args := BuildEdopbotArgs("127.0.0.1", 7911, "secret12", BotBridgeConfig{
+		Core:         CoreEDOPro,
 		BotArchetype: "Sky Striker",
 		Format:       "tcg",
 		GoFirstMode:  "second",
@@ -247,6 +248,7 @@ func TestBotBridgeHandshakeAndResponseRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	bridge, err := NewBotBridgeFromConn(ctx, serverConn, BotBridgeConfig{
+		Core:        CoreEDOPro,
 		PlayerName:  "Hero",
 		StartLP:     8000,
 		GoFirstMode: "second",

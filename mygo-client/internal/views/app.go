@@ -43,6 +43,7 @@ type DuelLaunchConfig struct {
 	IsSrvPro             bool
 	SrvProVersion        uint16
 	CreateRoom           *data.RoomPreset
+	LocalRoom            *duel.HostedRoomOptions
 	PlayerName           string
 	PlayerDeck           *data.Deck
 	BotMode              string // "deck" or "autobuild"
@@ -51,13 +52,14 @@ type DuelLaunchConfig struct {
 	BotEngine            string // "edopbot" or "builtin"
 	BotThinkMs           int    // 100, 400, 1200
 	Format               string
+	Banlist              *data.Banlist
 	StartLP              int
 	StartHand            int
 	MasterRule           string
 	GoFirstMode          string // "rps", "first", "second"
 	NoShuffle            bool
 	PaceOverride         string        // Optional session-only pace override (e.g. duel.DuelPaceTurbo for Hand Test)
-	Core                 duel.CoreKind // CoreEDOPro (default) or CoreYGOPro
+	Core                 duel.CoreKind // empty local requests use the selected Solo core
 	PlayerStartingHand   []uint32      // Practice: guaranteed opening hand cards for player
 	OpponentStartingHand []uint32      // Practice: guaranteed opening hand cards for opponent
 	InjectOpponentHand   bool          // Practice: inject missing handtrap staples into opponent's top-of-deck
@@ -121,6 +123,9 @@ type App struct {
 
 	// Host Room Modal
 	HostOpen           *ui.Signal[bool]
+	HostTarget         *ui.Signal[string]
+	LocalRoomBanlist   *ui.Signal[string]
+	LocalRoomMode      *ui.Signal[string]
 	HostTab            *ui.Signal[string]
 	HostPresets        *ui.Signal[[]data.RoomPreset]
 	HostPresetName     *ui.Signal[string]
@@ -298,7 +303,8 @@ type App struct {
 
 	// Solo Bot Duel & Puzzles Config
 	SoloSubMode         *ui.Signal[string] // "Bot Duel" or "Puzzles"
-	SoloCore            *ui.Signal[string] // "EDOPro (ocgcore64)" or "Fluorohydride (YGOPro)"
+	SoloCore            *ui.Signal[string]
+	SoloBanlist         *ui.Signal[string]
 	SoloPlayerDeck      *ui.Signal[string]
 	SoloBotEngine       *ui.Signal[string] // "EDOPBot" or "Built-in AI"
 	SoloBotDifficulty   *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
@@ -490,6 +496,7 @@ type App struct {
 	DeckMobilePane  *ui.Signal[string] // "deck", "search", "inspect"
 	DuelMobileSheet *ui.Signal[bool]
 	ReposStatus     *ui.Signal[string]
+	YGOProStatus    *ui.Signal[string]
 
 	// Global ESC System / Pause Menu
 	EscMenuOpen        *ui.Signal[bool]
@@ -619,6 +626,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		LockedRoomTarget:  ui.NewSignal[*data.RoomInfo](nil),
 
 		HostOpen:           ui.NewSignal(false),
+		HostTarget:         ui.NewSignal(hostThisPC),
+		LocalRoomBanlist:   ui.NewSignal(data.January2027OCG),
+		LocalRoomMode:      ui.NewSignal("Match (Bo3)"),
 		HostTab:            ui.NewSignal("duel"),
 		HostPresets:        newSliceSignal(data.AllRoomPresets(root)),
 		HostPresetName:     ui.NewSignal(""),
@@ -660,7 +670,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DirectBookmarkName: ui.NewSignal(""),
 		DirectPort:         ui.NewSignal("7911"),
 		DirectPass:         ui.NewSignal(""),
-		DirectCompat:       ui.NewSignal(false),
+		DirectCompat:       ui.NewSignal(true),
 
 		DeckNames:            newSliceSignal(deckNames),
 		SelectedDeck:         ui.NewSignal(defaultDeck),
@@ -785,7 +795,8 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIArchetype: newSliceSignal([]string{"Blue-Eyes", "Dark Magician", "Sky Striker", "Branded", "Cyber Dragon", "Endymion"}),
 
 		SoloSubMode:         ui.NewSignal("Bot Duel"),
-		SoloCore:            ui.NewSignal("EDOPro (ocgcore64)"),
+		SoloCore:            ui.NewSignal(soloCoreYGO),
+		SoloBanlist:         ui.NewSignal(soloUnlimited),
 		SoloPlayerDeck:      ui.NewSignal(defaultDeck),
 		SoloBotEngine:       ui.NewSignal(defaultSoloBotEngine(root)),
 		SoloBotDifficulty:   ui.NewSignal("Standard (400ms)"),
@@ -943,6 +954,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		Repos:                   newSliceSignal(data.LoadRepos(root)),
 		ReposSyncing:            ui.NewSignal(false),
 		ReposStatus:             ui.NewSignal(""),
+		YGOProStatus:            ui.NewSignal(""),
 
 		JukeboxOpen:        ui.NewSignal(false),
 		JukeboxFilter:      ui.NewSignal(""),
@@ -1048,25 +1060,21 @@ func (a *App) GetDB() *data.CardDB {
 	return a.DB
 }
 
-// GetDBForProfile returns the CardDB for the requested simulator profile (EDOPro or YGOPro/SrvPro),
-// lazily loading profiles/ygopro when present and falling back to the primary EDOPro DB otherwise.
+// GetDBForProfile returns the CardDB for the requested simulator profile (EDOPro or YGOPro/SrvPro).
+// The YGOPro loader uses the shared base cards.cdb if no private profile is installed.
 func (a *App) GetDBForProfile(profile data.DBProfile) *data.CardDB {
 	if data.NormalizeDBProfile(profile) != data.DBProfileYGOPro {
 		return a.GetDB()
 	}
 	a.mu.RLock()
 	ydb := a.YGOProDB
-	fallback := a.DB
 	a.mu.RUnlock()
 	if ydb != nil {
 		return ydb
 	}
-	if !data.HasYGOProProfileDB(a.Root) {
-		return fallback
-	}
 	loaded, err := data.LoadCardDBWithProfile(a.Root, a.SetLanguage.Get(), data.DBProfileYGOPro)
 	if err != nil || loaded == nil {
-		return fallback
+		return nil
 	}
 	a.mu.Lock()
 	a.YGOProDB = loaded
@@ -1115,11 +1123,26 @@ func (a *App) LoadSync() {
 	a.Servers.Set(srvs)
 }
 
-func (a *App) StartAsync() {
-	// Pre-warm ocgcore64.dll, Lua script index, arena background, and 3D playmat asynchronously
-	// so the very first duel starts in ~10-20ms with zero UI-thread stall.
+func (a *App) syncYGOPro() {
+	a.YGOProStatus.Set("Checking Fluorohydride core and card scripts…")
 	go func() {
-		duel.WarmOCGCore(a.Root)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		status, err := duel.SyncFluorohydride(ctx, a.Root, nil)
+		if err != nil {
+			status = "Fluorohydride update: " + err.Error()
+		}
+		repos := data.LoadRepos(a.Root)
+		a.uiDo(func() { a.YGOProStatus.Set(status); a.Repos.Set(repos) })
+	}()
+}
+
+func (a *App) StartAsync() {
+	// Check the profile before preloading a DLL that Windows would then lock.
+	if !a.Config.NoCheckUpdates {
+		a.syncYGOPro()
+	}
+	go func() {
 		if a.Art != nil {
 			_ = a.Art.Texture("bg.png")
 			_ = a.Art.Playmat3D()
@@ -1535,7 +1558,7 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 		}
 	}
 	if curRooms := a.Rooms.Get(); len(curRooms) > 0 {
-		a.Rooms.Set(data.ResolveRoomBanlists(curRooms, db))
+		a.Rooms.Set(data.ResolveRoomBanlists(curRooms, a.serverDB()))
 	}
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
@@ -1740,9 +1763,10 @@ func (a *App) RefreshRooms() {
 	a.RoomsLoading.Set(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	a.cancelRooms = cancel
+	db := a.GetDBForProfile(duel.ServerCore(srv.IsSrvPro()).DBProfile())
 	go func() {
 		defer cancel()
-		rooms, source, err := data.FetchRooms(ctx, srv, a.GetDB())
+		rooms, source, err := data.FetchRooms(ctx, srv, db)
 		a.uiDo(func() {
 			if request != a.roomRequest {
 				return
@@ -1961,7 +1985,22 @@ func (a *App) SyncOBSOverlay() {
 	}
 }
 
+func (a *App) coreForDuel(cfg DuelLaunchConfig) duel.CoreKind {
+	switch cfg.Mode {
+	case "online":
+		return duel.ServerCore(cfg.IsSrvPro)
+	case "puzzle", "replay":
+		// Puzzle scripts and legacy replay simulation require the v11 API.
+		return duel.CoreEDOPro
+	}
+	if cfg.Core != "" {
+		return duel.NormalizeCoreKind(cfg.Core)
+	}
+	return a.soloCoreKind()
+}
+
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
+	cfg.Core = a.coreForDuel(cfg)
 	// Lock navigation during live Solo/Online duels; Hand Test, Puzzles, and Replays remain cleanly exitable.
 	lockNav := cfg.Mode == "solo" || cfg.Mode == "online"
 	a.DuelActive.Set(lockNav)

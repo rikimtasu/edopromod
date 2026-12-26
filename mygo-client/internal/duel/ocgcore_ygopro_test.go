@@ -81,10 +81,10 @@ func TestFindYGOProCoreDLLAvoidsEDOProDLL(t *testing.T) {
 }
 
 func TestNormalizeCoreKindAndFlagMapping(t *testing.T) {
-	if got := NormalizeCoreKind(""); got != CoreEDOPro {
-		t.Fatalf("NormalizeCoreKind(\"\") = %q, want %q", got, CoreEDOPro)
+	if got := NormalizeCoreKind("edopro"); got != CoreEDOPro {
+		t.Fatalf("explicit EDOPro selection = %q, want %q", got, CoreEDOPro)
 	}
-	for _, raw := range []CoreKind{"ygopro", "Fluorohydride", "srvpro"} {
+	for _, raw := range []CoreKind{"", "ygopro", "Fluorohydride", "srvpro"} {
 		if got := NormalizeCoreKind(raw); got != CoreYGOPro {
 			t.Fatalf("NormalizeCoreKind(%q) = %q, want %q", raw, got, CoreYGOPro)
 		}

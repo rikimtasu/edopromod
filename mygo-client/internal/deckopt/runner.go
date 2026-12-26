@@ -27,6 +27,8 @@ const (
 )
 
 type Request struct {
+	EDOPro     bool   // use the v11 profile only when explicitly requested
+	LflistsDir string // optional Solo-specific list directory
 	Action     Action
 	Query      string
 	Format     string // "ocg", "tcg", "md", "none"
@@ -185,12 +187,23 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	}
 
 	// Ensure card_index.db exists
-	idxPath := r.indexPath()
+	idxPath, scripts, cdb := r.indexPath(), r.scriptsDir(), r.cdbPath()
+	if !req.EDOPro {
+		profile := filepath.Join(r.Root, "profiles", "ygopro")
+		scripts = filepath.Join(profile, "script")
+		if !fileExists(filepath.Join(scripts, "constant.lua")) {
+			return Result{Report: "Fluorohydride scripts are missing. Sync repositories in Settings."}
+		}
+		idxPath = filepath.Join(r.Root, "config", "card_index_ygopro.db")
+		if path := filepath.Join(profile, "cards.cdb"); fileExists(path) {
+			cdb = path
+		}
+	}
 	if st, err := os.Stat(idxPath); err != nil || st.Size() < 4096 {
-		if indexerExe != "" && r.scriptsDir() != "" {
+		if indexerExe != "" && scripts != "" {
 			idxCmd := exec.CommandContext(ctx, indexerExe,
-				"-cdb", r.cdbPath(),
-				"-scripts", r.scriptsDir(),
+				"-cdb", cdb,
+				"-scripts", scripts,
 				"-out", idxPath,
 			)
 			idxCmd.Dir = r.Root
@@ -227,7 +240,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 
 	args := []string{
 		"-index", idxPath,
-		"-cdb", r.cdbPath(),
+		"-cdb", cdb,
 		"-format", nonEmpty(req.Format, "ocg"),
 		"-sim-hands", strconv.Itoa(simHands),
 		"-target-size", strconv.Itoa(mainSz),
@@ -248,10 +261,10 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	if stJa := filepath.Join(r.Root, "config", "languages", "ja", "strings.conf"); fileExists(stJa) {
 		args = append(args, "-strings-ja", stJa)
 	}
-	if sc := r.scriptsDir(); sc != "" {
-		args = append(args, "-scripts", sc)
+	if scripts != "" {
+		args = append(args, "-scripts", scripts)
 	}
-	if lf := r.lflistsDir(); lf != "" {
+	if lf := nonEmpty(req.LflistsDir, r.lflistsDir()); lf != "" {
 		args = append(args, "-lflists", lf)
 	}
 

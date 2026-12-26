@@ -462,7 +462,7 @@ func (a *App) renderSettings() {
 							formRow("Ignore Deck edit limitations", func() {
 								ui.Switch(a.SetIgnoreDeckLimits, "")
 							})
-							formRow("Don't check for client updates", func() {
+							formRow("Skip client and YGOPro update checks", func() {
 								ui.Switch(a.SetNoCheckUpdates, "")
 							})
 							formRow("Ask for confirmation when clearing Deck", func() {
@@ -980,6 +980,9 @@ func (a *App) renderSettings() {
 							})
 
 							ui.Dynamic(func() {
+								if msg := a.YGOProStatus.Get(); msg != "" {
+									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+								}
 								if msg := a.ReposStatus.Get(); msg != "" {
 									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 								}
@@ -1151,6 +1154,7 @@ func (a *App) syncAllRepos() {
 	if a.ReposSyncing.Get() {
 		return
 	}
+	a.syncYGOPro()
 	go func() {
 		a.runAutoBootstrap(true)
 	}()

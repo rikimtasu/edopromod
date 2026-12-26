@@ -84,7 +84,9 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									status = dc.App.T("lobby.waiting_side")
 								}
 								ui.Text(status).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
-								if lb.RoomID != 0 {
+								if sess.HostedPort != 0 {
+									ui.Text(fmt.Sprintf("Direct IP · YGOPro · TCP %d", sess.HostedPort)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+								} else if lb.RoomID != 0 {
 									ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								}
 							})

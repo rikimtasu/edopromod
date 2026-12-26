@@ -89,4 +89,25 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 	if len(ygoDB.Banlists) == 0 || ygoDB.Banlists[0].Name != "2026.10 OCG SrvPro" {
 		t.Fatalf("unexpected YGOPro banlists: %+v", ygoDB.BanlistNames)
 	}
+	for _, db := range []*CardDB{edoDB, ygoDB} {
+		bl := db.FindBanlist(January2027OCG)
+		if bl == nil || bl.Hash == 0 || db.BanlistsByHash[bl.Hash] != bl {
+			t.Fatalf("missing OCG list for %s", db.Profile)
+		}
+		var counts [3]int
+		for _, lim := range bl.Limits {
+			counts[lim]++
+		}
+		if counts != [3]int{93, 99, 12} {
+			t.Fatalf("January restrictions %v", counts)
+		}
+		for id, want := range map[uint32]int{94145021: 0, 50277355: 0, 58036229: 0, 59581480: 0, 36270527: 1, 7293697: 1, 3040496: 1, 15341821: 1, 69015963: 1, 80453041: 2, 70828912: 2, 2295440: 2, 49238328: 3, 77103950: 3, 90241276: 3, 90361010: 3} {
+			if got := bl.LimitOf(&Card{ID: id}); got != want {
+				t.Errorf("%d has limit %d, want %d", id, got, want)
+			}
+		}
+		if bl.LimitOf(&Card{ID: 4280259, Alias: 4280258}) != 0 {
+			t.Error("alternate Apollousa bypasses banlist")
+		}
+	}
 }

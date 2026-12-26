@@ -530,6 +530,7 @@ func (dc *DuelController) startHoldWatcher(sess *duel.Session) {
 }
 
 func (dc *DuelController) Start(cfg DuelLaunchConfig) {
+	cfg.Core = dc.App.coreForDuel(cfg)
 	seq := dc.startSeq.Add(1)
 	dc.stopHoldWatcher()
 	if dc.Session != nil {
@@ -573,11 +574,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.TakeOverOpp.Set(cfg.TakeOverOpponent)
 	dc.AutoPilot.Set(cfg.CPUvsCPU)
 
-	dbProfile := data.DBProfileEDOPro
-	if (cfg.Mode == "online" && cfg.IsSrvPro) || (cfg.Mode == "solo" && cfg.Core == duel.CoreYGOPro) {
-		dbProfile = data.DBProfileYGOPro
-	}
-	db := dc.App.GetDBForProfile(dbProfile)
+	db := dc.App.GetDBForProfile(cfg.Core.DBProfile())
 	pDeck := cfg.PlayerDeck
 	if pDeck == nil || len(pDeck.Main) == 0 {
 		if names := data.ListDecks(dc.App.Root); len(names) > 0 {
@@ -664,14 +661,20 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 
 	case "online":
 		connect := func() {
-			sess, err := duel.StartOnlineWithDispatch(
-				db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
-				cfg.IsSrvPro, cfg.PlayerName, pDeck,
-				dc.bump,
-				dc.App.Dispatch,
-				cfg.CreateRoom,
-				cfg.SrvProVersion,
-			)
+			var sess *duel.Session
+			var err error
+			if cfg.LocalRoom != nil {
+				sess, err = duel.StartHostedRoom(dc.App.Root, db, *cfg.LocalRoom, cfg.PlayerName, pDeck, dc.bump, dc.App.Dispatch)
+			} else {
+				sess, err = duel.StartOnlineWithDispatch(
+					db, cfg.Title, cfg.Host, cfg.Port, cfg.GameID, cfg.Pass,
+					cfg.IsSrvPro, cfg.PlayerName, pDeck,
+					dc.bump,
+					dc.App.Dispatch,
+					cfg.CreateRoom,
+					cfg.SrvProVersion,
+				)
+			}
 			dc.App.uiDo(func() {
 				if dc.startSeq.Load() != seq || err != nil {
 					if sess != nil {
@@ -697,7 +700,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		return
 	}
 
-	// Default: Local Native Solo Bot Duel via ocgcore64.dll + EDOPBot sidecar (or built-in AI fallback).
+	// Local Solo uses the selected core and EDOPBot or the built-in fallback.
 	var botDeck *data.Deck
 	if cfg.BotMode == "deck" && cfg.BotDeckPath != "" {
 		botDeck, _ = data.LoadDeck(cfg.BotDeckPath)
@@ -710,6 +713,8 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		BotDeckPath:          cfg.BotDeckPath,
 		BotArchetype:         cfg.BotArchetype,
 		Format:               cfg.Format,
+		Banlist:              cfg.Banlist,
+		DisableAutoSave:      !dc.App.SetAutoSaveReplay.Get(),
 		StartLP:              cfg.StartLP,
 		GoFirstMode:          cfg.GoFirstMode,
 		NoShuffle:            cfg.NoShuffle,
@@ -743,7 +748,6 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 			dc.App.SwitchTab(TabSolo)
 			return
 		}
-		sess.AutoSaveReplay = dc.App.SetAutoSaveReplay.Get()
 		dc.Session = sess
 		dc.wireSessionAudio(sess)
 		dc.App.SoloStatus.Set("Active: " + cfg.Title)
@@ -765,11 +769,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	if dc.App.Audio != nil {
 		dc.App.Audio.PlayBGM(audio.BGMDuel)
 	}
-	// Instant-start path (~15-25ms): when human goes first and bot deck is already loaded or cached,
-	// boot ocgcore immediately on the first click while EDOPBot attaches asynchronously in the background.
-	canInstantStart := !cfg.CPUvsCPU && (cfg.GoFirstMode == "" || cfg.GoFirstMode == "first") &&
-		(botDeck != nil || duel.HasCachedBotDeck(cfg.BotArchetype, cfg.Format))
-	if dc.App.Dispatch != nil && (!canInstantStart || cfg.BotArchetype != "") {
+	// Even when going first, a hand trap can make the opening pump wait for
+	// EDOPBot. Keep that wait and any profile indexing off the UI thread.
+	if dc.App.Dispatch != nil {
 		dc.App.SoloStatus.Set("Preparing duel…")
 		go func() {
 			sess, err := duel.StartLocalSoloWithOptions(dc.App.Root, db, dc.App.DeckOpt, soloOpts, dc.bump)
@@ -6423,7 +6425,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 							ui.PrimaryButton("Play Again").OnClick(func() {
 								dc.Start(dc.LastConfig)
 							})
-							if dc.Session.LastSavedReplayPath != "" || len(dc.Session.Recorded) > 4 {
+							if dc.Session.LastSavedReplayPath != "" || dc.Session.HasReplay() {
 								ui.Button("Watch Replay").OnClick(func() {
 									rpPath := dc.Session.LastSavedReplayPath
 									if rpPath == "" {
@@ -6447,7 +6449,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 								})
 							}
 						}
-						if dc.Session != nil && (len(dc.Session.Recorded) > 4 || len(dc.Session.ServerReplay) > 0) && dc.Session.Mode != "replay" {
+						if dc.Session != nil && dc.Session.HasReplay() && dc.Session.Mode != "replay" {
 							ui.Button(dc.App.T("duel.save_replay")).OnClick(func() {
 								dc.SaveReplayName.Set("Duel_" + time.Now().Format("20060102_150405"))
 								dc.SaveReplayOpen.Set(true)

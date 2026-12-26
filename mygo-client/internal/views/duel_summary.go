@@ -34,8 +34,9 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 		outcomeBg = s.RGBA(224, 102, 102, 0.14)
 	}
 
-	metaParts := []string{fmt.Sprintf("%d %s", sum.TotalTurns, dc.App.T("summary.turns"))}
-	if sum.WinReasonText != "" {
+	metaParts := []string{dc.App.Tf("duel.turn_fmt", sum.TotalTurns)}
+	special := sum.Winner >= 0 && sum.WinReason >= 0x10
+	if sum.WinReasonText != "" && !special {
 		metaParts = append(metaParts, sum.WinReasonText)
 	}
 	if dur := duel.FormatMatchDuration(sum.Duration); dur != "" && dur != "00:00" {
@@ -46,8 +47,13 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-		// 1. Clean Hero Header: Outcome + Scoreboard on one scannable band
+		compact := ui.Current().Size().Get().Width < 760
+		direction := s.Horizontal
+		if compact {
+			direction = s.Vertical
+		}
 		ui.Row().Style(
+			s.Direction(direction),
 			s.Width(s.Fill),
 			s.Background(outcomeBg),
 			s.BorderWidth(1.5),
@@ -58,25 +64,30 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 			s.Justify(s.SpaceBetween),
 			s.Gap(12),
 		).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(0), s.MaxWidth(s.Fill)).Children(func() {
 				ui.Text(outcomeText).Style(s.FontSize(28), s.FontWeight(s.Bold), s.TextColor(outcomeCol), s.LetterSpacing(1.4))
+				if special {
+					ui.Text(sum.WinReasonText).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+				}
 				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(theme.TextSecondary))
 			})
 
-			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(12), s.MaxWidth(s.Fill), s.Shrink(0)).Children(func() {
 				ui.Column().Style(s.Align(s.End), s.Gap(2)).Children(func() {
-					ui.Text(sum.Players[0].Name).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(sum.Players[0].Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
 					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
 				})
 				ui.Text("vs").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 				ui.Column().Style(s.Align(s.Start), s.Gap(2)).Children(func() {
-					ui.Text(sum.Players[1].Name).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(sum.Players[1].Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
 					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
 				})
 			})
 		})
 
-		// 2. Compact 2-Column Body (fits cleanly without scrolling)
+		if compact && special && st.Turn == 0 {
+			return
+		}
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
 			// Left Column: Head-to-Head Stats + Final Board Counts
 			ui.Column().Style(

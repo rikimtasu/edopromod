@@ -132,20 +132,19 @@ func TestPeekAndTakeOverOpponentLive(t *testing.T) {
 	if err != nil {
 		t.Skipf("card DB not available: %v", err)
 	}
-	names := data.ListDecks(root)
-	if len(names) == 0 {
-		t.Skip("no decks available")
+	// The first local deck can contain hand traps that legitimately give
+	// the opponent a chain prompt before the first Main Phase. Use normal
+	// monsters so the first takeover decision really is on turn two.
+	deck := &data.Deck{Name: "Practice"}
+	for range 10 {
+		deck.Main = append(deck.Main, 5053103, 91152256, 89631139, 46986414)
 	}
-	deck, err := data.LoadDeck(filepath.Join(data.DeckDir(root), names[0]+".ydk"))
-	if err != nil || len(deck.Main) < 20 {
-		t.Skipf("failed loading test deck: %v", err)
-	}
-
-	n := len(deck.Main)
-	wantOpp := []uint32{deck.Main[n-1], deck.Main[n-2]}
+	wantOpp := []uint32{46986414, 91152256}
 
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
 		Title:                "Practice Solo",
+		DisableAutoSave:      true,
+		NoShuffle:            true,
 		PlayerName:           "Tester",
 		PlayerDeck:           deck,
 		BotDeck:              deck,
@@ -200,7 +199,7 @@ func TestPeekAndTakeOverOpponentLive(t *testing.T) {
 	}
 	sess.SendInt(7) // End Turn 1
 
-	if !sess.ControllingOpponent() {
+	if !sess.ControllingOpponent() || sess.State.Turn != 2 || sess.State.TurnPlayer == sess.State.LocalPlayer {
 		t.Fatalf("expected ControllingOpponent()==true on Turn 2, got prompt=%+v turn=%d turnPlayer=%d",
 			sess.State.ActivePrompt.Kind, sess.State.Turn, sess.State.TurnPlayer)
 	}

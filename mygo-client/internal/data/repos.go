@@ -66,9 +66,6 @@ func LoadRepos(root string) []RepoInfo {
 			}
 		}
 	}
-	if len(repos) == 0 {
-		return nil
-	}
 	wrap := configsRepoWrapper{Repos: repos}
 	for i := range wrap.Repos {
 		r := &wrap.Repos[i]
@@ -86,7 +83,29 @@ func LoadRepos(root string) []RepoInfo {
 			r.Status = "Not cloned"
 		}
 	}
-	return wrap.Repos
+	profile := filepath.Join(root, "profiles", "ygopro")
+	if st, err := os.Stat(profile); err != nil || !st.IsDir() {
+		return wrap.Repos
+	}
+	var defaults []RepoInfo
+	for _, part := range []struct{ name, path, revision string }{
+		{"ygopro-core", "ocgcore_ygopro64.dll", "core.revision"},
+		{"ygopro-scripts", "script/constant.lua", "script/.revision"},
+	} {
+		r := RepoInfo{Name: "Fluorohydride/" + part.name, RepoPath: "profiles/ygopro/" + part.path, ShouldUpdate: true, Status: "Missing"}
+		r.URL = "https://github.com/" + r.Name
+		r.AbsPath = filepath.Join(root, r.RepoPath)
+		if nonEmptyFile(r.AbsPath) {
+			r.Installed = true
+			r.Status = "Installed"
+			if b, err := os.ReadFile(filepath.Join(profile, part.revision)); err == nil && len(b) >= 8 {
+				r.Commit = string(b[:8])
+				r.Status = "Ready (" + r.Commit + ")"
+			}
+		}
+		defaults = append(defaults, r)
+	}
+	return append(defaults, wrap.Repos...)
 }
 
 func readGitShortHash(dir string) string {

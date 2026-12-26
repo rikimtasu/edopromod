@@ -6,6 +6,24 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
+func TestSpecialWinReasonsAndMalformedResults(t *testing.T) {
+	st := NewDuelState(nil, "", "", "", 8000)
+	for _, raw := range [][]byte{nil, {0}, {3, 0x10}} {
+		st.ApplyMessage(MsgWin, raw, false)
+		if st.Winner != -1 {
+			t.Fatalf("bad packet %x ended the duel", raw)
+		}
+	}
+	for reason, name := range map[byte]string{0x10: "Exodia the Forbidden One", 0x11: "Final Countdown", 0x15: "Destiny Board", 0x19: "Jackpot 7", 0x1d: "F.A. Winners", 0x1e: "Flying Elephant", 0x1f: "Exodia, the Legendary Defender", 0x21: "True Exodia", 0x22: "Final Draw", 0x59: "Summer Schoolwork Successful!"} {
+		st.ApplyMessage(MsgStart, startPayload(1, false, 0, 8000, 40, 0, 40, 0), false)
+		st.ApplyMessage(MsgWin, []byte{1, reason}, false)
+		sum := ComputeMatchSummary(st, false)
+		if sum.Winner != 0 || sum.WinReasonText != name {
+			t.Fatalf("reason %#x: winner=%d, label=%q", reason, sum.Winner, sum.WinReasonText)
+		}
+	}
+}
+
 func TestComputeMatchSummaryAndMVP(t *testing.T) {
 	db := &data.CardDB{
 		Cards: map[uint32]*data.Card{

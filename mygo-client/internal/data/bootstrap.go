@@ -21,7 +21,7 @@ type BootstrapSources struct {
 	BabelCDBBase      string
 	DeltaBagooskaZip  string
 	LFListsZip        string
-	CardScriptsZip    string
+	EDOProScriptsZip  string // separate v11 scripts for puzzles and EDOPro mode
 	PuzzlesZip        string
 	JapaneseCDBURL    string
 	ChineseCDBURL     string
@@ -39,7 +39,7 @@ func DefaultBootstrapSources() BootstrapSources {
 		BabelCDBBase:      "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/",
 		DeltaBagooskaZip:  "https://codeload.github.com/ProjectIgnis/DeltaBagooska/zip/refs/heads/master",
 		LFListsZip:        "https://codeload.github.com/ProjectIgnis/LFLists/zip/refs/heads/master",
-		CardScriptsZip:    "https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
+		EDOProScriptsZip:  "https://codeload.github.com/ProjectIgnis/CardScripts/zip/refs/heads/master",
 		PuzzlesZip:        "https://codeload.github.com/ProjectIgnis/Puzzles/zip/refs/heads/master",
 		JapaneseCDBURL:    jaURL,
 		ChineseCDBURL:     zhURL,
@@ -326,12 +326,12 @@ func BootstrapRuntimeAssets(ctx context.Context, root string, opts BootstrapOpti
 	var stage2Mu sync.Mutex
 	var stage2Wg sync.WaitGroup
 
-	if src.CardScriptsZip != "" {
+	if src.EDOProScriptsZip != "" {
 		stage2Wg.Add(1)
 		go func() {
 			defer stage2Wg.Done()
 			need := !nonEmptyFile(filepath.Join(root, "script", "constant.lua"))
-			upd, err := syncZipRepo(ctx, client, src.CardScriptsZip,
+			upd, err := syncZipRepo(ctx, client, src.EDOProScriptsZip,
 				filepath.Join(root, "script"),
 				filepath.Join(root, "script", ".cardscripts.etag"),
 				need)

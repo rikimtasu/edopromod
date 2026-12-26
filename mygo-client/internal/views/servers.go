@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -192,6 +193,19 @@ func (a *App) renderCompactServerBar() {
 	})
 }
 
+func (a *App) serverDB() *data.CardDB {
+	srv, _ := a.selectedServerConfig()
+	return a.GetDBForProfile(duel.ServerCore(srv.IsSrvPro()).DBProfile())
+}
+
+func (a *App) serverBanlists() []string {
+	_ = a.DBReady.Get()
+	if db := a.serverDB(); db != nil && len(db.BanlistNames) > 0 {
+		return db.BanlistNames
+	}
+	return a.BanlistNames.Get()
+}
+
 func (a *App) selectedServerConfig() (data.ServerConfig, bool) {
 	srvs := a.Servers.Get()
 	idx := a.SelectedServer.Get()
@@ -360,7 +374,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 				ui.Dynamic(func() {
 					banOpts := []string{"All Banlists", "N/A"}
 					seen := map[string]bool{"All Banlists": true, "N/A": true}
-					for _, bn := range a.BanlistNames.Get() {
+					for _, bn := range a.serverBanlists() {
 						if bn == "N/A (Unlimited)" || seen[bn] {
 							continue
 						}
@@ -814,8 +828,8 @@ func defaultStr(val, fallback string) string {
 func (a *App) currentHostPreset(name string) data.RoomPreset {
 	banlistName := strings.TrimSpace(a.HostBanlist.Get())
 	var banlistHash uint32
-	if db := a.GetDB(); db != nil && banlistName != "" {
-		if bl := db.BanlistByName(banlistName); bl != nil {
+	if db := a.serverDB(); db != nil && banlistName != "" {
+		if bl := db.FindBanlist(banlistName); bl != nil {
 			banlistHash = bl.Hash
 		}
 	}
@@ -859,13 +873,64 @@ func (a *App) currentHostPreset(name string) data.RoomPreset {
 	}
 }
 
+const (
+	hostThisPC = "This PC · Fluorohydride (YGOPro)"
+	hostRemote = "Selected server"
+)
+
+func (a *App) startLocalRoom() {
+	port, err := strconv.Atoi(strings.TrimSpace(a.HostPort.Get()))
+	if err != nil || port < 1 || port > 65535 {
+		a.ShowToast("Enter a TCP port from 1 to 65535.")
+		return
+	}
+	list := a.LocalRoomBanlist.Get()
+	if a.GetDBForProfile(data.DBProfileYGOPro).FindBanlist(list) == nil {
+		a.ShowToast("Select an installed YGOPro banlist.")
+		return
+	}
+	opts := &duel.HostedRoomOptions{Port: port, Password: a.HostPass.Get(), Banlist: list, Single: a.LocalRoomMode.Get() == "Single (Bo1)", Public: true}
+	a.HostOpen.Set(false)
+	a.LaunchDuel(DuelLaunchConfig{Mode: "online", Title: a.LocalRoomMode.Get() + " · " + list, IsSrvPro: true, LocalRoom: opts, PlayerName: a.SetNickname.Get(), PlayerDeck: a.CurrentDeck.Get()})
+}
+
+func (a *App) renderLocalRoomForm() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+		formRow(a.T("host.duel_mode"), func() { ui.Select(a.LocalRoomMode, []string{"Match (Bo3)", "Single (Bo1)"}).Style(s.Width(240)) })
+		formRow(a.T("host.banlist"), func() {
+			_ = a.DBReady.Get()
+			names := []string{data.January2027OCG}
+			if db := a.GetDBForProfile(data.DBProfileYGOPro); db != nil {
+				for _, list := range db.Banlists {
+					if !list.Whitelist && list.Name != data.January2027OCG {
+						names = append(names, list.Name)
+					}
+				}
+			}
+			ui.Select(a.LocalRoomBanlist, names).Style(s.Width(240))
+		})
+		formRow(a.T("direct.port"), func() { ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(125)) })
+		formRow(a.T("host.password"), func() { ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(s.Width(240)) })
+		ui.Text("OCG · Master Rule 5 · 8,000 LP · 180 seconds").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+		ui.Text("Opens a TCP port on this PC until you leave. Guests join via Direct IP with YGOPro enabled. Internet play requires a reachable port or a shared VPN.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+			ui.Button(a.T("common.cancel")).OnClick(func() { a.HostOpen.Set(false) })
+			ui.PrimaryButton(a.T("host.create_room")).OnClick(a.startLocalRoom)
+		})
+	})
+}
+
 func (a *App) renderHostRoomModal() {
 	ui.Dynamic(func() {
 		if !a.HostOpen.Get() {
 			return
 		}
 		presets := a.HostPresets.Get()
-		liveCode := a.buildHostRoomCode()
+		local := a.HostTarget.Get() == hostThisPC
+		liveCode := "Direct IP"
+		if !local {
+			liveCode = a.buildHostRoomCode()
+		}
 		compact := a.isCompact()
 		ctrlW := s.Width(240)
 		if compact {
@@ -954,6 +1019,14 @@ func (a *App) renderHostRoomModal() {
 					})
 				})
 
+				ui.Select(a.HostTarget, []string{hostThisPC, hostRemote}).Style(s.Width(s.Fill))
+				if local {
+					a.renderLocalRoomForm()
+					return
+				}
+				if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+					ui.Text("SrvPro chooses its own banlist. For an exact dated list, host on this PC.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+				}
 				// Quick-Host Presets strip (Built-in + User-saved custom profiles)
 				ui.Column().Style(
 					s.Width(s.Fill),
@@ -1155,11 +1228,15 @@ func (a *App) renderHostRoomModal() {
 								// EDOPro Duel tab
 								formRow(a.T("host.banlist"), func() {
 									ui.Dynamic(func() {
-										lists := a.BanlistNames.Get()
+										lists := a.serverBanlists()
 										if len(lists) == 0 {
 											lists = []string{"N/A (Unlimited)"}
 										}
-										ui.Select(a.HostBanlist, lists).Style(ctrlW)
+										if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
+											ui.Text("Server default").Style(s.TextColor(theme.InkSecondary))
+										} else {
+											ui.Select(a.HostBanlist, lists).Style(ctrlW)
+										}
 									})
 								})
 								formRow(a.T("host.allowed_cards"), func() {

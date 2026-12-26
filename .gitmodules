@@ -1,3 +1,15 @@
+[submodule "subprojects/ygopro-core"]
+	path = subprojects/ygopro-core
+	url = https://github.com/Fluorohydride/ygopro-core.git
+	branch = master
+[submodule "subprojects/ygopro-scripts"]
+	path = subprojects/ygopro-scripts
+	url = https://github.com/Fluorohydride/ygopro-scripts.git
+	branch = master
+[submodule "subprojects/ygopro-room"]
+	path = subprojects/ygopro-room
+	url = https://github.com/mycard/ygopro.git
+	branch = server
 [submodule "ocgcore"]
 	path = subprojects/ocgcore
 	url = https://github.com/edo9300/ygopro-core.git

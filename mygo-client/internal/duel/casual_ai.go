@@ -1,8 +1,60 @@
 package duel
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
 	"edopromod/mygo-client/internal/data"
 )
+
+// EDOPBot and deckopt load a directory of lists keyed by format. Give this
+// build its own directory so it cannot change any installed room lists.
+func writeSoloBanlist(dir, format string, list *data.Banlist) error {
+	label := "OCG"
+	switch strings.ToLower(format) {
+	case "tcg", "goat", "edison":
+		label = "TCG"
+	case "md":
+		label = "Master Duel"
+	}
+	return os.WriteFile(filepath.Join(dir, "solo.lflist.conf"), encodeBanlist("Solo "+label, list), 0600)
+}
+
+func encodeBanlist(label string, list *data.Banlist) []byte {
+	var text strings.Builder
+	fmt.Fprintf(&text, "!%s\n", label)
+	if list.Whitelist {
+		text.WriteString("$whitelist\n")
+	}
+	ids := make([]uint32, 0, len(list.Limits))
+	for id := range list.Limits {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		fmt.Fprintf(&text, "%d %d\n", id, list.Limits[id])
+	}
+	return []byte(text.String())
+}
+
+// CheckSoloBanlist enforces combined copy limits across Main, Extra and Side.
+// Solo can still use small practice decks, unlike a tournament room.
+func CheckSoloBanlist(side string, deck *data.Deck, db *data.CardDB, list *data.Banlist) error {
+	if list == nil || deck == nil {
+		return nil
+	}
+	if db == nil || len(db.Cards) == 0 {
+		return fmt.Errorf("cannot check %s without the card database", list.Name)
+	}
+	if issues := data.ValidateDeck(deck, db, list).CardViolations; len(issues) > 0 {
+		v := issues[0]
+		return fmt.Errorf("%s deck · %s: %s ×%d (limit %d)", side, list.Name, v.Name, v.Count, v.Limit)
+	}
+	return nil
+}
 
 // competitiveStapleCodes lists high-pressure handtraps, board-breakers, and floodgates
 // stripped when Staple-Trimmed Casual AI mode is enabled.

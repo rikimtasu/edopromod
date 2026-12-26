@@ -104,6 +104,121 @@ func TestSoloDeckSourceSelection(t *testing.T) {
 	}
 }
 
+func TestServerProfileAndSoloRouting(t *testing.T) {
+	root := t.TempDir()
+	a := NewApp(root, nil)
+	a.DB = &data.CardDB{Profile: data.DBProfileEDOPro, BanlistNames: []string{"Ignis"}}
+	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
+	a.Servers.Set([]data.ServerConfig{{Name: "EDO", Protocol: "edopro"}, {Name: "Srv", Protocol: "srvpro"}})
+	var cfg DuelLaunchConfig
+	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
+	for _, tc := range []struct {
+		idx  int
+		core duel.CoreKind
+		db   *data.CardDB
+	}{{1, duel.CoreYGOPro, a.YGOProDB}, {0, duel.CoreEDOPro, a.DB}} {
+		a.SelectedServer.Set(tc.idx)
+		a.launchSelectedServerRoom(1, "", "test", nil)
+		if cfg.Core != tc.core || a.serverDB() != tc.db || a.serverBanlists()[0] != tc.db.BanlistNames[0] {
+			t.Fatalf("wrong server profile: %v, %v", cfg.Core, a.serverBanlists())
+		}
+	}
+	profile := filepath.Join(root, "profiles", "ygopro")
+	if err := os.MkdirAll(filepath.Join(profile, "script"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "ocgcore_ygopro64.dll"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if duel.HasYGOProCore(root) || a.SoloCore.Get() != soloCoreYGO {
+		t.Fatal("missing scripts must be detected without silently changing the selected engine")
+	}
+	if err := os.WriteFile(filepath.Join(profile, "script", "constant.lua"), []byte("-- fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"ocg", "tcg", "md", "goat", "edison", ""} {
+		a.SoloFormat.Set(format)
+		for _, mode := range []string{"solo", "handtest"} {
+			a.LaunchDuel(DuelLaunchConfig{Mode: mode, Format: format})
+			if cfg.Core != duel.CoreYGOPro {
+				t.Fatalf("%s %q: expected Fluorohydride, got %s", mode, format, cfg.Core)
+			}
+		}
+	}
+	a.SoloCore.Set(soloCoreEDO)
+	a.SoloFormat.Set("ocg")
+	if a.soloCoreKind() != duel.CoreEDOPro {
+		t.Fatal("lost manual engine selection")
+	}
+	a.LaunchDuel(DuelLaunchConfig{Mode: "handtest"})
+	if cfg.Core != duel.CoreEDOPro {
+		t.Fatal("Test Hand ignored the manual override")
+	}
+	a.SoloCore.Set(soloCoreYGO)
+	for _, mode := range []string{"puzzle", "replay"} {
+		if a.coreForDuel(DuelLaunchConfig{Mode: mode}) != duel.CoreEDOPro {
+			t.Fatalf("%s requires the EDOPro profile", mode)
+		}
+	}
+}
+
+func TestHostDefaultsToLocalJanuaryMatch(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	list := &data.Banlist{Name: data.January2027OCG}
+	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, Banlists: []*data.Banlist{list}}
+	a.Servers.Set([]data.ServerConfig{{Name: "Remote", Protocol: "edopro"}})
+	a.SelectedServer.Set(0)
+	if a.HostTarget.Get() != hostThisPC || !a.DirectCompat.Get() {
+		t.Fatal("local YGOPro host and direct connect should be selected")
+	}
+	var cfg DuelLaunchConfig
+	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
+	a.startLocalRoom()
+	if cfg.LocalRoom == nil || !cfg.IsSrvPro || cfg.Core != duel.CoreYGOPro || cfg.LocalRoom.Single || cfg.LocalRoom.Banlist != data.January2027OCG || cfg.LocalRoom.Port != 7911 || !cfg.LocalRoom.Public {
+		t.Fatalf("unexpected local room configuration: %+v", cfg.LocalRoom)
+	}
+}
+
+func TestSoloBanlistBlocksEitherDeck(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(data.DeckDir(root), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"valid": "#main\n1\n", "banned": "#main\n1\n!side\n2\n", "limited": "#main\n1\n!side\n3\n"} {
+		if err := os.WriteFile(filepath.Join(data.DeckDir(root), name+".ydk"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := NewApp(root, nil)
+	list := &data.Banlist{Name: data.January2027OCG, Limits: map[uint32]int{2: 0, 1: 1}}
+	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{1: {ID: 1}, 2: {ID: 2}, 3: {ID: 3, Alias: 1}}, Banlists: []*data.Banlist{list}}
+	a.SoloCore.Set(soloCoreEDO)
+	a.SoloBotMode.Set("Deck File")
+	a.SoloBanlist.Set(list.Name)
+	var launched *DuelLaunchConfig
+	a.OnLaunchDuel = func(cfg DuelLaunchConfig) { launched = &cfg }
+	for _, tc := range []struct{ player, bot string }{{"valid", "banned"}, {"limited", "valid"}} {
+		a.SoloPlayerDeck.Set(tc.player)
+		a.SoloBotDeck.Set(tc.bot)
+		a.startSoloDuel()
+		if launched != nil || a.SoloStatus.Get() == "" {
+			t.Fatalf("accepted illegal %v", tc)
+		}
+	}
+	a.SoloPlayerDeck.Set("valid")
+	a.startSoloDuel()
+	if launched == nil || launched.Banlist != list {
+		t.Fatal("legal decks did not launch with selected list")
+	}
+	launched = nil
+	a.SoloBanlist.Set(soloUnlimited)
+	a.SoloBotDeck.Set("banned")
+	a.startSoloDuel()
+	if launched == nil || launched.Banlist != nil {
+		t.Fatal("unrestricted practice should bypass list")
+	}
+}
+
 func TestRoomRefreshIgnoresLateResult(t *testing.T) {
 	server := func(id int) data.ServerConfig {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

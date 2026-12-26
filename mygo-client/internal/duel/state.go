@@ -1478,6 +1478,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLogEvent(LogSystem, -1, 0, "Duel started! Starting LP: "+fmt.Sprintf("%d", s.StartLP))
 
 	case MsgWin:
+		if len(data) < 2 || data[0] > 2 {
+			return false, 0
+		}
 		w := r.u8()
 		reason := int(r.u8())
 		s.WinReason = reason
@@ -1492,6 +1495,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			} else {
 				s.LastBanner = "DEFEAT — " + s.PlayerNames[1] + " won the duel."
 			}
+		}
+		if reason >= 0x10 {
+			s.LastBanner += " · " + WinReasonLabel(reason)
 		}
 		s.ActivePrompt = Prompt{Kind: PromptGameOver, Title: s.LastBanner}
 		s.RecordLP("End")

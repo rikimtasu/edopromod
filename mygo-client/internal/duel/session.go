@@ -29,20 +29,12 @@ var (
 	botDeckCache   = map[string]cachedBotDeck{}
 )
 
-func botDeckCacheKey(archetype, format string) string {
-	return strings.ToLower(strings.TrimSpace(archetype)) + "|" + strings.ToLower(strings.TrimSpace(format))
-}
-
-// HasCachedBotDeck reports whether an auto-built bot deck for (archetype, format) is already cached.
-func HasCachedBotDeck(archetype, format string) bool {
-	if strings.TrimSpace(archetype) == "" {
-		return false
+func botDeckCacheKey(archetype, format string, core CoreKind, list *data.Banlist) string {
+	var hash uint32
+	if list != nil {
+		hash = list.Hash
 	}
-	key := botDeckCacheKey(archetype, format)
-	botDeckCacheMu.RLock()
-	c, ok := botDeckCache[key]
-	botDeckCacheMu.RUnlock()
-	return ok && c.Deck != nil && len(c.Deck.Main) > 0
+	return fmt.Sprintf("%s|%s|%s|%08x", strings.ToLower(strings.TrimSpace(archetype)), strings.ToLower(strings.TrimSpace(format)), core, hash)
 }
 
 func writeTempBotDeck(key string, deck *data.Deck) string {
@@ -69,7 +61,9 @@ type Session struct {
 	mu              sync.Mutex
 	Root            string
 	Mode            string   // "solo", "online", "handtest", "puzzle", "replay"
-	CoreKind        CoreKind // CoreEDOPro (default) or CoreYGOPro for local duels
+	CoreKind        CoreKind // engine or server protocol used for this duel
+	hostedRoom      *roomProcess
+	HostedPort      int
 	State           *DuelState
 	native          DuelEngine
 	botBridge       *BotBridge
@@ -108,6 +102,7 @@ type Session struct {
 	// Replay recording (all local & online game packets)
 	Recorded            []RawPacket
 	openingShuffle      *openingShuffle
+	secondOpening       []uint32 // pending seat 1 draw if seat 0 opens Exodia
 	ServerReplay        []byte
 	AutoSaveReplay      bool
 	LastSavedReplayPath string
@@ -155,10 +150,12 @@ type SoloOptions struct {
 	BotDeckPath          string
 	BotArchetype         string
 	Format               string
+	Banlist              *data.Banlist // nil for unrestricted practice
+	DisableAutoSave      bool
 	StartLP              int
 	GoFirstMode          string // "first", "second", "rps"
 	NoShuffle            bool
-	Core                 CoreKind // CoreEDOPro (default) or CoreYGOPro (Fluorohydride)
+	Core                 CoreKind // defaults to Fluorohydride
 	BotEngine            string   // "edopbot" (default) or "builtin"
 	BotThinkMs           int      // 100, 400, 1200
 	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
@@ -353,6 +350,9 @@ func StartLocalSoloWithOptions(
 	onChange func(),
 ) (*Session, error) {
 	coreKind := NormalizeCoreKind(opts.Core)
+	if err := CheckSoloBanlist("Player", opts.PlayerDeck, db, opts.Banlist); err != nil {
+		return nil, err
+	}
 	if coreKind == CoreYGOPro {
 		if _, err := LoadYGOProCore(root); err != nil {
 			return nil, err
@@ -372,6 +372,7 @@ func StartLocalSoloWithOptions(
 	botDeck := opts.BotDeck
 	botDeckPath := strings.TrimSpace(opts.BotDeckPath)
 	botArch := strings.TrimSpace(opts.BotArchetype)
+	cacheKey := botDeckCacheKey(botArch, opts.Format, coreKind, opts.Banlist)
 	if botDeck == nil && botDeckPath != "" {
 		if loaded, lErr := data.LoadDeck(botDeckPath); lErr == nil && loaded != nil && len(loaded.Main) > 0 {
 			botDeck = loaded
@@ -379,9 +380,8 @@ func StartLocalSoloWithOptions(
 	}
 	// Reuse cached auto-built bot decks across rematches/restarts for instant startup.
 	if botDeck == nil && botArch != "" {
-		key := botDeckCacheKey(botArch, opts.Format)
 		botDeckCacheMu.RLock()
-		cached, ok := botDeckCache[key]
+		cached, ok := botDeckCache[cacheKey]
 		botDeckCacheMu.RUnlock()
 		if ok && cached.Deck != nil && len(cached.Deck.Main) > 0 {
 			botDeck = cached.Deck.Clone()
@@ -465,6 +465,24 @@ func StartLocalSoloWithOptions(
 	st.CPUvsCPU = opts.CPUvsCPU
 	st.AutoPilot = opts.CPUvsCPU
 
+	var listDir string
+	botFormat := opts.Format
+	if opts.Banlist != nil && botArch == "" {
+		// A file deck is checked locally; don't also impose the bot's
+		// bundled list for a different release of the same format.
+		botFormat = "none"
+	}
+	if opts.Banlist != nil && botArch != "" {
+		dir, err := os.MkdirTemp("", "edopromod-solo-list-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+		if err := writeSoloBanlist(dir, opts.Format, opts.Banlist); err != nil {
+			return nil, err
+		}
+		listDir = dir
+	}
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -476,7 +494,8 @@ func StartLocalSoloWithOptions(
 			PlayerName:     opts.PlayerName,
 			BotDeckPath:    botDeckPath,
 			BotArchetype:   botArch,
-			Format:         opts.Format,
+			LflistsDir:     listDir,
+			Format:         botFormat,
 			StartLP:        opts.StartLP,
 			GoFirstMode:    opponentOrder,
 			NoShuffle:      opts.NoShuffle,
@@ -491,10 +510,9 @@ func StartLocalSoloWithOptions(
 			if b.BotDeck != nil && len(b.BotDeck.Main) > 0 {
 				botDeck = b.BotDeck
 				if botArch != "" {
-					key := botDeckCacheKey(botArch, opts.Format)
-					p := writeTempBotDeck(key, botDeck)
+					p := writeTempBotDeck(cacheKey, botDeck)
 					botDeckCacheMu.Lock()
-					botDeckCache[key] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
+					botDeckCache[cacheKey] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
 					botDeckCacheMu.Unlock()
 				}
 			}
@@ -538,20 +556,21 @@ func StartLocalSoloWithOptions(
 	if botDeck == nil && botArch != "" && runner != nil && runner.Available() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res := runner.Run(ctx, deckopt.Request{
-			Action:   deckopt.ActionAutoBuild,
-			Query:    botArch,
-			Format:   opts.Format,
-			MainSize: 40,
-			SideSize: 0,
-			SimHands: 8,
+			EDOPro:     coreKind == CoreEDOPro,
+			Action:     deckopt.ActionAutoBuild,
+			Query:      botArch,
+			LflistsDir: listDir,
+			Format:     opts.Format,
+			MainSize:   40,
+			SideSize:   0,
+			SimHands:   8,
 		})
 		cancel()
 		if res.Success && res.OutputDeck != nil {
 			botDeck = res.OutputDeck
-			key := botDeckCacheKey(botArch, opts.Format)
-			p := writeTempBotDeck(key, botDeck)
+			p := writeTempBotDeck(cacheKey, botDeck)
 			botDeckCacheMu.Lock()
-			botDeckCache[key] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
+			botDeckCache[cacheKey] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
 			botDeckCacheMu.Unlock()
 		}
 	}
@@ -568,6 +587,24 @@ func StartLocalSoloWithOptions(
 		botDeck = playerDeck.Clone()
 	}
 
+	// Check the actual opponent deck after sidecar generation, casual edits,
+	// and any injected practice cards. Never silently trim a saved deck.
+	if opts.Banlist != nil {
+		checkDeck := botDeck
+		if opts.InjectOpponentHand {
+			checkDeck = PrepareDeckWithStartingHandForce(botDeck, opts.OpponentStartingHand, false, true)
+		}
+		if err := CheckSoloBanlist("Opponent", checkDeck, db, opts.Banlist); err != nil {
+			if opts.BotArchetype != "" {
+				botDeckCacheMu.Lock()
+				delete(botDeckCache, cacheKey)
+				botDeckCacheMu.Unlock()
+			}
+			bridge.Close()
+			playerBridge.Close()
+			return nil, err
+		}
+	}
 	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
@@ -643,8 +680,15 @@ func StartLocalSoloWithOptions(
 		AutoPilot:       opts.CPUvsCPU,
 		onChange:        onChange,
 		ChainMode:       "auto",
-		AutoSaveReplay:  true,
+		AutoSaveReplay:  !opts.DisableAutoSave,
 		ActiveDeck:      playerDeck.Clone(),
+	}
+	first, second := dealPlayer.Main, dealBot.Main
+	if playerTeam == 1 {
+		first, second = second, first
+	}
+	if exodiaOpening(first) && len(second) >= 5 {
+		sess.secondOpening = append([]uint32(nil), second[:5]...)
 	}
 	if canInstantAsyncBot {
 		sess.botPending = true
@@ -684,8 +728,7 @@ func StartLocalSoloWithOptions(
 	return sess, nil
 }
 
-// StartHandTest launches a vanilla EDOPro Test Hand solitaire session directly on ocgcore64.dll.
-// StartHandTestWithOptions runs a configurable solitaire opening-hand test on ocgcore64.dll.
+// StartHandTestWithOptions runs a solitaire opening-hand test on the default core.
 func StartHandTestWithOptions(
 	root string,
 	db *data.CardDB,
@@ -696,7 +739,7 @@ func StartHandTestWithOptions(
 	noShuffle bool,
 	onChange func(),
 ) (*Session, error) {
-	return StartHandTestWithCore(CoreEDOPro, root, db, playerName, deck, startLP, startHand, rule, noShuffle, onChange)
+	return StartHandTestWithCore(CoreYGOPro, root, db, playerName, deck, startLP, startHand, rule, noShuffle, onChange)
 }
 
 // StartHandTestWithCore launches a solitaire hand test on either EDOPro or Fluorohydride core.
@@ -844,6 +887,7 @@ func StartPuzzle(
 	sess := &Session{
 		Root:      root,
 		Mode:      "puzzle",
+		CoreKind:  CoreEDOPro,
 		State:     st,
 		native:    nd,
 		stopCh:    make(chan struct{}),
@@ -892,6 +936,7 @@ func StartReplayWithDispatch(root string, db *data.CardDB, replayPath string, on
 	sess := &Session{
 		Root:         root,
 		Mode:         "replay",
+		CoreKind:     ServerCore(rf.IsCompatStream),
 		State:        st,
 		onChange:     onChange,
 		ReplayFile:   rf,
@@ -1293,6 +1338,11 @@ func (s *Session) ReplayRestart() {
 	}
 }
 
+// An opening win can be a complete replay in as few as four packets.
+func (s *Session) HasReplay() bool {
+	return len(s.ServerReplay) > 0 || len(s.Recorded) > 4 || len(s.Recorded) > 0 && s.Recorded[len(s.Recorded)-1].Type == MsgWin
+}
+
 // SaveReplay writes the recorded duel packet stream as a vanilla-compatible .yrpX file.
 func (s *Session) SaveReplay(name string) (string, error) {
 	s.mu.Lock()
@@ -1385,6 +1435,7 @@ func StartOnlineWithDispatch(
 	sess := &Session{
 		Root:       data.ResolveRuntimeRoot(),
 		Mode:       "online",
+		CoreKind:   ServerCore(isSrvPro),
 		chatOut:    make(chan ChatMessage, 16),
 		State:      st,
 		stopCh:     make(chan struct{}),
@@ -2782,7 +2833,7 @@ func (s *Session) Close() {
 		close(s.replayStop)
 		s.replayStop = nil
 	}
-	autoSave := s.AutoSaveReplay && s.Mode == "solo" && len(s.Recorded) > 4 && s.Root != ""
+	autoSave := s.AutoSaveReplay && s.Mode == "solo" && s.HasReplay() && s.Root != ""
 	root := s.Root
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
@@ -2796,7 +2847,12 @@ func (s *Session) Close() {
 	}
 	netCli := s.netCli
 	s.netCli = nil
+	room := s.hostedRoom
+	s.hostedRoom = nil
 	s.mu.Unlock()
+	if room != nil {
+		room.close()
+	}
 	if netCli != nil {
 		go netCli.Close()
 	}
@@ -2824,7 +2880,7 @@ func (s *Session) attachBotBridgeAsync(cfg BotBridgeConfig, startLP uint32, deck
 	cancel()
 
 	s.mu.Lock()
-	if s.closed || s.native == nil {
+	if s.closed || s.native == nil || s.State.Winner >= 0 {
 		s.botPending = false
 		if s.botReadyCh != nil {
 			close(s.botReadyCh)
@@ -3105,6 +3161,9 @@ func (s *Session) pumpLocal() {
 		var hasPromptPkt bool
 		compat := s.native.CompatMode()
 		s.State.CompatMode = compat
+		if s.secondOpening != nil {
+			pkts = s.finishOpeningDeal(pkts)
+		}
 		for i, pkt := range pkts {
 			s.Recorded = append(s.Recorded, RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)})
 			if pkt.Type == MsgRetry {
@@ -3152,7 +3211,7 @@ func (s *Session) pumpLocal() {
 		}
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
-			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && len(s.Recorded) > 4 {
+			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && s.HasReplay() {
 				dest := filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX")
 				if err := saveYRPX(dest, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, s.openingShuffle); err == nil {
 					s.LastSavedReplayPath = dest
@@ -3164,6 +3223,14 @@ func (s *Session) pumpLocal() {
 			humanPrompt := (promptPlayer == s.State.LocalPlayer && !s.AutoPilot) ||
 				(s.State.TakeOverOpponent && (s.Mode == "solo" || s.Mode == "handtest"))
 			if humanPrompt {
+				// The classic core also emits empty response windows for the
+				// controlled opponent. There is no choice to show in either seat.
+				if pr := s.State.ActivePrompt; pr.Kind == PromptSelectChain && pr.Cancelable && !pr.Forced && len(pr.Cards) == 0 {
+					s.State.LastPrompt = pr
+					s.State.ActivePrompt = Prompt{}
+					s.native.SetResponseInt(-1)
+					continue
+				}
 				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
 				if s.State.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(s.State.ActivePrompt.PosMask) == 1 {
 					posVal := int32(s.State.ActivePrompt.PosMask)

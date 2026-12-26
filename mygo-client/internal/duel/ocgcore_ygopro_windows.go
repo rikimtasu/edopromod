@@ -108,11 +108,11 @@ func FindYGOProCoreDLL(root string) string {
 	}
 	if exe, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exe)
-		candidates = append([]string{
+		candidates = append(candidates,
 			filepath.Join(exeDir, "profiles", "ygopro", "ocgcore_ygopro64.dll"),
 			filepath.Join(exeDir, "profiles", "ygopro", "ocgcore64.dll"),
 			filepath.Join(exeDir, "ocgcore_ygopro64.dll"),
-		}, candidates...)
+		)
 	}
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -123,16 +123,20 @@ func FindYGOProCoreDLL(root string) string {
 	return ""
 }
 
+func HasYGOProCore(root string) bool {
+	return FindYGOProCoreDLL(root) != "" && len(resolveYGOProScriptDirs(root)) > 0
+}
+
 // LoadYGOProCore dynamically loads Fluorohydride's ygopro-core DLL from root.
 func LoadYGOProCore(root string) (*YGOProCore, error) {
 	ygoCoreMu.Lock()
 	defer ygoCoreMu.Unlock()
-	if ygoCoreInst != nil {
-		return ygoCoreInst, nil
-	}
 	dllPath := FindYGOProCoreDLL(root)
 	if dllPath == "" {
 		return nil, fmt.Errorf("Fluorohydride ygopro-core DLL not found under %s (expected ocgcore_ygopro64.dll or profiles/ygopro/ocgcore64.dll)", root)
+	}
+	if ygoCoreInst != nil {
+		return ygoCoreInst, nil
 	}
 	core, err := loadYGOProCoreFromPath(dllPath)
 	if err != nil {
@@ -179,7 +183,7 @@ func resolveYGOProScriptDirs(root string) []string {
 		filepath.Join(root, "ygopro-scripts"),
 		filepath.Join(root, "script-ygopro"),
 	} {
-		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+		if st, err := os.Stat(filepath.Join(cand, "constant.lua")); err == nil && !st.IsDir() {
 			dirs = append(dirs, cand)
 		}
 	}
@@ -364,6 +368,10 @@ func (y *YGOProCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog
 
 // NewDuelWithOptions creates a Fluorohydride ygopro-core duel with custom options and player parameters.
 func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options uint32, startLP, startHand, drawCount uint32, onLog func(string)) (*YGOProDuel, error) {
+	dirs := resolveYGOProScriptDirs(root)
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("missing Fluorohydride scripts under profiles/ygopro/script")
+	}
 	y.ensureCallbacks()
 
 	if startLP == 0 {
@@ -376,7 +384,7 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 	ctx := &ygoCoreContext{
 		core:           y,
 		db:             db,
-		scriptDirs:     resolveYGOProScriptDirs(root),
+		scriptDirs:     dirs,
 		virtualScripts: map[string][]byte{},
 		onLog:          onLog,
 	}

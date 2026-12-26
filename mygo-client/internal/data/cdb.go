@@ -3,6 +3,7 @@ package data
 import (
 	"bufio"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -494,6 +495,13 @@ func (c *Card) SetcodeList() []uint16 {
 	return out
 }
 
+// Keep the January list available offline and outside auto-synced repositories.
+//
+//go:embed ocg-202701.lflist.conf
+var ocgJanuary2027 string
+
+const January2027OCG = "2027.01 OCG"
+
 // Banlist represents a single section from *.lflist.conf.
 type Banlist struct {
 	Name      string
@@ -927,6 +935,11 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		db.loadBanlists(filepath.Join(root, "lflists"))
 	}
 	// Append "N/A (Unlimited)" option at the end with hash 0 (matching vanilla EDOPro N/A banlist)
+	// A locally installed copy takes precedence. Don't replace the server's
+	// own default or hash when it catches up with the published list.
+	if db.FindBanlist(January2027OCG) == nil {
+		db.parseBanlists(bufio.NewScanner(strings.NewReader(ocgJanuary2027)))
+	}
 	naList := &Banlist{Name: "N/A (Unlimited)", Hash: 0, Limits: map[uint32]int{}}
 	db.Banlists = append(db.Banlists, naList)
 	db.BanlistNames = append(db.BanlistNames, naList.Name)
@@ -1169,7 +1182,10 @@ func (db *CardDB) loadBanlistFile(file string) {
 		return
 	}
 	defer f.Close()
+	db.parseBanlists(bufio.NewScanner(f))
+}
 
+func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 	if db.BanlistsByHash == nil {
 		db.BanlistsByHash = make(map[uint32]*Banlist, 64)
 	}
@@ -1186,7 +1202,6 @@ func (db *CardDB) loadBanlistFile(file string) {
 		db.BanlistsByHash[bl.Hash] = bl
 	}
 
-	sc := bufio.NewScanner(f)
 	var cur *Banlist
 	for sc.Scan() {
 		line := strings.TrimSpace(strings.TrimSuffix(sc.Text(), "\r"))
@@ -1260,11 +1275,22 @@ func (db *CardDB) BanlistNameByHash(hash uint32) string {
 	return "???"
 }
 
-func (db *CardDB) BanlistByName(name string) *Banlist {
+// FindBanlist performs an exact lookup for callers enforcing a selected list.
+func (db *CardDB) FindBanlist(name string) *Banlist {
+	if db == nil {
+		return nil
+	}
 	for _, b := range db.Banlists {
 		if b.Name == name {
 			return b
 		}
+	}
+	return nil
+}
+
+func (db *CardDB) BanlistByName(name string) *Banlist {
+	if b := db.FindBanlist(name); b != nil {
+		return b
 	}
 	if len(db.Banlists) > 0 {
 		return db.Banlists[0]

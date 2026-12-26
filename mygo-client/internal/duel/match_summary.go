@@ -67,7 +67,7 @@ func WinReasonLabel(reason int) string {
 	case 0x04:
 		return "Connection Lost"
 	case 0x10:
-		return "Exodia Victory"
+		return "Exodia the Forbidden One"
 	case 0x11:
 		return "Final Countdown"
 	case 0x12:
@@ -91,14 +91,42 @@ func WinReasonLabel(reason int) string {
 	case 0x1b:
 		return "Ghostrick Angel of Mischief"
 	case 0x1c:
-		return "Phantasm Spiral"
+		return "Phantasm Spiral Assault"
 	case 0x1d:
-		return "Flying Elephant"
+		return "F.A. Winners"
 	case 0x1e:
-		return "Exodia (Special)"
+		return "Flying Elephant"
+	case 0x1f:
+		return "Exodia, the Legendary Defender"
+	case 0x20:
+		return "Match Victory"
+	case 0x21:
+		return "True Exodia"
+	case 0x22:
+		return "Final Draw"
+	case 0x30:
+		return "Creator of Miracles"
+	case 0x51:
+		return "Evil 1"
+	case 0x52:
+		return "Number iC1000: Numerounius Numerounia"
+	case 0x53:
+		return "Zero Gate of the Void"
+	case 0x54:
+		return "Deuce"
+	case 0x55:
+		return "Action Field"
+	case 0x56:
+		return "Deck Masters"
+	case 0x57:
+		return "Draw of Fate"
+	case 0x58:
+		return "Musical Sumo Dice Games"
+	case 0x59:
+		return "Summer Schoolwork Successful!"
 	default:
 		if reason >= 0x10 {
-			return "Special Victory"
+			return fmt.Sprintf("Special Victory (0x%02X)", reason)
 		}
 		return "Duel Complete"
 	}

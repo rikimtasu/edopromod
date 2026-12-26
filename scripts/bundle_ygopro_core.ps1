@@ -1,108 +1,30 @@
-$ErrorActionPreference = "Stop"
-
-$RepoRoot   = "D:\Documents\edopromod"
-$GameRoot   = "D:\Video_Game\Stand Alone Games\EDOProMod"
-$StageRoot  = Join-Path $RepoRoot "build\release-v0.1.8\EDOProMod-v0.1.8-windows-x64"
-$ZipPath    = Join-Path $RepoRoot "build\release-v0.1.8\EDOProMod-v0.1.8-windows-x64.zip"
-$ShaPath    = Join-Path $RepoRoot "build\release-v0.1.8\SHA256SUMS.txt"
-$RefRoot    = Join-Path $RepoRoot "build\reference-ygopro"
-$CoreSrc    = Join-Path $RefRoot "ocgcore"
-$ScriptSrc  = Join-Path $RefRoot "script"
-$LuaSrc     = "D:\Documents\edopbot\third_party\ygopro-core\lua\src"
-$ObjDir     = Join-Path $RepoRoot "build\ygopro-core-obj"
-$OutDll     = Join-Path $RepoRoot "build\ocgcore_ygopro64.dll"
-
-# 1. Locate 64-bit MinGW g++
-$gpp = $null
-foreach ($cand in @(
-    (Get-Command "g++" -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
-    "C:\msys64\ucrt64\bin\g++.exe",
-    "C:\msys64\mingw64\bin\g++.exe",
-    "C:\mingw64\bin\g++.exe"
+param(
+    [string]$GameRoot = (Join-Path $PSScriptRoot '..\build\gframe'),
+    [switch]$Offline
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$out = Join-Path $root 'build\fluorohydride'
+if (!$Offline) {
+    git -C $root submodule update --init --depth 1 -- subprojects/ygopro-core subprojects/ygopro-scripts subprojects/ygopro-room
+    if ($LASTEXITCODE) { throw 'Could not check out the pinned YGOPro sources.' }
+}
+cmake -S (Join-Path $PSScriptRoot 'fluorohydride') -B $out -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+if ($LASTEXITCODE) { throw 'YGOPro configuration failed.' }
+cmake --build $out --parallel 4
+if ($LASTEXITCODE) { throw 'YGOPro build failed.' }
+cmake --install $out --prefix (Join-Path $GameRoot 'profiles\ygopro')
+if ($LASTEXITCODE) { throw 'Could not install the YGOPro profile.' }
+$profile = Join-Path $GameRoot 'profiles\ygopro'
+foreach ($part in @(
+    @{ Source = 'ygopro-core'; Target = 'core.revision' },
+    @{ Source = 'ygopro-scripts'; Target = 'script\.revision' }
 )) {
-    if ($cand -and (Test-Path $cand)) { $gpp = $cand; break }
-}
-if (-not $gpp) {
-    throw "MinGW-w64 g++.exe not found in PATH or C:\msys64\{ucrt64,mingw64}\bin."
-}
-$gppDir = Split-Path $gpp -Parent
-$env:PATH = "$gppDir;$env:PATH"
-Write-Host "[1/5] Using compiler: $gpp"
-
-# 2. Fetch Fluorohydride ygopro-core and ygopro-scripts
-if (-not (Test-Path (Join-Path $CoreSrc "ocgapi.cpp"))) {
-    if (Test-Path $CoreSrc) { Remove-Item -Recurse -Force $CoreSrc }
-    Write-Host "[2/5] Cloning Fluorohydride/ygopro-core..."
-    git clone --depth 1 https://github.com/Fluorohydride/ygopro-core.git $CoreSrc
-}
-if (-not (Test-Path (Join-Path $ScriptSrc "constant.lua"))) {
-    if (Test-Path $ScriptSrc) { Remove-Item -Recurse -Force $ScriptSrc }
-    Write-Host "[2/5] Cloning Fluorohydride/ygopro-scripts..."
-    git clone --depth 1 https://github.com/Fluorohydride/ygopro-scripts.git $ScriptSrc
-}
-if (-not (Test-Path (Join-Path $LuaSrc "lua.h"))) {
-    throw "Lua 5.4 sources not found at $LuaSrc"
-}
-
-# 3. Compile Lua 5.4 (as C++) and Fluorohydride ocgcore -> ocgcore_ygopro64.dll
-if (Test-Path $ObjDir) { Remove-Item -Recurse -Force $ObjDir }
-New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
-
-$objs = New-Object System.Collections.Generic.List[string]
-Write-Host "[3/5] Compiling Lua 5.4 (C++ mode)..."
-Get-ChildItem $LuaSrc -Filter "*.c" | Where-Object { $_.Name -notin @("lua.c", "luac.c", "onelua.c", "ltests.c") } | ForEach-Object {
-    $obj = Join-Path $ObjDir ($_.BaseName + ".o")
-    & $gpp -x c++ -std=c++17 -O2 -DNDEBUG -DLUA_COMPAT_5_3 "-I$LuaSrc" -c $_.FullName -o $obj
-    if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
-    $objs.Add($obj)
-}
-
-Write-Host "[3/5] Compiling Fluorohydride ygopro-core..."
-Get-ChildItem $CoreSrc -Filter "*.cpp" | ForEach-Object {
-    $obj = Join-Path $ObjDir ($_.BaseName + ".o")
-    & $gpp -std=c++17 -O2 -DNDEBUG -DOCGCORE_EXPORT_FUNCTIONS "-I$LuaSrc" "-I$CoreSrc" -c $_.FullName -o $obj
-    if ($LASTEXITCODE -ne 0) { throw "Failed compiling $($_.Name)" }
-    $objs.Add($obj)
-}
-
-Write-Host "[3/5] Linking $OutDll..."
-& $gpp -shared -O2 -o $OutDll $objs.ToArray() -static-libgcc -static-libstdc++ "-Wl,-Bstatic" -lwinpthread "-Wl,-Bdynamic"
-if ($LASTEXITCODE -ne 0) { throw "Failed linking $OutDll" }
-
-# Locate 64-bit libwinpthread-1.dll so profiles/ygopro/ never hits a 32-bit copy on PATH
-$pthreadDll = $null
-foreach ($cand in @(
-    (Join-Path $GameRoot "libwinpthread-1.dll"),
-    (Join-Path $gppDir "libwinpthread-1.dll"),
-    "C:\Program Files\Git\mingw64\bin\libwinpthread-1.dll"
-)) {
-    if ($cand -and (Test-Path $cand)) { $pthreadDll = $cand; break }
-}
-
-# 4. Bundle into live EDOProMod install and v0.1.8 staging folder
-Write-Host "[4/5] Bundling profiles/ygopro/ and latest edopromod-mygo.exe into live install and v0.1.8 staging..."
-$AppExe = Join-Path $RepoRoot "build\edopromod-mygo.exe"
-foreach ($destBase in @($GameRoot, $StageRoot)) {
-    $profDir = Join-Path $destBase "profiles\ygopro"
-    $scrDir  = Join-Path $profDir "script"
-    New-Item -ItemType Directory -Force -Path $scrDir | Out-Null
-    Copy-Item -Force $OutDll (Join-Path $profDir "ocgcore_ygopro64.dll")
-    if ($pthreadDll) {
-        Copy-Item -Force $pthreadDll (Join-Path $profDir "libwinpthread-1.dll")
+    $rev = (& git -C (Join-Path $root "subprojects\$($part.Source)") rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -or $rev -notmatch '^[0-9a-f]{40}$') {
+        throw "Could not read the pinned revision of $($part.Source)."
     }
-    Copy-Item -Force (Join-Path $ScriptSrc "*.lua") $scrDir
-    if (Test-Path $AppExe) {
-        Copy-Item -Force $AppExe (Join-Path $destBase "edopromod-mygo.exe")
-    }
+    $dest = Join-Path $profile $part.Target
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+    [IO.File]::WriteAllText($dest, $rev)
 }
-
-# 5. Repackage EDOProMod-v0.1.8-windows-x64.zip and regenerate SHA256SUMS.txt
-Write-Host "[5/5] Repackaging $ZipPath..."
-if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($StageRoot, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
-$hash = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
-"$hash  EDOProMod-v0.1.8-windows-x64.zip" | Set-Content -Encoding ASCII $ShaPath
-Write-Host "Done! Bundled Fluorohydride (YGOPro) core + scripts."
-Write-Host "SHA256: $hash"

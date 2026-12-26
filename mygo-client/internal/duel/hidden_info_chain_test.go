@@ -141,20 +141,19 @@ func TestNativeSoloDuelHidesOpponentHandAndExtraDeck(t *testing.T) {
 	if err != nil || db == nil {
 		t.Skipf("card DB unavailable at %s: %v", root, err)
 	}
-	deckNames := data.ListDecks(root)
-	if len(deckNames) == 0 {
-		t.Skip("no decks available")
-	}
-	deck, err := data.LoadDeck(filepath.Join(data.DeckDir(root), deckNames[0]+".ydk"))
-	if err != nil || len(deck.Main) < 40 {
-		t.Skipf("deck load failed: %v", err)
+	// No opening hand traps: an activated card in the Graveyard is public
+	// and should appear in the tracker even before the first Main Phase.
+	deck := &data.Deck{Extra: []uint32{23995346}}
+	for range 10 {
+		deck.Main = append(deck.Main, 5053103, 91152256, 89631139, 46986414)
 	}
 
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		PlayerDeck:  deck,
-		BotDeck:     deck,
-		BotEngine:   "builtin",
-		GoFirstMode: "first",
+		PlayerDeck:      deck,
+		BotDeck:         deck,
+		DisableAutoSave: true,
+		BotEngine:       "builtin",
+		GoFirstMode:     "first",
 	}, nil)
 	if err != nil {
 		t.Fatalf("StartLocalSoloWithOptions failed: %v", err)
@@ -162,6 +161,9 @@ func TestNativeSoloDuelHidesOpponentHandAndExtraDeck(t *testing.T) {
 	defer sess.Close()
 
 	st := sess.State
+	if !st.CompatMode || sess.CoreKind != CoreYGOPro || len(st.Extra[1]) != 1 {
+		t.Fatalf("expected a Fluorohydride duel with one opponent Extra Deck card, got core %q, extra %d", sess.CoreKind, len(st.Extra[1]))
+	}
 	if len(st.Hand[0]) == 0 {
 		t.Fatalf("expected human opening hand, got 0")
 	}

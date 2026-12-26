@@ -18,6 +18,47 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	soloCoreEDO   = "EDOPro (ocgcore64)"
+	soloCoreYGO   = "Fluorohydride (YGOPro)"
+	soloUnlimited = "N/A (Unlimited)"
+)
+
+func (a *App) soloCoreKind() duel.CoreKind {
+	if a.SoloCore.Get() == soloCoreEDO {
+		return duel.CoreEDOPro
+	}
+	return duel.CoreYGOPro
+}
+
+// Keep the list selection independent of Deck Editor and room defaults. Both
+// cores can enforce a list using the same card passcodes.
+func (a *App) soloBanlists() ([]string, *data.Banlist) {
+	_ = a.DBReady.Get()
+	names := []string{soloUnlimited}
+	seen := map[string]bool{soloUnlimited: true}
+	selected := a.SoloBanlist.Get()
+	var active *data.Banlist
+	primary := a.GetDB()
+	profile := a.GetDBForProfile(a.soloCoreKind().DBProfile())
+	for _, db := range []*data.CardDB{primary, profile} {
+		if db == nil {
+			continue
+		}
+		for _, bl := range db.Banlists {
+			if seen[bl.Name] {
+				continue
+			}
+			seen[bl.Name] = true
+			names = append(names, bl.Name)
+			if bl.Name == selected {
+				active = bl
+			}
+		}
+	}
+	return names, active
+}
+
 func (a *App) renderSolo() {
 	compact := a.isCompact()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
@@ -261,6 +302,12 @@ func (a *App) renderSoloBotForm() {
 							formRow(a.T("solo.starting_lp"), func() {
 								ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(ctrlW)
 							})
+							formRow(a.T("host.banlist"), func() {
+								ui.Dynamic(func() {
+									names, _ := a.soloBanlists()
+									ui.Select(a.SoloBanlist, names).Style(ctrlW)
+								})
+							})
 						})
 
 						// Right column: Engine, Core & Format Rules
@@ -268,14 +315,10 @@ func (a *App) renderSoloBotForm() {
 							soloSectionHeading(theme.IconSliders, a.T("solo.rules"))
 							formRow(a.T("solo.core"), func() {
 								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
-									ui.Select(a.SoloCore, []string{"EDOPro (ocgcore64)", "Fluorohydride (YGOPro)"}).Style(s.Width(s.Fill))
+									ui.Select(a.SoloCore, []string{soloCoreYGO, soloCoreEDO}).Style(s.Width(s.Fill))
 									ui.Dynamic(func() {
-										if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
-											if duel.FindYGOProCoreDLL(a.Root) == "" {
-												ui.Text("Place ocgcore_ygopro64.dll in profiles/ygopro/ + scripts in profiles/ygopro/script/").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-											} else {
-												ui.Text("Fluorohydride DLL detected · EDOPBot & Built-in AI ready").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.StatusEmerald))
-											}
+										if a.soloCoreKind() == duel.CoreYGOPro && !duel.HasYGOProCore(a.Root) {
+											ui.Text("Install the DLL and scripts in profiles/ygopro/ or choose EDOPro.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 										}
 									})
 								})
@@ -687,9 +730,24 @@ func (a *App) startSoloDuel() {
 	case "Random":
 		goMode = "rps"
 	}
-	coreKind := duel.CoreEDOPro
-	if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
-		coreKind = duel.CoreYGOPro
+	coreKind := a.soloCoreKind()
+	_, list := a.soloBanlists()
+	if a.SoloBanlist.Get() != soloUnlimited && list == nil {
+		a.SoloStatus.Set("Select an available forbidden list.")
+		return
+	}
+	if list != nil {
+		db := a.GetDBForProfile(coreKind.DBProfile())
+		if err := duel.CheckSoloBanlist("Player", pDeck, db, list); err != nil {
+			a.SoloStatus.Set(err.Error())
+			return
+		}
+		if !a.SoloCasualAI.Get() && (!a.SoloInjectOppHand.Get() || len(a.SoloBotStartHand.Get()) == 0) {
+			if err := duel.CheckSoloBanlist("Opponent", botDeck, db, list); err != nil {
+				a.SoloStatus.Set(err.Error())
+				return
+			}
+		}
 	}
 	botEngine := "edopbot"
 	botLabel := "EDOPBot"
@@ -740,6 +798,7 @@ func (a *App) startSoloDuel() {
 		BotEngine:            botEngine,
 		BotThinkMs:           thinkMs,
 		Format:               a.SoloFormat.Get(),
+		Banlist:              list,
 		StartLP:              lp,
 		GoFirstMode:          goMode,
 		NoShuffle:            a.SetNoShuffle.Get(),

@@ -14,13 +14,29 @@ const (
 	CoreYGOPro CoreKind = "ygopro"
 )
 
-// NormalizeCoreKind canonicalizes a core selector string, defaulting to CoreEDOPro.
+// Online games run on the server. The client needs the matching data and
+// protocol profile regardless of the engine selected for local play.
+func ServerCore(srvPro bool) CoreKind {
+	if srvPro {
+		return CoreYGOPro
+	}
+	return CoreEDOPro
+}
+
+func (k CoreKind) DBProfile() data.DBProfile {
+	if NormalizeCoreKind(k) == CoreYGOPro {
+		return data.DBProfileYGOPro
+	}
+	return data.DBProfileEDOPro
+}
+
+// NormalizeCoreKind defaults local duels to Fluorohydride in every format.
 func NormalizeCoreKind(kind CoreKind) CoreKind {
 	switch strings.ToLower(strings.TrimSpace(string(kind))) {
-	case "ygopro", "fluorohydride", "srvpro", "ocgcore-ygopro":
-		return CoreYGOPro
-	default:
+	case "edopro", "ignis", "ocgcore64":
 		return CoreEDOPro
+	default:
+		return CoreYGOPro
 	}
 }
 

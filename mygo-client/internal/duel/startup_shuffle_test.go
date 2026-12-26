@@ -81,7 +81,7 @@ Duel.RegisterEffect(e,0)`
 		if err != nil {
 			t.Skip(err)
 		}
-		s, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{PlayerDeck: deck, BotDeck: deck, BotEngine: "builtin", GoFirstMode: "second", DualControl: true}, nil)
+		s, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{Core: CoreEDOPro, PlayerDeck: deck, BotDeck: deck, BotEngine: "builtin", GoFirstMode: "second", DualControl: true}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,13 +187,21 @@ func TestOpeningHandRandomizationAndInstantStart(t *testing.T) {
 		t.Fatalf("LoadCardDB: %v", err)
 	}
 
-	// Warm ocgcore + Lua script cache just like App.StartAsync() does on launch.
-	WarmOCGCore(root)
+	if !HasYGOProCore(root) {
+		t.Skip("Fluorohydride test profile unavailable")
+	}
+	if _, err := LoadYGOProCore(root); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Verify NoShuffle preserves exact top-5 deck order.
 	sFixed, err := StartHandTestWithOptions(root, db, "Player", deck, 8000, 5, "MR5", true, nil)
 	if err != nil {
 		t.Fatalf("StartHandTestWithOptions(noShuffle=true): %v", err)
+	}
+	if sFixed.CoreKind != CoreYGOPro || !sFixed.State.CompatMode {
+		sFixed.Close()
+		t.Fatal("Test Hand did not launch on the default Fluorohydride core")
 	}
 	fixedHand := make([]uint32, len(sFixed.State.Hand[0]))
 	for i, c := range sFixed.State.Hand[0] {
@@ -229,19 +237,22 @@ func TestOpeningHandRandomizationAndInstantStart(t *testing.T) {
 		t.Fatalf("opening hand was identical across all 6 shuffled runs: %v", fixedHand)
 	}
 
-	// 3. Measure instant-start Solo Bot Duel startup speed (with AsyncPump + deck file).
+	// Measure opening setup independently of EDOPBot thinking time. A random
+	// hand trap can require the sidecar to act before the first idle prompt.
 	t0 := time.Now()
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		Title:       "Speed Check",
-		PlayerName:  "Player",
-		PlayerDeck:  deck,
-		BotDeckPath: deckPath,
-		Format:      "ocg",
-		StartLP:     8000,
-		GoFirstMode: "first",
-		BotEngine:   "edopbot",
-		BotThinkMs:  400,
-		AsyncPump:   true,
+		Title:                "Speed Check",
+		OpponentStartingHand: deck.Main[:5],
+		DisableAutoSave:      true,
+		PlayerName:           "Player",
+		PlayerDeck:           deck,
+		BotDeckPath:          deckPath,
+		Format:               "ocg",
+		StartLP:              8000,
+		GoFirstMode:          "first",
+		BotEngine:            "edopbot",
+		BotThinkMs:           400,
+		AsyncPump:            true,
 	}, nil)
 	elapsed := time.Since(t0)
 	if err != nil {

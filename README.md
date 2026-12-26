@@ -20,11 +20,11 @@
 
 ### Pure-Go GPU Client & Home Dashboard
 - **Home:** Switch between saved decks, test a hand, review recent matches and replays, or reset the session record. The layout adapts to narrow windows and supports English, 日本語, and 中文.
-- **Dual-Core & Protocol Coverage:** Runs Project Ignis `ocgcore64.dll` (v11) in-process alongside optional Fluorohydride (`ygopro-core`), covering native EDOPro and SrvPro/YGOPro wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`).
+- **Dual-Core & Protocol Coverage:** Local play defaults to Fluorohydride (`ygopro-core`), with Project Ignis `ocgcore64.dll` (v11) available as an alternative. The client supports native EDOPro and SrvPro/YGOPro wire protocols (`MSG_SELECT_UNSELECT_CARD`, `MSG_SELECT_SUM` with must-select & Ritual minimality, `MSG_SORT_CARD`/`MSG_SORT_CHAIN`, multi-zone `MSG_SELECT_PLACE`/`MSG_SELECT_DISFIELD`, double-tribute values, `MSG_BECOME_TARGET`, `MSG_BATTLE`, `MSG_SHUFFLE_SET_CARD`).
 - **Hardened Online Stability:** Duel state updates are serialized onto the UI thread with automatic crash log capture, non-blocking rematch/lobby handshakes, and perspective-accurate player name mapping.
 
-### Full EDOPro Host Room & Quick Settings Parity
-- **3-Tab Host Room Modal (`Duel` | `Deck Options` | `Custom Rule`):** Banlist, Allowed Cards, Team/Best-of/Relay, Master Rule presets, `TCG SEGOC Rulings`, `Host Port`, `Extra Rules` (`Sealed`, `Booster Draft`, `Concentration`, `Dimension`, `Turbo`, `Command`, `Skill Cards`, `Deck Master`, `Action Duel`), Main/Extra/Side size bounds, all **32** EDOPro `==Game rules==` bitmask flags, and all **5** `==Card Type filter==` flags.
+### Hosting and quick settings
+- **Host Online Room** defaults to a direct-IP Fluorohydride match on this PC. Select **Selected server** to use a public server's room creation protocol and options.
 - **Quick Settings (`system.conf`):** Scope labels, hide archetypes/passcodes, WindBot MR filtering, UI scale (%), skin selector & reload, hide hands in replays, ignore deck edit limits, clear-deck confirmation, mute opponents/spectators, quick animations, 3D vs. top-down field, aspect locks, right-aligned phase buttons, auto chain order, auto placement (+ randomize), fake delay, and automatic RPS.
 
 ### Duel Board, Streaming & Post-Duel Summary
@@ -103,6 +103,32 @@ The host draws a separate 32-byte seed for each Main Deck using Go's `crypto/ran
 
 This checks reproducibility. A host can still choose seeds or rewrite both files. Independent verification of a remote server's fairness would require a protocol that binds the deck lists and randomness before dealing. Older replays and online recordings without those inputs cannot establish how the initial order was chosen. The core's own seed controls separate in-duel events such as dice rolls.
 
+## Solo and online rules
+
+**Fluorohydride (YGOPro)** is the default for all Solo formats, PvE Tower and Test Hand. Changing formats keeps the selected engine. To use EDOPro, choose **Solo → Bot Duel → Duel core → EDOPro (ocgcore64)**. If the Fluorohydride DLL or scripts are missing, install the bundled `profiles/ygopro/` folder or select EDOPro manually.
+
+Online duels use the server's engine. The client uses the YGOPro profile for SrvPro and the EDOPro profile for Project Ignis rooms, independently of Solo settings. Puzzle scripts and legacy replay simulation use EDOPro's v11 API.
+
+Choose **Forbidden List → 2027.01 OCG** for [Konami's January 1, 2027 limits](https://www.yugioh-card.com/japan/event/limitregulation/?list=202701). Solo checks copies across each player's Main, Extra and Side Decks, including alternate artworks. You can still practice with a short deck. **N/A (Unlimited)** keeps practice unrestricted. The list is bundled with the client and also appears in Deck Editor.
+
+In local Solo, two complete opening Exodia hands result in a draw under [OCG ruling 11348](https://www.db.yugioh-card.com/yugiohdb/faq_search.action?ope=5&fid=11348&request_locale=ja). This applies even if the core stops while dealing the first player's hand. Online results and previously recorded replays retain their original outcomes.
+
+## Hosting a January 2027 OCG match
+
+1. Select **Servers → Host → This PC · Fluorohydride (YGOPro)**. The default is **Match (Bo3)** with **2027.01 OCG**. Single games are also available.
+2. Choose a TCP port (default `7911`), optionally enter a room password, and select **Create Room**. The host checks both decks under OCG Master Rule 5 with 8,000 LP, a five-card opening hand and a 180-second timer.
+3. Give your opponent the reachable address, port and room password. They join using **Servers → Direct IP** with YGOPro/SrvPro compatibility enabled. Press **Start Duel** once both players are ready. Stay in the room through side decking.
+
+Hosting starts a separate process listening on IPv4. Leaving closes it. The room is unlisted. Internet play requires a reachable TCP port or a shared VPN; the client does not change firewall or router settings. The classic protocol sends room passwords in plaintext, so use a unique room password.
+
+**Selected server** uses the remote host's rules. SrvPro room codes cannot specify an exact dated list. EDOPro receives a list hash and must already have the matching list. Hosting on this PC enforces the selected list locally. The dedicated server uses [MyCard's room and match code](https://github.com/mycard/ygopro/tree/server) linked to the same Fluorohydride DLL and scripts as Solo.
+
+## Fluorohydride updates
+
+On launch, the client checks [ygopro-core](https://github.com/Fluorohydride/ygopro-core) for the latest successful `master` push build and [ygopro-scripts](https://github.com/Fluorohydride/ygopro-scripts) for the current `master` commit. The Windows x64 archive is retrieved via nightly.link and checked against the SHA-256 published by GitHub Actions before installation. Scripts come from GitHub's archive for the exact commit. If offline or the build artifact is unavailable, the installed profile remains usable.
+
+Updates install under `profiles/ygopro/`. If a duel or hosted room has loaded the profile, pending files activate on the next launch. The first script replacement preserves the old folder as `script.before-sync`. Use **Settings → Repositories → Sync All** to check manually. The update preference in Settings also controls automatic YGOPro checks. Project Ignis scripts stay in the separate `script/` folder for EDOPro compatibility.
+
 ## Solo CPU decisions
 
 The client adapts the legal-action ranking and visible combat features from [sts2_coaching](https://github.com/jkomiyama/sts2_coaching) to local Yu-Gi-Oh! battle prompts. EDOPBot still chooses its own effects and combos. The client checks battle command legality, looks for a missed direct finish when the bot passes, and reviews the actual target choices for lethal damage or avoidable losses. These estimates use visible battle stats; effects and responses can change the result. No Slay the Spire model or Python service is required.
@@ -111,6 +137,15 @@ The client adapts the legal-action ranking and visible combat features from [sts
 
 ### Prerequisites
 - **Go 1.27+** (for `mygo-client`)
+- For the Windows profile build: Git, PowerShell, MSYS2 UCRT64 GCC, CMake 3.24+, Ninja, libevent, SQLite and XZ. Install the `mingw-w64-ucrt-x86_64-` packages and add the UCRT64 `bin` folder to `PATH`.
+
+### Build the default profile and match host
+
+```powershell
+./scripts/bundle_ygopro_core.ps1 -GameRoot ./build/gframe
+```
+
+The script checks out the pinned Fluorohydride core and scripts and the pinned MyCard server sources. CMake verifies the Lua 5.4.8 archive, builds the core DLL and `ygopro-room.exe`, and installs them together with scripts and licenses in `profiles/ygopro/`. The source build uses MyCard's server code only; both its core headers and import library come from Fluorohydride. `subprojects/ocgcore` is retained for optional legacy EDOPro builds.
 
 ### Build the MyGo GPU Client (`edopromod-mygo.exe`)
 ```powershell

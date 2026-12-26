@@ -110,6 +110,7 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 
 // BotBridgeConfig configures an in-process loopback host + edopbot.exe sidecar.
 type BotBridgeConfig struct {
+	LflistsDir     string
 	Root           string
 	Core           CoreKind
 	DB             *data.CardDB
@@ -194,6 +195,9 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	}
 	if scriptsDir != "" {
 		args = append(args, "-scripts", scriptsDir)
+	}
+	if cfg.LflistsDir != "" {
+		paths.LflistsDir = cfg.LflistsDir
 	}
 	if paths.LflistsDir != "" {
 		args = append(args, "-lflists", paths.LflistsDir)
@@ -352,6 +356,19 @@ type BotBridge struct {
 // StartBotBridge binds 127.0.0.1:0, launches edopbot.exe, and completes the EDOPro lobby/RPS handshake.
 func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error) {
 	paths := ResolveEdopbotPaths(cfg.Root, cfg.Runner)
+	if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
+		if dirs := resolveYGOProScriptDirs(cfg.Root); len(dirs) > 0 {
+			paths.ScriptsDir = dirs[0]
+		} else {
+			return nil, fmt.Errorf("missing Fluorohydride card scripts under profiles/ygopro/script")
+		}
+		profile := filepath.Join(cfg.Root, "profiles", "ygopro")
+		cdb := filepath.Join(profile, "cards.cdb")
+		if st, err := os.Stat(cdb); err == nil && !st.IsDir() {
+			paths.CDBPath = cdb
+		}
+		paths.IndexDB = filepath.Join(cfg.Root, "config", "card_index_ygopro.db")
+	}
 	if paths.BotExe == "" {
 		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/ or ./sidecars/edopbot/")
 	}

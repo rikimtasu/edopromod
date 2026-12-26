@@ -36,9 +36,28 @@ jobs:
       - name: Build Windows executable
         run: go build -ldflags "-H=windowsgui -s -w" -o edopromod-mygo.exe .
 
+      - name: Install YGOPro build dependencies
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-libevent
+            mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-xz
+
+      - name: Bundle Fluorohydride and the direct-IP room server
+        working-directory: .
+        run: |
+          $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          ./scripts/bundle_ygopro_core.ps1 -GameRoot (Resolve-Path mygo-client).Path
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
           name: edopromod-mygo-windows-amd64
-          path: mygo-client/edopromod-mygo.exe
+          path: |
+            mygo-client/edopromod-mygo.exe
+            mygo-client/profiles/ygopro/
+          include-hidden-files: true
           retention-days: 7

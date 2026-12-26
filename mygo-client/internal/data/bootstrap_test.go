@@ -91,7 +91,7 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 		BabelCDBBase:     srv.URL + "/babel/",
 		DeltaBagooskaZip: srv.URL + "/delta.zip",
 		LFListsZip:       srv.URL + "/lflists.zip",
-		CardScriptsZip:   srv.URL + "/scripts.zip",
+		EDOProScriptsZip: srv.URL + "/scripts.zip",
 		PuzzlesZip:       srv.URL + "/puzzles.zip",
 		JapaneseCDBURL:   srv.URL + "/ja/cards.cdb",
 		DeltaRawBase:     srv.URL + "/delta-raw/",

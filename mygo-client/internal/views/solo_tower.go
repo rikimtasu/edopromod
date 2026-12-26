@@ -3,10 +3,8 @@ package views
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"edopromod/mygo-client/internal/data"
-	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
@@ -207,10 +205,7 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 		return
 	}
 
-	coreKind := duel.CoreEDOPro
-	if strings.HasPrefix(a.SoloCore.Get(), "Fluorohydride") {
-		coreKind = duel.CoreYGOPro
-	}
+	coreKind := a.soloCoreKind()
 
 	goMode := "first"
 	if floor.GoSecond {
