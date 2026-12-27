@@ -96,11 +96,44 @@ func IsCompetitiveStaple(code uint32) bool {
 // at least 40 cards using extra copies (up to 3x) of the deck's own remaining engine cards.
 // Returns the trimmed deck and the number of staple copies removed.
 func TrimCompetitiveStaples(deck *data.Deck, db *data.CardDB) (*data.Deck, int) {
+	return TrimCompetitiveStaplesWithBanlist(deck, db, nil)
+}
+
+// TrimCompetitiveStaplesWithBanlist trims competitive staples like TrimCompetitiveStaples while
+// respecting copy limits in `list` (including alias groups and whitelist lists) during backfill.
+func TrimCompetitiveStaplesWithBanlist(deck *data.Deck, db *data.CardDB, list *data.Banlist) (*data.Deck, int) {
 	if deck == nil {
 		return nil, 0
 	}
 	out := deck.Clone()
 	removed := 0
+
+	canonicalCode := func(code uint32) uint32 {
+		if db != nil {
+			if c := db.Cards[code]; c != nil && c.Alias != 0 && c.Alias != code {
+				if base := db.Cards[c.Alias]; base != nil {
+					return c.Alias
+				}
+			}
+		}
+		return code
+	}
+	copyLimit := func(code uint32) int {
+		if list == nil {
+			return 3
+		}
+		key := canonicalCode(code)
+		if lim, ok := list.Limits[key]; ok {
+			return lim
+		}
+		if lim, ok := list.Limits[code]; ok {
+			return lim
+		}
+		if list.Whitelist {
+			return 0
+		}
+		return 3
+	}
 
 	keptMain := make([]uint32, 0, len(out.Main))
 	counts := make(map[uint32]int, len(out.Main))
@@ -111,51 +144,12 @@ func TrimCompetitiveStaples(deck *data.Deck, db *data.CardDB) (*data.Deck, int) 
 			continue
 		}
 		keptMain = append(keptMain, code)
-		if counts[code] == 0 {
+		key := canonicalCode(code)
+		if counts[key] == 0 {
 			order = append(order, code)
 		}
-		counts[code]++
+		counts[key]++
 	}
-
-	// Keep deck legal (>= 40 cards) by topping up existing theme cards up to 3 copies each.
-	// Prefer non-brick monsters/spells already in the deck.
-	if len(keptMain) < 40 && len(order) > 0 {
-		for pass := 0; pass < 3 && len(keptMain) < 40; pass++ {
-			addedAny := false
-			for _, code := range order {
-				if len(keptMain) >= 40 {
-					break
-				}
-				if counts[code] >= 3 {
-					continue
-				}
-				if db != nil {
-					if c := db.Cards[code]; c != nil && c.IsExtra() {
-						continue
-					}
-				}
-				keptMain = append(keptMain, code)
-				counts[code]++
-				addedAny = true
-			}
-			if !addedAny {
-				break
-			}
-		}
-	}
-	// Safety fallback if the original deck was almost entirely staples
-	if len(keptMain) < 40 {
-		for _, code := range out.Main {
-			if len(keptMain) >= 40 {
-				break
-			}
-			if counts[code] < 3 {
-				keptMain = append(keptMain, code)
-				counts[code]++
-			}
-		}
-	}
-	out.Main = keptMain
 
 	keptSide := make([]uint32, 0, len(out.Side))
 	for _, code := range out.Side {
@@ -164,5 +158,59 @@ func TrimCompetitiveStaples(deck *data.Deck, db *data.CardDB) (*data.Deck, int) 
 		}
 	}
 	out.Side = keptSide
+
+	// Account for Extra & kept Side Deck copies when checking combined copy limits.
+	totalCounts := make(map[uint32]int, len(counts)+len(out.Extra)+len(out.Side))
+	for k, v := range counts {
+		totalCounts[k] = v
+	}
+	for _, code := range out.Extra {
+		totalCounts[canonicalCode(code)]++
+	}
+	for _, code := range out.Side {
+		totalCounts[canonicalCode(code)]++
+	}
+
+	// Keep deck legal (>= 40 cards) by topping up existing theme cards up to their legal copy limit.
+	// Prefer non-brick monsters/spells already in the deck.
+	if len(keptMain) < 40 && len(order) > 0 {
+		for pass := 0; pass < 3 && len(keptMain) < 40; pass++ {
+			addedAny := false
+			for _, code := range order {
+				if len(keptMain) >= 40 {
+					break
+				}
+				key := canonicalCode(code)
+				if totalCounts[key] >= copyLimit(code) {
+					continue
+				}
+				if db != nil {
+					if c := db.Cards[code]; c != nil && c.IsExtra() {
+						continue
+					}
+				}
+				keptMain = append(keptMain, code)
+				totalCounts[key]++
+				addedAny = true
+			}
+			if !addedAny {
+				break
+			}
+		}
+	}
+	// Safety fallback if the original deck was almost entirely staples (still respecting banlist limits).
+	if len(keptMain) < 40 {
+		for _, code := range out.Main {
+			if len(keptMain) >= 40 {
+				break
+			}
+			key := canonicalCode(code)
+			if totalCounts[key] < copyLimit(code) {
+				keptMain = append(keptMain, code)
+				totalCounts[key]++
+			}
+		}
+	}
+	out.Main = keptMain
 	return out, removed
 }

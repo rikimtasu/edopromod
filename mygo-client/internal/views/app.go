@@ -130,9 +130,9 @@ type App struct {
 	QuickMatchStatus    *ui.Signal[string]
 	cancelQuickMatch    context.CancelFunc
 	quickMatchSeq       uint64
-	LockedRoomOpen    *ui.Signal[bool]
-	LockedRoomPass    *ui.Signal[string]
-	LockedRoomTarget  *ui.Signal[*data.RoomInfo]
+	LockedRoomOpen      *ui.Signal[bool]
+	LockedRoomPass      *ui.Signal[string]
+	LockedRoomTarget    *ui.Signal[*data.RoomInfo]
 
 	// Host Room Modal
 	HostOpen           *ui.Signal[bool]
@@ -375,54 +375,54 @@ type App struct {
 	VideoProgressPct *ui.Signal[float64]
 
 	// Settings & Repositories
-	SetNickname           *ui.Signal[string]
-	SetUILang             *ui.Signal[string]
-	SetLanguage           *ui.Signal[string]
-	Languages             *ui.Signal[[]string]
-	SetPreferOCG          *ui.Signal[bool]
-	SetCardArtStyle       *ui.Signal[string]
-	SetCardArtQuality     *ui.Signal[string]
-	ArtDownloadRunning    *ui.Signal[bool]
-	ArtDownloadStatus     *ui.Signal[string]
-	ArtDownloadScope      *ui.Signal[string]
-	ArtDownloadedCount    *ui.Signal[int]
-	artCountRequested     bool
-	artDownloadMu         sync.Mutex
-	artDownloadCancel     context.CancelFunc
-	SetEnableSound        *ui.Signal[bool]
-	SetEnableMusic        *ui.Signal[bool]
-	SetSoundVol           *ui.Signal[float64]
-	SetMusicVol           *ui.Signal[float64]
-	SetVSync              *ui.Signal[bool]
-	SetShowFPS            *ui.Signal[bool]
-	SetAutoChain          *ui.Signal[bool]
-	SetNoCheckDeck        *ui.Signal[bool]
-	SetNoShuffle          *ui.Signal[bool]
-	SetHidePasscodes      *ui.Signal[bool]
-	SetAddCardNames       *ui.Signal[bool]
+	SetNickname            *ui.Signal[string]
+	SetUILang              *ui.Signal[string]
+	SetLanguage            *ui.Signal[string]
+	Languages              *ui.Signal[[]string]
+	SetPreferOCG           *ui.Signal[bool]
+	SetCardArtStyle        *ui.Signal[string]
+	SetCardArtQuality      *ui.Signal[string]
+	ArtDownloadRunning     *ui.Signal[bool]
+	ArtDownloadStatus      *ui.Signal[string]
+	ArtDownloadScope       *ui.Signal[string]
+	ArtDownloadedCount     *ui.Signal[int]
+	artCountRequested      bool
+	artDownloadMu          sync.Mutex
+	artDownloadCancel      context.CancelFunc
+	SetEnableSound         *ui.Signal[bool]
+	SetEnableMusic         *ui.Signal[bool]
+	SetSoundVol            *ui.Signal[float64]
+	SetMusicVol            *ui.Signal[float64]
+	SetVSync               *ui.Signal[bool]
+	SetShowFPS             *ui.Signal[bool]
+	SetAutoChain           *ui.Signal[bool]
+	SetNoCheckDeck         *ui.Signal[bool]
+	SetNoShuffle           *ui.Signal[bool]
+	SetHidePasscodes       *ui.Signal[bool]
+	SetAddCardNames        *ui.Signal[bool]
 	SetAutoSaveReplay      *ui.Signal[bool]
 	SetAutoSaveReplayLimit *ui.Signal[string]
 	SetAutoUpdateBot       *ui.Signal[bool]
-	SetField3D            *ui.Signal[bool]
-	SetDuelLayout         *ui.Signal[string]
-	SetFanHands           *ui.Signal[bool]
+	SetField3D             *ui.Signal[bool]
+	SetDuelLayout          *ui.Signal[string]
+	SetFanHands            *ui.Signal[bool]
 	SetShowFieldIcons      *ui.Signal[bool]
-	SetFieldSpellBackdrop *ui.Signal[bool]
-	SetDuelPace           *ui.Signal[string]
-	SetCustomBG           *ui.Signal[string]
-	SetCustomCover        *ui.Signal[string]
-	SetCustomPlaymat      *ui.Signal[string]
-	SetCustomPlaymatP2    *ui.Signal[string]
-	SetActiveAssetPack    *ui.Signal[string]
-	PackImportPath        *ui.Signal[string]
-	PackImportStatus      *ui.Signal[string]
-	PackImportSFX         *ui.Signal[bool]
-	PackImportBGM         *ui.Signal[bool]
-	PackImportFields      *ui.Signal[bool]
-	PackImportSleeves     *ui.Signal[bool]
-	PackImportCutIns      *ui.Signal[bool]
-	AssetPacksVersion     *ui.Signal[int]
-	SetPlayerAvatar       *ui.Signal[string]
+	SetFieldSpellBackdrop  *ui.Signal[bool]
+	SetDuelPace            *ui.Signal[string]
+	SetCustomBG            *ui.Signal[string]
+	SetCustomCover         *ui.Signal[string]
+	SetCustomPlaymat       *ui.Signal[string]
+	SetCustomPlaymatP2     *ui.Signal[string]
+	SetActiveAssetPack     *ui.Signal[string]
+	PackImportPath         *ui.Signal[string]
+	PackImportStatus       *ui.Signal[string]
+	PackImportSFX          *ui.Signal[bool]
+	PackImportBGM          *ui.Signal[bool]
+	PackImportFields       *ui.Signal[bool]
+	PackImportSleeves      *ui.Signal[bool]
+	PackImportCutIns       *ui.Signal[bool]
+	AssetPacksVersion      *ui.Signal[int]
+	SetPlayerAvatar        *ui.Signal[string]
 	// EDOPro Quick Settings: Client
 	SetShowScopeLabels    *ui.Signal[bool]
 	SetHideArchetypes     *ui.Signal[bool]
@@ -874,32 +874,32 @@ func NewApp(root string, dispatch func(func())) *App {
 		SolvedPuzzles:       ui.NewSignalFunc(data.LoadSolvedPuzzles(root), func(_, _ map[string]bool) bool { return false }),
 		HideSolvedPuzzles:   ui.NewSignal(false),
 
-		Replays:          newSliceSignal(duel.ListReplays(root)),
+		Replays:             newSliceSignal(duel.ListReplays(root)),
 		QuickMatchFormat:    ui.NewSignal(data.MatchFormatOCG),
 		QuickMatchMode:      ui.NewSignal(data.MatchModeBo3),
 		QuickMatchServer:    ui.NewSignal(data.MatchServerAny),
 		QuickMatchMaxPing:   ui.NewSignal(0),
 		QuickMatchSearching: ui.NewSignal(false),
 		QuickMatchStatus:    ui.NewSignal(""),
-		ReplaysSubTab:    ui.NewSignal("replays"),
-		SelectedReplay:   ui.NewSignal(""),
-		ReplayRenameOpen: ui.NewSignal(false),
-		ReplayRenameName: ui.NewSignal(""),
-		ReplayMeta:       ui.NewSignalFunc(data.LoadReplayMeta(root), func(_, _ *data.ReplayMetaStore) bool { return false }),
-		ReplayQuery:      ui.NewSignal(""),
-		ReplayStarOnly:   ui.NewSignal(false),
-		ReplayTagFilter:  ui.NewSignal(data.FolderAll),
-		ReplayNewTag:     ui.NewSignal(""),
-		MatchHistory:     newSliceSignal(data.LoadMatchHistory(root)),
-		VideoExportOpen:  ui.NewSignal(false),
-		VideoContainer:   ui.NewSignal("mp4"),
-		VideoCodec:       ui.NewSignal("x264"),
-		VideoRes:         ui.NewSignal("720p"),
-		VideoFPS:         ui.NewSignal("30"),
-		VideoQuality:     ui.NewSignal("balanced"),
-		VideoExporting:   ui.NewSignal(false),
-		VideoProgress:    ui.NewSignal(""),
-		VideoProgressPct: ui.NewSignal(0.0),
+		ReplaysSubTab:       ui.NewSignal("replays"),
+		SelectedReplay:      ui.NewSignal(""),
+		ReplayRenameOpen:    ui.NewSignal(false),
+		ReplayRenameName:    ui.NewSignal(""),
+		ReplayMeta:          ui.NewSignalFunc(data.LoadReplayMeta(root), func(_, _ *data.ReplayMetaStore) bool { return false }),
+		ReplayQuery:         ui.NewSignal(""),
+		ReplayStarOnly:      ui.NewSignal(false),
+		ReplayTagFilter:     ui.NewSignal(data.FolderAll),
+		ReplayNewTag:        ui.NewSignal(""),
+		MatchHistory:        newSliceSignal(data.LoadMatchHistory(root)),
+		VideoExportOpen:     ui.NewSignal(false),
+		VideoContainer:      ui.NewSignal("mp4"),
+		VideoCodec:          ui.NewSignal("x264"),
+		VideoRes:            ui.NewSignal("720p"),
+		VideoFPS:            ui.NewSignal("30"),
+		VideoQuality:        ui.NewSignal("balanced"),
+		VideoExporting:      ui.NewSignal(false),
+		VideoProgress:       ui.NewSignal(""),
+		VideoProgressPct:    ui.NewSignal(0.0),
 
 		SetNickname:              ui.NewSignal(cfg.Nickname),
 		SetUILang:                ui.NewSignal(i18n.LabelFor(cfg.UILanguage)),
@@ -1516,6 +1516,9 @@ func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
 
 	if a.DeckOpt != nil {
 		a.DeckOpt.RefreshPaths()
+	}
+	if res.Updated {
+		duel.ClearBotDeckCache()
 	}
 	meta, _, botOK := data.LoadInstalledBotVersion(a.Root)
 	ver := meta.Version

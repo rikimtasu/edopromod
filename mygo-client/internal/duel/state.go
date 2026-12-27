@@ -329,6 +329,14 @@ type CardChoice struct {
 	Value      uint32 // sum level or counter count
 	Value2     uint32 // secondary sum value (e.g. Link rating / dual level)
 	Selected   bool   // for SelectUnselect / SelectSum must-select
+	actorCode  uint32 // unmasked code for the acting player's own hidden zones (never shown to local UI)
+}
+
+func (c CardChoice) effectiveCode() uint32 {
+	if c.Code != 0 {
+		return c.Code
+	}
+	return c.actorCode
 }
 
 type Prompt struct {
@@ -1890,7 +1898,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				Code:     visCode,
 				CardName: visName,
 				FromCon:  con, FromLoc: loc, FromSeq: seq, FromPos: prevPos,
-				ToCon:    con, ToLoc: loc, ToSeq: seq, ToPos: newPos,
+				ToCon: con, ToLoc: loc, ToSeq: seq, ToPos: newPos,
 			})
 		}
 
@@ -2795,6 +2803,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Min:        minSel,
 			Max:        maxSel,
 		}
+		actor := s.mapPlayer(uint8(rp))
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			if msgType == MsgSelectTribute {
@@ -2809,20 +2818,28 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				if fc := s.getCard(con, loc, seq); fc != nil {
 					pos = fc.Pos
 				}
+				var ownCode uint32
+				if con == actor {
+					ownCode = code
+				}
 				if !compat && !s.IsCardVisibleToLocal(con, loc, seq, pos) {
 					code = 0
 				}
-				pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: pos, Value: relParam})
+				pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: pos, Value: relParam, actorCode: ownCode})
 			} else {
 				wl := r.readLoc(compat)
 				con := s.mapPlayer(wl.con)
 				loc := uint32(wl.loc)
 				seq := int(wl.seq)
+				var ownCode uint32
+				if con == actor {
+					ownCode = code
+				}
 				if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
 					code = 0
 				}
 				pr.Cards = append(pr.Cards, CardChoice{
-					Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos,
+					Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, actorCode: ownCode,
 				})
 			}
 		}
@@ -2973,7 +2990,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		minSel := r.count(compat)
 		maxSel := r.count(compat)
 		cnt1 := r.count(compat)
+		hint := s.selectHintID
 		pr := Prompt{
+			SelectHint: hint,
 			Kind:       PromptSelectUnselect,
 			Player:     rp,
 			Title:      s.consumeSelectHint("Select or Unselect Card"),
@@ -2982,17 +3001,22 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Min:        minSel,
 			Max:        maxSel,
 		}
+		actor := s.mapPlayer(uint8(rp))
 		for i := 0; i < cnt1; i++ {
 			code := r.u32()
 			wl := r.readLoc(compat)
 			con := s.mapPlayer(wl.con)
 			loc := uint32(wl.loc)
 			seq := int(wl.seq)
+			var ownCode uint32
+			if con == actor {
+				ownCode = code
+			}
 			if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
 				code = 0
 			}
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: false,
+				Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: false, actorCode: ownCode,
 			})
 		}
 		cnt2 := r.count(compat)
@@ -3002,11 +3026,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			con := s.mapPlayer(wl.con)
 			loc := uint32(wl.loc)
 			seq := int(wl.seq)
+			var ownCode uint32
+			if con == actor {
+				ownCode = code
+			}
 			if !compat && !s.IsCardVisibleToLocal(con, loc, seq, wl.pos) {
 				code = 0
 			}
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: cnt1 + i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: true,
+				Index: cnt1 + i, Code: code, Con: con, Loc: loc, Seq: seq, Pos: wl.pos, Selected: true, actorCode: ownCode,
 			})
 		}
 		s.ActivePrompt = pr

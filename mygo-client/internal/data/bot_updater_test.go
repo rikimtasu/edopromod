@@ -328,4 +328,19 @@ func TestNeedsCardIndexRebuild(t *testing.T) {
 	if !NeedsCardIndexRebuild(idx, cdb, scrDir) {
 		t.Fatal("expected newer script .revision to trigger rebuild")
 	}
+
+	// Updated indexer binary triggers rebuild even when CDB and scripts are older.
+	indexer := filepath.Join(tmp, "indexer.exe")
+	if err := os.WriteFile(indexer, make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(rev, oldTime, oldTime)
+	_ = os.Chtimes(indexer, oldTime, oldTime)
+	if NeedsCardIndexRebuildWithIndexer(idx, cdb, scrDir, indexer) {
+		t.Fatal("expected up-to-date index with older indexer not to rebuild")
+	}
+	_ = os.Chtimes(indexer, newTime, newTime)
+	if !NeedsCardIndexRebuildWithIndexer(idx, cdb, scrDir, indexer) {
+		t.Fatal("expected newer indexer.exe to trigger rebuild")
+	}
 }

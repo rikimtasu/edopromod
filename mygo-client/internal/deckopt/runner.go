@@ -199,7 +199,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 			cdb = path
 		}
 	}
-	if data.NeedsCardIndexRebuild(idxPath, cdb, scripts) {
+	if data.NeedsCardIndexRebuildWithIndexer(idxPath, cdb, scripts, indexerExe) {
 		if indexerExe != "" && scripts != "" && cdb != "" {
 			_ = os.MkdirAll(filepath.Dir(idxPath), 0o755)
 			tmpOut := idxPath + ".tmp"

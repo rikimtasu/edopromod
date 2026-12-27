@@ -2,6 +2,7 @@ package duel
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,6 +137,7 @@ func SyncSidecarDataToConfig(paths EdopbotPaths) {
 	for _, name := range []string{
 		"card_overrides.json",
 		"eval_weights.json",
+		"eval_gbdt.json",
 		"replay_priors.json",
 		"search_config.json",
 		"chokepoints.json",
@@ -147,17 +150,15 @@ func SyncSidecarDataToConfig(paths EdopbotPaths) {
 		if err != nil || srcInfo.IsDir() || srcInfo.Size() == 0 {
 			continue
 		}
+		srcRaw, rerr := os.ReadFile(srcPath)
+		if rerr != nil || len(srcRaw) == 0 {
+			continue
+		}
 		dstPath := filepath.Join(dstDir, name)
-		dstInfo, err := os.Stat(dstPath)
-		if err == nil && !dstInfo.IsDir() && dstInfo.Size() == srcInfo.Size() && !srcInfo.ModTime().After(dstInfo.ModTime()) {
+		if dstRaw, derr := os.ReadFile(dstPath); derr == nil && bytes.Equal(dstRaw, srcRaw) {
 			continue
 		}
-		if err == nil && !dstInfo.IsDir() && dstInfo.ModTime().After(srcInfo.ModTime()) {
-			continue
-		}
-		if raw, rerr := os.ReadFile(srcPath); rerr == nil && len(raw) > 0 {
-			_ = os.WriteFile(dstPath, raw, 0o644)
-		}
+		_ = os.WriteFile(dstPath, srcRaw, 0o644)
 	}
 }
 
@@ -173,12 +174,16 @@ type BotBridgeConfig struct {
 	BotArchetype   string
 	Format         string
 	StartLP        int
+	StartHand      int
 	GoFirstMode    string // "first", "second", "rps"
 	NoShuffle      bool
 	DuelFlags      uint64
 	ForbiddenTypes uint32
 	DuelRule       uint8
 	ThinkMs        int
+	TraceDir       string // optional EDOPBot -trace-dir for per-decision JSONL traces
+	ReplayDir      string // optional EDOPBot -replay-dir
+	Verbose        bool   // optional EDOPBot -verbose prompt decision logging
 	OnLog          func(string)
 }
 
@@ -284,7 +289,60 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	if paths.ChokePointsPath != "" {
 		args = append(args, "-chokepoints", paths.ChokePointsPath)
 	}
+	traceDir := strings.TrimSpace(cfg.TraceDir)
+	if traceDir == "" {
+		traceDir = strings.TrimSpace(os.Getenv("EDOPROMOD_BOT_TRACE_DIR"))
+	}
+	if traceDir != "" {
+		args = append(args, "-trace-dir", traceDir)
+	}
+	if replayDir := strings.TrimSpace(cfg.ReplayDir); replayDir != "" {
+		args = append(args, "-replay-dir", replayDir)
+	}
+	if cfg.Verbose {
+		args = append(args, "-verbose")
+	}
 	return args
+}
+
+// BotLatencySummary aggregates per-prompt sidecar decision latencies in milliseconds.
+type BotLatencySummary struct {
+	Count  int     `json:"count"`
+	MeanMs float64 `json:"mean_ms"`
+	P50Ms  float64 `json:"p50_ms"`
+	P95Ms  float64 `json:"p95_ms"`
+	MaxMs  float64 `json:"max_ms"`
+}
+
+// ComputeLatencySummary computes mean, p50, p95, and max latency (ms) over a slice of samples.
+func ComputeLatencySummary(samplesMs []float64) BotLatencySummary {
+	n := len(samplesMs)
+	if n == 0 {
+		return BotLatencySummary{}
+	}
+	cp := append([]float64(nil), samplesMs...)
+	sort.Float64s(cp)
+	var sum float64
+	for _, v := range cp {
+		sum += v
+	}
+	pct := func(p float64) float64 {
+		idx := int(float64(n-1) * p)
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= n {
+			idx = n - 1
+		}
+		return cp[idx]
+	}
+	return BotLatencySummary{
+		Count:  n,
+		MeanMs: sum / float64(n),
+		P50Ms:  pct(0.50),
+		P95Ms:  pct(0.95),
+		MaxMs:  cp[n-1],
+	}
 }
 
 // EncodeHostInfo encodes the 68-byte EDOPro HostInfo wire struct (matching gframe/network.h) with MR5 defaults.
@@ -453,16 +511,17 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 	// Keep bot evaluation/override/search configs beside card_index*.db synced with the active sidecar data/.
 	SyncSidecarDataToConfig(paths)
 
-	// Ensure card_index*.db exists and stays fresh whenever cards.cdb or scripts update.
+	// Ensure card_index*.db exists and stays fresh whenever cards.cdb, scripts, or indexer.exe update.
+	// Use an independent 90s timeout so a cold index build is never aborted by the shorter 20–25s handshake deadline.
 	if paths.IndexDB != "" && paths.IndexerExe != "" && paths.CDBPath != "" && paths.ScriptsDir != "" {
-		if data.NeedsCardIndexRebuild(paths.IndexDB, paths.CDBPath, paths.ScriptsDir) {
+		if data.NeedsCardIndexRebuildWithIndexer(paths.IndexDB, paths.CDBPath, paths.ScriptsDir, paths.IndexerExe) {
 			if cfg.OnLog != nil {
 				cfg.OnLog("[edopbot] Building " + filepath.Base(paths.IndexDB) + "...")
 			}
 			_ = os.MkdirAll(filepath.Dir(paths.IndexDB), 0o755)
 			tmpOut := paths.IndexDB + ".tmp"
 			_ = os.Remove(tmpOut)
-			idxCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			idxCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			idxCmd := exec.CommandContext(idxCtx, paths.IndexerExe,
 				"-cdb", paths.CDBPath,
 				"-scripts", paths.ScriptsDir,
@@ -491,6 +550,15 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	pass := generateRandomPass(12)
+
+	if td := strings.TrimSpace(cfg.TraceDir); td != "" {
+		_ = os.MkdirAll(td, 0o755)
+	} else if envTD := strings.TrimSpace(os.Getenv("EDOPROMOD_BOT_TRACE_DIR")); envTD != "" {
+		_ = os.MkdirAll(envTD, 0o755)
+	}
+	if rd := strings.TrimSpace(cfg.ReplayDir); rd != "" {
+		_ = os.MkdirAll(rd, 0o755)
+	}
 
 	args := BuildEdopbotArgs("127.0.0.1", port, pass, cfg, paths)
 	cmd := exec.Command(paths.BotExe, args...)
@@ -641,10 +709,18 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 			if startLP == 0 {
 				startLP = 8000
 			}
+			startHand := cfg.StartHand
+			if startHand <= 0 {
+				startHand = 5
+			}
+			if startHand > 15 {
+				startHand = 15
+			}
 			hostPayload := EncodeHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.ForbiddenTypes, cfg.DuelRule)
 			if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
 				hostPayload = EncodeClassicHostInfoWithRules(startLP, cfg.NoShuffle, cfg.DuelFlags, cfg.ForbiddenTypes, cfg.DuelRule)
 			}
+			hostPayload[16] = uint8(startHand)
 			if err := b.sendFrame(STOCJoinGame, hostPayload); err != nil {
 				return err
 			}
@@ -824,6 +900,20 @@ func (b *BotBridge) SendUpdateData(player, loc uint8, rawQuery []byte) error {
 // ResponseCount returns how many CTOS_RESPONSE packets edopbot has sent on this bridge.
 func (b *BotBridge) ResponseCount() uint64 { return b.responses.Load() }
 
+// DrainResponses discards any buffered CTOS_RESPONSE packets so a stale reply cannot desync a later prompt.
+func (b *BotBridge) DrainResponses() {
+	if b == nil {
+		return
+	}
+	for {
+		select {
+		case <-b.respCh:
+		default:
+			return
+		}
+	}
+}
+
 // WaitResponse waits for edopbot's next CTOS_RESPONSE packet up to timeout.
 func (b *BotBridge) WaitResponse(timeout time.Duration) ([]byte, error) {
 	if timeout <= 0 {
@@ -962,5 +1052,194 @@ func maskDrawForOpponentCore(payload []byte, core CoreKind) []byte {
 	for i := 0; i < count && 5+(i+1)*4 <= len(out); i++ {
 		binary.LittleEndian.PutUint32(out[5+i*4:], 0)
 	}
+	return out
+}
+
+// maskShuffleHandForOpponentCore masks card codes in opponent MSG_SHUFFLE_HAND packets.
+func maskShuffleHandForOpponentCore(payload []byte, core CoreKind) []byte {
+	return maskDrawForOpponentCore(payload, core)
+}
+
+// maskSetForOpponent clears the hidden card code in MSG_SET when the setter is not botTeam.
+func maskSetForOpponent(payload []byte, botTeam uint8) []byte {
+	if len(payload) < 5 || payload[4] == botTeam {
+		return payload
+	}
+	out := append([]byte(nil), payload...)
+	binary.LittleEndian.PutUint32(out[0:4], 0)
+	return out
+}
+
+func isPublicMoveLoc(con, loc uint8, pos uint32, botTeam uint8) bool {
+	if con == botTeam {
+		return true
+	}
+	baseLoc := uint32(loc) &^ LocOverlay
+	switch baseLoc {
+	case LocGrave:
+		return true
+	case LocMZone, LocSZone, LocRemoved, LocExtra:
+		return pos&(PosFaceUpAttack|PosFaceUpDefense) != 0
+	default:
+		return false
+	}
+}
+
+// maskMoveForOpponentCore zeroes the card code in MSG_MOVE when both source and destination
+// are hidden from botTeam (e.g. opponent drawing, setting from hand, or banishing face-down from deck).
+func maskMoveForOpponentCore(payload []byte, botTeam uint8, core CoreKind) []byte {
+	compat := NormalizeCoreKind(core) == CoreYGOPro
+	minLen := 4 + 10 + 10
+	if compat {
+		minLen = 4 + 4 + 4
+	}
+	if len(payload) < minLen {
+		return payload
+	}
+	var prevCon, prevLoc, currCon, currLoc uint8
+	var prevPos, currPos uint32
+	if compat {
+		prevCon, prevLoc, prevPos = payload[4], payload[5], uint32(payload[7])
+		currCon, currLoc, currPos = payload[8], payload[9], uint32(payload[11])
+	} else {
+		prevCon, prevLoc = payload[4], payload[5]
+		prevPos = binary.LittleEndian.Uint32(payload[10:14])
+		currCon, currLoc = payload[14], payload[15]
+		currPos = binary.LittleEndian.Uint32(payload[20:24])
+	}
+	if isPublicMoveLoc(prevCon, prevLoc, prevPos, botTeam) || isPublicMoveLoc(currCon, currLoc, currPos, botTeam) {
+		return payload
+	}
+	out := append([]byte(nil), payload...)
+	binary.LittleEndian.PutUint32(out[0:4], 0)
+	return out
+}
+
+// maskUpdateDataForOpponent strips private card fields from opponent face-down cards in
+// raw MSG_UPDATE_DATA payloads for both classic YGOPro (bitfield) and EDOPro (TLV) cores.
+func maskUpdateDataForOpponent(raw []byte, loc uint32, core CoreKind) []byte {
+	if len(raw) == 0 || loc == LocGrave {
+		return raw
+	}
+	if NormalizeCoreKind(core) == CoreYGOPro {
+		return maskCompatUpdateDataForOpponent(raw)
+	}
+	return maskNativeUpdateDataForOpponent(raw)
+}
+
+func maskCompatUpdateDataForOpponent(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	pos := 0
+	for pos+4 <= len(raw) {
+		blockLen := int(binary.LittleEndian.Uint32(raw[pos : pos+4]))
+		if blockLen <= 4 {
+			out = append(out, raw[pos:pos+4]...)
+			pos += 4
+			continue
+		}
+		if pos+blockLen > len(raw) {
+			out = append(out, raw[pos:]...)
+			break
+		}
+		block := raw[pos : pos+blockLen]
+		pos += blockLen
+		if len(block) < 8 {
+			out = append(out, block...)
+			continue
+		}
+		flags := binary.LittleEndian.Uint32(block[4:8])
+		off := 8
+		if flags&0x1 != 0 {
+			off += 4
+		}
+		var packedPos uint32
+		hasPos := false
+		if flags&0x2 != 0 && off+4 <= len(block) {
+			packedPos = binary.LittleEndian.Uint32(block[off : off+4])
+			hasPos = true
+		}
+		cardPos := (packedPos >> 24) & 0xff
+		if hasPos && cardPos&(PosFaceDownAttack|PosFaceDownDefense) != 0 {
+			var masked [12]byte
+			binary.LittleEndian.PutUint32(masked[0:4], 12)
+			binary.LittleEndian.PutUint32(masked[4:8], 0x2)
+			binary.LittleEndian.PutUint32(masked[8:12], packedPos)
+			out = append(out, masked[:]...)
+		} else {
+			out = append(out, block...)
+		}
+	}
+	return out
+}
+
+func maskNativeUpdateDataForOpponent(raw []byte) []byte {
+	const (
+		qPosition uint32 = 0x2
+		qEnd      uint32 = 0x80000000
+	)
+	hasPrefix := len(raw) >= 4 && int(binary.LittleEndian.Uint32(raw[0:4])) == len(raw)-4
+	body := raw
+	if hasPrefix {
+		body = raw[4:]
+	}
+	var outBody []byte
+	pos := 0
+	for pos < len(body) {
+		cardStart := pos
+		if pos+2 > len(body) {
+			outBody = append(outBody, body[pos:]...)
+			break
+		}
+		chunkLen := int(binary.LittleEndian.Uint16(body[pos : pos+2]))
+		pos += 2
+		if chunkLen == 0 {
+			outBody = append(outBody, body[cardStart:pos]...)
+			continue
+		}
+		var posChunk []byte
+		var cardPos uint32
+		hasPos := false
+		malformed := false
+		for {
+			if chunkLen < 4 || pos+chunkLen > len(body) {
+				malformed = true
+				pos = len(body)
+				break
+			}
+			tag := binary.LittleEndian.Uint32(body[pos : pos+4])
+			dataBuf := body[pos+4 : pos+chunkLen]
+			if tag == qPosition && len(dataBuf) >= 4 {
+				cardPos = binary.LittleEndian.Uint32(dataBuf[0:4])
+				posChunk = body[pos-2 : pos+chunkLen]
+				hasPos = true
+			}
+			pos += chunkLen
+			if tag == qEnd {
+				break
+			}
+			if pos+2 > len(body) {
+				malformed = true
+				pos = len(body)
+				break
+			}
+			chunkLen = int(binary.LittleEndian.Uint16(body[pos : pos+2]))
+			pos += 2
+		}
+		if !malformed && hasPos && cardPos&(PosFaceDownAttack|PosFaceDownDefense) != 0 {
+			outBody = append(outBody, posChunk...)
+			var endChunk [6]byte
+			binary.LittleEndian.PutUint16(endChunk[0:2], 4)
+			binary.LittleEndian.PutUint32(endChunk[2:6], qEnd)
+			outBody = append(outBody, endChunk[:]...)
+		} else {
+			outBody = append(outBody, body[cardStart:pos]...)
+		}
+	}
+	if !hasPrefix {
+		return outBody
+	}
+	out := make([]byte, 4+len(outBody))
+	binary.LittleEndian.PutUint32(out[0:4], uint32(len(outBody)))
+	copy(out[4:], outBody)
 	return out
 }

@@ -112,11 +112,9 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 		}
 		valid := cmd == 2 && pr.CanM2 || cmd == 3 && pr.CanEP
 		oppMonsters := 0
-		var soleOpp *FieldCard
 		for _, fc := range st.MZone[opp] {
 			if fc != nil {
 				oppMonsters++
-				soleOpp = fc
 			}
 		}
 
@@ -161,10 +159,11 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 			}
 		}
 
-		// If the bot committed an attack: check for single-blocker suicide when a clean win or pass exists.
+		// If the bot committed an attack: check for guaranteed suicide (every legal target is a
+		// face-up losing battle) when a clean win or phase pass exists.
 		if chosenAttacker != nil {
-			if sidecar && oppMonsters == 1 && soleOpp != nil && soleOpp.IsFaceUp() && !chosenAttacker.Direct {
-				chosenRank := rankBattle(botActionATK(st, *chosenAttacker), soleOpp, st.LP[opp])
+			if sidecar && oppMonsters > 0 && !chosenAttacker.Direct {
+				chosenRank := bestBattleRank(st, opp, botActionATK(st, *chosenAttacker), false)
 				if chosenRank.outcome == losingAttack {
 					if bestWinAttacker != nil && bestWinRank.outcome >= clearMonster {
 						b.attacker = bestWinAttacker
@@ -182,13 +181,20 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 			return resp
 		}
 
-		// A pass can miss an immediately winning single or multi-attacker direct lethal.
-		if valid && st.LP[opp] > 0 && bestDirectLethal != nil {
-			hasSingleLethal := int(bestDirectATK) >= st.LP[opp]
-			hasOpenMultiLethal := oppMonsters == 0 && totalOpenDirectATK >= st.LP[opp]
-			if hasSingleLethal || hasOpenMultiLethal {
-				b.attacker = bestDirectLethal
-				return binary.LittleEndian.AppendUint32(nil, uint32(bestDirectLethal.Index<<16|1))
+		// A pass can miss an immediately winning attack (direct lethal, open-board multi-attacker
+		// lethal, or lethal battle damage through a weaker face-up Attack-position monster).
+		if valid && st.LP[opp] > 0 {
+			if bestDirectLethal != nil {
+				hasSingleLethal := int(bestDirectATK) >= st.LP[opp]
+				hasOpenMultiLethal := oppMonsters == 0 && totalOpenDirectATK >= st.LP[opp]
+				if hasSingleLethal || hasOpenMultiLethal {
+					b.attacker = bestDirectLethal
+					return binary.LittleEndian.AppendUint32(nil, uint32(bestDirectLethal.Index<<16|1))
+				}
+			}
+			if bestWinAttacker != nil && bestWinRank.outcome == lethalDamage {
+				b.attacker = bestWinAttacker
+				return binary.LittleEndian.AppendUint32(nil, uint32(bestWinAttacker.Index<<16|1))
 			}
 		}
 		if !valid && sidecar {

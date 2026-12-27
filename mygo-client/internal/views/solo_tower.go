@@ -253,6 +253,10 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 	}
 
 	coreKind := a.soloCoreKind()
+	towerFmt := a.SoloFormat.Get()
+	if towerFmt == "goat" || towerFmt == "edison" || towerFmt == "" {
+		towerFmt = "ocg"
+	}
 
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:         "solo",
@@ -263,7 +267,7 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 		BotArchetype: floor.Archetype,
 		BotEngine:    "edopbot",
 		BotThinkMs:   floor.ThinkMs,
-		Format:       a.SoloFormat.Get(),
+		Format:       towerFmt,
 		StartLP:      8000,
 		GoFirstMode:  floor.EffectiveGoFirstMode(),
 		NoShuffle:    a.SetNoShuffle.Get(),

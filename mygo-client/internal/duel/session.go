@@ -1,6 +1,7 @@
 package duel
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -28,6 +29,13 @@ var (
 	botDeckCacheMu sync.RWMutex
 	botDeckCache   = map[string]cachedBotDeck{}
 )
+
+// ClearBotDeckCache evicts cached auto-built bot decks (e.g. after an EDOPBot sidecar update).
+func ClearBotDeckCache() {
+	botDeckCacheMu.Lock()
+	botDeckCache = map[string]cachedBotDeck{}
+	botDeckCacheMu.Unlock()
+}
 
 func botDeckCacheKey(archetype, format string, core CoreKind, list *data.Banlist, casual bool) string {
 	var hash uint32
@@ -62,32 +70,41 @@ func writeTempBotDeck(key string, deck *data.Deck) string {
 
 // Session manages Solo Bot Duels, Online/SrvPro TCP Duels, Deck Hand Tests, Lua Puzzles, and .yrpX Replays.
 type Session struct {
-	mu              sync.Mutex
-	Root            string
-	Mode            string   // "solo", "online", "handtest", "puzzle", "replay"
-	CoreKind        CoreKind // engine or server protocol used for this duel
-	hostedRoom      *roomProcess
-	HostedPort      int
-	State           *DuelState
-	native          DuelEngine
-	botBridge       *BotBridge
-	playerBotBridge *BotBridge // EDOPBot sidecar driving LocalPlayer in CPU vs CPU mode
-	botThinkMs      int
-	botReadyCh      chan struct{}
-	botPending      bool
-	asyncPump       bool
-	pumping         bool
-	stopCh          chan struct{}
-	paceScale       float64 // 0 = instant (headless/tests); >0 = live step-by-step action pacing multiplier
-	openingDone     bool    // true once initial Turn-1 opening hands are dealt
-	AutoPilot       bool    // Live CPU Take Over mode: AI automatically plays LocalPlayer's prompts (online & solo)
-	onlineBotStep   int     // per-phase loop guard counter for online AutoPilot
-	onlineRetries   int     // consecutive MsgRetry counter to auto-pause online AutoPilot if server rejects moves
-	netCli          *NetClient
-	chatOut         chan ChatMessage
-	disconnected    bool
-	closed          bool
-	onChange        func()
+	mu                   sync.Mutex
+	Root                 string
+	Mode                 string   // "solo", "online", "handtest", "puzzle", "replay"
+	CoreKind             CoreKind // engine or server protocol used for this duel
+	hostedRoom           *roomProcess
+	HostedPort           int
+	State                *DuelState
+	native               DuelEngine
+	botBridge            *BotBridge
+	playerBotBridge      *BotBridge // EDOPBot sidecar driving LocalPlayer in CPU vs CPU mode
+	botThinkMs           int
+	botReadyCh           chan struct{}
+	botPending           bool
+	lastOppPromptPkt     RawPacket
+	lastOppPromptPlayer  int
+	pumpContinues        int
+	botSidecarResponses  int
+	botFallbackResponses int
+	botRetryRecoveries   int
+	botSidecarTimeouts   int
+	botBattleOverrides   int
+	botLatenciesMs       []float64
+	asyncPump            bool
+	pumping              bool
+	stopCh               chan struct{}
+	paceScale            float64 // 0 = instant (headless/tests); >0 = live step-by-step action pacing multiplier
+	openingDone          bool    // true once initial Turn-1 opening hands are dealt
+	AutoPilot            bool    // Live CPU Take Over mode: AI automatically plays LocalPlayer's prompts (online & solo)
+	onlineBotStep        int     // per-phase loop guard counter for online AutoPilot
+	onlineRetries        int     // consecutive MsgRetry counter to auto-pause online AutoPilot if server rejects moves
+	netCli               *NetClient
+	chatOut              chan ChatMessage
+	disconnected         bool
+	closed               bool
+	onChange             func()
 
 	// Chain prompt policy: "auto", "on", "smart", "off", plus Random Delay Chain, Hold A/S/Mouse, Auto-Reset, Blind Auto-Pick & Auto-Place
 	ChainMode             string
@@ -176,7 +193,8 @@ type SoloOptions struct {
 	NoShuffle            bool
 	Core                 CoreKind // defaults to Fluorohydride
 	BotEngine            string   // "edopbot" (default) or "builtin"
-	BotThinkMs           int      // 100, 400, 1200
+	BotThinkMs           int      // 100, 400, 1200, 2400
+	BotTraceDir          string   // optional EDOPBot -trace-dir for per-decision JSONL traces
 	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
 	PaceScale            float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
 	PlayerStartingHand   []uint32 // optional card codes guaranteed at top of player's deck
@@ -384,6 +402,13 @@ func StartLocalSoloWithOptions(
 	if opts.StartLP <= 0 {
 		opts.StartLP = 8000
 	}
+	startHand := opts.StartHand
+	if startHand <= 0 {
+		startHand = 5
+	}
+	if startHand > 7 {
+		startHand = 7
+	}
 	if opts.BotThinkMs <= 0 {
 		opts.BotThinkMs = 400
 	}
@@ -457,7 +482,7 @@ func StartLocalSoloWithOptions(
 		}
 	}
 	if opts.CasualAI && botDeck != nil && len(botDeck.Main) > 0 {
-		trimmed, removed := TrimCompetitiveStaples(botDeck, db)
+		trimmed, removed := TrimCompetitiveStaplesWithBanlist(botDeck, db, opts.Banlist)
 		if removed > 0 && trimmed != nil {
 			botDeck = trimmed
 			if p := writeTempBotDeck("casual_"+cacheKey, botDeck); p != "" {
@@ -466,6 +491,20 @@ func StartLocalSoloWithOptions(
 				botDeckCacheMu.Lock()
 				botDeckCache[cacheKey] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
 				botDeckCacheMu.Unlock()
+			}
+		}
+	}
+	// When opponent handtraps are injected (e.g. Hand-Trap Sparring or Solo Practice presets),
+	// ensure EDOPBot receives a decklist that already includes the injected cards.
+	if opts.InjectOpponentHand && len(opts.OpponentStartingHand) > 0 {
+		if botDeck == nil && botArch == "" && playerDeck != nil && len(playerDeck.Main) > 0 {
+			botDeck = playerDeck.Clone()
+		}
+		if botDeck != nil && len(botDeck.Main) > 0 {
+			injectedPreview := PrepareDeckWithStartingHandForce(botDeck, opts.OpponentStartingHand, false, true)
+			if p := writeTempBotDeck("solo_injected_bot", injectedPreview); p != "" {
+				botDeckPath = p
+				botArch = ""
 			}
 		}
 	}
@@ -525,6 +564,15 @@ func StartLocalSoloWithOptions(
 
 	var listDir string
 	botFormat := opts.Format
+	// Whenever a pre-loaded in-memory botDeck has no on-disk path (e.g. Retry Same Hand going second),
+	// write it to a temp .ydk before launching EDOPBot synchronously so BuildEdopbotArgs never falls
+	// back to `-autobuild Blue-Eyes` and overwrites botDeck.
+	if botDeck != nil && len(botDeck.Main) > 0 && botDeckPath == "" && botArch == "" {
+		if p := writeTempBotDeck("solo_active_bot", botDeck); p != "" {
+			botDeckPath = p
+			botFormat = "none"
+		}
+	}
 	if opts.Banlist != nil && botArch == "" {
 		// A file deck is checked locally; don't also impose the bot's
 		// bundled list for a different release of the same format.
@@ -543,6 +591,8 @@ func StartLocalSoloWithOptions(
 	}
 	var bridge *BotBridge
 	if useEDOPBot && !canInstantAsyncBot {
+		var logMu sync.Mutex
+		var lastBotLog string
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		b, bErr := StartBotBridge(ctx, BotBridgeConfig{
 			Root:           root,
@@ -555,17 +605,24 @@ func StartLocalSoloWithOptions(
 			LflistsDir:     listDir,
 			Format:         botFormat,
 			StartLP:        opts.StartLP,
+			StartHand:      startHand,
 			GoFirstMode:    opponentOrder,
 			NoShuffle:      opts.NoShuffle,
 			DuelFlags:      flags,
 			ForbiddenTypes: forbiddenTypes,
 			DuelRule:       duelRule,
 			ThinkMs:        opts.BotThinkMs,
+			TraceDir:       opts.BotTraceDir,
+			OnLog: func(line string) {
+				logMu.Lock()
+				lastBotLog = line
+				logMu.Unlock()
+			},
 		})
 		cancel()
 		if bErr == nil && b != nil {
 			bridge = b
-			if b.BotDeck != nil && len(b.BotDeck.Main) > 0 {
+			if (botDeck == nil || botArch != "") && b.BotDeck != nil && len(b.BotDeck.Main) > 0 {
 				botDeck = b.BotDeck
 				if botArch != "" {
 					p := writeTempBotDeck(cacheKey, botDeck)
@@ -578,7 +635,14 @@ func StartLocalSoloWithOptions(
 				st.PlayerNames[1] = b.BotName
 			}
 		} else if bErr != nil {
-			st.AddLog("EDOPBot unavailable — using built-in AI")
+			logMu.Lock()
+			detail := lastBotLog
+			logMu.Unlock()
+			if detail != "" {
+				st.AddLog("EDOPBot unavailable (" + detail + ") — using built-in AI")
+			} else {
+				st.AddLog("EDOPBot unavailable (" + bErr.Error() + ") — using built-in AI")
+			}
 		}
 	}
 
@@ -595,18 +659,20 @@ func StartLocalSoloWithOptions(
 			BotDeckPath:    pDeckPath,
 			Format:         "none",
 			StartLP:        opts.StartLP,
+			StartHand:      startHand,
 			GoFirstMode:    playerOrder,
 			NoShuffle:      opts.NoShuffle,
 			DuelFlags:      flags,
 			ForbiddenTypes: forbiddenTypes,
 			DuelRule:       duelRule,
 			ThinkMs:        opts.BotThinkMs,
+			TraceDir:       opts.BotTraceDir,
 		})
 		cancel()
 		if pbErr == nil && pb != nil {
 			playerBridge = pb
 		} else if pbErr != nil {
-			st.AddLog("EDOPBot P1 unavailable — using built-in AI")
+			st.AddLog("EDOPBot P1 unavailable (" + pbErr.Error() + ") — using built-in AI")
 		}
 	}
 
@@ -662,13 +728,6 @@ func StartLocalSoloWithOptions(
 			playerBridge.Close()
 			return nil, err
 		}
-	}
-	startHand := opts.StartHand
-	if startHand <= 0 {
-		startHand = 5
-	}
-	if startHand > 7 {
-		startHand = 7
 	}
 	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), uint32(startHand), 1, func(msg string) {
 		st.AddLog("[core] " + msg)
@@ -730,22 +789,22 @@ func StartLocalSoloWithOptions(
 	nd.Start()
 
 	sess := &Session{
-		Root:            root,
-		Mode:            "solo",
-		openingShuffle:  shuffle,
-		Recorded:        []RawPacket{{Type: MsgStart, Data: startPayload(playerTeam, nd.CompatMode(), duelRule, uint32(opts.StartLP), deck0, extra0, deck1, extra1)}},
-		CoreKind:        coreKind,
-		State:           st,
-		native:          nd,
-		botBridge:       bridge,
-		playerBotBridge: playerBridge,
-		botThinkMs:      opts.BotThinkMs,
-		asyncPump:       opts.AsyncPump,
-		stopCh:          make(chan struct{}),
-		paceScale:       opts.PaceScale,
-		AutoPilot:       opts.CPUvsCPU,
-		onChange:        onChange,
-		ChainMode:       "auto",
+		Root:                root,
+		Mode:                "solo",
+		openingShuffle:      shuffle,
+		Recorded:            []RawPacket{{Type: MsgStart, Data: startPayload(playerTeam, nd.CompatMode(), duelRule, uint32(opts.StartLP), deck0, extra0, deck1, extra1)}},
+		CoreKind:            coreKind,
+		State:               st,
+		native:              nd,
+		botBridge:           bridge,
+		playerBotBridge:     playerBridge,
+		botThinkMs:          opts.BotThinkMs,
+		asyncPump:           opts.AsyncPump,
+		stopCh:              make(chan struct{}),
+		paceScale:           opts.PaceScale,
+		AutoPilot:           opts.CPUvsCPU,
+		onChange:            onChange,
+		ChainMode:           "auto",
 		AutoSaveReplay:      !opts.DisableAutoSave,
 		AutoSaveReplayLimit: opts.AutoSaveReplayLimit,
 		ActiveDeck:          playerDeck.Clone(),
@@ -778,12 +837,14 @@ func StartLocalSoloWithOptions(
 			BotDeckPath:    asyncDeckPath,
 			Format:         "none",
 			StartLP:        opts.StartLP,
+			StartHand:      startHand,
 			GoFirstMode:    "first",
 			NoShuffle:      opts.NoShuffle,
 			DuelFlags:      flags,
 			ForbiddenTypes: forbiddenTypes,
 			DuelRule:       duelRule,
 			ThinkMs:        opts.BotThinkMs,
+			TraceDir:       opts.BotTraceDir,
 		}
 		// Start EDOPBot process FIRST so it boots concurrently while ocgcore deals Turn 1
 		// (and never deadlocks if Turn 1 Draw/Standby triggers a bot prompt).
@@ -2388,6 +2449,39 @@ func (s *Session) SupportsPracticeControls() bool {
 	return s.Mode == "solo" || s.Mode == "handtest"
 }
 
+// SoloBotTelemetry summarizes live Solo bot bridge responsiveness, fallbacks, retries, and battle-guard overrides.
+type SoloBotTelemetry struct {
+	Core                  CoreKind          `json:"core"`
+	ThinkMs               int               `json:"think_ms"`
+	SidecarResponses      int               `json:"sidecar_responses"`
+	FallbackResponses     int               `json:"fallback_responses"`
+	RetryRecoveries       int               `json:"retry_recoveries"`
+	SidecarTimeouts       int               `json:"sidecar_timeouts"`
+	BattleReviewOverrides int               `json:"battle_review_overrides"`
+	BotAlive              bool              `json:"bot_alive"`
+	Latency               BotLatencySummary `json:"latency"`
+}
+
+// BotTelemetry returns a snapshot of live Solo bot bridge metrics for this session.
+func (s *Session) BotTelemetry() SoloBotTelemetry {
+	if s == nil {
+		return SoloBotTelemetry{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return SoloBotTelemetry{
+		Core:                  s.CoreKind,
+		ThinkMs:               s.botThinkMs,
+		SidecarResponses:      s.botSidecarResponses,
+		FallbackResponses:     s.botFallbackResponses,
+		RetryRecoveries:       s.botRetryRecoveries,
+		SidecarTimeouts:       s.botSidecarTimeouts,
+		BattleReviewOverrides: s.botBattleOverrides,
+		BotAlive:              s.botBridge != nil && !s.botBridge.IsClosed(),
+		Latency:               ComputeLatencySummary(s.botLatenciesMs),
+	}
+}
+
 // SoloDealtDeal returns cloned dealt deck orders and turn order for this local Solo duel
 // so the player can immediately retry the exact same opening hand and top-of-deck draws.
 func (s *Session) SoloDealtDeal() (playerDeck, botDeck *data.Deck, goFirstMode string, startHand int, ok bool) {
@@ -2518,12 +2612,71 @@ func (s *Session) SetTakeOverOpponent(on bool) bool {
 		s.State.ActivePrompt.Kind != PromptNone &&
 		s.State.ActivePrompt.Player != s.State.LocalPlayer
 	if handBack {
+		// If EDOPBot is alive and we saved the suppressed opponent prompt packet, hand it back to EDOPBot.
+		if s.Mode != "handtest" && !s.State.PassOnlyWall && s.botBridge != nil && !s.botBridge.IsClosed() && s.lastOppPromptPkt.Type != 0 {
+			bridge := s.botBridge
+			savedPkt := s.lastOppPromptPkt
+			savedPlayer := s.lastOppPromptPlayer
+			s.lastOppPromptPkt = RawPacket{}
+			s.forwardToBridgeLocked(bridge, savedPkt, true, savedPlayer)
+			s.State.LastPrompt = s.State.ActivePrompt
+			s.State.LastBanner = "EDOPBot is thinking..."
+			s.pumping = true
+			cb := s.onChange
+			thinkMs := s.botThinkMs
+			asyncBot := s.asyncPump
+			s.mu.Unlock()
+			if cb != nil {
+				cb()
+			}
+			finishHandBack := func() {
+				waitTimeout := 15 * time.Second
+				if scaled := time.Duration(thinkMs) * 8 * time.Millisecond; scaled > waitTimeout {
+					waitTimeout = scaled
+				}
+				if waitTimeout > 35*time.Second {
+					waitTimeout = 35 * time.Second
+				}
+				botResp, err := bridge.WaitResponse(waitTimeout)
+				if err != nil {
+					bridge.Close()
+				}
+				s.mu.Lock()
+				if s.closed || s.native == nil {
+					s.pumping = false
+					s.mu.Unlock()
+					return
+				}
+				resp := botResp
+				if err != nil {
+					resp = computeBotResponse(s.State, 0)
+				}
+				s.State.LastBanner = ""
+				s.State.ActivePrompt = Prompt{Kind: PromptNone}
+				s.State.SelectedIdxs = map[int]bool{}
+				s.native.SetResponse(resp)
+				s.pumping = false
+				s.mu.Unlock()
+				if asyncBot {
+					go s.pumpLocal()
+				} else {
+					s.pumpLocal()
+				}
+			}
+			if asyncBot {
+				go finishHandBack()
+			} else {
+				finishHandBack()
+			}
+			return false
+		}
 		var resp []byte
-		if s.Mode == "handtest" {
+		if s.Mode == "handtest" || s.State.PassOnlyWall {
 			resp = computePassDummyResponse(s.State)
 		} else {
 			resp = computeBotResponse(s.State, 0)
 		}
+		s.lastOppPromptPkt = RawPacket{}
 		s.State.LastPrompt = s.State.ActivePrompt
 		s.State.ActivePrompt = Prompt{Kind: PromptNone}
 		s.State.SelectedIdxs = map[int]bool{}
@@ -2668,6 +2821,8 @@ func (s *Session) sendBytesLocked(resp []byte) {
 	}
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.State.SelectedIdxs = map[int]bool{}
+	s.pumpContinues = 0
+	s.lastOppPromptPkt = RawPacket{}
 	if s.native != nil {
 		if s.Mode == "handtest" {
 			s.handTestHistory = append(s.handTestHistory, handTestStep{resp: append([]byte(nil), resp...), isUser: true})
@@ -3350,18 +3505,32 @@ func (s *Session) attachBotBridgeAsync(cfg BotBridgeConfig, startLP uint32, deck
 		s.forwardRecordedToBotLocked(bridge, pkt)
 	}
 	for _, t := range []uint8{0, 1} {
-		_ = bridge.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
-		_ = bridge.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
-		_ = bridge.SendUpdateData(t, uint8(LocGrave), s.native.QueryLocationRaw(t, LocGrave, DefaultBotQueryFlags))
-		_ = bridge.SendUpdateData(t, uint8(LocRemoved), s.native.QueryLocationRaw(t, LocRemoved, DefaultBotQueryFlags))
+		s.sendZoneUpdateToBotLocked(bridge, t, LocMZone)
+		s.sendZoneUpdateToBotLocked(bridge, t, LocSZone)
+		s.sendZoneUpdateToBotLocked(bridge, t, LocGrave)
+		s.sendZoneUpdateToBotLocked(bridge, t, LocRemoved)
 	}
-	_ = bridge.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
-	_ = bridge.SendUpdateData(botTeam, uint8(LocExtra), s.native.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
+	s.sendZoneUpdateToBotLocked(bridge, botTeam, LocHand)
+	s.sendZoneUpdateToBotLocked(bridge, botTeam, LocExtra)
 	if s.botReadyCh != nil {
 		close(s.botReadyCh)
 		s.botReadyCh = nil
 	}
 	s.mu.Unlock()
+}
+
+func (s *Session) sendZoneUpdateToBotLocked(b *BotBridge, t uint8, loc uint32) {
+	if b == nil || b.IsClosed() || s.native == nil {
+		return
+	}
+	raw := s.native.QueryLocationRaw(t, loc, DefaultBotQueryFlags)
+	if len(raw) == 0 {
+		return
+	}
+	if t != b.BotTeam {
+		raw = maskUpdateDataForOpponent(raw, loc, s.CoreKind)
+	}
+	_ = b.SendUpdateData(t, uint8(loc), raw)
 }
 
 func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
@@ -3379,14 +3548,39 @@ func (s *Session) forwardRecordedToBotLocked(b *BotBridge, pkt RawPacket) {
 		MsgSortCard, MsgSortChain, MsgRockPaperScissors, MsgRetry:
 		return
 	}
-	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
-		ht := pkt.Data[0]
-		if (ht == 1 || ht == 2 || ht == 3 || ht == 5) && pkt.Data[1] != botTeam {
+	s.sendFilteredGameMsgToBotLocked(b, pkt, botTeam)
+}
+
+func (s *Session) sendFilteredGameMsgToBotLocked(b *BotBridge, pkt RawPacket, botTeam uint8) {
+	switch pkt.Type {
+	case MsgHint:
+		if len(pkt.Data) >= 2 {
+			ht := pkt.Data[0]
+			if (ht == 1 || ht == 2 || ht == 3 || ht == 5) && pkt.Data[1] != botTeam {
+				return
+			}
+		}
+	case MsgConfirmCards:
+		if len(pkt.Data) >= 1 && pkt.Data[0] != botTeam {
 			return
 		}
-	}
-	if pkt.Type == MsgDraw && len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
-		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponentCore(pkt.Data, s.CoreKind))
+	case MsgDraw:
+		if len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
+			_ = b.SendGameMsg(pkt.Type, maskDrawForOpponentCore(pkt.Data, s.CoreKind))
+			return
+		}
+	case MsgShuffleHand:
+		if len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
+			_ = b.SendGameMsg(pkt.Type, maskShuffleHandForOpponentCore(pkt.Data, s.CoreKind))
+			return
+		}
+	case MsgSet:
+		if len(pkt.Data) >= 5 && pkt.Data[4] != botTeam {
+			_ = b.SendGameMsg(pkt.Type, maskSetForOpponent(pkt.Data, botTeam))
+			return
+		}
+	case MsgMove:
+		_ = b.SendGameMsg(pkt.Type, maskMoveForOpponentCore(pkt.Data, botTeam, s.CoreKind))
 		return
 	}
 	_ = b.SendGameMsg(pkt.Type, pkt.Data)
@@ -3403,25 +3597,32 @@ func (s *Session) forwardToBridgeLocked(b *BotBridge, pkt RawPacket, isPrompt bo
 	if b == nil || b.IsClosed() || s.native == nil {
 		return
 	}
+	// Never forward MsgRetry to the sidecar: pumpLocal recovers immediately via built-in AI,
+	// and forwarding MsgRetry would cause the sidecar to enqueue an extra CTOS_RESPONSE.
+	if pkt.Type == MsgRetry {
+		return
+	}
 	botTeam := b.BotTeam
 	// Refresh board zones before key decision/turn packets, mirroring GenericDuel::BeforeParsing.
 	switch pkt.Type {
-	case MsgSelectIdleCmd, MsgSelectBattleCmd:
-		for _, t := range []uint8{0, 1} {
-			_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
-			_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
-			_ = b.SendUpdateData(t, uint8(LocGrave), s.native.QueryLocationRaw(t, LocGrave, DefaultBotQueryFlags))
-			_ = b.SendUpdateData(t, uint8(LocRemoved), s.native.QueryLocationRaw(t, LocRemoved, DefaultBotQueryFlags))
+	case MsgSelectIdleCmd, MsgSelectBattleCmd, MsgSelectChain, MsgSelectCard, MsgSelectTribute, MsgSelectUnselect, MsgSelectSum:
+		if promptPlayer == int(botTeam) {
+			for _, t := range []uint8{0, 1} {
+				s.sendZoneUpdateToBotLocked(b, t, LocMZone)
+				s.sendZoneUpdateToBotLocked(b, t, LocSZone)
+				s.sendZoneUpdateToBotLocked(b, t, LocGrave)
+				s.sendZoneUpdateToBotLocked(b, t, LocRemoved)
+			}
+			s.sendZoneUpdateToBotLocked(b, botTeam, LocHand)
+			s.sendZoneUpdateToBotLocked(b, botTeam, LocExtra)
 		}
-		_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
-		_ = b.SendUpdateData(botTeam, uint8(LocExtra), s.native.QueryLocationRaw(botTeam, LocExtra, DefaultBotQueryFlags))
-	case MsgSelectChain, MsgNewTurn, MsgSelectPlace, MsgSelectDisfield, MsgSelectCard, MsgSelectTribute, MsgSelectUnselect, MsgSelectSum, MsgSelectEffectYN, MsgSelectYesNo, MsgSelectPosition:
+	case MsgNewTurn, MsgSelectPlace, MsgSelectDisfield, MsgSelectEffectYN, MsgSelectYesNo, MsgSelectPosition:
 		if pkt.Type == MsgNewTurn || promptPlayer == int(botTeam) {
 			for _, t := range []uint8{0, 1} {
-				_ = b.SendUpdateData(t, uint8(LocMZone), s.native.QueryLocationRaw(t, LocMZone, DefaultBotQueryFlags))
-				_ = b.SendUpdateData(t, uint8(LocSZone), s.native.QueryLocationRaw(t, LocSZone, DefaultBotQueryFlags))
+				s.sendZoneUpdateToBotLocked(b, t, LocMZone)
+				s.sendZoneUpdateToBotLocked(b, t, LocSZone)
 			}
-			_ = b.SendUpdateData(botTeam, uint8(LocHand), s.native.QueryLocationRaw(botTeam, LocHand, DefaultBotQueryFlags))
+			s.sendZoneUpdateToBotLocked(b, botTeam, LocHand)
 		}
 	}
 
@@ -3431,23 +3632,15 @@ func (s *Session) forwardToBridgeLocked(b *BotBridge, pkt RawPacket, isPrompt bo
 			return
 		}
 		if b == s.botBridge && s.State.TakeOverOpponent {
+			s.lastOppPromptPkt = RawPacket{Type: pkt.Type, Data: append([]byte(nil), pkt.Data...)}
+			s.lastOppPromptPlayer = promptPlayer
 			return
 		}
 		if b == s.playerBotBridge && !s.AutoPilot {
 			return
 		}
 	}
-	if pkt.Type == MsgHint && len(pkt.Data) >= 2 {
-		ht := pkt.Data[0]
-		if (ht == 1 || ht == 2 || ht == 3 || ht == 5) && pkt.Data[1] != botTeam {
-			return
-		}
-	}
-	if pkt.Type == MsgDraw && len(pkt.Data) >= 2 && pkt.Data[0] != botTeam {
-		_ = b.SendGameMsg(pkt.Type, maskDrawForOpponentCore(pkt.Data, s.CoreKind))
-		return
-	}
-	_ = b.SendGameMsg(pkt.Type, pkt.Data)
+	s.sendFilteredGameMsgToBotLocked(b, pkt, botTeam)
 }
 
 // sleepPaced waits for d or returns false immediately if stopCh is closed.
@@ -3586,6 +3779,8 @@ func (s *Session) pumpLocal() {
 	}
 	s.pumping = true
 	var attack botAttack
+	hitHumanPrompt := false
+	duelEnded := false
 	for steps := 0; steps < 400; steps++ {
 		status := s.native.Process()
 		pkts := s.native.PopMessages()
@@ -3609,6 +3804,9 @@ func (s *Session) pumpLocal() {
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, compat)
 			if pkt.Type == MsgStart && s.StartDuelChainMode != "" {
 				s.ChainMode = NormalizeChainMode(s.StartDuelChainMode)
+			}
+			if pkt.Type == MsgNewTurn {
+				s.pumpContinues = 0
 			}
 			if pkt.Type == MsgNewPhase || pkt.Type == MsgChainEnd {
 				s.maybeAutoResetChainOnLocked()
@@ -3647,6 +3845,7 @@ func (s *Session) pumpLocal() {
 		}
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
+			duelEnded = true
 			if s.AutoSaveReplay && s.Mode == "solo" && !s.autoSaved && s.Root != "" && s.HasReplay() {
 				s.autoSaved = true
 				if dest, err := AutoSaveDuelReplay(s.Root, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, nil, s.openingShuffle, "solo", s.AutoSaveReplayLimit, ""); err == nil {
@@ -3717,6 +3916,8 @@ func (s *Session) pumpLocal() {
 				}
 				// Sync live stats/counters before presenting prompt to player
 				s.native.SyncFromCore(s.State)
+				hitHumanPrompt = true
+				s.pumpContinues = 0
 				break
 			}
 			// Opponent AI response: prefer live edopbot sidecar when active.
@@ -3775,7 +3976,13 @@ func (s *Session) pumpLocal() {
 			if (s.Mode == "handtest" || s.State.PassOnlyWall) && promptPlayer != s.State.LocalPlayer {
 				resp = computePassDummyResponse(s.State)
 			} else if sawRetry {
-				// If ocgcore rejected edopbot's previous move, recover immediately with built-in AI.
+				// If ocgcore rejected edopbot's previous move, flush any stray queued sidecar reply
+				// and recover immediately with built-in AI.
+				if activeBridge != nil {
+					activeBridge.DrainResponses()
+				}
+				s.botRetryRecoveries++
+				s.botFallbackResponses++
 				resp = computeBotResponse(s.State, steps)
 			} else if activeBridge != nil && !activeBridge.IsClosed() {
 				bridge := activeBridge
@@ -3794,6 +4001,7 @@ func (s *Session) pumpLocal() {
 					cb()
 				}
 				botResp, err := bridge.WaitResponse(waitTimeout)
+				elapsedMs := float64(time.Since(thinkStart).Microseconds()) / 1000.0
 				if err != nil {
 					// Replies have no prompt ID. A late reply after timeout would
 					// otherwise be applied to the next decision.
@@ -3806,18 +4014,27 @@ func (s *Session) pumpLocal() {
 					return
 				}
 				if err != nil {
+					s.botSidecarTimeouts++
+					s.botFallbackResponses++
 					resp = computeBotResponse(s.State, steps)
 				} else {
+					s.botSidecarResponses++
+					s.botLatenciesMs = append(s.botLatenciesMs, elapsedMs)
 					resp = botResp
 					fromSidecar = true
 				}
 			} else {
+				s.botFallbackResponses++
 				resp = computeBotResponse(s.State, steps)
 			}
 			if sawRetry {
 				attack = botAttack{}
 			} else if s.Mode == "solo" && !s.State.PassOnlyWall {
-				resp = attack.review(s.State, resp, fromSidecar)
+				reviewed := attack.review(s.State, resp, fromSidecar)
+				if !bytes.Equal(reviewed, resp) {
+					s.botBattleOverrides++
+				}
+				resp = reviewed
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.
@@ -3848,17 +4065,26 @@ func (s *Session) pumpLocal() {
 			s.native.SetResponseInt(0)
 		}
 	}
-	continuePumping := !s.closed && s.native != nil && s.State.Winner < 0 && (s.State.CPUvsCPU || s.AutoPilot)
+	needsContinue := !hitHumanPrompt && !duelEnded && s.pumpContinues < 20
+	continuePumping := !s.closed && s.native != nil && s.State.Winner < 0 && (s.State.CPUvsCPU || s.AutoPilot || needsContinue)
+	if continuePumping && needsContinue && !s.State.CPUvsCPU && !s.AutoPilot {
+		s.pumpContinues++
+	}
 	s.openingDone = true
 	s.pumping = false
 	cb := s.onChange
+	asyncContinue := s.asyncPump || s.State.CPUvsCPU || s.AutoPilot
 	s.mu.Unlock()
 
 	if cb != nil {
 		cb()
 	}
 	if continuePumping {
-		go s.pumpLocal()
+		if asyncContinue {
+			go s.pumpLocal()
+		} else {
+			s.pumpLocal()
+		}
 	}
 }
 
@@ -3957,6 +4183,20 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 				} else {
 					score += 1200
 				}
+			case 2: // Reposition (e.g. switch a Defense monster to Attack before Battle Phase)
+				if !pr.CanBP {
+					continue
+				}
+				fc := st.getCard(me, LocMZone, a.Seq)
+				if fc == nil || !fc.IsDefense() {
+					continue
+				}
+				monATK := botActionATK(st, a)
+				opp := 1 - (me & 0x1)
+				if monATK <= 0 || bestBattleRank(st, opp, monATK, false).outcome < clearMonster {
+					continue
+				}
+				score = 2600 + monATK
 			case 3: // Set Monster
 				if isKeepInHandHandtrap(a.Code) {
 					continue
@@ -4000,8 +4240,12 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 
 	case PromptSelectPosition:
 		wantDef := false
-		if st.DB != nil && len(pr.Cards) > 0 {
-			if c := st.DB.Cards[pr.Cards[0].Code]; c != nil && !c.IsLink() {
+		posCode := pr.EffectCode
+		if posCode == 0 && len(pr.Cards) > 0 {
+			posCode = pr.Cards[0].effectiveCode()
+		}
+		if st.DB != nil && posCode != 0 {
+			if c := st.DB.Cards[posCode]; c != nil && !c.IsLink() {
 				if (c.ATK <= 500 && c.DEF > c.ATK) || (c.DEF >= c.ATK+500 && c.ATK < 1500) || (st.Turn == 1 && c.DEF >= c.ATK && c.ATK < 1800) {
 					wantDef = true
 				}
@@ -4387,6 +4631,7 @@ const (
 	selectIntentPositive
 	selectIntentNegative
 	selectIntentCost
+	selectIntentAttackTarget
 )
 
 func classifyBotSelectHint(pr Prompt) botSelectIntent {
@@ -4394,6 +4639,9 @@ func classifyBotSelectHint(pr Prompt) botSelectIntent {
 		return selectIntentCost
 	}
 	switch pr.SelectHint {
+	case 549:
+		// Attack target: prefer weakest defeatable monster rather than highest-ATK boss.
+		return selectIntentAttackTarget
 	case 502, 503, 504, 505, 507, 520, 530, 551, 574, 575, 579:
 		// Destroy, Banish, Send to GY, Return to Hand/Deck, Change Control, Opponent Card, Target, Negate
 		return selectIntentNegative
@@ -4410,6 +4658,7 @@ func classifyBotSelectHint(pr Prompt) botSelectIntent {
 
 func botCardValueScore(st *DuelState, ch CardChoice) int {
 	score := 500
+	code := ch.effectiveCode()
 	if ch.Loc == LocMZone && st != nil && ch.Con >= 0 && ch.Con <= 1 && ch.Seq >= 0 && ch.Seq < len(st.MZone[ch.Con]) {
 		if fc := st.MZone[ch.Con][ch.Seq]; fc != nil && fc.IsFaceUp() {
 			if fc.ATK > 0 {
@@ -4417,15 +4666,15 @@ func botCardValueScore(st *DuelState, ch CardChoice) int {
 			}
 		}
 	}
-	if st != nil && st.DB != nil && ch.Code != 0 {
-		if c := st.DB.Cards[ch.Code]; c != nil {
+	if st != nil && st.DB != nil && code != 0 {
+		if c := st.DB.Cards[code]; c != nil {
 			if c.ATK > 0 && score == 500 {
 				score += int(c.ATK)
 			}
 			if c.IsExtra() {
 				score += 1200
 			}
-			if isKeepInHandHandtrap(ch.Code) || ch.Code == 10045474 || ch.Code == 27204311 {
+			if isKeepInHandHandtrap(code) || code == 10045474 || code == 27204311 {
 				score += 900
 			}
 			low := strings.ToLower(c.DescEN)
@@ -4457,6 +4706,24 @@ func scoreBotCardChoice(st *DuelState, pr Prompt, ch CardChoice) int {
 	val := botCardValueScore(st, ch)
 
 	switch classifyBotSelectHint(pr) {
+	case selectIntentAttackTarget:
+		if !isOpp {
+			return -10000 - val
+		}
+		if fc := st.getCard(opp, ch.Loc, ch.Seq); fc != nil {
+			if !fc.IsFaceUp() {
+				// Neutral probe score between weak face-up targets and huge face-up bosses.
+				return 15000
+			}
+			stat := int(fc.ATK)
+			if fc.IsDefense() {
+				stat = int(fc.DEF)
+				return 18000 - stat
+			}
+			// Prefer weaker Attack-position targets to maximize damage and avoid suicide.
+			return 20000 - stat
+		}
+		return 15000 - val
 	case selectIntentNegative:
 		if isOpp {
 			return 20000 + val
@@ -4538,10 +4805,11 @@ func pickBestBotUnselectIndex(st *DuelState, pr Prompt) (int, bool) {
 }
 
 func botCardIsReactiveDisruption(st *DuelState, ch CardChoice) bool {
-	if st == nil || st.DB == nil || ch.Code == 0 {
+	code := ch.effectiveCode()
+	if st == nil || st.DB == nil || code == 0 {
 		return false
 	}
-	c := st.DB.Cards[ch.Code]
+	c := st.DB.Cards[code]
 	if c == nil {
 		return false
 	}
@@ -4563,10 +4831,11 @@ func botCardIsReactiveDisruption(st *DuelState, ch CardChoice) bool {
 }
 
 func botCardIsPositiveTrigger(st *DuelState, ch CardChoice) bool {
-	if st == nil || st.DB == nil || ch.Code == 0 {
+	code := ch.effectiveCode()
+	if st == nil || st.DB == nil || code == 0 {
 		return false
 	}
-	c := st.DB.Cards[ch.Code]
+	c := st.DB.Cards[code]
 	if c == nil {
 		return false
 	}

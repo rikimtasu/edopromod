@@ -29,6 +29,12 @@ const (
 // NeedsCardIndexRebuild reports whether indexPath is missing, corrupt/tiny, or older
 // than the active cards.cdb or script revision markers.
 func NeedsCardIndexRebuild(indexPath, cdbPath, scriptsDir string) bool {
+	return NeedsCardIndexRebuildWithIndexer(indexPath, cdbPath, scriptsDir, "")
+}
+
+// NeedsCardIndexRebuildWithIndexer also triggers a rebuild when the indexer binary itself
+// was updated more recently than indexPath (e.g., after an EDOPBot sidecar upgrade).
+func NeedsCardIndexRebuildWithIndexer(indexPath, cdbPath, scriptsDir, indexerExe string) bool {
 	if strings.TrimSpace(indexPath) == "" {
 		return false
 	}
@@ -37,6 +43,11 @@ func NeedsCardIndexRebuild(indexPath, cdbPath, scriptsDir string) bool {
 		return true
 	}
 	idxMod := idxInfo.ModTime()
+	if strings.TrimSpace(indexerExe) != "" {
+		if st, err := os.Stat(indexerExe); err == nil && !st.IsDir() && st.ModTime().After(idxMod) {
+			return true
+		}
+	}
 	if strings.TrimSpace(cdbPath) != "" {
 		if st, err := os.Stat(cdbPath); err == nil && !st.IsDir() && st.ModTime().After(idxMod) {
 			return true
