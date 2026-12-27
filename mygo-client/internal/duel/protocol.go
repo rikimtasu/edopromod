@@ -1,6 +1,7 @@
 package duel
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -95,6 +97,12 @@ type LobbyState struct {
 	DeckErrorCard  uint32
 }
 
+type queuedPacket struct {
+	frame    []byte
+	done     chan error
+	probeRTT bool
+}
+
 // NetClient implements the YGOPro / EDOPro / SrvPro TCP duel protocol in pure Go.
 type NetClient struct {
 	Root          string
@@ -111,9 +119,18 @@ type NetClient struct {
 	CreateRoom    *data.RoomPreset
 	compatMode    bool
 
-	conn   net.Conn
-	sendMu sync.Mutex
-	closed bool
+	conn           net.Conn
+	transport      string // "TCP", "WS", or "WSS"
+	sendMu         sync.Mutex
+	writeMu        sync.Mutex
+	sendCh         chan queuedPacket
+	writeStop      chan struct{}
+	closed         bool
+	errOnce        sync.Once
+	lobbyDirty     atomic.Bool
+	rttMs          atomic.Int64
+	lastRecvAt     atomic.Int64
+	pendingProbeAt atomic.Int64
 
 	OnStatus       func(status string)
 	OnChat         func(sender, text string)
@@ -126,6 +143,61 @@ type NetClient struct {
 	OnTimeLimit    func(player uint8, leftSec int) (confirm bool)
 	OnPlayerJoin   func()
 	OnServerReplay func(payload []byte)
+	OnRTT          func(rttMs int, transport string)
+}
+
+// RTTMs returns the latest smoothed round-trip latency estimate in milliseconds (0 if unknown).
+func (c *NetClient) RTTMs() int {
+	if c == nil {
+		return 0
+	}
+	return int(c.rttMs.Load())
+}
+
+// Transport returns "TCP", "WS", or "WSS".
+func (c *NetClient) Transport() string {
+	if c == nil || c.transport == "" {
+		return "TCP"
+	}
+	return c.transport
+}
+
+func (c *NetClient) recordRTT(d time.Duration) {
+	if c == nil || d <= 0 || d > 30*time.Second {
+		return
+	}
+	sample := d.Milliseconds()
+	if sample < 1 {
+		sample = 1
+	}
+	prev := c.rttMs.Load()
+	next := sample
+	if prev > 0 {
+		// Smooth jitter with a 75/25 EWMA while reacting quickly to spikes.
+		next = (prev*3 + sample + 2) / 4
+	}
+	c.rttMs.Store(next)
+	if c.OnRTT != nil && (prev == 0 || absInt64(next-prev) >= 2) {
+		c.OnRTT(int(next), c.Transport())
+	}
+}
+
+func absInt64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func (c *NetClient) reportConnError(err error) {
+	if c == nil || err == nil || c.isClosed() {
+		return
+	}
+	c.errOnce.Do(func() {
+		if c.OnError != nil {
+			c.OnError(err)
+		}
+	})
 }
 
 func (c *NetClient) Connect() error {
@@ -133,19 +205,39 @@ func (c *NetClient) Connect() error {
 		conn net.Conn
 		err  error
 	)
+	dialStart := time.Now()
 	if wsTarget := resolveWebSocketTarget(c.WSURL, c.Host, c.Port); wsTarget != "" {
+		if strings.HasPrefix(strings.ToLower(wsTarget), "wss://") {
+			c.transport = "WSS"
+		} else {
+			c.transport = "WS"
+		}
 		conn, err = dialWebSocket(wsTarget, 8*time.Second)
 	} else {
+		c.transport = "TCP"
 		addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
-		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 20 * time.Second}
+		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
 		conn, err = dialer.Dial("tcp", addr)
+		if err == nil {
+			configureTCPConn(conn)
+		}
 	}
 	if err != nil {
 		return err
 	}
+	dialRTT := time.Since(dialStart)
+	if dialRTT <= 0 {
+		dialRTT = time.Millisecond
+	}
+	if ws, ok := conn.(*wsConn); ok {
+		ws.SetOnRTT(c.recordRTT)
+	}
+	c.lobbyDirty.Store(true)
+	c.lastRecvAt.Store(time.Now().UnixNano())
 	c.sendMu.Lock()
 	c.conn = conn
 	c.sendMu.Unlock()
+	c.recordRTT(dialRTT)
 
 	// 1. Send CTOS_PLAYER_INFO (40 bytes UTF-16LE nickname)
 	nameBuf := encodeUTF16Fixed(c.Name, 20)
@@ -160,7 +252,7 @@ func (c *NetClient) Connect() error {
 			_ = conn.Close()
 			return err
 		}
-		go c.readLoop()
+		c.startLoops()
 		return nil
 	}
 
@@ -192,8 +284,23 @@ func (c *NetClient) Connect() error {
 		return err
 	}
 
-	go c.readLoop()
+	c.startLoops()
 	return nil
+}
+
+func (c *NetClient) startLoops() {
+	c.sendMu.Lock()
+	if c.closed {
+		c.sendMu.Unlock()
+		return
+	}
+	if c.sendCh == nil {
+		c.sendCh = make(chan queuedPacket, 128)
+		c.writeStop = make(chan struct{})
+		go c.writeLoop(c.sendCh, c.writeStop)
+	}
+	c.sendMu.Unlock()
+	go c.readLoop()
 }
 
 func encodeSrvProCreateRoomPass(fallbackPass string, preset data.RoomPreset) string {
@@ -379,14 +486,29 @@ func (c *NetClient) SendDeck(d *data.Deck) error {
 	return c.sendPacket(CTOSUpdateDeck, buf)
 }
 
-func (c *NetClient) SendReady() error          { return c.sendPacket(CTOSHSReady, nil) }
-func (c *NetClient) SendNotReady() error       { return c.sendPacket(CTOSHSNotReady, nil) }
-func (c *NetClient) SendStart() error          { return c.sendPacket(CTOSHSStart, nil) }
-func (c *NetClient) SendToDuelist() error      { return c.sendPacket(CTOSHSToDuelist, nil) }
-func (c *NetClient) SendToObserver() error     { return c.sendPacket(CTOSHSToObserver, nil) }
-func (c *NetClient) SendKick(slot uint8) error { return c.sendPacket(CTOSHSKick, []byte{slot}) }
-func (c *NetClient) SendTimeConfirm() error    { return c.sendPacket(CTOSTimeConfirm, nil) }
-func (c *NetClient) SendSurrender() error      { return c.sendPacket(CTOSSurrender, nil) }
+func (c *NetClient) SendReady() error            { return c.sendPacket(CTOSHSReady, nil) }
+func (c *NetClient) SendNotReady() error         { return c.sendPacket(CTOSHSNotReady, nil) }
+func (c *NetClient) SendStart() error            { return c.sendPacket(CTOSHSStart, nil) }
+func (c *NetClient) SendToDuelist() error        { return c.sendPacket(CTOSHSToDuelist, nil) }
+func (c *NetClient) SendToObserver() error       { return c.sendPacket(CTOSHSToObserver, nil) }
+func (c *NetClient) SendKick(slot uint8) error   { return c.sendPacket(CTOSHSKick, []byte{slot}) }
+func (c *NetClient) SendTimeConfirm() error      { return c.sendPacket(CTOSTimeConfirm, nil) }
+func (c *NetClient) SendSurrender() error        { return c.sendPacket(CTOSSurrender, nil) }
+func (c *NetClient) SendTimeConfirmAsync() error { return c.enqueuePacket(CTOSTimeConfirm, nil, false) }
+func (c *NetClient) SendSurrenderAsync() error   { return c.enqueuePacket(CTOSSurrender, nil, false) }
+func (c *NetClient) SendHandResultAsync(hand uint8) error {
+	return c.enqueuePacket(CTOSHandResult, []byte{hand}, true)
+}
+func (c *NetClient) SendTPResultAsync(goFirst bool) error {
+	v := uint8(0)
+	if goFirst {
+		v = 1
+	}
+	return c.enqueuePacket(CTOSTPResult, []byte{v}, true)
+}
+func (c *NetClient) SendResponseAsync(resp []byte) error {
+	return c.enqueuePacket(CTOSResponse, resp, true)
+}
 
 func (c *NetClient) SendRematchResponse(accept bool) error {
 	result := byte(0)
@@ -448,9 +570,18 @@ func (c *NetClient) SendResponse(resp []byte) error {
 
 func (c *NetClient) Close() {
 	c.sendMu.Lock()
+	if c.closed {
+		c.sendMu.Unlock()
+		return
+	}
 	c.closed = true
 	conn := c.conn
+	stop := c.writeStop
+	c.writeStop = nil
 	c.sendMu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 	if conn != nil {
 		_ = conn.Close()
 	}
@@ -463,24 +594,127 @@ func (c *NetClient) isClosed() bool {
 	return closed
 }
 
-func (c *NetClient) sendPacket(proto uint8, payload []byte) error {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-	if c.closed || c.conn == nil {
-		return fmt.Errorf("connection closed")
-	}
+func buildPacketFrame(proto uint8, payload []byte) ([]byte, error) {
 	if len(payload) > int(^uint16(0))-1 {
-		return fmt.Errorf("packet payload too large: %d bytes", len(payload))
+		return nil, fmt.Errorf("packet payload too large: %d bytes", len(payload))
 	}
 	pktLen := uint16(1 + len(payload))
 	frame := make([]byte, 2+int(pktLen))
 	binary.LittleEndian.PutUint16(frame[0:2], pktLen)
 	frame[2] = proto
 	copy(frame[3:], payload)
-	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err := c.conn.Write(frame)
-	_ = c.conn.SetWriteDeadline(time.Time{})
+	return frame, nil
+}
+
+func (c *NetClient) writeRawFrame(conn net.Conn, frame []byte, probeRTT bool) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if probeRTT && c.transport == "TCP" {
+		c.pendingProbeAt.Store(time.Now().UnixNano())
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := conn.Write(frame)
+	_ = conn.SetWriteDeadline(time.Time{})
 	return err
+}
+
+func (c *NetClient) writeLoop(ch <-chan queuedPacket, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case pkt := <-ch:
+			c.sendMu.Lock()
+			closed := c.closed
+			conn := c.conn
+			c.sendMu.Unlock()
+			var err error
+			if closed || conn == nil {
+				err = fmt.Errorf("connection closed")
+			} else {
+				err = c.writeRawFrame(conn, pkt.frame, pkt.probeRTT)
+			}
+			if pkt.done != nil {
+				pkt.done <- err
+			}
+			if err != nil && !c.isClosed() {
+				c.reportConnError(fmt.Errorf("send failed: %w", err))
+				if conn != nil {
+					_ = conn.Close()
+				}
+				return
+			}
+		}
+	}
+}
+
+func shouldProbeRTT(proto uint8) bool {
+	switch proto {
+	case CTOSResponse, CTOSUpdateDeck, CTOSHSReady, CTOSHandResult, CTOSTPResult:
+		return true
+	default:
+		return false
+	}
+}
+
+// enqueuePacket queues an outbound CTOS frame for ordered off-thread writing so
+// UI clicks and reader callbacks never block on socket congestion.
+func (c *NetClient) enqueuePacket(proto uint8, payload []byte, probeRTT bool) error {
+	frame, err := buildPacketFrame(proto, payload)
+	if err != nil {
+		return err
+	}
+	c.sendMu.Lock()
+	if c.closed || c.conn == nil {
+		c.sendMu.Unlock()
+		return fmt.Errorf("connection closed")
+	}
+	conn := c.conn
+	ch := c.sendCh
+	c.sendMu.Unlock()
+	if ch == nil {
+		return c.writeRawFrame(conn, frame, probeRTT)
+	}
+	select {
+	case ch <- queuedPacket{frame: frame, probeRTT: probeRTT}:
+		return nil
+	default:
+		err := fmt.Errorf("outbound network queue full")
+		c.reportConnError(err)
+		return err
+	}
+}
+
+func (c *NetClient) sendPacket(proto uint8, payload []byte) error {
+	frame, err := buildPacketFrame(proto, payload)
+	if err != nil {
+		return err
+	}
+	c.sendMu.Lock()
+	if c.closed || c.conn == nil {
+		c.sendMu.Unlock()
+		return fmt.Errorf("connection closed")
+	}
+	conn := c.conn
+	ch := c.sendCh
+	stop := c.writeStop
+	c.sendMu.Unlock()
+	if ch == nil {
+		return c.writeRawFrame(conn, frame, shouldProbeRTT(proto))
+	}
+	done := make(chan error, 1)
+	pkt := queuedPacket{frame: frame, done: done, probeRTT: shouldProbeRTT(proto)}
+	select {
+	case ch <- pkt:
+	case <-stop:
+		return fmt.Errorf("connection closed")
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-stop:
+		return fmt.Errorf("connection closed")
+	}
 }
 
 func (c *NetClient) updateLobby(fn func(*LobbyState)) {
@@ -504,12 +738,16 @@ func (c *NetClient) readLoop() {
 	if conn == nil {
 		return
 	}
+	// Wrap raw TCP/TLS connections in a 16 KiB buffered reader to avoid 2 tiny
+	// kernel recv syscalls per YGOPro frame during combo bursts.
+	var reader io.Reader = conn
+	if _, isWS := conn.(*wsConn); !isWS {
+		reader = bufio.NewReaderSize(conn, 16*1024)
+	}
 	var hdr [2]byte
 	for {
-		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
-			if !c.isClosed() && c.OnError != nil {
-				c.OnError(err)
-			}
+		if _, err := io.ReadFull(reader, hdr[:]); err != nil {
+			c.reportConnError(err)
 			return
 		}
 		sz := int(binary.LittleEndian.Uint16(hdr[:]))
@@ -517,11 +755,16 @@ func (c *NetClient) readLoop() {
 			continue
 		}
 		body := make([]byte, sz)
-		if _, err := io.ReadFull(conn, body); err != nil {
-			if !c.isClosed() && c.OnError != nil {
-				c.OnError(err)
-			}
+		if _, err := io.ReadFull(reader, body); err != nil {
+			c.reportConnError(err)
 			return
+		}
+		nowNs := time.Now().UnixNano()
+		c.lastRecvAt.Store(nowNs)
+		if probeNs := c.pendingProbeAt.Swap(0); probeNs > 0 {
+			if rtt := time.Duration(nowNs - probeNs); rtt > 0 && rtt < 2*time.Second {
+				c.recordRTT(rtt)
+			}
 		}
 		proto := body[0]
 		payload := body[1:]
@@ -537,6 +780,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCJoinGame:
+			c.lobbyDirty.Store(true)
 			if len(payload) >= 28 {
 				c.compatMode = c.IsSrvPro || binary.LittleEndian.Uint32(payload[24:28]) != 4043399681
 			}
@@ -654,6 +898,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCChangeSide:
+			c.lobbyDirty.Store(true)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
 				ls.IsMatch = true
@@ -676,6 +921,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCWaitingSide:
+			c.lobbyDirty.Store(true)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.SideDecking = false
 				ls.WaitingSide = true
@@ -686,6 +932,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCRematch:
+			c.lobbyDirty.Store(true)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
 				ls.SideDecking = false
@@ -696,6 +943,7 @@ func (c *NetClient) readLoop() {
 			})
 
 		case STOCWaitingRematch:
+			c.lobbyDirty.Store(true)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.RematchPending = false
 				ls.WaitingRematch = true
@@ -746,7 +994,7 @@ func (c *NetClient) readLoop() {
 				player := payload[0]
 				left := int(binary.LittleEndian.Uint16(payload[2:4]))
 				if c.OnTimeLimit != nil && c.OnTimeLimit(player, left) {
-					_ = c.SendTimeConfirm()
+					_ = c.SendTimeConfirmAsync()
 				}
 			}
 
@@ -774,6 +1022,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCDuelStart:
+			c.lobbyDirty.Store(false)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
 				ls.SideDecking = false
@@ -793,11 +1042,13 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCGameMsg:
-			c.updateLobby(func(ls *LobbyState) {
-				ls.InLobby = false
-				ls.SideDecking = false
-				ls.WaitingSide = false
-			})
+			if c.lobbyDirty.Swap(false) {
+				c.updateLobby(func(ls *LobbyState) {
+					ls.InLobby = false
+					ls.SideDecking = false
+					ls.WaitingSide = false
+				})
+			}
 			if len(payload) > 0 && c.OnGameMsg != nil {
 				c.OnGameMsg(payload[0], payload[1:], c.IsSrvPro || c.compatMode)
 			}

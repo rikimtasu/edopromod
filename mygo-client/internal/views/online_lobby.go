@@ -90,11 +90,38 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								}
 							})
-							ui.Box().Style(
-								s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
-								s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
-							).Children(func() {
-								ui.Text(dc.App.Tf("lobby.spectators", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+								if st.Disconnected {
+									ui.Button("Rejoin Room").Style(
+										s.Padding(theme.Sp1, theme.Sp3),
+										s.Background(theme.DuelCrimson.Alpha(0.18)),
+										s.BorderColor(theme.DuelCrimson.Alpha(0.72)),
+										s.TextColor(theme.DuelCrimson),
+										s.FontSize(theme.TypeXS),
+										s.FontWeight(s.Bold),
+										s.Hover(s.Background(theme.DuelCrimson.Alpha(0.32))),
+									).OnClick(func() {
+										dc.rejoinOnlineRoom()
+									})
+								} else if st.NetRTTMs > 0 {
+									rttCol := onlineRTTColor(st.NetRTTMs)
+									rttText := fmt.Sprintf("%s · %dms", st.NetTransport, st.NetRTTMs)
+									if st.NetTransport == "" {
+										rttText = fmt.Sprintf("%dms", st.NetRTTMs)
+									}
+									ui.Box().Style(
+										s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
+										s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(rttCol.Alpha(0.55)),
+									).Children(func() {
+										ui.Text(rttText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(rttCol))
+									})
+								}
+								ui.Box().Style(
+									s.Padding(theme.Sp1, theme.Sp2), s.Radius(6),
+									s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+								).Children(func() {
+									ui.Text(dc.App.Tf("lobby.spectators", lb.Observers)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+								})
 							})
 						})
 

@@ -1409,6 +1409,44 @@ func (s *Session) SaveReplay(name string) (string, error) {
 	return dest, nil
 }
 
+type queuedGameMsg struct {
+	msgType uint8
+	payload []byte
+	compat  bool
+}
+
+// isCoalescibleOnlineMsg identifies non-interactive bulk state-sync opcodes that
+// can be applied together in a single UI lock/render pass when queued in a burst.
+func isCoalescibleOnlineMsg(msgType uint8) bool {
+	switch msgType {
+	case MsgUpdateData, MsgUpdateCard,
+		MsgShuffleDeck, MsgShuffleHand, MsgShuffleExtra, MsgShuffleSetCard,
+		MsgWaiting, MsgFieldDisabled, MsgReloadField, MsgSwapGraveDeck:
+		return true
+	default:
+		return false
+	}
+}
+
+// scaleOnlinePaceForBacklog accelerates visual pacing whenever unread game
+// messages are already queued behind the current one so the client never falls
+// seconds behind live server time during fast combo bursts.
+func scaleOnlinePaceForBacklog(base time.Duration, backlog int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	switch {
+	case backlog >= 6:
+		return 0
+	case backlog >= 2:
+		return base / 4
+	case backlog == 1:
+		return base / 2
+	default:
+		return base
+	}
+}
+
 // StartOnline connects to a live EDOPro or MyCard/SrvPro TCP server.
 func StartOnline(
 	db *data.CardDB,
@@ -1504,6 +1542,7 @@ func StartOnlineWithDispatch(
 	// Opening RPS precedes MSG_START. Consume the result once, so later
 	// games in a match don't inherit a win from the turn-order prompt.
 	var playedRPS, wonRPS bool
+	gameMsgCh := make(chan queuedGameMsg, 256)
 	cli := &NetClient{
 		Root:          sess.Root,
 		Host:          host,
@@ -1516,6 +1555,19 @@ func StartOnlineWithDispatch(
 		Deck:          sess.ActiveDeck,
 		DB:            db,
 		CreateRoom:    createRoom,
+		OnRTT: func(rttMs int, transport string) {
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.NetRTTMs = rttMs
+				if transport != "" {
+					st.NetTransport = transport
+				}
+				sess.mu.Unlock()
+			})
+			if onChange != nil {
+				onChange()
+			}
+		},
 		OnStatus: func(status string) {
 			runOnUI(func() {
 				sess.mu.Lock()
@@ -1595,9 +1647,11 @@ func StartOnlineWithDispatch(
 				sess.mu.Unlock()
 			})
 			if autoCli != nil {
-				if sleepPaced(300*time.Millisecond, stopCh) {
-					_ = autoCli.SendHandResult(RandomRPS())
-				}
+				go func(cli *NetClient, stop chan struct{}) {
+					if sleepPaced(300*time.Millisecond, stop) {
+						_ = cli.SendHandResultAsync(RandomRPS())
+					}
+				}(autoCli, stopCh)
 			}
 			if onChange != nil {
 				onChange()
@@ -1642,9 +1696,11 @@ func StartOnlineWithDispatch(
 				sess.mu.Unlock()
 			})
 			if autoCli != nil {
-				if sleepPaced(300*time.Millisecond, stopCh) {
-					_ = autoCli.SendTPResult(true)
-				}
+				go func(cli *NetClient, stop chan struct{}) {
+					if sleepPaced(300*time.Millisecond, stop) {
+						_ = cli.SendTPResultAsync(true)
+					}
+				}(autoCli, stopCh)
 			}
 			if onChange != nil {
 				onChange()
@@ -1655,6 +1711,7 @@ func StartOnlineWithDispatch(
 				sess.mu.Lock()
 				st.LastBanner = "Disconnected: " + err.Error()
 				sess.disconnected = true
+				st.Disconnected = true
 				sess.Lobby.StatusText = st.LastBanner
 				st.AddLog("Network: " + err.Error())
 				sess.mu.Unlock()
@@ -1700,212 +1757,16 @@ func StartOnlineWithDispatch(
 			}
 		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
-			var (
-				autoResp   []byte
-				autoCli    *NetClient
-				chainDelay time.Duration
-				bluffHold  bool
-				paceDelay  time.Duration
-				stopCh     chan struct{}
-				closed     bool
-			)
-			runOnUI(func() {
-				sess.mu.Lock()
-				defer sess.mu.Unlock()
-				defer func() {
-					if r := recover(); r != nil {
-						preview := payload
-						if len(preview) > 64 {
-							preview = preview[:64]
-						}
-						LogCrash(sess.Root, fmt.Sprintf("online OnGameMsg msgType=%d compat=%v len=%d hex=%x", msgType, compat, len(payload), preview), r)
-						st.LastBanner = fmt.Sprintf("Recovered from packet error (msg %d)", msgType)
-						st.AddLog(fmt.Sprintf("Recovered from packet panic (msg %d): %v", msgType, r))
-					}
-				}()
-				if sess.closed {
-					closed = true
-					return
-				}
-				stopCh = sess.stopCh
-				st.CompatMode = compat
-				st.LastVisual = 0
-				preview := payload
-				if len(preview) > 24 {
-					preview = preview[:24]
-				}
-				TraceOnline(sess.Root, "GameMsg msg=%d compat=%v slot=%d len=%d hex=%x", msgType, compat, sess.Lobby.SelfSlot, len(payload), preview)
-				sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
-				needs, _ := st.ApplyMessage(msgType, payload, compat)
-				if msgType == MsgStart {
-					sess.openingDone = false
-					sess.onlineBotStep = 0
-					sess.onlineRetries = 0
-					sess.autoSaved = false
-					sess.lastAutoSavePath = ""
-					st.CoinKnown, st.WonCoin = playedRPS, wonRPS
-					playedRPS, wonRPS = false, false
-					if sess.StartDuelChainMode != "" {
-						sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
-					}
-				}
-				if msgType == MsgWin && sess.Lobby.IsMatch && (st.Winner == 0 || st.Winner == 1) {
-					sess.Lobby.MatchScore[st.Winner]++
-				}
-				if msgType == MsgWin && sess.AutoSaveReplay && sess.Root != "" && !sess.autoSaved && sess.HasReplay() {
-					sess.autoSaved = true
-					saveRoot := sess.Root
-					saveP0, saveP1 := st.PlayerNames[0], st.PlayerNames[1]
-					savePkts := append([]RawPacket(nil), sess.Recorded...)
-					saveSrv := append([]byte(nil), sess.ServerReplay...)
-					saveLimit := sess.AutoSaveReplayLimit
-					go func() {
-						if dest, err := AutoSaveDuelReplay(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, ""); err == nil {
-							sess.mu.Lock()
-							sess.LastSavedReplayPath = dest
-							sess.lastAutoSavePath = dest
-							sess.mu.Unlock()
-						}
-					}()
-				}
-				if msgType == MsgNewTurn || msgType == MsgNewPhase {
-					sess.onlineBotStep = 0
-					sess.onlineRetries = 0
-				}
-				if msgType == MsgRetry {
-					sess.onlineRetries++
-				} else if needs {
-					sess.onlineRetries = 0
-				}
-				if msgType == MsgNewPhase || msgType == MsgChainEnd {
-					sess.maybeAutoResetChainOnLocked()
-				}
-				if msgType == MsgNewTurn && st.Turn >= 1 {
-					sess.openingDone = true
-				}
-				if sess.Lobby.SelfSlot == 7 {
-					return
-				}
-				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
-				if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
-					posVal := uint32(st.ActivePrompt.PosMask)
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					var b [4]byte
-					binary.LittleEndian.PutUint32(b[:], posVal)
-					autoResp = b[:]
-					autoCli = sess.netCli
-					return
-				}
-				// Auto-pick blind random face-down cards (e.g. Bingo Machine, Go!!!).
-				if idxs, ok := PickBlindFacedownIndices(sess.AutoPickBlindFacedown, st); ok {
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					st.AddLogEvent(LogSystem, 0, 0, "Auto-picked blind face-down card(s)")
-					autoResp = encodeCardSelection(idxs, st.CompatMode)
-					autoCli = sess.netCli
-					return
-				}
-				// 1-Target Auto-Skip: auto-confirm mandatory prompts with exact 1 legal target set.
-				if idxs, ok := PickSingleTargetAutoSkip(sess.AutoSkipSingleTarget, st); ok {
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					autoResp = encodeCardSelection(idxs, st.CompatMode)
-					autoCli = sess.netCli
-					return
-				}
-				// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
-				if choices, ok := PickAutoPlaceChoices(sess.AutoMonsterPlace, sess.AutoSTPlace, sess.RandomizePlace, st); ok {
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					autoResp = encodePlaceResponse(st.LocalPlayer, choices)
-					autoCli = sess.netCli
-					return
-				}
-				// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides, per-card mute, or self-chain blacklist
-				holdMode := sess.activeChainHoldLocked()
-				effMode := EffectiveChainMode(sess.ChainMode, holdMode)
-				if ShouldAutoDeclineChain(effMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) || ShouldAutoPassSelfChain(st, st.SelfChainBlacklist) {
-					if holdMode == ChainHoldForce && len(st.ActivePrompt.Cards) == 0 && (st.TurnTimer[0] == 0 || st.TurnTimer[0] > 15) {
-						bluffHold = true
-					} else if ShouldApplyDelayChain(sess.DelayChain, holdMode, st) {
-						chainDelay = sess.nextChainDelayLocked()
-					}
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					var b [4]byte
-					binary.LittleEndian.PutUint32(b[:], ^uint32(0))
-					autoResp = b[:]
-					autoCli = sess.netCli
-					return
-				}
-				// Online CPU Take Over (AutoPilot): let the local AI answer server prompts automatically for live testing.
-				if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && !st.ActivePrompt.OpeningRPS && st.ActivePrompt.Kind != PromptSelectTP {
-					if sess.onlineRetries >= 3 {
-						sess.AutoPilot = false
-						st.AutoPilot = false
-						sess.onlineRetries = 0
-						st.LastBanner = "CPU Take Over paused (server rejected move) — pick manually"
-						st.AddLog(st.LastBanner)
-						return
-					}
-					resp, panicked := safeComputeBotResponse(sess.Root, st, sess.onlineBotStep)
-					if panicked {
-						sess.AutoPilot = false
-						st.AutoPilot = false
-						st.LastBanner = "CPU Take Over paused after error — pick manually"
-						st.AddLog(st.LastBanner)
-						return
-					}
-					sess.onlineBotStep++
-					st.LastPrompt = st.ActivePrompt
-					st.ActivePrompt = Prompt{Kind: PromptNone}
-					autoResp = resp
-					autoCli = sess.netCli
-					if sess.paceScale > 0 {
-						chainDelay = time.Duration(float64(280*time.Millisecond) * sess.paceScale)
-						if chainDelay > 650*time.Millisecond {
-							chainDelay = 650 * time.Millisecond
-						}
-					}
-					return
-				}
-				if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
-					base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
-					if base > 0 {
-						// Online duels use slightly brisker pacing (0.72x, capped at 900ms) to stay well ahead of server timers.
-						paceDelay = time.Duration(float64(base) * sess.paceScale * 0.72)
-						if paceDelay > 900*time.Millisecond {
-							paceDelay = 900 * time.Millisecond
-						}
-					}
-				}
-			})
-			if closed {
-				return
+			// Enqueue immediately so NetClient.readLoop never blocks on UI dispatch
+			// or visual pacing sleeps (keeping STOC_TIME_LIMIT, chat, and WS pings instant).
+			item := queuedGameMsg{
+				msgType: msgType,
+				payload: append([]byte(nil), payload...),
+				compat:  compat,
 			}
-			if autoResp != nil {
-				if bluffHold {
-					// Hold A bluff: pause priority while A remains held (capped at 3.5s for safety).
-					deadline := time.Now().Add(3500 * time.Millisecond)
-					for time.Now().Before(deadline) && sess.ActiveChainHold() == ChainHoldForce {
-						if !sleepPaced(50*time.Millisecond, stopCh) {
-							return
-						}
-					}
-				} else if chainDelay > 0 {
-					if !sleepPaced(chainDelay, stopCh) {
-						return
-					}
-				}
-				if autoCli != nil {
-					_ = autoCli.SendResponse(autoResp)
-				}
-				if onChange != nil {
-					onChange()
-				}
-				return
-			}
-			if onChange != nil {
-				onChange()
-			}
-			if paceDelay > 0 {
-				sleepPaced(paceDelay, stopCh)
+			select {
+			case gameMsgCh <- item:
+			case <-sessStopCh:
 			}
 		},
 	}
@@ -1913,11 +1774,327 @@ func StartOnlineWithDispatch(
 	if err := cli.Connect(); err != nil {
 		st.LastBanner = "Connection failed: " + err.Error()
 		sess.disconnected = true
+		st.Disconnected = true
 		st.AddLog(st.LastBanner)
 		return sess, err
 	}
+	sess.mu.Lock()
+	st.NetRTTMs = cli.RTTMs()
+	st.NetTransport = cli.Transport()
+	sess.mu.Unlock()
+	go sess.runOnlinePresentation(gameMsgCh, runOnUI, &playedRPS, &wonRPS)
 	go sess.writeChat(cli, runOnUI)
 	return sess, nil
+}
+
+// runOnlinePresentation consumes STOC_GAME_MSG packets off the network reader thread,
+// coalescing bursts of non-interactive bulk updates into a single UI pass and
+// dynamically accelerating visual pacing when packets queue up behind live server state.
+func (sess *Session) runOnlinePresentation(
+	gameMsgCh <-chan queuedGameMsg,
+	runOnUI func(func()),
+	playedRPS, wonRPS *bool,
+) {
+	st := sess.State
+	onChange := sess.onChange
+	stopCh := sess.stopCh
+
+	for {
+		var first queuedGameMsg
+		select {
+		case <-stopCh:
+			return
+		case first = <-gameMsgCh:
+		}
+
+		// Coalesce consecutive non-interactive bulk state updates into one UI pass.
+		if isCoalescibleOnlineMsg(first.msgType) {
+			batch := make([]queuedGameMsg, 1, 16)
+			batch[0] = first
+			for len(batch) < 16 {
+				select {
+				case next := <-gameMsgCh:
+					if isCoalescibleOnlineMsg(next.msgType) {
+						batch = append(batch, next)
+						continue
+					}
+					// Apply the coalesced batch first, then process `next` normally.
+					if !sess.applyOnlineCoalescedBatch(batch, runOnUI) {
+						return
+					}
+					if onChange != nil {
+						onChange()
+					}
+					batch = nil
+					first = next
+				default:
+					goto flushBatch
+				}
+				break
+			}
+		flushBatch:
+			if len(batch) > 0 {
+				if !sess.applyOnlineCoalescedBatch(batch, runOnUI) {
+					return
+				}
+				if onChange != nil {
+					onChange()
+				}
+				continue
+			}
+		}
+
+		msgType := first.msgType
+		payload := first.payload
+		compat := first.compat
+
+		var (
+			autoResp   []byte
+			autoCli    *NetClient
+			chainDelay time.Duration
+			bluffHold  bool
+			paceDelay  time.Duration
+			closed     bool
+		)
+		runOnUI(func() {
+			sess.mu.Lock()
+			defer sess.mu.Unlock()
+			defer func() {
+				if r := recover(); r != nil {
+					preview := payload
+					if len(preview) > 64 {
+						preview = preview[:64]
+					}
+					LogCrash(sess.Root, fmt.Sprintf("online OnGameMsg msgType=%d compat=%v len=%d hex=%x", msgType, compat, len(payload), preview), r)
+					st.LastBanner = fmt.Sprintf("Recovered from packet error (msg %d)", msgType)
+					st.AddLog(fmt.Sprintf("Recovered from packet panic (msg %d): %v", msgType, r))
+				}
+			}()
+			if sess.closed {
+				closed = true
+				return
+			}
+			st.CompatMode = compat
+			st.LastVisual = 0
+			preview := payload
+			if len(preview) > 24 {
+				preview = preview[:24]
+			}
+			TraceOnline(sess.Root, "GameMsg msg=%d compat=%v slot=%d len=%d hex=%x", msgType, compat, sess.Lobby.SelfSlot, len(payload), preview)
+			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
+			needs, _ := st.ApplyMessage(msgType, payload, compat)
+			if msgType == MsgStart {
+				sess.openingDone = false
+				sess.onlineBotStep = 0
+				sess.onlineRetries = 0
+				sess.autoSaved = false
+				sess.lastAutoSavePath = ""
+				st.CoinKnown, st.WonCoin = *playedRPS, *wonRPS
+				*playedRPS, *wonRPS = false, false
+				if sess.StartDuelChainMode != "" {
+					sess.ChainMode = NormalizeChainMode(sess.StartDuelChainMode)
+				}
+			}
+			if msgType == MsgWin && sess.Lobby.IsMatch && (st.Winner == 0 || st.Winner == 1) {
+				sess.Lobby.MatchScore[st.Winner]++
+			}
+			if msgType == MsgWin && sess.AutoSaveReplay && sess.Root != "" && !sess.autoSaved && sess.HasReplay() {
+				sess.autoSaved = true
+				saveRoot := sess.Root
+				saveP0, saveP1 := st.PlayerNames[0], st.PlayerNames[1]
+				savePkts := append([]RawPacket(nil), sess.Recorded...)
+				saveSrv := append([]byte(nil), sess.ServerReplay...)
+				saveLimit := sess.AutoSaveReplayLimit
+				go func() {
+					if dest, err := AutoSaveDuelReplay(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, ""); err == nil {
+						sess.mu.Lock()
+						sess.LastSavedReplayPath = dest
+						sess.lastAutoSavePath = dest
+						sess.mu.Unlock()
+					}
+				}()
+			}
+			if msgType == MsgNewTurn || msgType == MsgNewPhase {
+				sess.onlineBotStep = 0
+				sess.onlineRetries = 0
+			}
+			if msgType == MsgRetry {
+				sess.onlineRetries++
+			} else if needs {
+				sess.onlineRetries = 0
+			}
+			if msgType == MsgNewPhase || msgType == MsgChainEnd {
+				sess.maybeAutoResetChainOnLocked()
+			}
+			if msgType == MsgNewTurn && st.Turn >= 1 {
+				sess.openingDone = true
+			}
+			if sess.Lobby.SelfSlot == 7 {
+				return
+			}
+			// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
+			if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
+				posVal := uint32(st.ActivePrompt.PosMask)
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				var b [4]byte
+				binary.LittleEndian.PutUint32(b[:], posVal)
+				autoResp = b[:]
+				autoCli = sess.netCli
+				return
+			}
+			// Auto-pick blind random face-down cards (e.g. Bingo Machine, Go!!!).
+			if idxs, ok := PickBlindFacedownIndices(sess.AutoPickBlindFacedown, st); ok {
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				st.AddLogEvent(LogSystem, 0, 0, "Auto-picked blind face-down card(s)")
+				autoResp = encodeCardSelection(idxs, st.CompatMode)
+				autoCli = sess.netCli
+				return
+			}
+			// 1-Target Auto-Skip: auto-confirm mandatory prompts with exact 1 legal target set.
+			if idxs, ok := PickSingleTargetAutoSkip(sess.AutoSkipSingleTarget, st); ok {
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				autoResp = encodeCardSelection(idxs, st.CompatMode)
+				autoCli = sess.netCli
+				return
+			}
+			// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
+			if choices, ok := PickAutoPlaceChoices(sess.AutoMonsterPlace, sess.AutoSTPlace, sess.RandomizePlace, st); ok {
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				autoResp = encodePlaceResponse(st.LocalPlayer, choices)
+				autoCli = sess.netCli
+				return
+			}
+			// Auto-decline optional chains under active ChainMode + Hold A/S/Mouse overrides, per-card mute, or self-chain blacklist
+			holdMode := sess.activeChainHoldLocked()
+			effMode := EffectiveChainMode(sess.ChainMode, holdMode)
+			if ShouldAutoDeclineChain(effMode, st) || ShouldAutoPassMutedCard(st, st.MutedPromptCodes) || ShouldAutoPassSelfChain(st, st.SelfChainBlacklist) {
+				if holdMode == ChainHoldForce && len(st.ActivePrompt.Cards) == 0 && (st.TurnTimer[0] == 0 || st.TurnTimer[0] > 15) {
+					bluffHold = true
+				} else if ShouldApplyDelayChain(sess.DelayChain, holdMode, st) {
+					chainDelay = sess.nextChainDelayLocked()
+				}
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				var b [4]byte
+				binary.LittleEndian.PutUint32(b[:], ^uint32(0))
+				autoResp = b[:]
+				autoCli = sess.netCli
+				return
+			}
+			// Online CPU Take Over (AutoPilot): let the local AI answer server prompts automatically for live testing.
+			if sess.AutoPilot && st.ActivePrompt.Kind != PromptNone && st.ActivePrompt.Kind != PromptGameOver && !st.ActivePrompt.OpeningRPS && st.ActivePrompt.Kind != PromptSelectTP {
+				if sess.onlineRetries >= 3 {
+					sess.AutoPilot = false
+					st.AutoPilot = false
+					sess.onlineRetries = 0
+					st.LastBanner = "CPU Take Over paused (server rejected move) — pick manually"
+					st.AddLog(st.LastBanner)
+					return
+				}
+				resp, panicked := safeComputeBotResponse(sess.Root, st, sess.onlineBotStep)
+				if panicked {
+					sess.AutoPilot = false
+					st.AutoPilot = false
+					st.LastBanner = "CPU Take Over paused after error — pick manually"
+					st.AddLog(st.LastBanner)
+					return
+				}
+				sess.onlineBotStep++
+				st.LastPrompt = st.ActivePrompt
+				st.ActivePrompt = Prompt{Kind: PromptNone}
+				autoResp = resp
+				autoCli = sess.netCli
+				if sess.paceScale > 0 {
+					chainDelay = time.Duration(float64(280*time.Millisecond) * sess.paceScale)
+					if chainDelay > 650*time.Millisecond {
+						chainDelay = 650 * time.Millisecond
+					}
+				}
+				return
+			}
+			if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
+				base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
+				if base > 0 {
+					// Online duels use slightly brisker pacing (0.72x, capped at 900ms) and adaptively
+					// speed up when unread packets are already queued behind this one.
+					rawPace := time.Duration(float64(base) * sess.paceScale * 0.72)
+					if rawPace > 900*time.Millisecond {
+						rawPace = 900 * time.Millisecond
+					}
+					paceDelay = scaleOnlinePaceForBacklog(rawPace, len(gameMsgCh))
+				}
+			}
+		})
+		if closed {
+			return
+		}
+		if autoResp != nil {
+			if bluffHold {
+				// Hold A bluff: pause priority while A remains held (capped at 3.5s for safety).
+				deadline := time.Now().Add(3500 * time.Millisecond)
+				for time.Now().Before(deadline) && sess.ActiveChainHold() == ChainHoldForce {
+					if !sleepPaced(50*time.Millisecond, stopCh) {
+						return
+					}
+				}
+			} else if chainDelay > 0 {
+				if !sleepPaced(chainDelay, stopCh) {
+					return
+				}
+			}
+			if autoCli != nil {
+				_ = autoCli.SendResponseAsync(autoResp)
+			}
+			if onChange != nil {
+				onChange()
+			}
+			continue
+		}
+		if onChange != nil {
+			onChange()
+		}
+		if paceDelay > 0 {
+			if !sleepPaced(paceDelay, stopCh) {
+				return
+			}
+		}
+	}
+}
+
+func (sess *Session) applyOnlineCoalescedBatch(batch []queuedGameMsg, runOnUI func(func())) bool {
+	st := sess.State
+	ok := true
+	runOnUI(func() {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		if sess.closed {
+			ok = false
+			return
+		}
+		for _, item := range batch {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						LogCrash(sess.Root, fmt.Sprintf("online batch OnGameMsg msgType=%d compat=%v len=%d", item.msgType, item.compat, len(item.payload)), r)
+					}
+				}()
+				st.CompatMode = item.compat
+				st.LastVisual = 0
+				sess.Recorded = append(sess.Recorded, RawPacket{Type: item.msgType, Data: append([]byte(nil), item.payload...)})
+				_, _ = st.ApplyMessage(item.msgType, item.payload, item.compat)
+			}()
+		}
+	})
+	return ok
+}
+
+// IsDisconnected reports whether an online session's transport has dropped.
+func (s *Session) IsDisconnected() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.disconnected
 }
 
 // SetDelayChain toggles YGO Omega-style randomized 0.5–2.5s anti-tell chain delay.
@@ -2337,12 +2514,12 @@ func (s *Session) SetAutoPilot(on bool) bool {
 			}()
 			switch {
 			case openingRPS:
-				_ = cli.SendHandResult(RandomRPS())
+				_ = cli.SendHandResultAsync(RandomRPS())
 			case kind == PromptSelectTP:
-				_ = cli.SendTPResult(true)
+				_ = cli.SendTPResultAsync(true)
 			default:
 				if resp != nil {
-					_ = cli.SendResponse(resp)
+					_ = cli.SendResponseAsync(resp)
 				}
 			}
 			if cb != nil {
@@ -2422,7 +2599,19 @@ func (s *Session) sendBytesLocked(resp []byte) {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendResponse(resp)
+		if err := cli.SendResponseAsync(resp); err != nil {
+			s.mu.Lock()
+			if !s.closed {
+				s.disconnected = true
+				s.State.Disconnected = true
+				if s.State.ActivePrompt.Kind == PromptNone && s.State.LastPrompt.Kind != PromptNone {
+					s.State.ActivePrompt = s.State.LastPrompt
+				}
+				s.State.LastBanner = "Disconnected: " + err.Error()
+				s.State.AddLog("Network send error: " + err.Error())
+			}
+			s.mu.Unlock()
+		}
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -2642,7 +2831,7 @@ func (s *Session) SendRPS(choice uint8) {
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendHandResult(choice)
+		_ = cli.SendHandResultAsync(choice)
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -2656,7 +2845,7 @@ func (s *Session) SendTP(goFirst bool) {
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendTPResult(goFirst)
+		_ = cli.SendTPResultAsync(goFirst)
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -2945,7 +3134,7 @@ func (s *Session) Surrender() {
 	s.State.AddLog("Player surrendered.")
 	s.mu.Unlock()
 	if cli != nil {
-		go func() { _ = cli.SendSurrender() }()
+		_ = cli.SendSurrenderAsync()
 	}
 	if s.onChange != nil {
 		s.onChange()

@@ -49,7 +49,9 @@ type SystemConfig struct {
 	CustomBG           string
 	CustomCover        string
 	CustomPlaymat      string
+	CustomPlaymatP2    string
 	DisableAutoPlaymat bool
+	ActiveAssetPack    string
 	PlayerAvatar       string
 	// EDOPro Client Quick Settings
 	ShowScopeLabels    bool
@@ -250,8 +252,12 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.CustomCover = v
 		case "custom_playmat":
 			cfg.CustomPlaymat = v
+		case "custom_playmat_p2":
+			cfg.CustomPlaymatP2 = v
 		case "disable_auto_playmat":
 			cfg.DisableAutoPlaymat = v == "1"
+		case "active_asset_pack":
+			cfg.ActiveAssetPack = v
 		case "player_avatar":
 			cfg.PlayerAvatar = v
 		case "show_scope_labels":
@@ -410,7 +416,9 @@ func (c *SystemConfig) Save() error {
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
 	set("custom_playmat", c.CustomPlaymat)
+	set("custom_playmat_p2", c.CustomPlaymatP2)
 	set("disable_auto_playmat", b2s(c.DisableAutoPlaymat))
+	set("active_asset_pack", c.ActiveAssetPack)
 	set("player_avatar", c.PlayerAvatar)
 	set("show_scope_labels", b2s(c.ShowScopeLabels))
 	set("hide_archetypes", b2s(c.HideArchetypes))

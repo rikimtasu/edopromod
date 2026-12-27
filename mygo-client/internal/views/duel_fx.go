@@ -650,18 +650,28 @@ func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	cx, cy := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)
 	sp := float32(springPop.Progress(elapsed))
 	fade := clamp01(1.0 - max32(0, t-0.66)/0.34)
-	rad := float32(42) + sp*24
+	linkNo := max(1, it.ev.LinkNo)
+	chainCol := theme.ColorAccent
+	if linkNo >= 4 {
+		chainCol = theme.DuelCrimson
+	} else if linkNo >= 2 {
+		chainCol = theme.MillenniumGold
+	}
+	rad := float32(42) + sp*24 + float32(min(linkNo-1, 4))*6
 	rot := float64(0)
 	if !reduce {
-		rot = float64(t) * 4.6
+		rot = float64(t) * (4.6 + float64(min(linkNo-1, 5))*0.9)
 	}
 
-	// Flat geometric outer ring + counter-rotating hexagons
-	p.StrokePath(circlePath(cx, cy, rad), 2.6, theme.ColorAccent.Alpha(0.94*fade))
+	// Escalating Master Duel-style Chain Link spiral rings + counter-rotating hexagons
+	p.StrokePath(circlePath(cx, cy, rad), 2.6, chainCol.Alpha(0.94*fade))
+	if linkNo >= 2 {
+		p.StrokePath(circlePath(cx, cy, rad*1.16), 1.6, theme.ColorInk.Alpha(0.58*fade))
+	}
 	p.StrokePath(polygonPath(cx, cy, rad*0.80, 6, rot), 1.8, theme.ColorInk.Alpha(0.78*fade))
-	p.StrokePath(polygonPath(cx, cy, rad*0.60, 6, -rot*0.75), 1.2, theme.ColorAccent.Alpha(0.68*fade))
+	p.StrokePath(polygonPath(cx, cy, rad*0.60, 6, -rot*0.75), 1.2, chainCol.Alpha(0.68*fade))
 
-	badge := fmt.Sprintf("CL %d", max(1, it.ev.LinkNo))
+	badge := fmt.Sprintf("CL %d", linkNo)
 	l := p.ShapeText(badge, s.Of(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.LetterSpacing(1.2)), 0)
 	popScale := float32(0.85) + 0.15*sp
 	if reduce {
@@ -671,8 +681,8 @@ func (fx *DuelFX) paintChainVortex(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	bh := (l.Height + 8) * popScale
 	br := ui.Rect{X: cx - bw*0.5, Y: cy - bh*0.5, W: bw, H: bh}
 	p.Fill(br, theme.ColorSurface.Alpha(0.96*fade), 6)
-	p.Border(br, theme.ColorAccent.Alpha(fade), 1.5, 6)
-	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, theme.ColorAccent.Alpha(fade))
+	p.Border(br, chainCol.Alpha(fade), 1.5, 6)
+	p.Text(l, cx-l.Width*0.5, cy-l.Height*0.5, chainCol.Alpha(fade))
 
 	// Fast ~0.48s Handtrap / Staple Micro-Cut-In flash (non-blocking, skipped in Speed Mode / ReduceMotion)
 	if !reduce && !fx.suppressHeavy() && elapsed <= 500*time.Millisecond {

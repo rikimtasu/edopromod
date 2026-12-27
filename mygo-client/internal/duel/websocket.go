@@ -15,10 +15,31 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const (
+	wsGUID                = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	defaultWSPingInterval = 15 * time.Second
+	defaultWSPongTimeout  = 10 * time.Second
+)
+
+// configureTCPConn enforces low-latency TCP_NODELAY and aggressive TCP keepalives
+// on raw TCP or TLS-wrapped TCP connections.
+func configureTCPConn(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	if tc, ok := conn.(*tls.Conn); ok {
+		conn = tc.NetConn()
+	}
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.SetNoDelay(true)
+		_ = tcp.SetKeepAlive(true)
+		_ = tcp.SetKeepAlivePeriod(15 * time.Second)
+	}
+}
 
 // wsConn wraps a raw TCP/TLS net.Conn as an RFC 6455 binary WebSocket stream implementing net.Conn.
 // This lets NetClient reuse the exact SrvPro/EDOPro [u16 len][u8 opcode][payload] framing over ws:// and wss://.
@@ -29,6 +50,14 @@ type wsConn struct {
 
 	readMu  sync.Mutex
 	pending []byte
+
+	closeOnce    sync.Once
+	closed       atomic.Bool
+	stopPing     chan struct{}
+	lastActivity atomic.Int64
+	rttNs        atomic.Int64
+	onRTTMu      sync.RWMutex
+	onRTT        func(time.Duration)
 }
 
 func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
@@ -53,7 +82,7 @@ func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 20 * time.Second}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 15 * time.Second}
 	var raw net.Conn
 	if scheme == "wss" {
 		serverName, _, _ := net.SplitHostPort(dialAddr)
@@ -67,20 +96,88 @@ func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	configureTCPConn(raw)
 
 	br, err := performWSClientHandshake(raw, u, timeout)
 	if err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
-	return newWSConn(raw, br), nil
+	ws := newWSConn(raw, br)
+	ws.startHeartbeat(defaultWSPingInterval, defaultWSPongTimeout)
+	return ws, nil
 }
 
 func newWSConn(raw net.Conn, br *bufio.Reader) *wsConn {
 	if br == nil {
-		br = bufio.NewReader(raw)
+		br = bufio.NewReaderSize(raw, 16*1024)
 	}
-	return &wsConn{raw: raw, br: br}
+	ws := &wsConn{
+		raw:      raw,
+		br:       br,
+		stopPing: make(chan struct{}),
+	}
+	ws.lastActivity.Store(time.Now().UnixNano())
+	return ws
+}
+
+func (c *wsConn) SetOnRTT(fn func(time.Duration)) {
+	if c == nil {
+		return
+	}
+	c.onRTTMu.Lock()
+	c.onRTT = fn
+	c.onRTTMu.Unlock()
+}
+
+func (c *wsConn) RTT() time.Duration {
+	if c == nil {
+		return 0
+	}
+	return time.Duration(c.rttNs.Load())
+}
+
+// startHeartbeat periodically sends RFC 6455 Ping frames carrying an 8-byte
+// timestamp so we measure live RTT and detect silent NAT/Wi-Fi drops promptly.
+func (c *wsConn) startHeartbeat(interval, pongTimeout time.Duration) {
+	if c == nil || c.raw == nil || interval <= 0 || pongTimeout <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.stopPing:
+				return
+			case <-ticker.C:
+				if c.closed.Load() {
+					return
+				}
+				sentAt := time.Now().UnixNano()
+				var payload [8]byte
+				binary.BigEndian.PutUint64(payload[:], uint64(sentAt))
+				if err := c.writeFrame(0x9, payload[:]); err != nil {
+					_ = c.Close()
+					return
+				}
+				timer := time.NewTimer(pongTimeout)
+				select {
+				case <-c.stopPing:
+					timer.Stop()
+					return
+				case <-timer.C:
+					if c.closed.Load() {
+						return
+					}
+					if c.lastActivity.Load() < sentAt {
+						_ = c.Close()
+						return
+					}
+				}
+			}
+		}
+	}()
 }
 
 func computeWSAccept(key string) string {
@@ -190,6 +287,8 @@ func (c *wsConn) readNextDataFrame() ([]byte, error) {
 			}
 		}
 
+		c.lastActivity.Store(time.Now().UnixNano())
+
 		switch opcode {
 		case 0x0, 0x1, 0x2: // Continuation, Text, or Binary data frame
 			return payload, nil
@@ -198,7 +297,20 @@ func (c *wsConn) readNextDataFrame() ([]byte, error) {
 			return nil, io.EOF
 		case 0x9: // Ping -> reply Pong
 			_ = c.writeFrame(0xA, payload)
-		case 0xA: // Pong -> ignore
+		case 0xA: // Pong -> measure RTT if timestamp echoed
+			if len(payload) == 8 {
+				sentAt := int64(binary.BigEndian.Uint64(payload))
+				now := time.Now().UnixNano()
+				if rtt := time.Duration(now - sentAt); rtt >= 0 && rtt < 30*time.Second {
+					c.rttNs.Store(int64(rtt))
+					c.onRTTMu.RLock()
+					cb := c.onRTT
+					c.onRTTMu.RUnlock()
+					if cb != nil {
+						cb(rtt)
+					}
+				}
+			}
 		default:
 			return nil, fmt.Errorf("websocket unknown opcode 0x%x", opcode)
 		}
@@ -248,7 +360,7 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 
 	deadline := 5 * time.Second
 	if opcode == 0x8 {
-		deadline = 500 * time.Millisecond
+		deadline = 150 * time.Millisecond
 	}
 	_ = c.raw.SetWriteDeadline(time.Now().Add(deadline))
 	_, err := c.raw.Write(frame)
@@ -260,8 +372,20 @@ func (c *wsConn) Close() error {
 	if c == nil || c.raw == nil {
 		return nil
 	}
-	_ = c.writeFrame(0x8, nil)
-	return c.raw.Close()
+	var err error
+	c.closeOnce.Do(func() {
+		c.closed.Store(true)
+		if c.stopPing != nil {
+			close(c.stopPing)
+		}
+		// Best-effort close frame only if no writer is currently stalled on writeMu.
+		if c.writeMu.TryLock() {
+			c.writeMu.Unlock()
+			_ = c.writeFrame(0x8, nil)
+		}
+		err = c.raw.Close()
+	})
+	return err
 }
 
 func (c *wsConn) LocalAddr() net.Addr                { return c.raw.LocalAddr() }

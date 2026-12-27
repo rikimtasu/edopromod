@@ -21,21 +21,233 @@ import (
 // The same picker is used before and during a duel. Decode first, then save
 // only successful selections so a failed load leaves the active image intact.
 func (a *App) applyFieldImage(path string, playmat bool) {
-	load, setting := a.Art.SetCustomBackground, a.SetCustomBG
 	if playmat {
-		load, setting = a.Art.SetCustomPlaymat, a.SetCustomPlaymat
+		p2 := a.SetCustomPlaymatP2.Get()
+		var ok bool
+		if path != "" && p2 != "" {
+			ok = a.Art.SetSplitPlaymat(path, p2)
+		} else {
+			ok = a.Art.SetCustomPlaymat(path)
+		}
+		a.uiDo(func() {
+			if !ok {
+				a.ShowToast("Could not load " + filepath.Base(path) + ". Choose another image.")
+				return
+			}
+			a.Config.DisableAutoPlaymat = path == "" && p2 == ""
+			a.SetCustomPlaymat.Set(path)
+			a.saveSettings()
+		})
+		return
 	}
-	ok := load(path)
+	ok := a.Art.SetCustomBackground(path)
 	a.uiDo(func() {
 		if !ok {
 			a.ShowToast("Could not load " + filepath.Base(path) + ". Choose another image.")
 			return
 		}
-		if playmat {
-			a.Config.DisableAutoPlaymat = path == ""
-		}
-		setting.Set(path)
+		a.SetCustomBG.Set(path)
 		a.saveSettings()
+	})
+}
+
+func (a *App) applySplitPlaymatP2(p2Path string) {
+	p1 := a.SetCustomPlaymat.Get()
+	var ok bool
+	if p2Path == "" {
+		ok = a.Art.SetCustomPlaymat(p1)
+	} else if p1 != "" {
+		ok = a.Art.SetSplitPlaymat(p1, p2Path)
+	} else {
+		ok = a.Art.SetCustomPlaymat(p2Path)
+	}
+	a.uiDo(func() {
+		if !ok {
+			a.ShowToast("Could not load " + filepath.Base(p2Path) + ". Choose another image.")
+			return
+		}
+		a.SetCustomPlaymatP2.Set(p2Path)
+		a.saveSettings()
+	})
+}
+
+func (a *App) applyActiveAssetPack(packID string) {
+	packID = strings.TrimSpace(packID)
+	if packID == "" {
+		if a.Audio != nil {
+			a.Audio.SetAssetPack("")
+		}
+		a.Art.SetAssetPackDir("")
+		// Restore user's configured playmat/sleeve or default
+		p1, p2 := a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get()
+		if p1 != "" && p2 != "" {
+			a.Art.SetSplitPlaymat(p1, p2)
+		} else {
+			a.Art.SetCustomPlaymat(p1)
+		}
+		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
+		a.SetActiveAssetPack.Set("")
+		a.saveSettings()
+		a.ShowToast("Switched to default asset pack")
+		return
+	}
+	pack, ok := data.FindAssetPack(a.Root, packID)
+	if !ok {
+		a.ShowToast("Asset pack not found: " + packID)
+		return
+	}
+	if a.Audio != nil {
+		a.Audio.SetAssetPack(pack.Dir)
+	}
+	a.Art.SetAssetPackDir(pack.Dir)
+	if pack.HasSplitField() {
+		a.Art.SetSplitPlaymat(pack.FieldP1Path, pack.FieldP2Path)
+	} else if pack.PlaymatPath != "" {
+		a.Art.SetCustomPlaymat(pack.PlaymatPath)
+	}
+	if pack.SleevePath != "" {
+		a.Art.SetCustomCardBack(pack.SleevePath)
+	}
+	a.SetActiveAssetPack.Set(pack.ID)
+	a.saveSettings()
+	a.ShowToast(fmt.Sprintf("Loaded pack: %s (%s)", pack.Name, pack.SummaryLine()))
+}
+
+func (a *App) renderSplitPlaymatP2Picker() {
+	ui.Dynamic(func() {
+		_ = a.Art.Version.Get()
+		p2 := a.SetCustomPlaymatP2.Get()
+		ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+			if p2 != "" {
+				ui.Text(filepath.Base(p2)).Style(s.FontSize(11), s.TextColor(theme.ColorAccent))
+			} else {
+				ui.Text("Single Mat").Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+			}
+			ui.Button(a.T("common.browse")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+				go func() {
+					if p, ok := data.PickImageFile("Select Opponent Half-Field (Split Board)", filepath.Join(a.Root, "textures")); ok && p != "" {
+						a.applySplitPlaymatP2(p)
+					}
+				}()
+			})
+			if p2 != "" {
+				ui.Button(a.T("common.reset")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() { a.applySplitPlaymatP2("") })
+			}
+		})
+	})
+}
+
+func (a *App) renderAssetPacksSection() {
+	ui.Dynamic(func() {
+		_ = a.AssetPacksVersion.Get()
+		activeID := a.SetActiveAssetPack.Get()
+		packs := data.DiscoverAssetPacks(a.Root)
+		statusMsg := a.PackImportStatus.Get()
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text("Lightweight Asset Packs & Master Duel Importer").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text("Drop-in packs under packs/<name>/ (SFX, BGM, split playfields, sleeves, 2D Ace Cut-ins — ~50–180 MB instead of 30 GB).").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+				})
+				ui.Row().Style(s.Gap(theme.Sp1)).Children(func() {
+					ui.Button("Rescan Packs").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
+					})
+					ui.Button("Detect Steam MD").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						go func() {
+							paths := data.DetectSteamMasterDuelPaths()
+							if len(paths) == 0 {
+								a.uiDo(func() {
+									a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter a local extracted Master Duel / MDPro3-Lite folder path below.")
+								})
+								return
+							}
+							info := data.InspectMasterDuelInstall(paths[0])
+							msg := fmt.Sprintf("Detected Steam MD: %s", info.Path)
+							if info.LooseAudioCount > 0 || info.LooseImageCount > 0 || info.WEMCount > 0 {
+								msg += fmt.Sprintf(" (%d audio, %d images, %d .wem ready)", info.LooseAudioCount, info.LooseImageCount, info.WEMCount)
+							} else if info.HasLocalData {
+								msg += " — raw Unity/Wwise LocalData found; point below at an extracted audio/textures folder (or MDPro3-Lite pack) to selectively import ~50–180 MB without 3D bloat."
+							}
+							a.uiDo(func() {
+								a.PackImportPath.Set(info.Path)
+								a.PackImportStatus.Set(msg)
+							})
+						}()
+					})
+				})
+			})
+
+			// Pack switcher chips
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
+				renderPackChip := func(id, label, detail string) {
+					isActive := strings.EqualFold(activeID, id)
+					bg := theme.ColorCanvas
+					bd := theme.ColorBorder
+					fg := theme.InkSecondary
+					if isActive {
+						bg = theme.AccentSubtle
+						bd = theme.ColorAccent
+						fg = theme.ColorAccent
+					}
+					ui.Box().Style(
+						s.Padding(5, 10), s.Radius(6),
+						s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						a.applyActiveAssetPack(id)
+					}).Children(func() {
+						ui.Column().Style(s.Gap(1)).Children(func() {
+							ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(fg))
+							if detail != "" {
+								ui.Text(detail).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+							}
+						})
+					})
+				}
+				renderPackChip("", "Default", "Built-in procedural FX + base audio")
+				for _, pk := range packs {
+					renderPackChip(pk.ID, pk.Name, pk.SummaryLine())
+				}
+			})
+
+			// Selective zero-bloat folder importer bar
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+				ui.TextInput(a.PackImportPath).Placeholder("Path to extracted Master Duel / MDPro3-Lite / custom pack folder...").Style(
+					s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS),
+				)
+				ui.PrimaryButton("Import Selective Pack").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+					src := strings.TrimSpace(a.PackImportPath.Get())
+					if src == "" {
+						a.PackImportStatus.Set("Enter a folder path containing extracted audio/textures or click Detect Steam MD first.")
+						return
+					}
+					a.PackImportStatus.Set("Importing lightweight assets (skipping 3D bundles & bloat)...")
+					go func() {
+						res, err := data.ImportAssetPackFromDir(a.Root, src, "", data.DefaultImportPackOptions())
+						a.uiDo(func() {
+							if err != nil {
+								a.PackImportStatus.Set("Import failed: " + err.Error())
+								return
+							}
+							total := res.SFXImported + res.BGMImported + res.FieldsCopied + res.SleevesFound + res.CutInsCopied
+							if total == 0 {
+								a.PackImportStatus.Set(fmt.Sprintf("No loose audio/images imported (skipped %d packed/bloat files). Point at an extracted sound/textures folder.", res.SkippedBloat))
+								return
+							}
+							a.PackImportStatus.Set(fmt.Sprintf("Imported %q (%s): %d SFX, %d BGM, %d fields, %d cut-ins (skipped %d bloat files).",
+								res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.CutInsCopied, res.SkippedBloat))
+							a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
+							a.applyActiveAssetPack(res.PackID)
+						})
+					}()
+				})
+			})
+			if statusMsg != "" {
+				ui.Text(statusMsg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+			}
+		})
 	})
 }
 
@@ -273,6 +485,7 @@ func (a *App) renderSettings() {
 								})
 							})
 							formRow("Custom Playmat", func() { a.renderFieldImagePicker(true) })
+							formRow("Opponent Half-Field (Split Board)", func() { a.renderSplitPlaymatP2Picker() })
 							// 1-Click Quick Presets discovered from textures/
 							if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
 								formRow(a.T("settings.quick_presets")+" (BG)", func() {
@@ -370,6 +583,9 @@ func (a *App) renderSettings() {
 									})
 								})
 							}
+							ui.Box().Style(s.Width(s.Fill), s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorBorder), s.Padding(theme.Sp3, 0, 0, 0)).Children(func() {
+								a.renderAssetPacksSection()
+							})
 						})
 
 						// Section 2: Audio Levels & Duel Rules
@@ -1103,6 +1319,8 @@ func (a *App) saveSettings() {
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
 	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()
+	a.Config.CustomPlaymatP2 = a.SetCustomPlaymatP2.Get()
+	a.Config.ActiveAssetPack = a.SetActiveAssetPack.Get()
 	a.Config.PlayerAvatar = a.SetPlayerAvatar.Get()
 	// EDOPro Client Quick Settings
 	a.Config.ShowScopeLabels = a.SetShowScopeLabels.Get()

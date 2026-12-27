@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -134,6 +135,8 @@ type ArtCache struct {
 	textures         map[string]*ui.Bitmap
 	fieldArt         map[uint32]*ui.Bitmap
 	fullArt          map[uint32]*ui.Bitmap
+	cutInArt         map[uint32]*ui.Bitmap
+	activePackDir    string
 	fullArtInflight  map[uint32]bool
 	inflight         map[uint32]bool
 	failed           map[uint32]time.Time
@@ -180,6 +183,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		textures:        make(map[string]*ui.Bitmap, 16),
 		fieldArt:        make(map[uint32]*ui.Bitmap),
 		fullArt:         make(map[uint32]*ui.Bitmap),
+		cutInArt:        make(map[uint32]*ui.Bitmap),
 		fullArtInflight: make(map[uint32]bool),
 		inflight:        make(map[uint32]bool),
 		failed:          make(map[uint32]time.Time),
@@ -668,7 +672,73 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 	return true
 }
 
-// SetCustomPlaymat loads a custom playmat image (PNG/JPG) and precomputes its 3D perspective projection.
+// SetAssetPackDir points ArtCache at an active lightweight asset pack directory
+// (<root>/packs/<name>/) for optional Ace Cut-In art and clears cached cut-in lookups.
+func (ac *ArtCache) SetAssetPackDir(packDir string) {
+	if ac == nil {
+		return
+	}
+	ac.mu.Lock()
+	ac.activePackDir = strings.TrimSpace(packDir)
+	ac.cutInArt = make(map[uint32]*ui.Bitmap)
+	ac.mu.Unlock()
+	ac.bumpVersion()
+}
+
+// CutInArt lazily loads an optional lightweight 2D Ace Monster Cut-In artwork
+// (transparent PNG/WebP or cropped JPG) from the active pack or textures/cutins/.
+// Returns nil when no cut-in image is installed for code.
+func (ac *ArtCache) CutInArt(code uint32) *ui.Bitmap {
+	if ac == nil || code == 0 {
+		return nil
+	}
+	ac.mu.Lock()
+	if bm, ok := ac.cutInArt[code]; ok {
+		ac.mu.Unlock()
+		return bm
+	}
+	packDir := ac.activePackDir
+	root := ac.root
+	ac.mu.Unlock()
+
+	codeStr := strconv.FormatUint(uint64(code), 10)
+	dirs := make([]string, 0, 3)
+	if packDir != "" {
+		dirs = append(dirs,
+			filepath.Join(packDir, "textures", "cutins"),
+			filepath.Join(packDir, "cutins"),
+		)
+	}
+	if root != "" {
+		dirs = append(dirs, filepath.Join(root, "textures", "cutins"))
+	}
+	var loaded *ui.Bitmap
+	for _, dir := range dirs {
+		for _, ext := range []string{".webp", ".png", ".jpg", ".jpeg"} {
+			p := filepath.Join(dir, codeStr+ext)
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			img, _, err := image.Decode(bytes.NewReader(raw))
+			if err != nil {
+				continue
+			}
+			loaded = ui.NewBitmap(img)
+			break
+		}
+		if loaded != nil {
+			break
+		}
+	}
+
+	ac.mu.Lock()
+	ac.cutInArt[code] = loaded
+	ac.mu.Unlock()
+	return loaded
+}
+
+// SetCustomPlaymat loads a custom playmat image (PNG/JPG/WebP) and precomputes its 3D perspective projection.
 func (ac *ArtCache) SetCustomPlaymat(path string) bool {
 	if path == "" {
 		ac.mu.Lock()
@@ -694,6 +764,92 @@ func (ac *ArtCache) SetCustomPlaymat(path string) bool {
 	ac.mu.Unlock()
 	ac.bumpVersion()
 	return true
+}
+
+// SetSplitPlaymat composites Master Duel-style dual half-fields (player bottom half p1Path
+// + opponent top half p2Path) with a smooth center seam before applying 3D perspective projection.
+func (ac *ArtCache) SetSplitPlaymat(p1Path, p2Path string) bool {
+	if p1Path == "" && p2Path == "" {
+		return ac.SetCustomPlaymat("")
+	}
+	if p2Path == "" {
+		return ac.SetCustomPlaymat(p1Path)
+	}
+	if p1Path == "" {
+		return ac.SetCustomPlaymat(p2Path)
+	}
+	raw1, err1 := os.ReadFile(p1Path)
+	raw2, err2 := os.ReadFile(p2Path)
+	if err1 != nil || err2 != nil {
+		if err1 == nil {
+			return ac.SetCustomPlaymat(p1Path)
+		}
+		if err2 == nil {
+			return ac.SetCustomPlaymat(p2Path)
+		}
+		return false
+	}
+	img1, _, err1 := image.Decode(bytes.NewReader(raw1))
+	img2, _, err2 := image.Decode(bytes.NewReader(raw2))
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	combined := CompositeSplitPlaymat(img1, img2, 960, 600)
+	flatBM := ui.NewBitmap(combined)
+	warped3D := ui.NewBitmap(WarpPlaymat3D(combined, 960, 600))
+	ac.mu.Lock()
+	ac.customPlaymat = flatBM
+	ac.customPlaymat3D = warped3D
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
+}
+
+// CompositeSplitPlaymat blends an opponent top-half field (topImg) and player bottom-half
+// field (bottomImg) into a single dstW x dstH RGBA image with a soft center seam.
+func CompositeSplitPlaymat(bottomImg, topImg image.Image, dstW, dstH int) *image.RGBA {
+	if dstW <= 0 {
+		dstW = 960
+	}
+	if dstH <= 0 {
+		dstH = 600
+	}
+	out := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	b1 := bottomImg.Bounds()
+	b2 := topImg.Bounds()
+	if b1.Dx() <= 0 || b1.Dy() <= 0 || b2.Dx() <= 0 || b2.Dy() <= 0 {
+		return out
+	}
+	seamHalf := float64(dstH) * 0.045
+	midY := float64(dstH) * 0.5
+	sampleRGBA := func(src image.Image, sb image.Rectangle, u, v float64) (r, g, b, a float64) {
+		sx := sb.Min.X + int(u*float64(sb.Dx()-1)+0.5)
+		sy := sb.Min.Y + int(v*float64(sb.Dy()-1)+0.5)
+		cr, cg, cb, ca := src.At(sx, sy).RGBA()
+		return float64(cr >> 8), float64(cg >> 8), float64(cb >> 8), float64(ca >> 8)
+	}
+	for y := 0; y < dstH; y++ {
+		v := float64(y) / float64(max(1, dstH-1))
+		blend := (float64(y) - (midY - seamHalf)) / (2 * seamHalf)
+		if blend < 0 {
+			blend = 0
+		} else if blend > 1 {
+			blend = 1
+		}
+		blend = blend * blend * (3 - 2*blend)
+		for x := 0; x < dstW; x++ {
+			u := float64(x) / float64(max(1, dstW-1))
+			r2, g2, b2c, a2 := sampleRGBA(topImg, b2, u, v)
+			r1, g1, b1c, a1 := sampleRGBA(bottomImg, b1, u, v)
+			out.SetRGBA(x, y, color.RGBA{
+				R: uint8(r2*(1-blend) + r1*blend + 0.5),
+				G: uint8(g2*(1-blend) + g1*blend + 0.5),
+				B: uint8(b2c*(1-blend) + b1c*blend + 0.5),
+				A: uint8(a2*(1-blend) + a1*blend + 0.5),
+			})
+		}
+	}
+	return out
 }
 
 // Playmat returns the flat custom playmat bitmap, or nil when using the default table.

@@ -35,7 +35,36 @@ const (
 	SFXShuffle       = "shuffle"
 	SFXSpecialSummon = "specialsummon"
 	SFXSummon        = "summon"
+
+	// Granular Master Duel-style SFX hooks (automatically fall back to standard EDOPro SFX if absent).
+	SFXSummonFusion   = "summon_fusion"
+	SFXSummonSynchro  = "summon_synchro"
+	SFXSummonXyz      = "summon_xyz"
+	SFXSummonLink     = "summon_link"
+	SFXSummonRitual   = "summon_ritual"
+	SFXSummonPendulum = "summon_pendulum"
+	SFXSummonBoss     = "summon_boss"
+	SFXChain          = "chain"
+	SFXChainHigh      = "chain_high"
+	SFXNegate         = "negate"
+	SFXLethal         = "lethal"
 )
+
+// sfxFallbackChain maps granular Master Duel-style SFX keys to standard EDOPro SFX
+// so users without a custom pack still hear crisp sound effects with zero silence.
+var sfxFallbackChain = map[string]string{
+	SFXSummonFusion:   SFXSpecialSummon,
+	SFXSummonSynchro:  SFXSpecialSummon,
+	SFXSummonXyz:      SFXSpecialSummon,
+	SFXSummonLink:     SFXSpecialSummon,
+	SFXSummonRitual:   SFXSpecialSummon,
+	SFXSummonPendulum: SFXSpecialSummon,
+	SFXSummonBoss:     SFXSpecialSummon,
+	SFXChainHigh:      SFXChain,
+	SFXChain:          SFXActivate,
+	SFXNegate:         SFXActivate,
+	SFXLethal:         SFXDamage,
+}
 
 // BGMCategory names matching EDOPro's sound/BGM/ subdirectories.
 type BGMCategory string
@@ -81,8 +110,9 @@ type Engine struct {
 	closed      bool
 	started     bool
 
-	custom      CustomAudioConfig
-	defaultSFX  map[string]string
+	custom       CustomAudioConfig
+	assetPackDir string
+	defaultSFX   map[string]string
 	sfxFiles    map[string]string
 	bgmFiles    map[BGMCategory][]string
 	sfxCache    map[string][]int16
@@ -244,6 +274,8 @@ func (e *Engine) startHardware() {
 }
 
 func (e *Engine) scanAssetsLocked() {
+	e.defaultSFX = make(map[string]string)
+	e.bgmFiles = make(map[BGMCategory][]string)
 	soundDir := filepath.Join(e.root, "sound")
 	if entries, err := os.ReadDir(soundDir); err == nil {
 		for _, ent := range entries {
@@ -339,8 +371,64 @@ func (e *Engine) scanAssetsLocked() {
 		}
 	}
 
+	// Scan active lightweight Asset Pack directory (<packDir>/sound/) at highest default priority
+	if e.assetPackDir != "" {
+		pSound := filepath.Join(e.assetPackDir, "sound")
+		if entries, err := os.ReadDir(pSound); err == nil {
+			for _, ent := range entries {
+				if ent.IsDir() {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(ent.Name()))
+				if !IsSupportedAudioExt(ext) {
+					continue
+				}
+				base := strings.ToLower(strings.TrimSuffix(ent.Name(), ext))
+				e.defaultSFX[base] = filepath.Join(pSound, ent.Name())
+			}
+		}
+		for _, cat := range cats {
+			dir := filepath.Join(pSound, "BGM", string(cat))
+			if entries, err := os.ReadDir(dir); err == nil {
+				var list []string
+				for _, ent := range entries {
+					if !ent.IsDir() && IsSupportedAudioExt(strings.ToLower(filepath.Ext(ent.Name()))) {
+						list = append(list, filepath.Join(dir, ent.Name()))
+					}
+				}
+				if len(list) > 0 {
+					sort.Strings(list)
+					// Pack BGM takes precedence for that category when present
+					e.bgmFiles[cat] = list
+				}
+			}
+		}
+	}
+
 	// Discover modular voicepacks under sound/voices/ and mods/*/sound/voices/
 	e.voicePacks = DiscoverVoicePacks(e.root)
+}
+
+// SetAssetPack switches the active lightweight asset pack audio overlay ("" = default audio)
+// and hot-reloads SFX/BGM without restarting the client.
+func (e *Engine) SetAssetPack(packDir string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.assetPackDir = strings.TrimSpace(packDir)
+	curCat := e.currentCat
+	e.scanAssetsLocked()
+	e.applyCustomOverridesLocked()
+	e.sfxCache = map[string][]int16{}
+	e.sfxLoading = map[string]bool{}
+	e.bgmCache = map[string][]int16{}
+	e.bgmOrder = nil
+	e.currentTrack = ""
+	e.mu.Unlock()
+	if curCat != BGMNone {
+		e.PlayBGM(curCat)
+	}
 }
 
 // Rescan reloads base sound assets, enabled mod overlay audio, and modular voicepacks.
@@ -891,16 +979,32 @@ func (e *Engine) PlaySFX(name string) {
 		e.mu.Unlock()
 		return
 	}
-	if pcm, ok := e.sfxCache[key]; ok {
-		e.enqueueVoiceLocked(pcm)
+	// Resolve granular Master Duel-style SFX keys through fallback chain when not installed.
+	resolveKey := key
+	var path string
+	var found bool
+	for depth := 0; depth < 4; depth++ {
+		if pcm, ok := e.sfxCache[resolveKey]; ok {
+			e.enqueueVoiceLocked(pcm)
+			e.mu.Unlock()
+			return
+		}
+		if p, ok := e.sfxFiles[resolveKey]; ok {
+			path = p
+			found = true
+			break
+		}
+		next, hasFallback := sfxFallbackChain[resolveKey]
+		if !hasFallback {
+			break
+		}
+		resolveKey = next
+	}
+	if !found || e.sfxLoading[resolveKey] {
 		e.mu.Unlock()
 		return
 	}
-	path, ok := e.sfxFiles[key]
-	if !ok || e.sfxLoading[key] {
-		e.mu.Unlock()
-		return
-	}
+	key = resolveKey
 	e.sfxLoading[key] = true
 	e.mu.Unlock()
 

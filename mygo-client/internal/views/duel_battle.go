@@ -107,7 +107,21 @@ func paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce, letha
 		return
 	}
 	if lethal {
-		battleGlow(p, ui.Point{X: cx, Y: cy}, 110*unit, col, 0.48*alpha)
+		flash := clamp01((0.35 - t) / 0.35)
+		if flash > 0 {
+			p.Fill(r, col.Alpha(0.16*flash), 0)
+		}
+		battleGlow(p, ui.Point{X: cx, Y: cy}, 130*unit, col, 0.56*alpha)
+		// Master Duel-style radial shatter rays on final blow
+		for i := 0; i < 10; i++ {
+			ang := float64(i)*math.Pi/5 + 0.18
+			inner := (24 + 40*t) * unit
+			outer := (72 + 120*easeSnappy(clamp01(t/0.45))) * unit
+			var rayPath ui.Path
+			rayPath.MoveTo(cx+float32(math.Cos(ang))*inner, cy+float32(math.Sin(ang))*inner).
+				LineTo(cx+float32(math.Cos(ang))*outer, cy+float32(math.Sin(ang))*outer)
+			p.StrokePath(&rayPath, 2.2, col.Alpha(0.75*alpha))
+		}
 	}
 	scale := 0.84 + 0.16*easeSnappy(clamp01(t/0.32)) + 0.10*float32(math.Sin(math.Pi*float64(clamp01(t/0.24))))
 	p.Transform(scaleAround(cx, cy, scale), draw)

@@ -1050,6 +1050,72 @@ func (dc *DuelController) Render() {
 	})
 }
 
+func (dc *DuelController) rejoinOnlineRoom() {
+	if dc == nil || dc.LastConfig.Mode != "online" {
+		return
+	}
+	cfg := dc.LastConfig
+	if dc.Session != nil && !cfg.IsSrvPro && cfg.GameID == 0 && dc.Session.Lobby.RoomID != 0 {
+		cfg.GameID = dc.Session.Lobby.RoomID
+		cfg.CreateRoom = nil
+	}
+	dc.Start(cfg)
+}
+
+func onlineRTTColor(rttMs int) s.Color {
+	switch {
+	case rttMs <= 0:
+		return theme.TextDim
+	case rttMs < 80:
+		return theme.StatusEmerald
+	case rttMs <= 160:
+		return theme.MillenniumGold
+	default:
+		return theme.DuelCrimson
+	}
+}
+
+func (dc *DuelController) renderOnlineNetHUD(st *duel.DuelState, compact bool) {
+	if st == nil || !st.IsOnline {
+		return
+	}
+	padV, padH := float32(3), float32(7)
+	fontSz := float32(11)
+	if compact {
+		padV, padH = 4, 8
+		fontSz = 11.5
+	}
+	if st.Disconnected {
+		ui.Box().Style(
+			s.Padding(padV, padH), s.Radius(6),
+			s.Background(theme.DuelCrimson.Alpha(0.18)),
+			s.BorderWidth(1), s.BorderColor(theme.DuelCrimson.Alpha(0.75)),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(theme.DuelCrimson.Alpha(0.32))),
+		).OnClick(func() {
+			dc.rejoinOnlineRoom()
+		}).Children(func() {
+			ui.Text("Rejoin").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.DuelCrimson))
+		})
+		return
+	}
+	if st.NetRTTMs <= 0 {
+		return
+	}
+	col := onlineRTTColor(st.NetRTTMs)
+	label := fmt.Sprintf("%dms", st.NetRTTMs)
+	if !compact && (st.NetTransport == "WS" || st.NetTransport == "WSS") {
+		label = fmt.Sprintf("%s %dms", st.NetTransport, st.NetRTTMs)
+	}
+	ui.Box().Style(
+		s.Padding(padV, padH), s.Radius(6),
+		s.Background(s.RGBA(18, 24, 40, 0.92)),
+		s.BorderWidth(1), s.BorderColor(col.Alpha(0.65)),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(col))
+	})
+}
+
 func (dc *DuelController) renderSurrenderConfirm() {
 	ui.Dialog(dc.ConfirmSurrender, func(panel ui.Element) {
 		styleDuelDialog(panel, 384)
@@ -1497,6 +1563,9 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 
 			// Practice mode toggles (Hand Test): Peek Opponent Hand / Take Over Opponent
 			dc.renderPracticeHUDToggles(true)
+
+			// Online Latency / Rejoin pill
+			dc.renderOnlineNetHUD(st, true)
 
 			// Online Turn Timer readout (STOC_TIME_LIMIT)
 			if st.TurnTimer[0] > 0 || st.TurnTimer[1] > 0 {
@@ -3902,6 +3971,9 @@ func (dc *DuelController) renderArenaControls(st *duel.DuelState) {
 
 		// Practice mode toggles (Hand Test): Peek Opponent Hand / Take Over Opponent
 		dc.renderPracticeHUDToggles(false)
+
+		// Online Latency / Rejoin pill
+		dc.renderOnlineNetHUD(st, false)
 
 		// Online Turn Timer readout (STOC_TIME_LIMIT)
 		if st.TurnTimer[0] > 0 || st.TurnTimer[1] > 0 {

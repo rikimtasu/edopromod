@@ -392,6 +392,11 @@ type App struct {
 	SetCustomBG           *ui.Signal[string]
 	SetCustomCover        *ui.Signal[string]
 	SetCustomPlaymat      *ui.Signal[string]
+	SetCustomPlaymatP2    *ui.Signal[string]
+	SetActiveAssetPack    *ui.Signal[string]
+	PackImportPath        *ui.Signal[string]
+	PackImportStatus      *ui.Signal[string]
+	AssetPacksVersion     *ui.Signal[int]
 	SetPlayerAvatar       *ui.Signal[string]
 	// EDOPro Quick Settings: Client
 	SetShowScopeLabels    *ui.Signal[bool]
@@ -892,6 +897,11 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetCustomBG:              ui.NewSignal(cfg.CustomBG),
 		SetCustomCover:           ui.NewSignal(cfg.CustomCover),
 		SetCustomPlaymat:         ui.NewSignal(cfg.CustomPlaymat),
+		SetCustomPlaymatP2:       ui.NewSignal(cfg.CustomPlaymatP2),
+		SetActiveAssetPack:       ui.NewSignal(cfg.ActiveAssetPack),
+		PackImportPath:           ui.NewSignal(""),
+		PackImportStatus:         ui.NewSignal(""),
+		AssetPacksVersion:        ui.NewSignal(0),
 		SetPlayerAvatar:          ui.NewSignal(cfg.PlayerAvatar),
 		SetShowScopeLabels:       ui.NewSignal(cfg.ShowScopeLabels),
 		SetHideArchetypes:        ui.NewSignal(cfg.HideArchetypes),
@@ -1003,10 +1013,30 @@ func NewApp(root string, dispatch func(func())) *App {
 	if cfg.CustomCover != "" {
 		a.Art.SetCustomCardBack(cfg.CustomCover)
 	}
-	if cfg.CustomPlaymat != "" {
+	if cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
+		a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2)
+	} else if cfg.CustomPlaymat != "" {
 		a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
 	} else if cfg.DisableAutoPlaymat && a.Art.Playmat() != nil {
 		a.Art.SetCustomPlaymat("")
+	}
+	if cfg.ActiveAssetPack != "" {
+		if pack, ok := data.FindAssetPack(root, cfg.ActiveAssetPack); ok {
+			if a.Audio != nil {
+				a.Audio.SetAssetPack(pack.Dir)
+			}
+			a.Art.SetAssetPackDir(pack.Dir)
+			if cfg.CustomPlaymat == "" && cfg.CustomPlaymatP2 == "" {
+				if pack.HasSplitField() {
+					a.Art.SetSplitPlaymat(pack.FieldP1Path, pack.FieldP2Path)
+				} else if pack.PlaymatPath != "" {
+					a.Art.SetCustomPlaymat(pack.PlaymatPath)
+				}
+			}
+			if cfg.CustomCover == "" && pack.SleevePath != "" {
+				a.Art.SetCustomCardBack(pack.SleevePath)
+			}
+		}
 	}
 	if cfg.PlayerAvatar != "" {
 		a.Art.SetCustomPlayerAvatar(cfg.PlayerAvatar)

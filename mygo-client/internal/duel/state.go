@@ -388,6 +388,9 @@ type DuelState struct {
 	CompatMode       bool
 	IsSrvPro         bool
 	SrvProVersion    uint16
+	NetRTTMs         int    // latest smoothed online round-trip latency in ms (0 = unknown)
+	NetTransport     string // "TCP", "WS", or "WSS"
+	Disconnected     bool   // true when the online connection dropped or failed
 
 	LP            [2]int
 	StartLP       int
@@ -458,6 +461,32 @@ type DuelState struct {
 	OnAudio func(sfx, bgmHint string)
 	// OnVisual is an optional callback triggered for GPU duel animations.
 	OnVisual func(ev VisualEvent)
+}
+
+// summonSFXForCard maps Special Summon card types and bosses to granular Master Duel-style
+// SFX keys (audio.Engine automatically falls back to specialsummon/summon when absent).
+func summonSFXForCard(base string, msgType uint8, cardType uint32, atk int32) string {
+	if msgType != MsgSpSummoning {
+		return base
+	}
+	switch {
+	case cardType&data.TypeFusion != 0:
+		return "summon_fusion"
+	case cardType&data.TypeSynchro != 0:
+		return "summon_synchro"
+	case cardType&data.TypeXyz != 0:
+		return "summon_xyz"
+	case cardType&data.TypeLink != 0:
+		return "summon_link"
+	case cardType&data.TypeRitual != 0:
+		return "summon_ritual"
+	case cardType&data.TypePendulum != 0:
+		return "summon_pendulum"
+	case atk >= 2500:
+		return "summon_boss"
+	default:
+		return base
+	}
 }
 
 func (s *DuelState) emitAudio(sfx, bgmHint string) {
@@ -1941,7 +1970,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.pendingMaterials = nil
 		s.pendingSummonMethod = ""
 		s.addSummonLogEvent(con, code, fmt.Sprintf("%s %s %s", s.PlayerNames[con], kind, name), method, mats)
-		s.emitAudio(sfx, "")
+		s.emitAudio(summonSFXForCard(sfx, msgType, cardType, atk), "")
 		s.emitVisual(VisualEvent{
 			Kind: vKind, Code: code, CardName: name, CardType: cardType, ATK: atk,
 			ToCon: con, ToLoc: uint32(wl.loc), ToSeq: int(wl.seq),
@@ -1984,7 +2013,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Name:   name,
 		})
 		s.AddLogEvent(LogChain, con, code, fmt.Sprintf("CL%d: %s activated %s", linkNo, s.PlayerNames[con], name))
-		s.emitAudio("activate", "")
+		chainSFX := "activate"
+		if linkNo >= 3 {
+			chainSFX = "chain_high"
+		} else if linkNo == 2 {
+			chainSFX = "chain"
+		}
+		s.emitAudio(chainSFX, "")
 		s.emitVisual(VisualEvent{
 			Kind: VisualChain, Code: code, CardName: name, LinkNo: linkNo,
 			ToCon: con, ToLoc: uint32(wl.loc), ToSeq: int(wl.seq),
@@ -2551,7 +2586,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		note := fmt.Sprintf("%s -%d LP", s.PlayerNames[p], val)
 		s.RecordLP(note)
 		s.AddLogEvent(LogLP, p, 0, fmt.Sprintf("%s -%d LP (%d)", s.PlayerNames[p], val, s.LP[p]))
-		s.emitAudio("damage", s.lpMoodHint())
+		dmgSFX := "damage"
+		if s.LP[p] <= 0 && val > 0 {
+			dmgSFX = "lethal"
+		}
+		s.emitAudio(dmgSFX, s.lpMoodHint())
 		s.emitVisual(VisualEvent{Kind: VisualDamage, ToCon: p, Amount: val})
 
 	case MsgRecover:
@@ -2574,7 +2613,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		note := fmt.Sprintf("%s paid %d LP", s.PlayerNames[p], val)
 		s.recordLP(note, true)
 		s.AddLogEvent(LogLP, p, 0, fmt.Sprintf("%s paid %d LP (%d)", s.PlayerNames[p], val, s.LP[p]))
-		s.emitAudio("damage", s.lpMoodHint())
+		dmgSFX := "damage"
+		if s.LP[p] <= 0 && val > 0 {
+			dmgSFX = "lethal"
+		}
+		s.emitAudio(dmgSFX, s.lpMoodHint())
 		s.emitVisual(VisualEvent{Kind: VisualDamage, ToCon: p, Amount: val})
 
 	case MsgLPUpdate:

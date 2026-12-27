@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -232,6 +233,9 @@ func (fx *DuelFX) paintCenterCard(p *ui.Painter, r ui.Rect, st *duel.DuelState, 
 		if t < 0.50 {
 			fade := clamp01(t/0.09) * clamp01((0.50-t)/0.13)
 			p.Fill(r, s.RGBA(3, 7, 16, 0.36*fade), 0)
+			if it.isBoss {
+				fx.paintAceCutInBackdrop(p, r, it, t, fade)
+			}
 			paintSummonAura(p, ui.Point{X: cx, Y: cy}, baseH, it, t, fade)
 			paintSummonCaption(p, r, it, baseH, clamp01((t-0.04)/0.07)*clamp01((0.43-t)/0.08))
 		}
@@ -284,6 +288,68 @@ func paintSummonCaption(p *ui.Painter, r ui.Rect, it fxEvent, h, alpha float32) 
 	p.Text(name, box.X+(w-name.Width)/2, box.Y+label.Height+8, theme.ColorInk.Alpha(alpha))
 }
 
+// paintAceCutInBackdrop draws a Master Duel-inspired diagonal slash ribbon, speed-lines,
+// and optional lightweight 2D Ace Cut-In artwork behind boss / Extra Deck summons.
+func (fx *DuelFX) paintAceCutInBackdrop(p *ui.Painter, r ui.Rect, it fxEvent, t, fade float32) {
+	if fade <= 0.02 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	cy := r.Y + r.H*0.48
+	bandH := clampFloat(r.H*0.26, 96, 210)
+	slide := (1 - easeSnappy(clamp01(t/0.18))) * 64
+	if it.ev.ToCon == 1 {
+		slide = -slide
+	}
+	band := ui.Rect{X: r.X - 32, Y: cy - bandH/2, W: r.W + 64, H: bandH}
+	drawRibbon := func() {
+		// Deep dark slate cut-in band with accent trim lines
+		p.Fill(band, s.RGBA(6, 10, 22, 0.78*fade), 0)
+		p.Fill(ui.Rect{X: band.X, Y: band.Y, W: band.W, H: 3}, it.accent.Alpha(0.92*fade), 0)
+		p.Fill(ui.Rect{X: band.X, Y: band.Y + band.H - 3, W: band.W, H: 3}, it.accent.Alpha(0.92*fade), 0)
+		// Dynamic horizontal speed-lines
+		for i := 0; i < 6; i++ {
+			frac := float32(i+1) / 7.0
+			ly := band.Y + band.H*frac
+			lx := r.X + float32(math.Mod(float64(t*900+float32(i)*190), float64(r.W+240))) - 180
+			lw := clampFloat(r.W*0.18, 90, 220)
+			p.Fill(ui.Rect{X: lx, Y: ly, W: lw, H: 1.6}, it.accent.Alpha(0.32*fade), 1)
+		}
+		// Optional lightweight 2D Ace Cut-In artwork (from active pack or textures/cutins/<code>.png)
+		if fx.art != nil && it.ev.Code != 0 {
+			if cutBM := fx.art.CutInArt(it.ev.Code); cutBM != nil {
+				cw, ch := cutBM.Size()
+				if cw > 0 && ch > 0 {
+					targetH := bandH * 1.42
+					targetW := targetH * float32(cw) / float32(ch)
+					imgX := r.X + r.W*0.5 - targetW*0.5 + slide*0.75
+					if it.ev.ToCon == 0 {
+						imgX = r.X + r.W*0.24 - targetW*0.5 + slide
+					} else {
+						imgX = r.X + r.W*0.76 - targetW*0.5 + slide
+					}
+					imgRect := ui.Rect{X: imgX, Y: cy - targetH*0.52, W: targetW, H: targetH}
+					srcRect := ui.Rect{W: float32(cw), H: float32(ch)}
+					p.ImageRegion(cutBM, srcRect, imgRect, ui.ImageOptions{Tint: s.RGBA(255, 255, 255, 0.90*fade)})
+				}
+			}
+		}
+		// Crisp ATK stamp on the opposite side of the ribbon
+		if it.ev.ATK > 0 {
+			atkLabel := p.ShapeText(fmt.Sprintf("ATK %d", it.ev.ATK), s.Of(s.Font(theme.UIFontMono), s.FontSize(clampFloat(bandH*0.17, 16, 26)), s.FontWeight(s.Bold), s.LetterSpacing(1.4)), 0)
+			ax := r.X + r.W*0.74 - atkLabel.Width*0.5 - slide*0.5
+			if it.ev.ToCon == 1 {
+				ax = r.X + r.W*0.26 - atkLabel.Width*0.5 - slide*0.5
+			}
+			p.Text(atkLabel, ax, cy-atkLabel.Height*0.5, it.accent.Alpha(0.92*fade))
+		}
+	}
+	angle := float32(-0.075)
+	if it.ev.ToCon == 1 {
+		angle = 0.075
+	}
+	p.Transform(rotateAround(r.X+r.W*0.5, cy, angle), drawRibbon)
+}
+
 // The arcs orbit behind the reveal. Their silhouettes differ by summon type;
 // they collapse before the card touches down so the destination stays visible.
 func paintSummonAura(p *ui.Painter, c ui.Point, h float32, it fxEvent, t, fade float32) {
@@ -300,14 +366,63 @@ func paintSummonAura(p *ui.Painter, c ui.Point, h float32, it fxEvent, t, fade f
 		col, second = s.Hex("#54D5FF"), s.Hex("#FF657B")
 	}
 	battleGlow(p, c, radius*1.45, it.accent, 0.75*fade)
-	if it.kindTag == "link" || it.kindTag == "ritual" {
-		sides := 6
-		if it.kindTag == "ritual" {
-			sides = 8
+
+	// Master Duel-inspired per-mechanic signature geometric sequences (~0 MB procedural GPU FX)
+	switch it.kindTag {
+	case "synchro":
+		// Expanding emerald tuning rings + star alignment flare rays
+		for ring := 0; ring < 3; ring++ {
+			rr := radius * (0.76 + 0.24*float32(ring) + 0.14*easeSnappy(clamp01(t*2.2)))
+			p.StrokePath(circlePath(c.X, c.Y, rr), 2.4-float32(ring)*0.4, col.Alpha((0.88-float32(ring)*0.22)*fade))
 		}
-		p.StrokePath(polygonPath(c.X, c.Y, radius*1.05, sides, float64(t)*1.8), 2, col.Alpha(0.78*fade))
-		p.StrokePath(polygonPath(c.X, c.Y, radius*0.98, sides, -float64(t)*1.8), 1, second.Alpha(0.55*fade))
+		for ray := 0; ray < 8; ray++ {
+			ang := float64(ray)*math.Pi/4 + float64(t)*1.2
+			p0 := ui.Point{X: c.X + float32(math.Cos(ang))*radius*0.68, Y: c.Y + float32(math.Sin(ang))*radius*0.68}
+			p1 := ui.Point{X: c.X + float32(math.Cos(ang))*radius*1.32, Y: c.Y + float32(math.Sin(ang))*radius*1.32}
+			var rayPath ui.Path
+			rayPath.MoveTo(p0.X, p0.Y).LineTo(p1.X, p1.Y)
+			p.StrokePath(&rayPath, 2.0, second.Alpha(0.72*fade))
+		}
+	case "xyz":
+		// Dark cosmic galaxy singularity + orbiting golden overlay-unit orbs spiraling inward
+		battleGlow(p, c, radius*0.92, s.RGBA(8, 10, 26, 1), 0.85*fade)
+		p.StrokePath(circlePath(c.X, c.Y, radius*1.04), 2.6, col.Alpha(0.92*fade))
+		p.StrokePath(circlePath(c.X, c.Y, radius*0.72), 1.6, second.Alpha(0.60*fade))
+		pull := 1.18 - 0.52*easeSnappy(clamp01(t/0.40))
+		for orb := 0; orb < 3; orb++ {
+			ang := float64(t)*7.5 + float64(orb)*(2*math.Pi/3)
+			ox := c.X + float32(math.Cos(ang))*radius*pull
+			oy := c.Y + float32(math.Sin(ang))*radius*pull*0.76
+			battleGlow(p, ui.Point{X: ox, Y: oy}, 11, col, 0.90*fade)
+			p.Fill(ui.Rect{X: ox - 4, Y: oy - 4, W: 8, H: 8}, second.Alpha(0.95*fade), 4)
+		}
+	case "link":
+		// Digital cyan circuit hexagon matrix + 8 directional Link Arrow chevrons
+		p.StrokePath(polygonPath(c.X, c.Y, radius*1.12, 6, float64(t)*1.6), 2.4, col.Alpha(0.88*fade))
+		p.StrokePath(polygonPath(c.X, c.Y, radius*0.96, 6, -float64(t)*1.6), 1.5, second.Alpha(0.65*fade))
+		for arrow := 0; arrow < 8; arrow++ {
+			ang := float64(arrow) * math.Pi / 4
+			ar := radius * (1.16 + 0.08*float32(math.Sin(float64(t)*14+float64(arrow))))
+			ax := c.X + float32(math.Cos(ang))*ar
+			ay := c.Y + float32(math.Sin(ang))*ar
+			p.Fill(ui.Rect{X: ax - 3.5, Y: ay - 3.5, W: 7, H: 7}, col.Alpha(0.90*fade), 2)
+		}
+	case "fusion":
+		// Counter-rotating dual-helix Polymerization vortex rings
+		p.StrokePath(circlePath(c.X, c.Y, radius*1.08), 2.2, col.Alpha(0.85*fade))
+		p.StrokePath(circlePath(c.X, c.Y, radius*0.86), 2.0, second.Alpha(0.75*fade))
+	case "ritual":
+		// Arcane sapphire octagon sigil + inner rotated ritual star
+		p.StrokePath(polygonPath(c.X, c.Y, radius*1.10, 8, float64(t)*1.5), 2.3, col.Alpha(0.88*fade))
+		p.StrokePath(polygonPath(c.X, c.Y, radius*0.92, 8, -float64(t)*1.5+math.Pi/8), 1.5, second.Alpha(0.62*fade))
+	case "pendulum":
+		// Dual cyan & rose scale beacons
+		leftPt := ui.Point{X: c.X - radius*0.98, Y: c.Y}
+		rightPt := ui.Point{X: c.X + radius*0.98, Y: c.Y}
+		battleGlow(p, leftPt, radius*0.42, col, 0.72*fade)
+		battleGlow(p, rightPt, radius*0.42, second, 0.72*fade)
 	}
+
 	for i := 0; i < 2; i++ {
 		direction := float64(1 - 2*i)
 		color := col
