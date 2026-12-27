@@ -203,6 +203,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 			_ = a.SetUILang.Get()
 			psctMode := a.InspectorPSCT.Get()
 			readerMode := a.InspectorReader != nil && a.InspectorReader.Get()
+			rulingsMode := a.InspectorRulings != nil && a.InspectorRulings.Get()
 			card := a.InspectedCard.Get()
 			if card == nil {
 				return
@@ -242,7 +243,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 							).OnClick(func() {
 								a.OpenCardArtLightbox(card.ID)
 							}).Children(func() {
-								ui.Image(bm).Fit(ui.Contain).Style(s.Width(96), s.Height(140), s.Radius(4))
+								ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(96), s.Height(140), s.Radius(4))
 							})
 							if lim < 3 {
 								ui.Box().Style(s.Position(s.Absolute), s.Left(5), s.Top(5)).Children(func() {
@@ -442,41 +443,64 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 
 					ui.Divider()
 
-					// PSCT / Raw Header + Clause Legend
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-						if psctMode {
+					// Alternate artworks switcher (shown whenever card has 2+ same-name prints)
+					a.renderAlternateArtsStrip(card, false)
+
+					// PSCT / Reader / Raw / Rulings Header + Clause Legend
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(4)).Children(func() {
+						if rulingsMode {
+							ui.Text(a.T("card.rulings")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						} else if psctMode && !readerMode {
 							ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 								renderLegendDot(a.T("card.condition"), psctCondColor)
 								renderLegendDot(a.T("card.cost"), psctCostColor)
 								renderLegendDot(a.T("card.effect"), psctEffColor)
 							})
+						} else if readerMode {
+							ui.Text("Reader").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 						} else {
 							ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 						}
 
 						ui.Row().Style(s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(2), s.Gap(2), s.Shrink(0)).Children(func() {
-							renderModeChip(a.T("card.psct"), psctMode && !readerMode, func() {
+							renderModeChip(a.T("card.psct"), psctMode && !readerMode && !rulingsMode, func() {
 								a.InspectorPSCT.Set(true)
 								if a.InspectorReader != nil {
 									a.InspectorReader.Set(false)
 								}
+								if a.InspectorRulings != nil {
+									a.InspectorRulings.Set(false)
+								}
 							})
-							renderModeChip("Reader", readerMode, func() {
+							renderModeChip("Reader", readerMode && !rulingsMode, func() {
 								if a.InspectorReader != nil {
 									a.InspectorReader.Set(true)
 								}
+								if a.InspectorRulings != nil {
+									a.InspectorRulings.Set(false)
+								}
 							})
-							renderModeChip(a.T("card.raw"), !psctMode && !readerMode, func() {
+							renderModeChip(a.T("card.raw"), !psctMode && !readerMode && !rulingsMode, func() {
 								a.InspectorPSCT.Set(false)
 								if a.InspectorReader != nil {
 									a.InspectorReader.Set(false)
+								}
+								if a.InspectorRulings != nil {
+									a.InspectorRulings.Set(false)
+								}
+							})
+							renderModeChip(a.T("card.rulings"), rulingsMode, func() {
+								if a.InspectorRulings != nil {
+									a.InspectorRulings.Set(true)
 								}
 							})
 						})
 					})
 
-					// Effect Body (Structured PSCT Analyzer, Clean Text-Only Reader w/ Keyword Badges, or Raw text)
-					if readerMode {
+					// Effect Body (Official Rulings & Q&A, Structured PSCT Analyzer, Reader, or Raw text)
+					if rulingsMode {
+						a.renderCardRulingsPanel(card, false, nil)
+					} else if readerMode {
 						pend, mainEff := card.SplitDescription()
 						lowTxt := strings.ToLower(card.Desc)
 						var kwTags []string
@@ -988,7 +1012,7 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 				})
 			}
 			artBox.Children(func() {
-				ui.Image(bm).Fit(ui.Contain).Style(s.Width(artW), s.Height(artH), s.Radius(4))
+				ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(artW), s.Height(artH), s.Radius(4))
 			})
 
 			if card == nil {
@@ -1060,11 +1084,14 @@ func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldC
 	}
 	analysis := data.AnalyzeCard(card, a.GetDB())
 	psctMode := a.InspectorPSCT.Get()
+	rulingsMode := a.InspectorRulings != nil && a.InspectorRulings.Get()
 
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(5)).Children(func() {
-		// Compact PSCT | Raw bar
+		// Compact PSCT | Raw | Rulings bar
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Shrink(0)).Children(func() {
-			if psctMode {
+			if rulingsMode {
+				ui.Text(a.T("card.rulings")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			} else if psctMode {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					renderLegendDot(a.T("card.condition"), psctCondColor)
 					renderLegendDot(a.T("card.cost"), psctCostColor)
@@ -1074,15 +1101,60 @@ func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldC
 				ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 			}
 			ui.Row().Style(s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(2), s.Gap(2), s.Shrink(0)).Children(func() {
-				renderModeChip("PSCT", psctMode, func() { a.InspectorPSCT.Set(true) })
-				renderModeChip("Raw", !psctMode, func() { a.InspectorPSCT.Set(false) })
+				renderModeChip("PSCT", psctMode && !rulingsMode, func() {
+					a.InspectorPSCT.Set(true)
+					if a.InspectorRulings != nil {
+						a.InspectorRulings.Set(false)
+					}
+				})
+				renderModeChip("Raw", !psctMode && !rulingsMode, func() {
+					a.InspectorPSCT.Set(false)
+					if a.InspectorRulings != nil {
+						a.InspectorRulings.Set(false)
+					}
+				})
+				renderModeChip(a.T("card.rulings"), rulingsMode, func() {
+					if a.InspectorRulings != nil {
+						a.InspectorRulings.Set(true)
+					}
+				})
 			})
 		})
 
 		// Scrollable effect text (fills all remaining vertical space on the left rail!)
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-				if psctMode {
+				if rulingsMode {
+					var boardCards []*data.Card
+					if dc.Session != nil && dc.Session.State != nil && a.GetDB() != nil {
+						db := a.GetDB()
+						st := dc.Session.State
+						for p := 0; p < 2; p++ {
+							for _, mz := range st.MZone[p] {
+								if mz != nil && mz.Code != 0 && mz.IsFaceUp() {
+									if c := db.Cards[mz.Code]; c != nil {
+										boardCards = append(boardCards, c)
+									}
+								}
+							}
+							for _, sz := range st.SZone[p] {
+								if sz != nil && sz.Code != 0 && sz.IsFaceUp() {
+									if c := db.Cards[sz.Code]; c != nil {
+										boardCards = append(boardCards, c)
+									}
+								}
+							}
+						}
+						for _, ch := range st.ChainStack {
+							if ch.Code != 0 {
+								if c := db.Cards[ch.Code]; c != nil {
+									boardCards = append(boardCards, c)
+								}
+							}
+						}
+					}
+					a.renderCardRulingsPanel(card, true, boardCards)
+				} else if psctMode {
 					a.renderPSCTAnalysis(analysis, false)
 				} else {
 					pend, mainEff := card.SplitDescription()
@@ -1150,7 +1222,7 @@ func (dc *DuelController) renderDuelCardInspector(card *data.Card, fc *duel.Fiel
 				s.Background(theme.ColorCanvas),
 				s.Shrink(0),
 			).Children(func() {
-				ui.Image(a.Art.Get(card.ID)).Fit(ui.Contain).Style(s.Width(72), s.Height(105), s.Radius(3))
+				ui.Image(a.Art.Get(card.ID)).Fit(a.cardArtFit()).Style(s.Width(72), s.Height(105), s.Radius(3))
 			})
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {

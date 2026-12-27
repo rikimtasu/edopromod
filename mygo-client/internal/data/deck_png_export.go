@@ -129,11 +129,18 @@ func drawPill(dst *image.RGBA, f font.Face, x, y int, text string, bg, border, f
 	return w
 }
 
-// ExportDeckPNG renders a shareable infographic PNG of the deck:
-// top header banner (deck name, banlist, legality, M/S/T & Extra breakdown),
-// Main/Extra/Side visual card grids with section headers and numeric banlist badges,
-// and a right-side grouped card list with copy counts and names.
+// ExportDeckPNG renders a shareable infographic PNG of the deck using OCG or TCG artwork.
 func ExportDeckPNG(d *Deck, db *CardDB, bl *Banlist, root string, preferOCG bool, outPath string) (string, error) {
+	style := ArtStyleTCG
+	if preferOCG {
+		style = ArtStyleOCG
+	}
+	return ExportDeckPNGWithStyle(d, db, bl, root, style, outPath)
+}
+
+// ExportDeckPNGWithStyle renders a shareable infographic PNG of the deck using the unified
+// CardArtStyle (matching overlays, WebP cache, SC/YGOPro/OCG/TCG, and Artwork crop mode).
+func ExportDeckPNGWithStyle(d *Deck, db *CardDB, bl *Banlist, root string, style CardArtStyle, outPath string) (string, error) {
 	if d == nil {
 		return "", fmt.Errorf("deck is nil")
 	}
@@ -364,7 +371,7 @@ func ExportDeckPNG(d *Deck, db *CardDB, bl *Banlist, root string, preferOCG bool
 		if im, ok := scaledCache[id]; ok {
 			return im
 		}
-		src := decodeCardArtFromDisk(root, id, preferOCG)
+		src := DecodeCardArtImage(root, id, style)
 		var out *image.RGBA
 		if src != nil {
 			out = scaleImageBilinear(src, cardW, cardH)
@@ -489,32 +496,6 @@ func ExportDeckPNG(d *Deck, db *CardDB, bl *Banlist, root string, preferOCG bool
 		return "", err
 	}
 	return outPath, nil
-}
-
-func decodeCardArtFromDisk(root string, id uint32, preferOCG bool) image.Image {
-	if root == "" || id == 0 {
-		return nil
-	}
-	ocgJpg := filepath.Join(root, "pics", "ocg", fmt.Sprintf("%d.jpg", id))
-	ocgPng := filepath.Join(root, "pics", "ocg", fmt.Sprintf("%d.png", id))
-	stdJpg := filepath.Join(root, "pics", fmt.Sprintf("%d.jpg", id))
-	stdPng := filepath.Join(root, "pics", fmt.Sprintf("%d.png", id))
-	paths := []string{stdJpg, stdPng, ocgJpg, ocgPng}
-	if preferOCG {
-		paths = []string{ocgJpg, ocgPng, stdJpg, stdPng}
-	}
-	for _, p := range paths {
-		f, err := os.Open(p)
-		if err != nil {
-			continue
-		}
-		img, _, err := image.Decode(f)
-		_ = f.Close()
-		if err == nil && img != nil {
-			return img
-		}
-	}
-	return nil
 }
 
 func scaleImageBilinear(src image.Image, dstW, dstH int) *image.RGBA {

@@ -179,6 +179,13 @@ type App struct {
 	SelectedBanlist      *ui.Signal[string]
 	InspectedCard        *ui.Signal[*data.Card]
 	InspectorPSCT        *ui.Signal[bool]
+	InspectorRulings     *ui.Signal[bool]
+	RulingCompareCard    *ui.Signal[*data.Card]
+	RulingStateRev       *ui.Signal[int]
+	Rulings              *data.RulingClient
+	rulingMu             sync.Mutex
+	rulingStates         map[string]*rulingFetchState
+	interactionStates    map[string]*interactionFetchState
 	DeckCanUndo          *ui.Signal[bool]
 	DeckCanRedo          *ui.Signal[bool]
 	deckUndoStack        []deckSnapshot
@@ -359,6 +366,7 @@ type App struct {
 	SetLanguage           *ui.Signal[string]
 	Languages             *ui.Signal[[]string]
 	SetPreferOCG          *ui.Signal[bool]
+	SetCardArtStyle       *ui.Signal[string]
 	SetEnableSound        *ui.Signal[bool]
 	SetEnableMusic        *ui.Signal[bool]
 	SetSoundVol           *ui.Signal[float64]
@@ -594,7 +602,8 @@ func NewApp(root string, dispatch func(func())) *App {
 	a := &App{
 		Root:     root,
 		Config:   cfg,
-		Art:      data.NewArtCache(root, cfg.PreferOCGArt, dispatch),
+		Art:      data.NewArtCacheWithStyle(root, cfg.CardArtStyle, cfg.Language, dispatch),
+		Rulings:  data.NewRulingClient(root),
 		Audio:    eng,
 		DeckOpt:  deckopt.NewRunner(root),
 		Dispatch: dispatch,
@@ -681,6 +690,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		SelectedBanlist:      ui.NewSignal("N/A (Unlimited)"),
 		InspectedCard:        ui.NewSignal[*data.Card](nil),
 		InspectorPSCT:        ui.NewSignal(true),
+		InspectorRulings:     ui.NewSignal(false),
+		RulingCompareCard:    ui.NewSignal[*data.Card](nil),
+		RulingStateRev:       ui.NewSignal(0),
 		DeckCanUndo:          ui.NewSignal(false),
 		DeckCanRedo:          ui.NewSignal(false),
 		OddsOpen:             ui.NewSignal(false),
@@ -850,6 +862,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetLanguage:              ui.NewSignal(cfg.Language),
 		Languages:                newSliceSignal(data.ListLanguages(root)),
 		SetPreferOCG:             ui.NewSignal(cfg.PreferOCGArt),
+		SetCardArtStyle:          ui.NewSignal(data.CardArtStyleLabel(cfg.CardArtStyle)),
 		SetEnableSound:           ui.NewSignal(cfg.EnableSound),
 		SetEnableMusic:           ui.NewSignal(cfg.EnableMusic),
 		SetSoundVol:              ui.NewSignal(cfg.SoundVolume),

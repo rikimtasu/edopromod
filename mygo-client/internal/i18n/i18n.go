@@ -154,6 +154,7 @@ var catalog = map[string]map[string]string{
 		"settings.nickname":             "Nickname",
 		"settings.card_language":        "Card Language",
 		"settings.prefer_ocg_art":       "Prefer OCG Card Art",
+		"settings.card_art_style":       "Card Art Style",
 		"settings.show_fps":             "Show FPS Overlay",
 		"settings.vsync":                "VSync",
 		"settings.custom_bg":            "Custom Background",
@@ -243,6 +244,8 @@ var catalog = map[string]map[string]string{
 
 		// Solo & Puzzles
 		"solo.bot_duel":        "Bot Duel",
+		"solo.tower_count":     "PvE Tower (%d/10)",
+		"solo.tower_title":     "PvE Tower",
 		"solo.puzzles":         "Puzzles",
 		"solo.puzzles_count":   "Puzzles (%d)",
 		"solo.title":           "Solo duel",
@@ -424,6 +427,11 @@ var catalog = map[string]map[string]string{
 		// Card Display / PSCT Analyzer
 		"card.psct":                 "PSCT",
 		"card.raw":                  "Raw",
+		"card.rulings":              "Rulings",
+		"card.alt_arts":             "Alternate Arts",
+		"card.swap_art":             "Swap Art in Deck",
+		"card.official_db":          "Official DB",
+		"card.compare_ruling":       "Compare vs Card",
 		"card.condition":            "Condition",
 		"card.cost":                 "Cost / Target",
 		"card.effect":               "Effect",
@@ -740,6 +748,7 @@ var catalog = map[string]map[string]string{
 		"settings.nickname":             "ニックネーム",
 		"settings.card_language":        "カード言語",
 		"settings.prefer_ocg_art":       "OCG カードイラスト優先",
+		"settings.card_art_style":       "カードイラスト表示",
 		"settings.show_fps":             "FPS 表示",
 		"settings.vsync":                "垂直同期 (VSync)",
 		"settings.custom_bg":            "カスタム背景",
@@ -829,6 +838,8 @@ var catalog = map[string]map[string]string{
 
 		// Solo & Puzzles
 		"solo.bot_duel":        "Bot 対戦",
+		"solo.tower_count":     "PvE タワー (%d/10)",
+		"solo.tower_title":     "PvE テーマタワー",
 		"solo.puzzles":         "詰めデュエル",
 		"solo.puzzles_count":   "詰めデュエル (%d)",
 		"solo.title":           "ソロ Bot 対戦",
@@ -1010,6 +1021,11 @@ var catalog = map[string]map[string]string{
 		// Card Display / PSCT Analyzer
 		"card.psct":                 "構造表示",
 		"card.raw":                  "原文",
+		"card.rulings":              "裁定・Q&A",
+		"card.alt_arts":             "イラスト違い",
+		"card.swap_art":             "デッキ絵柄を切替",
+		"card.official_db":          "公式DB",
+		"card.compare_ruling":       "2枚裁定を比較",
 		"card.condition":            "発動条件",
 		"card.cost":                 "コスト・対象",
 		"card.effect":               "効果処理",
@@ -1326,6 +1342,7 @@ var catalog = map[string]map[string]string{
 		"settings.nickname":             "昵称",
 		"settings.card_language":        "卡片语言",
 		"settings.prefer_ocg_art":       "优先使用 OCG 卡图",
+		"settings.card_art_style":       "卡图显示风格",
 		"settings.show_fps":             "显示 FPS 帧率",
 		"settings.vsync":                "垂直同步 (VSync)",
 		"settings.custom_bg":            "自定义背景",
@@ -1415,6 +1432,8 @@ var catalog = map[string]map[string]string{
 
 		// Solo & Puzzles
 		"solo.bot_duel":        "人机对战",
+		"solo.tower_count":     "PvE 爬塔 (%d/10)",
+		"solo.tower_title":     "PvE 主题爬塔",
 		"solo.puzzles":         "残局解谜",
 		"solo.puzzles_count":   "残局解谜 (%d)",
 		"solo.title":           "单人人机对战",
@@ -1596,6 +1615,11 @@ var catalog = map[string]map[string]string{
 		// Card Display / PSCT Analyzer
 		"card.psct":                 "结构解析",
 		"card.raw":                  "原文",
+		"card.rulings":              "裁定 / Q&A",
+		"card.alt_arts":             "同名异画",
+		"card.swap_art":             "替换卡组卡图",
+		"card.official_db":          "官方数据库",
+		"card.compare_ruling":       "双卡互动裁定",
 		"card.condition":            "发动条件",
 		"card.cost":                 "代价 / 对象",
 		"card.effect":               "效果处理",

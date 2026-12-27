@@ -424,9 +424,9 @@ func StartLocalSoloWithOptions(
 			botDisplayName = "CPU P2"
 		}
 	} else if opts.DualControl {
-		botDisplayName = "P2 (左右互搏)"
+		botDisplayName = "Player 2 (Dual-Control)"
 	} else if opts.PassOnlyWall {
-		botDisplayName = "Practice Wall (木桩)"
+		botDisplayName = "Practice Wall (Pass-Only)"
 	} else if !useEDOPBot {
 		botDisplayName = "CPU"
 	} else if opts.CasualAI {

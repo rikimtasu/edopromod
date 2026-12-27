@@ -13,11 +13,101 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// CardArtStyle controls the unified artwork source and presentation across all views,
+// field backdrops, lightboxes, and deck PNG exports.
+type CardArtStyle string
+
+const (
+	ArtStyleAuto    CardArtStyle = "auto"    // Follow card language (JA→OCG, ZH→SC, EN→TCG)
+	ArtStyleOCG     CardArtStyle = "ocg"     // OCG (Japanese) card frame & artwork
+	ArtStyleTCG     CardArtStyle = "tcg"     // TCG (English) card frame & artwork
+	ArtStyleSC      CardArtStyle = "sc"      // Simplified Chinese (SC / 百鸽) card art
+	ArtStyleYGOPro  CardArtStyle = "ygopro"  // YGOPro community unified card art
+	ArtStyleArtwork CardArtStyle = "artwork" // Borderless full/cropped card illustration
+)
+
+// AllCardArtStyles returns the selectable unified card art styles in UI order.
+func AllCardArtStyles() []CardArtStyle {
+	return []CardArtStyle{
+		ArtStyleAuto,
+		ArtStyleOCG,
+		ArtStyleTCG,
+		ArtStyleSC,
+		ArtStyleYGOPro,
+		ArtStyleArtwork,
+	}
+}
+
+// ParseCardArtStyle normalizes a persisted or user-supplied art style string.
+func ParseCardArtStyle(raw string) CardArtStyle {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case s == "" || s == string(ArtStyleAuto) || strings.HasPrefix(s, "auto"):
+		return ArtStyleAuto
+	case s == string(ArtStyleOCG) || strings.HasPrefix(s, "ocg") || strings.Contains(s, "japan"):
+		return ArtStyleOCG
+	case s == string(ArtStyleTCG) || strings.HasPrefix(s, "tcg") || strings.Contains(s, "english"):
+		return ArtStyleTCG
+	case s == string(ArtStyleSC) || strings.Contains(s, "chinese") || strings.Contains(s, "简体"):
+		return ArtStyleSC
+	case s == string(ArtStyleYGOPro) || strings.Contains(s, "ygopro"):
+		return ArtStyleYGOPro
+	case s == string(ArtStyleArtwork) || strings.Contains(s, "artwork") || strings.Contains(s, "full art") || strings.Contains(s, "crop"):
+		return ArtStyleArtwork
+	default:
+		return ArtStyleAuto
+	}
+}
+
+// ResolveCardArtStyle resolves ArtStyleAuto against the active card language.
+func ResolveCardArtStyle(style CardArtStyle, cardLang string) CardArtStyle {
+	style = ParseCardArtStyle(string(style))
+	if style != ArtStyleAuto {
+		return style
+	}
+	if IsJapaneseLang(cardLang) {
+		return ArtStyleOCG
+	}
+	if IsChineseLang(cardLang) {
+		return ArtStyleSC
+	}
+	return ArtStyleTCG
+}
+
+// CardArtStyleLabel returns a human-readable UI label for a CardArtStyle.
+func CardArtStyleLabel(style CardArtStyle) string {
+	switch ParseCardArtStyle(string(style)) {
+	case ArtStyleOCG:
+		return "OCG (Japanese)"
+	case ArtStyleTCG:
+		return "TCG (English)"
+	case ArtStyleSC:
+		return "Simplified Chinese (SC)"
+	case ArtStyleYGOPro:
+		return "YGOPro"
+	case ArtStyleArtwork:
+		return "Full Artwork (Cropped)"
+	default:
+		return "Auto (Follow Language)"
+	}
+}
+
+// CardArtStyleLabels returns display labels matching AllCardArtStyles().
+func CardArtStyleLabels() []string {
+	styles := AllCardArtStyles()
+	out := make([]string, len(styles))
+	for i, st := range styles {
+		out[i] = CardArtStyleLabel(st)
+	}
+	return out
+}
 
 const (
 	defaultArtCacheCap = 512
@@ -25,13 +115,16 @@ const (
 	artBumpDebounce    = 32 * time.Millisecond
 )
 
-// ArtCache asynchronously loads & caches card artwork bitmaps from ./pics/ocg/ and ./pics/,
-// with LRU eviction, debounced UI redraw batching, failed-lookup TTL, and optional HTTP download.
+// ArtCache asynchronously loads & caches card artwork bitmaps using a unified CardArtStyle
+// pipeline across overlays, local folders, CDN fallbacks, full-art crops, and field backdrops.
 type ArtCache struct {
-	root         string
-	preferOCG    bool
-	allowNetwork bool
-	client       *http.Client
+	root           string
+	preferOCG      bool
+	artStyle       CardArtStyle
+	effectiveStyle CardArtStyle
+	cardLang       string
+	allowNetwork   bool
+	client         *http.Client
 
 	mu               sync.Mutex
 	maxEntries       int
@@ -61,9 +154,23 @@ type ArtCache struct {
 
 // NewArtCache initializes a card art cache rooted at the EDOProMod asset root.
 func NewArtCache(root string, preferOCG bool, dispatch func(func())) *ArtCache {
+	style := ArtStyleTCG
+	if preferOCG {
+		style = ArtStyleOCG
+	}
+	return NewArtCacheWithStyle(root, style, "English", dispatch)
+}
+
+// NewArtCacheWithStyle initializes a card art cache with an explicit unified CardArtStyle.
+func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, dispatch func(func())) *ArtCache {
+	normStyle := ParseCardArtStyle(string(style))
+	eff := ResolveCardArtStyle(normStyle, cardLang)
 	ac := &ArtCache{
 		root:            root,
-		preferOCG:       preferOCG,
+		preferOCG:       eff == ArtStyleOCG,
+		artStyle:        normStyle,
+		effectiveStyle:  eff,
+		cardLang:        cardLang,
 		allowNetwork:    true,
 		client:          &http.Client{Timeout: 8 * time.Second},
 		maxEntries:      defaultArtCacheCap,
@@ -175,13 +282,43 @@ func (ac *ArtCache) isFailedRecentlyLocked(id uint32, now time.Time) bool {
 	return true
 }
 
-func (ac *ArtCache) SetPreferOCG(prefer bool) {
+// ArtStyle returns the configured CardArtStyle (which may be ArtStyleAuto).
+func (ac *ArtCache) ArtStyle() CardArtStyle {
 	ac.mu.Lock()
-	changed := ac.preferOCG != prefer
-	ac.preferOCG = prefer
-	if changed {
+	defer ac.mu.Unlock()
+	return ac.artStyle
+}
+
+// EffectiveStyle returns the resolved concrete CardArtStyle currently driving all art display.
+func (ac *ArtCache) EffectiveStyle() CardArtStyle {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	if ac.effectiveStyle == "" {
+		if ac.preferOCG {
+			return ArtStyleOCG
+		}
+		return ArtStyleTCG
+	}
+	return ac.effectiveStyle
+}
+
+// SetArtStyle updates the unified CardArtStyle (and card language for ArtStyleAuto),
+// invalidating all cached card, field, and full-art bitmaps if the effective style changed.
+func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
+	normStyle := ParseCardArtStyle(string(style))
+	eff := ResolveCardArtStyle(normStyle, cardLang)
+	ac.mu.Lock()
+	changed := ac.artStyle != normStyle || ac.effectiveStyle != eff || ac.cardLang != cardLang
+	effChanged := ac.effectiveStyle != eff
+	ac.artStyle = normStyle
+	ac.effectiveStyle = eff
+	ac.cardLang = cardLang
+	ac.preferOCG = eff == ArtStyleOCG
+	if effChanged {
 		ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
 		ac.fieldArt = make(map[uint32]*ui.Bitmap)
+		ac.fullArt = make(map[uint32]*ui.Bitmap)
+		ac.fullArtInflight = make(map[uint32]bool)
 		ac.lruOrder.Init()
 		ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
 		ac.failed = make(map[uint32]time.Time)
@@ -192,9 +329,16 @@ func (ac *ArtCache) SetPreferOCG(prefer bool) {
 	}
 }
 
-// FieldArt lazily loads and caches local field-spell backdrop art from pics/field/
-// (and pics/ocg/field/ when OCG artwork is preferred). A nil result is cached too,
-// keeping missing assets from causing repeated disk reads during duel redraws.
+func (ac *ArtCache) SetPreferOCG(prefer bool) {
+	if prefer {
+		ac.SetArtStyle(ArtStyleOCG, ac.cardLang)
+	} else {
+		ac.SetArtStyle(ArtStyleTCG, ac.cardLang)
+	}
+}
+
+// FieldArt lazily loads and caches local field-spell backdrop art across mod overlays,
+// pics/ocg/field/, pics/field/, and neos-assets/fields/ following the unified art style.
 func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 	if code == 0 {
 		return nil
@@ -205,30 +349,35 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 		ac.mu.Unlock()
 		return bm
 	}
-	preferOCG := ac.preferOCG
+	effStyle := ac.effectiveStyle
 	ac.mu.Unlock()
 
-	neosWebP := filepath.Join(ac.root, "neos-assets", "fields", fmt.Sprintf("%d.webp", code))
-	paths := []string{
-		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
-		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
-		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.webp", code)),
-		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
-		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
-		filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.webp", code)),
-		neosWebP,
-	}
-	if preferOCG {
-		paths = []string{
-			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
-			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
-			filepath.Join(ac.root, "pics", "ocg", "field", fmt.Sprintf("%d.webp", code)),
-			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", code)),
-			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", code)),
-			filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.webp", code)),
-			neosWebP,
+	preferOCG := effStyle == ArtStyleOCG || effStyle == ArtStyleSC || effStyle == ArtStyleYGOPro
+	var paths []string
+	appendRoot := func(base string) {
+		ocgPaths := []string{
+			filepath.Join(base, "pics", "ocg", "field", fmt.Sprintf("%d.png", code)),
+			filepath.Join(base, "pics", "ocg", "field", fmt.Sprintf("%d.jpg", code)),
+			filepath.Join(base, "pics", "ocg", "field", fmt.Sprintf("%d.webp", code)),
 		}
+		stdPaths := []string{
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.png", code)),
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.jpg", code)),
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.webp", code)),
+		}
+		if preferOCG {
+			paths = append(paths, ocgPaths...)
+			paths = append(paths, stdPaths...)
+		} else {
+			paths = append(paths, stdPaths...)
+			paths = append(paths, ocgPaths...)
+		}
+		paths = append(paths, filepath.Join(base, "neos-assets", "fields", fmt.Sprintf("%d.webp", code)))
 	}
+	for _, ov := range EnabledOverlayDirs(ac.root) {
+		appendRoot(ov)
+	}
+	appendRoot(ac.root)
 
 	var bm *ui.Bitmap
 	for _, path := range paths {
@@ -247,7 +396,7 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 	}
 
 	ac.mu.Lock()
-	if ac.preferOCG != preferOCG {
+	if ac.effectiveStyle != effStyle {
 		ac.mu.Unlock()
 		return ac.FieldArt(code)
 	}
@@ -266,9 +415,9 @@ func (ac *ArtCache) SetAllowNetwork(allow bool) {
 	ac.mu.Unlock()
 }
 
-// GetFullArt returns full/cropped card illustration artwork for the lightbox.
-// It checks local pics/art/, pics/cropped/, pics/field/, and neos-assets/art/ first,
-// and falls back to cropping the illustration box directly from the local card image.
+// GetFullArt returns full/cropped card illustration artwork for the lightbox and Artwork mode.
+// It checks mod overlays + local pics/art/, pics/cropped/, pics/field/, and neos-assets/art/ first,
+// and falls back to cropping the illustration box directly from the resolved card image.
 func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 	if id == 0 {
 		return ac.CardBack()
@@ -278,7 +427,7 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 		ac.mu.Unlock()
 		return bm
 	}
-	preferOCG := ac.preferOCG
+	effStyle := ac.effectiveStyle
 	alreadyInflight := ac.fullArtInflight[id]
 	if !alreadyInflight {
 		ac.fullArtInflight[id] = true
@@ -290,14 +439,11 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 			ac.sem <- struct{}{}
 			defer func() { <-ac.sem }()
 
-			bm := ac.loadLocalFullArt(id)
-			if bm == nil {
-				bm = ac.cropLocalCardArt(id, preferOCG)
-			}
+			bm := ac.loadFullArtBitmap(id, effStyle, ac.allowNetwork)
 
 			ac.mu.Lock()
 			delete(ac.fullArtInflight, id)
-			if bm != nil {
+			if bm != nil && ac.effectiveStyle == effStyle {
 				ac.fullArt[id] = bm
 			}
 			ac.mu.Unlock()
@@ -311,18 +457,52 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 	return ac.Get(id)
 }
 
-func (ac *ArtCache) loadLocalFullArt(id uint32) *ui.Bitmap {
-	paths := []string{
-		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.jpg", id)),
-		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.png", id)),
-		filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.webp", id)),
-		filepath.Join(ac.root, "pics", "cropped", fmt.Sprintf("%d.jpg", id)),
-		filepath.Join(ac.root, "pics", "cropped", fmt.Sprintf("%d.png", id)),
-		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.jpg", id)),
-		filepath.Join(ac.root, "pics", "field", fmt.Sprintf("%d.png", id)),
-		filepath.Join(ac.root, "neos-assets", "art", fmt.Sprintf("%d.webp", id)),
+func (ac *ArtCache) loadFullArtBitmap(id uint32, style CardArtStyle, allowNet bool) *ui.Bitmap {
+	if bm := ac.loadLocalFullArt(id); bm != nil {
+		return bm
 	}
-	for _, p := range paths {
+	cropStyle := style
+	if cropStyle == ArtStyleArtwork || cropStyle == ArtStyleAuto {
+		cropStyle = ArtStyleOCG
+	}
+	if bm := ac.cropLocalCardArt(id, cropStyle); bm != nil {
+		return bm
+	}
+	if allowNet {
+		if raw := ac.downloadRawAndSave(id, cropStyle); len(raw) >= 64 {
+			if bm := cropCardIllustrationBytes(raw); bm != nil {
+				return bm
+			}
+		}
+	}
+	return nil
+}
+
+func resolveFullArtPaths(root string, id uint32) []string {
+	var paths []string
+	appendRoot := func(base string) {
+		paths = append(paths,
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", "field", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "neos-assets", "art", fmt.Sprintf("%d.webp", id)),
+		)
+	}
+	for _, ov := range EnabledOverlayDirs(root) {
+		appendRoot(ov)
+	}
+	appendRoot(root)
+	return paths
+}
+
+func (ac *ArtCache) loadLocalFullArt(id uint32) *ui.Bitmap {
+	for _, p := range resolveFullArtPaths(ac.root, id) {
 		raw, err := os.ReadFile(p)
 		if err != nil || len(raw) < 64 {
 			continue
@@ -334,35 +514,52 @@ func (ac *ArtCache) loadLocalFullArt(id uint32) *ui.Bitmap {
 	return nil
 }
 
-func (ac *ArtCache) cropLocalCardArt(id uint32, preferOCG bool) *ui.Bitmap {
-	for _, p := range ac.localPaths(id, preferOCG) {
+func (ac *ArtCache) cropLocalCardArt(id uint32, style CardArtStyle) *ui.Bitmap {
+	for _, p := range ResolveLocalArtPaths(ac.root, id, style) {
 		raw, err := os.ReadFile(p)
 		if err != nil || len(raw) < 64 {
 			continue
 		}
-		img, _, err := image.Decode(bytes.NewReader(raw))
-		if err != nil {
-			continue
+		if bm := cropCardIllustrationBytes(raw); bm != nil {
+			return bm
 		}
-		b := img.Bounds()
-		w, h := b.Dx(), b.Dy()
-		if w < 64 || h < 64 {
-			continue
-		}
-		x0 := b.Min.X + int(float64(w)*0.115)
-		x1 := b.Min.X + int(float64(w)*0.885)
-		y0 := b.Min.Y + int(float64(h)*0.180)
-		y1 := b.Min.Y + int(float64(h)*0.705)
-		rect := image.Rect(x0, y0, x1, y1)
-		dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
-		for y := rect.Min.Y; y < rect.Max.Y; y++ {
-			for x := rect.Min.X; x < rect.Max.X; x++ {
-				dst.Set(x-rect.Min.X, y-rect.Min.Y, img.At(x, y))
-			}
-		}
-		return ui.NewBitmap(dst)
 	}
 	return nil
+}
+
+func cropCardIllustrationImage(img image.Image) image.Image {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w < 64 || h < 64 {
+		return nil
+	}
+	x0 := b.Min.X + int(float64(w)*0.115)
+	x1 := b.Min.X + int(float64(w)*0.885)
+	y0 := b.Min.Y + int(float64(h)*0.180)
+	y1 := b.Min.Y + int(float64(h)*0.705)
+	rect := image.Rect(x0, y0, x1, y1)
+	dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			dst.Set(x-rect.Min.X, y-rect.Min.Y, img.At(x, y))
+		}
+	}
+	return dst
+}
+
+func cropCardIllustrationBytes(raw []byte) *ui.Bitmap {
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	cropped := cropCardIllustrationImage(img)
+	if cropped == nil {
+		return nil
+	}
+	return ui.NewBitmap(cropped)
 }
 
 func (ac *ArtCache) CardBack() *ui.Bitmap {
@@ -547,7 +744,7 @@ func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 	return decoded
 }
 
-// GetSync loads a card bitmap synchronously from local disk (useful for tests & preloading).
+// GetSync loads a card bitmap synchronously from local disk using the unified CardArtStyle.
 func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
 	if id == 0 {
 		return ac.CardBack()
@@ -557,13 +754,21 @@ func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
 		ac.mu.Unlock()
 		return bm
 	}
-	preferOCG := ac.preferOCG
+	effStyle := ac.effectiveStyle
 	cb := ac.cardBack
 	ac.mu.Unlock()
 
-	if bm := ac.loadLocal(id, preferOCG); bm != nil {
+	var bm *ui.Bitmap
+	if effStyle == ArtStyleArtwork {
+		bm = ac.loadFullArtBitmap(id, effStyle, false)
+	} else {
+		bm = ac.loadLocal(id, effStyle)
+	}
+	if bm != nil {
 		ac.mu.Lock()
-		ac.putBitmapLocked(id, bm)
+		if ac.effectiveStyle == effStyle {
+			ac.putBitmapLocked(id, bm)
+		}
 		ac.mu.Unlock()
 		return bm
 	}
@@ -571,7 +776,7 @@ func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
 }
 
 // Get returns the cached bitmap for card id, or returns the card back immediately while kicking
-// off an async load (and optional HTTP download) in the background.
+// off an async load (and optional HTTP download) in the background following the unified CardArtStyle.
 func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
 	if id == 0 {
 		return ac.CardBack()
@@ -590,7 +795,7 @@ func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
 		ac.mu.Unlock()
 		return cb
 	}
-	preferOCG := ac.preferOCG
+	effStyle := ac.effectiveStyle
 	allowNet := ac.allowNetwork
 	ac.inflight[id] = true
 	ac.mu.Unlock()
@@ -599,17 +804,24 @@ func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
 		ac.sem <- struct{}{}
 		defer func() { <-ac.sem }()
 
-		bm := ac.loadLocal(id, preferOCG)
-		if bm == nil && allowNet {
-			bm = ac.downloadAndSave(id, preferOCG)
+		var bm *ui.Bitmap
+		if effStyle == ArtStyleArtwork {
+			bm = ac.loadFullArtBitmap(id, effStyle, allowNet)
+		} else {
+			bm = ac.loadLocal(id, effStyle)
+			if bm == nil && allowNet {
+				bm = ac.downloadAndSave(id, effStyle)
+			}
 		}
 
 		ac.mu.Lock()
 		delete(ac.inflight, id)
-		if bm != nil {
-			ac.putBitmapLocked(id, bm)
-		} else {
-			ac.failed[id] = time.Now()
+		if ac.effectiveStyle == effStyle {
+			if bm != nil {
+				ac.putBitmapLocked(id, bm)
+			} else {
+				ac.failed[id] = time.Now()
+			}
 		}
 		ac.mu.Unlock()
 
@@ -663,30 +875,117 @@ func (ac *ArtCache) ClearCache() {
 	ac.bumpVersion()
 }
 
-func (ac *ArtCache) localPaths(id uint32, preferOCG bool) []string {
+// ResolveLocalArtPaths returns the prioritized local file paths for card id under root
+// for the given CardArtStyle, honoring enabled mod overlays first and cleanly separating
+// OCG (pics/ocg/), TCG (pics/), Simplified Chinese (pics/sc/), and YGOPro (pics/ygopro/).
+func ResolveLocalArtPaths(root string, id uint32, style CardArtStyle) []string {
+	if root == "" || id == 0 {
+		return nil
+	}
+	style = ParseCardArtStyle(string(style))
+	if style == ArtStyleAuto || style == ArtStyleArtwork {
+		style = ArtStyleOCG
+	}
 	var out []string
-	appendRoot := func(base string) {
-		ocgJpg := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.jpg", id))
-		ocgPng := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.png", id))
-		ocgWebP := filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.webp", id))
-		stdJpg := filepath.Join(base, "pics", fmt.Sprintf("%d.jpg", id))
-		stdPng := filepath.Join(base, "pics", fmt.Sprintf("%d.png", id))
-		stdWebP := filepath.Join(base, "pics", fmt.Sprintf("%d.webp", id))
-		if preferOCG {
-			out = append(out, ocgJpg, ocgPng, ocgWebP, stdJpg, stdPng, stdWebP)
-		} else {
-			out = append(out, stdJpg, stdPng, stdWebP, ocgJpg, ocgPng, ocgWebP)
+	styleGroup := func(base string, st CardArtStyle) []string {
+		switch st {
+		case ArtStyleOCG:
+			return []string{
+				filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
+				filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.png", id)),
+				filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.webp", id)),
+			}
+		case ArtStyleSC:
+			return []string{
+				filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.webp", id)),
+				filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.jpg", id)),
+				filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.png", id)),
+			}
+		case ArtStyleYGOPro:
+			return []string{
+				filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.webp", id)),
+				filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.jpg", id)),
+				filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.png", id)),
+			}
+		default: // ArtStyleTCG
+			return []string{
+				filepath.Join(base, "pics", fmt.Sprintf("%d.jpg", id)),
+				filepath.Join(base, "pics", fmt.Sprintf("%d.png", id)),
+				filepath.Join(base, "pics", fmt.Sprintf("%d.webp", id)),
+			}
 		}
 	}
-	for _, ov := range EnabledOverlayDirs(ac.root) {
+
+	var order []CardArtStyle
+	switch style {
+	case ArtStyleOCG:
+		order = []CardArtStyle{ArtStyleOCG, ArtStyleYGOPro, ArtStyleTCG, ArtStyleSC}
+	case ArtStyleSC:
+		order = []CardArtStyle{ArtStyleSC, ArtStyleYGOPro, ArtStyleOCG, ArtStyleTCG}
+	case ArtStyleYGOPro:
+		order = []CardArtStyle{ArtStyleYGOPro, ArtStyleOCG, ArtStyleSC, ArtStyleTCG}
+	default: // ArtStyleTCG
+		order = []CardArtStyle{ArtStyleTCG, ArtStyleOCG, ArtStyleYGOPro, ArtStyleSC}
+	}
+
+	appendRoot := func(base string) {
+		for _, st := range order {
+			out = append(out, styleGroup(base, st)...)
+		}
+	}
+	for _, ov := range EnabledOverlayDirs(root) {
 		appendRoot(ov)
 	}
-	appendRoot(ac.root)
+	appendRoot(root)
 	return out
 }
 
-func (ac *ArtCache) loadLocal(id uint32, preferOCG bool) *ui.Bitmap {
-	for _, p := range ac.localPaths(id, preferOCG) {
+// DecodeCardArtImage decodes card art from local disk using the unified CardArtStyle
+// (including mod overlays, WebP support, and borderless cropping for ArtStyleArtwork).
+// Used by ExportDeckPNGWithStyle so exported decklists match the in-app card display.
+func DecodeCardArtImage(root string, id uint32, style CardArtStyle) image.Image {
+	if root == "" || id == 0 {
+		return nil
+	}
+	style = ParseCardArtStyle(string(style))
+	if style == ArtStyleArtwork {
+		for _, p := range resolveFullArtPaths(root, id) {
+			raw, err := os.ReadFile(p)
+			if err != nil || len(raw) < 64 {
+				continue
+			}
+			if img, _, err := image.Decode(bytes.NewReader(raw)); err == nil && img != nil {
+				return img
+			}
+		}
+		for _, p := range ResolveLocalArtPaths(root, id, ArtStyleOCG) {
+			raw, err := os.ReadFile(p)
+			if err != nil || len(raw) < 64 {
+				continue
+			}
+			if img, _, err := image.Decode(bytes.NewReader(raw)); err == nil && img != nil {
+				if cropped := cropCardIllustrationImage(img); cropped != nil {
+					return cropped
+				}
+				return img
+			}
+		}
+		return nil
+	}
+	for _, p := range ResolveLocalArtPaths(root, id, style) {
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) < 64 {
+			continue
+		}
+		if img, _, err := image.Decode(bytes.NewReader(raw)); err == nil && img != nil {
+			return img
+		}
+	}
+	return nil
+}
+
+func (ac *ArtCache) loadLocal(id uint32, style CardArtStyle) *ui.Bitmap {
+	for _, p := range ResolveLocalArtPaths(ac.root, id, style) {
 		raw, err := os.ReadFile(p)
 		if err != nil || len(raw) < 128 {
 			continue
@@ -698,24 +997,46 @@ func (ac *ArtCache) loadLocal(id uint32, preferOCG bool) *ui.Bitmap {
 	return nil
 }
 
-func (ac *ArtCache) downloadAndSave(id uint32, preferOCG bool) *ui.Bitmap {
-	type target struct {
-		url  string
-		dest string
-	}
-	ocgT := target{
+type artDownloadTarget struct {
+	url  string
+	dest string
+}
+
+func (ac *ArtCache) downloadTargets(id uint32, style CardArtStyle) []artDownloadTarget {
+	ocgJpg := artDownloadTarget{
 		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygopro/pics/%d.jpg", id),
 		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
 	}
-	tcgT := target{
+	jpWebp := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/jp/%d.webp!half", id),
+		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.webp", id)),
+	}
+	scWebp := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/sc/%d.webp!half", id),
+		dest: filepath.Join(ac.root, "pics", "sc", fmt.Sprintf("%d.webp", id)),
+	}
+	ygoproWebp := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/ygopro/%d.webp!half", id),
+		dest: filepath.Join(ac.root, "pics", "ygopro", fmt.Sprintf("%d.webp", id)),
+	}
+	tcgJpg := artDownloadTarget{
 		url:  fmt.Sprintf("https://images.ygoprodeck.com/images/cards_small/%d.jpg", id),
 		dest: filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id)),
 	}
-	targets := []target{tcgT, ocgT}
-	if preferOCG {
-		targets = []target{ocgT, tcgT}
+	switch ParseCardArtStyle(string(style)) {
+	case ArtStyleSC:
+		return []artDownloadTarget{scWebp, ygoproWebp, ocgJpg, jpWebp, tcgJpg}
+	case ArtStyleYGOPro:
+		return []artDownloadTarget{ygoproWebp, ocgJpg, jpWebp, scWebp, tcgJpg}
+	case ArtStyleTCG:
+		return []artDownloadTarget{tcgJpg, ocgJpg, ygoproWebp, jpWebp}
+	default: // ArtStyleOCG / Auto / Artwork base
+		return []artDownloadTarget{ocgJpg, jpWebp, ygoproWebp, tcgJpg}
 	}
-	for _, t := range targets {
+}
+
+func (ac *ArtCache) downloadRawAndSave(id uint32, style CardArtStyle) []byte {
+	for _, t := range ac.downloadTargets(id, style) {
 		req, err := http.NewRequest(http.MethodGet, t.url, nil)
 		if err != nil {
 			continue
@@ -730,15 +1051,26 @@ func (ac *ArtCache) downloadAndSave(id uint32, preferOCG bool) *ui.Bitmap {
 		if err != nil || resp.StatusCode != 200 || len(body) < 256 {
 			continue
 		}
-		bm, err := decodeBitmapBytes(body)
-		if err != nil {
+		if _, err := decodeBitmapBytes(body); err != nil {
 			continue
 		}
 		_ = os.MkdirAll(filepath.Dir(t.dest), 0o755)
 		_ = os.WriteFile(t.dest, body, 0o644)
-		return bm
+		return body
 	}
 	return nil
+}
+
+func (ac *ArtCache) downloadAndSave(id uint32, style CardArtStyle) *ui.Bitmap {
+	raw := ac.downloadRawAndSave(id, style)
+	if len(raw) == 0 {
+		return nil
+	}
+	bm, err := decodeBitmapBytes(raw)
+	if err != nil {
+		return nil
+	}
+	return bm
 }
 
 func decodeBitmapBytes(raw []byte) (*ui.Bitmap, error) {

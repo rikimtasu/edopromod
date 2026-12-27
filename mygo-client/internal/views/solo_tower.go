@@ -51,11 +51,7 @@ func (a *App) renderPvETower() {
 						s.Shadow(theme.SoftCardShadow),
 					).Children(func() {
 						ui.Column().Style(s.Gap(4)).Children(func() {
-							towerTitle := "PvE Tower"
-							if isZH {
-								towerTitle = "PvE 主题爬塔"
-							}
-							ui.Text(towerTitle).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Text(a.T("solo.tower_title")).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 							ui.Text(fmt.Sprintf("Cleared %d / %d floors · Highest Floor: %d · Total Wins: %d", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
 								s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary),
 							)

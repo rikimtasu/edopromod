@@ -2,6 +2,9 @@ package data
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
@@ -388,4 +391,63 @@ func SanitizeDeckName(raw string) string {
 		}
 	}
 	return strings.Trim(sb.String(), " .")
+}
+
+// Fingerprint returns an order-independent 20-character SHA-256 content fingerprint
+// over sorted Main/Extra/Side card IDs (adapted from Duel Compass deckFingerprint).
+// Card order is irrelevant; card multiplicity and section membership are preserved.
+func (d *Deck) Fingerprint() string {
+	if d == nil {
+		return ""
+	}
+	sortCopy := func(in []uint32) []uint32 {
+		out := make([]uint32, 0, len(in))
+		for _, id := range in {
+			if id != 0 {
+				out = append(out, id)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return out
+	}
+	payload := struct {
+		Main  []uint32 `json:"main"`
+		Extra []uint32 `json:"extra"`
+		Side  []uint32 `json:"side"`
+	}{
+		Main:  sortCopy(d.Main),
+		Extra: sortCopy(d.Extra),
+		Side:  sortCopy(d.Side),
+	}
+	raw, _ := json.Marshal(payload)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])[:20]
+}
+
+// ReplaceCardID replaces all occurrences of fromID with toID across Main, Extra, and Side,
+// returning the total number of copies replaced. Useful for swapping alternate artworks in place.
+func (d *Deck) ReplaceCardID(fromID, toID uint32) int {
+	if d == nil || fromID == 0 || toID == 0 || fromID == toID {
+		return 0
+	}
+	replaced := 0
+	for i, id := range d.Main {
+		if id == fromID {
+			d.Main[i] = toID
+			replaced++
+		}
+	}
+	for i, id := range d.Extra {
+		if id == fromID {
+			d.Extra[i] = toID
+			replaced++
+		}
+	}
+	for i, id := range d.Side {
+		if id == fromID {
+			d.Side[i] = toID
+			replaced++
+		}
+	}
+	return replaced
 }

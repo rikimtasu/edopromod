@@ -16,7 +16,7 @@ func (a *App) OpenCardArtLightbox(code uint32) {
 	if a == nil || code == 0 {
 		return
 	}
-	a.ArtLightboxFullArt.Set(false)
+	a.ArtLightboxFullArt.Set(a.Art != nil && a.Art.EffectiveStyle() == data.ArtStyleArtwork)
 	a.ArtLightboxZoom.Set(false)
 	a.ArtLightboxCode.Set(code)
 	if a.ArtLightboxOpen != nil {
@@ -33,6 +33,64 @@ func (a *App) CloseCardArtLightbox() {
 		a.ArtLightboxOpen.Set(false)
 	}
 	a.ArtLightboxCode.Set(0)
+}
+
+// cardArtFit returns the unified Fit for card hero/inspector boxes:
+// borderless Full Artwork mode uses Cover to fill the card slot cleanly,
+// while framed card styles use Contain so borders and ATK/DEF are never cropped.
+func (a *App) cardArtFit() ui.Fit {
+	if a != nil && a.Art != nil && a.Art.EffectiveStyle() == data.ArtStyleArtwork {
+		return ui.Cover
+	}
+	return ui.Contain
+}
+
+// applyCardArtStyle updates the global unified CardArtStyle, refreshes all card caches,
+// and persists the choice to system.conf.
+func (a *App) applyCardArtStyle(style data.CardArtStyle) {
+	if a == nil {
+		return
+	}
+	style = data.ParseCardArtStyle(string(style))
+	lang := a.Config.Language
+	if a.SetLanguage != nil {
+		if l := a.SetLanguage.Get(); l != "" {
+			lang = l
+		}
+	}
+	a.Config.CardArtStyle = style
+	a.Config.PreferOCGArt = data.ResolveCardArtStyle(style, lang) == data.ArtStyleOCG
+	if a.SetCardArtStyle != nil {
+		a.SetCardArtStyle.Set(data.CardArtStyleLabel(style))
+	}
+	if a.SetPreferOCG != nil {
+		a.SetPreferOCG.Set(a.Config.PreferOCGArt)
+	}
+	if a.Art != nil {
+		a.Art.SetArtStyle(style, lang)
+	}
+	_ = a.Config.Save()
+	lbl := data.CardArtStyleLabel(style)
+	if style == data.ArtStyleAuto {
+		lbl = fmt.Sprintf("%s → %s", lbl, data.CardArtStyleLabel(data.ResolveCardArtStyle(style, lang)))
+	}
+	a.ShowToast("Card Art: " + lbl)
+}
+
+func (a *App) cycleCardArtStyle() {
+	if a == nil || a.Art == nil {
+		return
+	}
+	styles := data.AllCardArtStyles()
+	cur := a.Art.ArtStyle()
+	next := styles[0]
+	for i, st := range styles {
+		if st == cur {
+			next = styles[(i+1)%len(styles)]
+			break
+		}
+	}
+	a.applyCardArtStyle(next)
 }
 
 // renderClockPill renders a quiet tabular monospace clock readout in the top bar.
@@ -238,6 +296,17 @@ func (a *App) renderCardArtLightbox() {
 						}
 						renderLightboxTab("Full Card", !fullArt, func() { a.ArtLightboxFullArt.Set(false) })
 						renderLightboxTab("Full Art", fullArt, func() { a.ArtLightboxFullArt.Set(true) })
+						if a.Art != nil {
+							curStyle := a.Art.ArtStyle()
+							effStyle := a.Art.EffectiveStyle()
+							styleTag := data.CardArtStyleLabel(curStyle)
+							if curStyle == data.ArtStyleAuto {
+								styleTag = "Auto: " + data.CardArtStyleLabel(effStyle)
+							}
+							renderLightboxTab("Art: "+styleTag, false, func() {
+								a.cycleCardArtStyle()
+							})
+						}
 						zoomLbl := "Zoom +"
 						if zoomed {
 							zoomLbl = "Zoom -"
@@ -289,6 +358,11 @@ func (a *App) renderCardArtLightbox() {
 						})
 						renderSideTextPanel()
 					})
+				}
+
+				// Alternate artworks switcher strip when multiple prints exist
+				if card != nil {
+					a.renderAlternateArtsStrip(card, true)
 				}
 
 				ui.Text("Click artwork to toggle Full Card / Full Art · Esc or click outside to close").Style(

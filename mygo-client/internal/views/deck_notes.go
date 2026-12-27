@@ -91,7 +91,31 @@ func (a *App) renderDeckNotesModal() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Column().Style(s.Gap(2)).Children(func() {
 						ui.Text(a.T("notes.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-						ui.Text(deckName).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Wrap(true)).Children(func() {
+							ui.Text(deckName).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+							if curDeck != nil {
+								if fp := curDeck.Fingerprint(); fp != "" {
+									shortFP := fp
+									if len(shortFP) > 12 {
+										shortFP = shortFP[:12]
+									}
+									ui.Box().Style(
+										s.Background(theme.ColorCanvas),
+										s.BorderWidth(1),
+										s.BorderColor(theme.ColorBorder),
+										s.Radius(4),
+										s.Padding(1, 6),
+										s.Cursor(s.CursorPointer),
+									).OnClick(func() {
+										if err := data.WriteClipboard(fp); err == nil {
+											a.ShowToast("Copied deck fingerprint: " + fp)
+										}
+									}).Children(func() {
+										ui.Text("ID " + shortFP).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.TextColor(theme.InkMuted))
+									})
+								}
+							}
+						})
 					})
 					ui.Button(a.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 						a.NotesOpen.Set(false)

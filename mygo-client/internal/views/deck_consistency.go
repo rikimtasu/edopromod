@@ -1088,10 +1088,10 @@ func (a *App) exportCurrentDeckPNG() {
 		bl = db.BanlistByName(a.SelectedBanlist.Get())
 	}
 	root := a.Root
-	preferOCG := a.SetPreferOCG.Get()
+	artStyle := a.Art.EffectiveStyle()
 
 	go func() {
-		outPath, err := data.ExportDeckPNG(cp, db, bl, root, preferOCG, "")
+		outPath, err := data.ExportDeckPNGWithStyle(cp, db, bl, root, artStyle, "")
 		if a.Dispatch == nil {
 			return
 		}

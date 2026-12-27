@@ -708,6 +708,13 @@ func (s *DuelState) ResolveDesc(desc uint64) string {
 	return s.DB.ResolveDesc(desc)
 }
 
+func (s *DuelState) ResolveDescForCard(code uint32, desc uint64) string {
+	if s.DB == nil || desc == 0 {
+		return ""
+	}
+	return s.DB.ResolveDescForCard(code, desc)
+}
+
 func locationDisplayName(loc uint32) string {
 	switch {
 	case loc&LocHand != 0:
@@ -2775,7 +2782,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			desc := r.desc(false)
 			clientMode := r.u8() // client mode
 			pr.Cards = append(pr.Cards, CardChoice{
-				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc, DescText: s.ResolveDesc(desc), ClientMode: clientMode,
+				Index: i, Code: code, Con: s.mapPlayer(wl.con), Loc: uint32(wl.loc), Seq: int(wl.seq), Pos: wl.pos, Desc: desc, DescText: s.ResolveDescForCard(code, desc), ClientMode: clientMode,
 			})
 		}
 		s.ActivePrompt = pr
@@ -2838,7 +2845,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		desc := r.desc(compat)
 		cName := s.cardName(code)
 		locName := locationDisplayName(uint32(wl.loc))
-		resolved := formatPromptDesc(s.ResolveDesc(desc), cName, locName)
+		resolved := formatPromptDesc(s.ResolveDescForCard(code, desc), cName, locName)
 		title := fmt.Sprintf("Activate the effect of \"%s\"?", cName)
 		if locName != "" {
 			title = fmt.Sprintf("Activate the effect of \"%s\" in %s?", cName, locName)
@@ -3541,7 +3548,7 @@ func (s *DuelState) parseCompatSelectChain(body []byte) (Prompt, int) {
 				Seq:        int(wl.seq),
 				Pos:        wl.pos,
 				Desc:       desc,
-				DescText:   s.ResolveDesc(desc),
+				DescText:   s.ResolveDescForCard(code, desc),
 				ClientMode: clientMode,
 			})
 		}

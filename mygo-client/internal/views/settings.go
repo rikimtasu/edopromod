@@ -187,8 +187,19 @@ func (a *App) renderSettings() {
 									ui.Select(a.SetLanguage, langs).Style(ctrlW)
 								})
 							})
-							formRow(a.T("settings.prefer_ocg_art"), func() {
-								ui.Switch(a.SetPreferOCG, "")
+							formRow(a.T("settings.card_art_style"), func() {
+								ui.Dynamic(func() {
+									curLabel := a.SetCardArtStyle.Get()
+									curLang := a.SetLanguage.Get()
+									style := data.ParseCardArtStyle(curLabel)
+									eff := data.ResolveCardArtStyle(style, curLang)
+									ui.Column().Style(s.Align(s.End), s.Gap(3)).Children(func() {
+										ui.Select(a.SetCardArtStyle, data.CardArtStyleLabels()).Style(ctrlW)
+										if style == data.ArtStyleAuto {
+											ui.Text("→ " + data.CardArtStyleLabel(eff)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+										}
+									})
+								})
 							})
 							formRow(a.T("settings.show_fps"), func() {
 								ui.Switch(a.SetShowFPS, "")
@@ -1051,7 +1062,10 @@ func (a *App) saveSettings() {
 	a.Config.Nickname = a.SetNickname.Get()
 	a.Config.UILanguage = i18n.NormalizeCode(a.SetUILang.Get())
 	a.Config.Language = a.SetLanguage.Get()
-	a.Config.PreferOCGArt = a.SetPreferOCG.Get()
+	a.Config.CardArtStyle = data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	a.Config.PreferOCGArt = a.Config.EffectiveArtStyle() == data.ArtStyleOCG
+	a.SetPreferOCG.Set(a.Config.PreferOCGArt)
+	a.SetCardArtStyle.Set(data.CardArtStyleLabel(a.Config.CardArtStyle))
 	a.Config.EnableSound = a.SetEnableSound.Get()
 	a.Config.EnableMusic = a.SetEnableMusic.Get()
 	a.Config.SoundVolume = a.SetSoundVol.Get()
@@ -1134,7 +1148,7 @@ func (a *App) saveSettings() {
 	if a.OnSettingsSaved != nil {
 		a.OnSettingsSaved()
 	}
-	a.Art.SetPreferOCG(a.Config.PreferOCGArt)
+	a.Art.SetArtStyle(a.Config.CardArtStyle, a.Config.Language)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)
 	}

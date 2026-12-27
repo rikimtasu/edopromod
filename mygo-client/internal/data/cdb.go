@@ -583,6 +583,8 @@ type CardDB struct {
 	nameWordsByLen map[int][]string    // word length -> deduplicated words across all cards
 	setcodeCards   map[uint16][]*Card  // setcode -> cards in Sorted having that setcode
 	indexBuiltLen  int
+	altArtIndex    map[uint32][]*Card // canonical ID -> [base, alt1, alt2, ...]
+	altArtBuiltLen int
 }
 
 // ResolveDesc resolves an ocgcore / YGOPro effect or prompt description ID

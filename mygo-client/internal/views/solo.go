@@ -11,7 +11,6 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
-	"edopromod/mygo-client/internal/i18n"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -98,11 +97,7 @@ func (a *App) renderSolo() {
 							if prog := a.TowerProgress.Get(); prog != nil {
 								cleared = len(prog.ClearedFloors)
 							}
-							if i18n.NormalizeCode(a.SetUILang.Get()) == "zh" {
-								label = fmt.Sprintf("PvE 爬塔 (%d/10)", cleared)
-							} else {
-								label = fmt.Sprintf("PvE Tower (%d/10)", cleared)
-							}
+							label = a.Tf("solo.tower_count", cleared)
 						} else if m.id == "Puzzles" {
 							label = a.T("solo.puzzles")
 							if n := len(a.Puzzles.Get()); n > 0 {
@@ -324,7 +319,7 @@ func (a *App) renderSoloBotForm() {
 								})
 							})
 							formRow(a.T("solo.ai_engine"), func() {
-								engineOpts := []string{"EDOPBot", "CPU vs CPU (EDOPBot)", "Built-in AI", "Dual-Control (左右互搏)", "Pass-Only Wall (木桩)"}
+								engineOpts := []string{"EDOPBot", "CPU vs CPU (EDOPBot)", "Built-in AI", "Dual-Control", "Pass-Only Wall"}
 								ui.Select(a.SoloBotEngine, engineOpts).Style(ctrlW)
 							})
 							ui.Dynamic(func() {
@@ -762,11 +757,11 @@ func (a *App) startSoloDuel() {
 	case "Built-in AI":
 		botEngine = "builtin"
 		botLabel = "Built-in AI"
-	case "Dual-Control (左右互搏)":
+	case "Dual-Control":
 		botEngine = "builtin"
 		botLabel = "Dual-Control"
 		dualControl = true
-	case "Pass-Only Wall (木桩)":
+	case "Pass-Only Wall":
 		botEngine = "builtin"
 		botLabel = "Pass-Only Wall"
 		passOnlyWall = true

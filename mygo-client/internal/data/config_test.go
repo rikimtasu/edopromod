@@ -75,3 +75,29 @@ func TestStreamingModePersistenceAndAlias(t *testing.T) {
 		t.Fatalf("non-streaming name = %q, want RealHandle", got)
 	}
 }
+
+func TestSystemConfigCardArtStylePersistenceAndLegacyMigration(t *testing.T) {
+	// 1. Legacy prefer_ocg_art=0 migrates cleanly to ArtStyleTCG when card_art_style is absent.
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config", "system.conf")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("prefer_ocg_art = 0\nlocale = English\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	migrated := LoadSystemConfig(root)
+	if migrated.CardArtStyle != ArtStyleTCG {
+		t.Fatalf("legacy prefer_ocg_art=0 migrated to %q, want %q", migrated.CardArtStyle, ArtStyleTCG)
+	}
+
+	// 2. Saving a unified CardArtStyle round-trips accurately.
+	migrated.CardArtStyle = ArtStyleArtwork
+	if err := migrated.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded := LoadSystemConfig(root)
+	if reloaded.CardArtStyle != ArtStyleArtwork {
+		t.Fatalf("reloaded CardArtStyle = %q, want %q", reloaded.CardArtStyle, ArtStyleArtwork)
+	}
+}

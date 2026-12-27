@@ -22,6 +22,7 @@ type SystemConfig struct {
 	LastDeck           string
 	LastServer         string
 	PreferOCGArt       bool
+	CardArtStyle       CardArtStyle
 	Language           string
 	UILanguage         string
 	EnableSound        bool
@@ -98,6 +99,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		LastDeck:              "",
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
 		PreferOCGArt:          true,
+		CardArtStyle:          ArtStyleAuto,
 		Language:              "English",
 		UILanguage:            "en",
 		EnableSound:           true,
@@ -137,6 +139,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 	}
 	defer f.Close()
 
+	var preferOCGExplicit bool
+	var artStyleExplicit bool
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
@@ -166,6 +170,10 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.LastServer = v
 		case "prefer_ocg_art":
 			cfg.PreferOCGArt = v == "1" || strings.EqualFold(v, "true")
+			preferOCGExplicit = true
+		case "card_art_style":
+			cfg.CardArtStyle = ParseCardArtStyle(v)
+			artStyleExplicit = true
 		case "locale":
 			if v != "" {
 				cfg.Language = v
@@ -323,7 +331,24 @@ func LoadSystemConfig(root string) *SystemConfig {
 			}
 		}
 	}
+	if !artStyleExplicit && preferOCGExplicit {
+		if cfg.PreferOCGArt {
+			cfg.CardArtStyle = ArtStyleOCG
+		} else {
+			cfg.CardArtStyle = ArtStyleTCG
+		}
+	}
+	cfg.CardArtStyle = ParseCardArtStyle(string(cfg.CardArtStyle))
+	cfg.PreferOCGArt = cfg.EffectiveArtStyle() == ArtStyleOCG
 	return cfg
+}
+
+// EffectiveArtStyle resolves CardArtStyle against the configured Card Language.
+func (c *SystemConfig) EffectiveArtStyle() CardArtStyle {
+	if c == nil {
+		return ArtStyleOCG
+	}
+	return ResolveCardArtStyle(c.CardArtStyle, c.Language)
 }
 
 func (c *SystemConfig) Save() error {
@@ -349,7 +374,10 @@ func (c *SystemConfig) Save() error {
 	set("nickname", c.Nickname)
 	set("lastdeck", c.LastDeck)
 	set("lastServer", c.LastServer)
+	c.CardArtStyle = ParseCardArtStyle(string(c.CardArtStyle))
+	c.PreferOCGArt = c.EffectiveArtStyle() == ArtStyleOCG
 	set("prefer_ocg_art", b2s(c.PreferOCGArt))
+	set("card_art_style", string(c.CardArtStyle))
 	set("locale", c.Language)
 	set("ui_language", c.UILanguage)
 	set("enable_sound", b2s(c.EnableSound))
