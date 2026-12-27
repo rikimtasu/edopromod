@@ -885,27 +885,8 @@ func (dc *DuelController) Leave() {
 
 func (dc *DuelController) Render() {
 	ui.Dynamic(func() {
-		dc.App.bindShortcut(data.ActionDuelChainCycle, func() {
-			if dc.Session != nil && dc.Session.Mode != "replay" {
-				dc.ChainMode.Set(dc.Session.CycleChainMode())
-			}
-		})
-		dc.bindDuelPromptShortcuts()
-		dc.App.bindShortcut(data.ActionDuelReplayPlay, func() {
-			if dc.Session != nil && dc.Session.Mode == "replay" {
-				dc.Session.ReplayTogglePause()
-			}
-		})
-		dc.App.bindShortcut(data.ActionDuelReplayStep, func() {
-			if dc.Session != nil && dc.Session.Mode == "replay" {
-				dc.Session.ReplayStep()
-			}
-		})
-		dc.App.bindShortcut(data.ActionDuelReplayRewind, func() {
-			if dc.Session != nil && dc.Session.Mode == "replay" {
-				dc.Session.ReplayRewindTurn()
-			}
-		})
+		_ = dc.Version.Get()
+		dc.bindDuelModeShortcuts()
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if dc.App.FullSettingsOpen != nil && dc.App.FullSettingsOpen.Get() {
@@ -1754,13 +1735,13 @@ func (dc *DuelController) renderReplayControls() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Button("⏮").Style(s.Padding(4, 7), s.FontSize(11)).OnClick(func() {
 				sess.ReplayRewindTurn()
-			}).KeyShortcuts(0, ui.KeyLeft)
+			})
 			ui.PrimaryButton(playLbl).Style(s.Padding(4, 10), s.FontSize(11)).OnClick(func() {
 				sess.ReplayTogglePause()
-			}).KeyShortcuts(0, ui.KeySpace)
+			})
 			ui.Button(dc.App.T("duel.step")+" ⏭").Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
 				sess.ReplayStep()
-			}).KeyShortcuts(0, ui.KeyRight)
+			})
 			ui.Button("⏩").Style(s.Padding(4, 7), s.FontSize(11)).OnClick(func() {
 				sess.ReplayStepTurn()
 			})

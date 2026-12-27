@@ -113,3 +113,60 @@ func TestDuelPromptShortcutsAcceptDeclineAndNumberPick(t *testing.T) {
 		t.Fatalf("expected handlePromptDecline to cancel PromptSelectChain")
 	}
 }
+
+func TestDefaultSpaceKeyWorksInLiveDuelAndReplay(t *testing.T) {
+	store := &data.KeybindStore{Overrides: map[data.KeybindAction]data.KeyBinding{}}
+	app := &App{
+		Keybinds: ui.NewSignal(store),
+	}
+	dc := &DuelController{
+		App:               app,
+		Version:           ui.NewSignal(0),
+		SelectedCard:      ui.NewSignal[*duel.FieldCard](nil),
+		HoverTargetChoice: ui.NewSignal(hoverTargetState{}),
+		PromptPeekBoard:   ui.NewSignal(false),
+		PhaseBarOpen:      ui.NewSignal(false),
+		PileModalOpen:     ui.NewSignal(false),
+		MenuCardKey:       ui.NewSignal(""),
+		SettingsOpen:      ui.NewSignal(false),
+		Session: &duel.Session{
+			Mode: "solo",
+			State: &duel.DuelState{
+				Winner:       -1,
+				SelectedIdxs: map[int]bool{},
+				ActivePrompt: duel.Prompt{
+					Kind:       duel.PromptSelectEffectYN,
+					EffectCode: 14558127,
+				},
+			},
+		},
+	}
+
+	tr := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			_ = dc.Version.Get()
+			dc.bindDuelModeShortcuts()
+		})
+		ui.Box()
+	}, 400, 300)
+	defer tr.Close()
+	tr.Frame()
+
+	// With default keybinds (both ActionDuelPromptAccept and ActionDuelReplayPlay = Space),
+	// Space MUST activate the live duel prompt rather than being shadowed by replay play/pause.
+	tr.Key(0, ui.KeySpace)
+	if dc.ActivatingCode != 14558127 {
+		t.Fatalf("Space failed to accept live prompt with default keybinds: ActivatingCode=%d, want 14558127", dc.ActivatingCode)
+	}
+
+	// Switching to replay mode must rebind Space to ReplayTogglePause.
+	dc.Session.Mode = "replay"
+	dc.Session.ReplayPaused = false
+	dc.Version.Set(dc.Version.Get() + 1)
+	tr.Frame()
+
+	tr.Key(0, ui.KeySpace)
+	if !dc.Session.ReplayPaused {
+		t.Fatalf("Space failed to toggle replay pause in replay mode")
+	}
+}

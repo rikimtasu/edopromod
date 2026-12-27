@@ -345,6 +345,37 @@ func legalPositionsForMask(mask uint32) []uint32 {
 	return out
 }
 
+func (dc *DuelController) bindDuelModeShortcuts() {
+	if dc.App == nil {
+		return
+	}
+	isReplay := dc.Session != nil && dc.Session.Mode == "replay"
+	if isReplay {
+		dc.App.bindShortcut(data.ActionDuelReplayPlay, func() {
+			if dc.Session != nil && dc.Session.Mode == "replay" {
+				dc.Session.ReplayTogglePause()
+			}
+		})
+		dc.App.bindShortcut(data.ActionDuelReplayStep, func() {
+			if dc.Session != nil && dc.Session.Mode == "replay" {
+				dc.Session.ReplayStep()
+			}
+		})
+		dc.App.bindShortcut(data.ActionDuelReplayRewind, func() {
+			if dc.Session != nil && dc.Session.Mode == "replay" {
+				dc.Session.ReplayRewindTurn()
+			}
+		})
+		return
+	}
+	dc.App.bindShortcut(data.ActionDuelChainCycle, func() {
+		if dc.Session != nil && dc.Session.Mode != "replay" {
+			dc.ChainMode.Set(dc.Session.CycleChainMode())
+		}
+	})
+	dc.bindDuelPromptShortcuts()
+}
+
 func (dc *DuelController) bindDuelPromptShortcuts() {
 	if dc.App == nil {
 		return
