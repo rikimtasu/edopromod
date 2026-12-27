@@ -1363,6 +1363,35 @@ func removeSiblingArtExts(dest string) {
 	}
 }
 
+// removeOtherStyleArtCopies removes old downloaded copies of id in other <root>/pics/ style folders
+// after a successful Replace Downloaded Art write to dest, preventing duplicate disk bloat across styles.
+func removeOtherStyleArtCopies(root string, id uint32, dest string) {
+	if root == "" || id == 0 || dest == "" {
+		return
+	}
+	destDir := filepath.Clean(filepath.Dir(dest))
+	stem := strconv.FormatUint(uint64(id), 10)
+	for _, dir := range localArtDirs(root) {
+		if filepath.Clean(dir) == destDir {
+			continue
+		}
+		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+			_ = os.Remove(filepath.Join(dir, stem+ext))
+		}
+	}
+}
+
+func localArtDirs(base string) []string {
+	return []string{
+		filepath.Join(base, "pics"),
+		filepath.Join(base, "pics", "ocg"),
+		filepath.Join(base, "pics", "sc"),
+		filepath.Join(base, "pics", "ygopro"),
+		filepath.Join(base, "pics", "art"),
+		filepath.Join(base, "pics", "cropped"),
+	}
+}
+
 func (ac *ArtCache) downloadAndSave(id uint32, style CardArtStyle) *ui.Bitmap {
 	raw := ac.downloadRawAndSave(id, style)
 	if len(raw) == 0 {
@@ -1420,7 +1449,7 @@ func HasLocalArtForStyle(root string, id uint32, style CardArtStyle) bool {
 	}
 	checkBase := func(base string) bool {
 		for _, p := range primaryStyleArtPaths(base, id, style) {
-			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() >= 128 {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() >= 64 {
 				return true
 			}
 		}
@@ -1434,44 +1463,74 @@ func HasLocalArtForStyle(root string, id uint32, style CardArtStyle) bool {
 	return checkBase(root)
 }
 
-// ListDownloadedArtIDs returns a sorted, deduplicated list of card passcodes that currently have
-// downloaded card art files under <root>/pics/ (including ocg/, sc/, ygopro/, and art/).
-func ListDownloadedArtIDs(root string) []uint32 {
-	if root == "" {
-		return nil
+// HasAnyLocalArt reports whether card id already has any local card art file under pics/ or an enabled overlay.
+func HasAnyLocalArt(root string, id uint32) bool {
+	if root == "" || id == 0 {
+		return false
 	}
-	dirs := []string{
-		filepath.Join(root, "pics"),
-		filepath.Join(root, "pics", "ocg"),
-		filepath.Join(root, "pics", "sc"),
-		filepath.Join(root, "pics", "ygopro"),
-		filepath.Join(root, "pics", "art"),
+	stem := strconv.FormatUint(uint64(id), 10)
+	checkBase := func(base string) bool {
+		for _, dir := range localArtDirs(base) {
+			for _, ext := range []string{".webp", ".jpg", ".jpeg", ".png"} {
+				if st, err := os.Stat(filepath.Join(dir, stem+ext)); err == nil && !st.IsDir() && st.Size() >= 64 {
+					return true
+				}
+			}
+		}
+		return false
 	}
+	for _, ov := range EnabledOverlayDirs(root) {
+		if checkBase(ov) {
+			return true
+		}
+	}
+	return checkBase(root)
+}
+
+func collectLocalArtIDSet(root string, includeOverlays bool) map[uint32]struct{} {
 	seen := make(map[uint32]struct{}, 512)
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() {
+	if root == "" {
+		return seen
+	}
+	scanBase := func(base string) {
+		for _, dir := range localArtDirs(base) {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
 				continue
 			}
-			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
-				continue
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(e.Name()))
+				if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+					continue
+				}
+				stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+				id64, err := strconv.ParseUint(stem, 10, 32)
+				if err != nil || id64 == 0 {
+					continue
+				}
+				if info, err := e.Info(); err == nil && info.Size() < 64 {
+					continue
+				}
+				seen[uint32(id64)] = struct{}{}
 			}
-			stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-			id64, err := strconv.ParseUint(stem, 10, 32)
-			if err != nil || id64 == 0 {
-				continue
-			}
-			if info, err := e.Info(); err == nil && info.Size() < 64 {
-				continue
-			}
-			seen[uint32(id64)] = struct{}{}
 		}
 	}
+	if includeOverlays {
+		for _, ov := range EnabledOverlayDirs(root) {
+			scanBase(ov)
+		}
+	}
+	scanBase(root)
+	return seen
+}
+
+// ListDownloadedArtIDs returns a sorted, deduplicated list of card passcodes that currently have
+// downloaded card art files under <root>/pics/ (including ocg/, sc/, ygopro/, art/, and cropped/).
+func ListDownloadedArtIDs(root string) []uint32 {
+	seen := collectLocalArtIDSet(root, false)
 	if len(seen) == 0 {
 		return nil
 	}
@@ -1544,6 +1603,14 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 	quality := ac.ArtQuality()
 	total := len(work)
 
+	var existingLocal map[uint32]struct{}
+	if !replace {
+		// Pre-index all locally downloaded card art once (consistent with CountDownloadedArt and
+		// ArtCache.loadLocal fallback), avoiding per-card stat overhead and preventing re-downloading
+		// cards already present in another style subfolder.
+		existingLocal = collectLocalArtIDSet(ac.root, true)
+	}
+
 	var completed atomic.Int64
 	var downloaded atomic.Int64
 	var skipped atomic.Int64
@@ -1586,11 +1653,13 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 				if ctx.Err() != nil {
 					return
 				}
-				if !replace && HasLocalArtForStyle(ac.root, id, effStyle) {
-					skipped.Add(1)
-					completed.Add(1)
-					emit(false)
-					continue
+				if !replace {
+					if _, present := existingLocal[id]; present {
+						skipped.Add(1)
+						completed.Add(1)
+						emit(false)
+						continue
+					}
 				}
 				raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality)
 				if ctx.Err() != nil {
@@ -1601,6 +1670,9 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 					completed.Add(1)
 					emit(false)
 					continue
+				}
+				if replace {
+					removeOtherStyleArtCopies(ac.root, id, dest)
 				}
 				downloaded.Add(1)
 				completed.Add(1)

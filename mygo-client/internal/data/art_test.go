@@ -298,7 +298,9 @@ func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
 		t.Fatalf("card 100 bitmap after HD replace = %dx%d, want 200x290", w, h)
 	}
 
-	// Verify sibling extension cleanup when switching to OCG (.jpg -> .webp replacement).
+	// Verify cross-style Download Missing skips cards already present locally in another style dir
+	// (so "X cards downloaded locally" and "Download Missing Art" stay consistent), while
+	// Replace Downloaded overwrites in the new style and cleans up stale copies in other style dirs.
 	if err := os.MkdirAll(filepath.Join(root, "pics", "ocg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -306,10 +308,25 @@ func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
 	if err := os.WriteFile(staleJpg, sdImg, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Card 200 currently exists only in pics/200.jpg (TCG). Switching to OCG and running
+	// Download Missing must skip BOTH 100 and 200 and only download missing card 300.
+	requested = nil
 	ac.SetArtStyle(ArtStyleOCG, "Japanese")
+	crossMissing := ac.BulkDownloadArt(context.Background(), []uint32{100, 200, 300}, false, 2, nil)
+	if crossMissing.Total != 3 || crossMissing.Skipped != 2 || crossMissing.Downloaded != 1 || crossMissing.Failed != 0 {
+		t.Fatalf("Cross-style Download Missing = %+v, want Total=3 Skipped=2 Downloaded=1 Failed=0", crossMissing)
+	}
+	if len(requested) != 1 || !strings.Contains(requested[0], "300") {
+		t.Fatalf("expected only missing card 300 to be requested, got %v", requested)
+	}
+
+	// Replace Downloaded in OCG writes pics/ocg/100.webp and removes stale pics/ocg/100.jpg and pics/100.jpg.
 	_ = ac.BulkDownloadArt(context.Background(), []uint32{100}, true, 1, nil)
 	if _, err := os.Stat(staleJpg); !os.IsNotExist(err) {
 		t.Fatalf("expected stale sibling %s to be removed after writing .webp", staleJpg)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pics", "100.jpg")); !os.IsNotExist(err) {
+		t.Fatalf("expected old TCG copy pics/100.jpg to be removed after OCG replace")
 	}
 	if _, err := os.Stat(filepath.Join(root, "pics", "ocg", "100.webp")); err != nil {
 		t.Fatalf("expected new pics/ocg/100.webp to exist: %v", err)

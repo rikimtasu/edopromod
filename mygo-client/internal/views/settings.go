@@ -1723,11 +1723,10 @@ func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
 		return ids
 	}
 	if a.DB != nil {
-		for _, c := range a.DB.Sorted {
-			if c != nil {
-				add(c.ID)
-			}
+		for id := range a.DB.Cards {
+			add(id)
 		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	}
 	return ids
 }
