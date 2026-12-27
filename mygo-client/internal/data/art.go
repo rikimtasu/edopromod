@@ -179,9 +179,10 @@ type ArtCache struct {
 	bumpTimer        *time.Timer
 
 	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
-	Version  *ui.Signal[int]
-	dispatch func(func())
-	sem      chan struct{}
+	Version          *ui.Signal[int]
+	dispatch         func(func())
+	fallbackResolver func(uint32) uint32
+	sem              chan struct{}
 }
 
 // NewArtCache initializes a card art cache rooted at the EDOProMod asset root.
@@ -349,6 +350,29 @@ func (ac *ArtCache) SetArtQuality(q CardArtQuality) {
 	ac.mu.Lock()
 	ac.artQuality = norm
 	ac.mu.Unlock()
+}
+
+// SetFallbackResolver registers a callback that returns a canonical fallback card ID
+// (e.g. base alias for synthetic alt-arts, or released passcode for superseded beta cards)
+// when a card's own ID has no artwork on public CDNs.
+func (ac *ArtCache) SetFallbackResolver(fn func(uint32) uint32) {
+	ac.mu.Lock()
+	ac.fallbackResolver = fn
+	ac.mu.Unlock()
+}
+
+func (ac *ArtCache) resolveArtFallbackID(id uint32) uint32 {
+	ac.mu.Lock()
+	fn := ac.fallbackResolver
+	ac.mu.Unlock()
+	if fn == nil || id == 0 {
+		return 0
+	}
+	fb := fn(id)
+	if fb == 0 || fb == id {
+		return 0
+	}
+	return fb
 }
 
 // SetArtStyle updates the unified CardArtStyle (and card language for ArtStyleAuto),
@@ -985,6 +1009,15 @@ func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
 	} else {
 		bm = ac.loadLocal(id, effStyle)
 	}
+	if bm == nil {
+		if fb := ac.resolveArtFallbackID(id); fb != 0 {
+			if effStyle == ArtStyleArtwork {
+				bm = ac.loadFullArtBitmap(fb, effStyle, false)
+			} else {
+				bm = ac.loadLocal(fb, effStyle)
+			}
+		}
+	}
 	if bm != nil {
 		ac.mu.Lock()
 		if ac.effectiveStyle == effStyle {
@@ -1312,11 +1345,52 @@ func (ac *ArtCache) downloadRawAndSave(id uint32, style CardArtStyle) []byte {
 }
 
 func (ac *ArtCache) downloadRawAndSaveWithQuality(id uint32, style CardArtStyle, quality CardArtQuality) ([]byte, string) {
-	return ac.downloadRawAndSaveCtx(context.Background(), id, style, quality)
+	return ac.downloadRawAndSaveCtx(context.Background(), id, style, quality, false)
 }
 
-func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style CardArtStyle, quality CardArtQuality) ([]byte, string) {
-	for _, t := range ac.downloadTargetsFor(id, style, quality) {
+func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style CardArtStyle, quality CardArtQuality, preferNetworkFallback bool) ([]byte, string) {
+	if raw, dest := ac.fetchTargetsAndSave(ctx, id, ac.downloadTargetsFor(id, style, quality)); len(raw) > 0 {
+		return raw, dest
+	}
+	if ctx.Err() != nil {
+		return nil, ""
+	}
+	fbID := ac.resolveArtFallbackID(id)
+	if fbID == 0 {
+		return nil, ""
+	}
+	// When not replacing (Download Missing / auto-download), reuse already-downloaded local art
+	// for the fallback ID immediately to avoid redundant network requests.
+	if !preferNetworkFallback {
+		if raw, dest := ac.copyLocalFallbackArt(id, fbID, style); len(raw) > 0 {
+			return raw, dest
+		}
+	}
+	// Otherwise download the fallback ID's artwork and save it under id's destination path
+	// (and also cache under fbID if missing locally).
+	fbTargets := ac.downloadTargetsFor(fbID, style, quality)
+	raw, fbDest := ac.fetchTargetsAndSave(ctx, fbID, fbTargets)
+	if len(raw) == 0 {
+		return nil, ""
+	}
+	ext := filepath.Ext(fbDest)
+	if ext == "" {
+		ext = ".jpg"
+	}
+	idDest := filepath.Join(filepath.Dir(fbDest), fmt.Sprintf("%d%s", id, ext))
+	if idDest != fbDest {
+		if err := os.MkdirAll(filepath.Dir(idDest), 0o755); err == nil {
+			if err := os.WriteFile(idDest, raw, 0o644); err == nil {
+				removeSiblingArtExts(idDest)
+				return raw, idDest
+			}
+		}
+	}
+	return raw, fbDest
+}
+
+func (ac *ArtCache) fetchTargetsAndSave(ctx context.Context, _ uint32, targets []artDownloadTarget) ([]byte, string) {
+	for _, t := range targets {
 		if ctx.Err() != nil {
 			return nil, ""
 		}
@@ -1347,6 +1421,56 @@ func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style 
 		return body, t.dest
 	}
 	return nil, ""
+}
+
+func (ac *ArtCache) copyLocalFallbackArt(id, fbID uint32, style CardArtStyle) ([]byte, string) {
+	var paths []string
+	if ParseCardArtStyle(string(style)) == ArtStyleArtwork {
+		paths = append(paths, resolveFullArtPaths(ac.root, fbID)...)
+	}
+	paths = append(paths, ResolveLocalArtPaths(ac.root, fbID, style)...)
+	for _, srcPath := range paths {
+		raw, err := os.ReadFile(srcPath)
+		if err != nil || len(raw) < 64 {
+			continue
+		}
+		if _, err := decodeBitmapBytes(raw); err != nil {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(srcPath))
+		if ext == "" {
+			ext = ".jpg"
+		}
+		destDir := primaryArtDestDir(ac.root, style)
+		if isFullArtDest(srcPath) {
+			destDir = filepath.Join(ac.root, "pics", "art")
+		}
+		dest := filepath.Join(destDir, fmt.Sprintf("%d%s", id, ext))
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			continue
+		}
+		if err := os.WriteFile(dest, raw, 0o644); err != nil {
+			continue
+		}
+		removeSiblingArtExts(dest)
+		return raw, dest
+	}
+	return nil, ""
+}
+
+func primaryArtDestDir(root string, style CardArtStyle) string {
+	switch ParseCardArtStyle(string(style)) {
+	case ArtStyleOCG:
+		return filepath.Join(root, "pics", "ocg")
+	case ArtStyleSC:
+		return filepath.Join(root, "pics", "sc")
+	case ArtStyleYGOPro:
+		return filepath.Join(root, "pics", "ygopro")
+	case ArtStyleArtwork:
+		return filepath.Join(root, "pics", "art")
+	default:
+		return filepath.Join(root, "pics")
+	}
 }
 
 // removeSiblingArtExts removes stale files for the same card ID with a different image extension
@@ -1661,7 +1785,7 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 						continue
 					}
 				}
-				raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality)
+				raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality, replace)
 				if ctx.Err() != nil {
 					return
 				}

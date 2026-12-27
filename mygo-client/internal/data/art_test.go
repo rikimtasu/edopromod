@@ -332,3 +332,87 @@ func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
 		t.Fatalf("expected new pics/ocg/100.webp to exist: %v", err)
 	}
 }
+
+func TestArtFallbackAliasAndReleasedBetaIDs(t *testing.T) {
+	db := &CardDB{
+		Cards: map[uint32]*Card{
+			46986414:  {ID: 46986414, Name: "Dark Magician"},
+			46986409:  {ID: 46986409, Alias: 46986414, Name: "Dark Magician"},
+			91583378:  {ID: 91583378, Name: "Exodia the Obliterator"},
+			100459001: {ID: 100459001, Name: "Exodia the Obliterator"},
+			76812113:  {ID: 76812113, Name: "Harpie Lady"},
+			91932350:  {ID: 91932350, Alias: 76812113, Name: "Harpie Lady 1"},
+		},
+	}
+
+	if got := db.ArtFallbackID(46986409); got != 46986414 {
+		t.Fatalf("alt-art fallback(46986409) = %d, want 46986414", got)
+	}
+	if got := db.ArtFallbackID(100459001); got != 91583378 {
+		t.Fatalf("superseded beta fallback(100459001) = %d, want 91583378", got)
+	}
+	if got := db.ArtFallbackID(91932350); got != 0 {
+		t.Fatalf("name-condition card Harpie Lady 1 must not fall back to Harpie Lady, got %d", got)
+	}
+
+	root := t.TempDir()
+	sdImg := makeTestPNGBytes(t, 80, 116, color.RGBA{R: 40, G: 110, B: 210, A: 255})
+	hdImg := makeTestPNGBytes(t, 200, 290, color.RGBA{R: 210, G: 70, B: 50, A: 255})
+
+	// Seed 46986414 locally in SD.
+	if err := os.MkdirAll(filepath.Join(root, "pics"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pics", "46986414.jpg"), sdImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ac := NewArtCacheWithStyle(root, ArtStyleTCG, "English", nil)
+	ac.SetFallbackResolver(db.ArtFallbackID)
+	ac.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			u := req.URL.String()
+			// Synthetic alt-art and beta IDs 404 on every CDN; canonical/released IDs succeed.
+			if strings.Contains(u, "46986409") || strings.Contains(u, "100459001") {
+				return &http.Response{
+					StatusCode: 404,
+					Body:       io.NopCloser(strings.NewReader("not found")),
+					Header:     make(http.Header),
+				}, nil
+			}
+			payload := sdImg
+			if strings.Contains(req.URL.Path, "/images/cards/") {
+				payload = hdImg
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	// Download Missing for synthetic alt-art 46986409 + superseded beta 100459001 should BOTH succeed.
+	res := ac.BulkDownloadArt(context.Background(), []uint32{46986409, 100459001}, false, 2, nil)
+	if res.Downloaded != 2 || res.Failed != 0 {
+		t.Fatalf("BulkDownloadArt with fallback = %+v, want Downloaded=2 Failed=0", res)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pics", "46986409.jpg")); err != nil {
+		t.Fatalf("expected fallback art saved for 46986409: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pics", "100459001.jpg")); err != nil {
+		t.Fatalf("expected fallback art saved for 100459001: %v", err)
+	}
+
+	// Replace Downloaded in HD mode must fetch 46986414 fresh in HD (200x290), not reuse stale SD file.
+	ac.SetArtQuality(ArtQualityHD)
+	rep := ac.BulkDownloadArt(context.Background(), []uint32{46986409}, true, 1, nil)
+	if rep.Downloaded != 1 || rep.Failed != 0 {
+		t.Fatalf("Replace Downloaded HD fallback = %+v, want Downloaded=1 Failed=0", rep)
+	}
+	if bm := ac.GetSync(46986409); bm == nil {
+		t.Fatal("expected HD bitmap for 46986409")
+	} else if w, h := bm.Size(); w != 200 || h != 290 {
+		t.Fatalf("46986409 bitmap after HD replace = %dx%d, want 200x290", w, h)
+	}
+}

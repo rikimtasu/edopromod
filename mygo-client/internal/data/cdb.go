@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	_ "modernc.org/sqlite"
@@ -585,6 +586,106 @@ type CardDB struct {
 	indexBuiltLen  int
 	altArtIndex    map[uint32][]*Card // canonical ID -> [base, alt1, alt2, ...]
 	altArtBuiltLen int
+
+	artFallbackMu   sync.Mutex
+	releasedByName  map[string]uint32 // lowercase card name -> lowest released passcode (<100000000)
+	releasedBuiltOn int
+}
+
+// ArtFallbackID returns a canonical card passcode to use for card art when id itself
+// has no artwork on public CDNs (e.g. ProjectIgnis synthetic alt-art IDs or superseded
+// prerelease-*.cdb beta IDs). Returns 0 when no safe fallback exists.
+func (db *CardDB) ArtFallbackID(id uint32) uint32 {
+	if db == nil || id == 0 {
+		return 0
+	}
+	c := db.Cards[id]
+	if c == nil {
+		return 0
+	}
+	const betaIDThreshold uint32 = 100000000
+
+	// 1. Canonical alias fallback for alternate arts and pre-release-to-released alias pairs.
+	//    Avoids falling back on unrelated name-condition cards (e.g. Harpie Lady 1 -> Harpie Lady)
+	//    by requiring either a small alt-art offset (<=20), beta ID (>=1e8), or identical card name.
+	if c.Alias != 0 && c.Alias != id {
+		var diff uint32
+		if id > c.Alias {
+			diff = id - c.Alias
+		} else {
+			diff = c.Alias - id
+		}
+		sameName := false
+		if base := db.Cards[c.Alias]; base != nil {
+			sameName = strings.TrimSpace(c.Name) != "" && strings.EqualFold(strings.TrimSpace(c.Name), strings.TrimSpace(base.Name))
+		}
+		if diff <= 20 || id >= betaIDThreshold || sameName {
+			// If alias itself is a superseded beta ID that has a released match, resolve one hop further.
+			if c.Alias >= betaIDThreshold {
+				if rel := db.findReleasedIDByName(c); rel != 0 && rel != id {
+					return rel
+				}
+			}
+			return c.Alias
+		}
+	}
+
+	// 2. Superseded pre-release beta IDs (>= 100000000) whose card already has a released passcode.
+	if id >= betaIDThreshold {
+		if rel := db.findReleasedIDByName(c); rel != 0 && rel != id {
+			return rel
+		}
+	}
+	return 0
+}
+
+func (db *CardDB) findReleasedIDByName(c *Card) uint32 {
+	if db == nil || c == nil {
+		return 0
+	}
+	const betaIDThreshold uint32 = 100000000
+	db.artFallbackMu.Lock()
+	if db.releasedByName == nil || db.releasedBuiltOn != len(db.Cards) {
+		idx := make(map[string]uint32, len(db.Cards))
+		for cid, card := range db.Cards {
+			if card == nil || cid == 0 || cid >= betaIDThreshold || card.Type&TypeToken != 0 {
+				continue
+			}
+			for _, rawName := range []string{card.Name, card.NameEN} {
+				key := strings.ToLower(strings.TrimSpace(rawName))
+				if key == "" {
+					continue
+				}
+				prev, exists := idx[key]
+				if !exists {
+					idx[key] = cid
+					continue
+				}
+				prevCard := db.Cards[prev]
+				// Prefer non-aliased canonical passcode, then smaller ID for stability.
+				prevAliased := prevCard != nil && prevCard.Alias != 0
+				curAliased := card.Alias != 0
+				if (prevAliased && !curAliased) || (prevAliased == curAliased && cid < prev) {
+					idx[key] = cid
+				}
+			}
+		}
+		db.releasedByName = idx
+		db.releasedBuiltOn = len(db.Cards)
+	}
+	idx := db.releasedByName
+	db.artFallbackMu.Unlock()
+
+	for _, rawName := range []string{c.Name, c.NameEN} {
+		key := strings.ToLower(strings.TrimSpace(rawName))
+		if key == "" {
+			continue
+		}
+		if rel := idx[key]; rel != 0 {
+			return rel
+		}
+	}
+	return 0
 }
 
 // ResolveDesc resolves an ocgcore / YGOPro effect or prompt description ID

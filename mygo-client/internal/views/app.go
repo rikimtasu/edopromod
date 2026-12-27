@@ -1643,6 +1643,9 @@ func (a *App) RefreshReplays() {
 }
 
 func (a *App) applyLoadedDB(db *data.CardDB) {
+	if a.Art != nil && db != nil {
+		a.Art.SetFallbackResolver(db.ArtFallbackID)
+	}
 	a.DBReady.Set(true)
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)

@@ -1744,6 +1744,9 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 	a.Config.PreferOCGArt = data.ResolveCardArtStyle(style, lang) == data.ArtStyleOCG
 	a.Art.SetArtStyle(style, lang)
 	a.Art.SetArtQuality(quality)
+	if a.DB != nil {
+		a.Art.SetFallbackResolver(a.DB.ArtFallbackID)
+	}
 	_ = a.Config.Save()
 
 	scope := a.ArtDownloadScope.Get()
