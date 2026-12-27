@@ -36,8 +36,9 @@ type SystemConfig struct {
 	NoShuffleDeck      bool
 	HidePasscodes      bool
 	AddCardNames       bool
-	AutoSaveReplay     bool
-	AutoUpdateBot      bool
+	AutoSaveReplay      bool
+	AutoSaveReplayLimit int
+	AutoUpdateBot       bool
 	Field3D            bool
 	DuelLayout         string
 	FanHands           bool
@@ -109,6 +110,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		VSync:                 true,
 		ShowFPS:               true,
 		AutoSaveReplay:        true,
+		AutoSaveReplayLimit:   50,
 		AutoUpdateBot:         true,
 		Field3D:               true,
 		DuelLayout:            LayoutArena,
@@ -216,6 +218,10 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.AddCardNames = v != "0"
 		case "auto_save_replay":
 			cfg.AutoSaveReplay = v != "0"
+		case "auto_save_replay_limit":
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				cfg.AutoSaveReplayLimit = n
+			}
 		case "auto_update_bot":
 			cfg.AutoUpdateBot = v != "0"
 		case "field_3d":
@@ -392,6 +398,7 @@ func (c *SystemConfig) Save() error {
 	set("hide_passcodes", b2s(c.HidePasscodes))
 	set("add_card_names", b2s(c.AddCardNames))
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
+	set("auto_save_replay_limit", strconv.Itoa(c.AutoSaveReplayLimit))
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("field_3d", b2s(c.Field3D))
 	set("duel_layout", c.DuelLayout)

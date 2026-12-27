@@ -199,16 +199,25 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 			cdb = path
 		}
 	}
-	if st, err := os.Stat(idxPath); err != nil || st.Size() < 4096 {
-		if indexerExe != "" && scripts != "" {
+	if data.NeedsCardIndexRebuild(idxPath, cdb, scripts) {
+		if indexerExe != "" && scripts != "" && cdb != "" {
+			_ = os.MkdirAll(filepath.Dir(idxPath), 0o755)
+			tmpOut := idxPath + ".tmp"
+			_ = os.Remove(tmpOut)
 			idxCmd := exec.CommandContext(ctx, indexerExe,
 				"-cdb", cdb,
 				"-scripts", scripts,
-				"-out", idxPath,
+				"-out", tmpOut,
 			)
 			idxCmd.Dir = r.Root
 			if out, err := idxCmd.CombinedOutput(); err != nil {
-				return Result{Success: false, Report: "Failed building card_index.db:\n" + string(out)}
+				_ = os.Remove(tmpOut)
+				return Result{Success: false, Report: "Failed building " + filepath.Base(idxPath) + ":\n" + string(out)}
+			}
+			_ = os.Remove(idxPath)
+			if err := os.Rename(tmpOut, idxPath); err != nil {
+				_ = os.Remove(tmpOut)
+				return Result{Success: false, Report: "Failed finalizing " + filepath.Base(idxPath) + ": " + err.Error()}
 			}
 		}
 	}

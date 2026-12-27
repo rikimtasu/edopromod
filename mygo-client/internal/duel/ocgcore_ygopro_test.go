@@ -132,6 +132,10 @@ func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
 	if err := os.WriteFile(dllPath, []byte("stub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cdbPath := filepath.Join(ygoDir, "cards.cdb")
+	if err := os.WriteFile(cdbPath, []byte("stub-cdb"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	args := BuildEdopbotArgs("127.0.0.1", 7911, "secret", BotBridgeConfig{
 		Root:        tmp,
 		Core:        CoreYGOPro,
@@ -139,7 +143,10 @@ func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
 		Format:      "ocg",
 		GoFirstMode: "first",
 		ThinkMs:     400,
-	}, EdopbotPaths{ScriptsDir: filepath.Join(tmp, "script")})
+	}, EdopbotPaths{
+		CDBPath:    filepath.Join(tmp, "expansions", "cards.cdb"),
+		ScriptsDir: filepath.Join(tmp, "script"),
+	})
 
 	hasPair := func(k, v string) bool {
 		for i := 0; i+1 < len(args); i++ {
@@ -151,6 +158,9 @@ func TestBuildEdopbotArgsYGOProCore(t *testing.T) {
 	}
 	if !hasPair("-protocol", "ygopro") {
 		t.Fatalf("missing -protocol ygopro in %v", args)
+	}
+	if !hasPair("-cdb", cdbPath) {
+		t.Fatalf("missing -cdb %s in %v", cdbPath, args)
 	}
 	if !hasPair("-scripts", scrDir) {
 		t.Fatalf("missing -scripts %s in %v", scrDir, args)

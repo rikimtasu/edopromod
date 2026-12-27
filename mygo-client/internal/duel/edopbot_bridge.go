@@ -195,8 +195,15 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 		args = append(args, "-autobuild", "Blue-Eyes", "-format", format)
 	}
 
-	if paths.CDBPath != "" {
-		args = append(args, "-cdb", paths.CDBPath)
+	cdbPath := paths.CDBPath
+	if isYGOPro && cfg.Root != "" {
+		profCDB := filepath.Join(cfg.Root, "profiles", "ygopro", "cards.cdb")
+		if st, err := os.Stat(profCDB); err == nil && !st.IsDir() {
+			cdbPath = profCDB
+		}
+	}
+	if cdbPath != "" {
+		args = append(args, "-cdb", cdbPath)
 	}
 	scriptsDir := paths.ScriptsDir
 	if isYGOPro && cfg.Root != "" {
@@ -392,22 +399,35 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/ or ./sidecars/edopbot/")
 	}
 
-	// Ensure card_index.db exists when autobuilding and indexer.exe is available.
+	// Ensure card_index*.db exists and stays fresh whenever cards.cdb or scripts update.
 	if paths.IndexDB != "" && paths.IndexerExe != "" && paths.CDBPath != "" && paths.ScriptsDir != "" {
-		if st, err := os.Stat(paths.IndexDB); err != nil || st.Size() < 4096 {
+		if data.NeedsCardIndexRebuild(paths.IndexDB, paths.CDBPath, paths.ScriptsDir) {
 			if cfg.OnLog != nil {
-				cfg.OnLog("[edopbot] Building card_index.db...")
+				cfg.OnLog("[edopbot] Building " + filepath.Base(paths.IndexDB) + "...")
 			}
+			_ = os.MkdirAll(filepath.Dir(paths.IndexDB), 0o755)
+			tmpOut := paths.IndexDB + ".tmp"
+			_ = os.Remove(tmpOut)
 			idxCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			idxCmd := exec.CommandContext(idxCtx, paths.IndexerExe,
 				"-cdb", paths.CDBPath,
 				"-scripts", paths.ScriptsDir,
-				"-out", paths.IndexDB,
+				"-out", tmpOut,
 			)
 			idxCmd.Dir = cfg.Root
 			configureHiddenCmd(idxCmd)
-			_ = idxCmd.Run()
+			err := idxCmd.Run()
 			cancel()
+			if err == nil {
+				if st, stErr := os.Stat(tmpOut); stErr == nil && st.Size() >= 4096 {
+					_ = os.Remove(paths.IndexDB)
+					_ = os.Rename(tmpOut, paths.IndexDB)
+				} else {
+					_ = os.Remove(tmpOut)
+				}
+			} else {
+				_ = os.Remove(tmpOut)
+			}
 		}
 	}
 

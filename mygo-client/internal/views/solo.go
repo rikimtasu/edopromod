@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
@@ -264,7 +265,7 @@ func (a *App) renderSoloBotForm() {
 								})
 							})
 							formRow(a.T("solo.bot_source"), func() {
-								ui.Select(a.SoloBotMode, []string{"Meta Rival", "Deck File", "AI Auto-Build"}).Style(ctrlW)
+								ui.Select(a.SoloBotMode, []string{"Meta Rival", "Deck File", "AI Auto-Build", "Random"}).Style(ctrlW)
 							})
 							ui.Dynamic(func() {
 								switch a.SoloBotMode.Get() {
@@ -284,6 +285,10 @@ func (a *App) renderSoloBotForm() {
 									formRow(a.T("solo.bot_archetype"), func() {
 										ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(ctrlW)
 									})
+								case "Random":
+									formRow("Opponent Pool", func() {
+										ui.Text("Randomly picks from your decks & Meta Rivals each match.").Style(ctrlW, s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+									})
 								default:
 									formRow(a.T("solo.bot_deck"), func() {
 										names := a.DeckNames.Get()
@@ -295,7 +300,11 @@ func (a *App) renderSoloBotForm() {
 								}
 							})
 							formRow(a.T("solo.starting_lp"), func() {
-								ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(ctrlW)
+								ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
+									ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Grow(1), s.MinWidth(0))
+									ui.Text("Hand").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.Shrink(0))
+									ui.Select(a.SoloStartHand, []string{"5", "4", "6", "7"}).Style(s.Width(64), s.Shrink(0))
+								})
 							})
 							formRow(a.T("host.banlist"), func() {
 								ui.Dynamic(func() {
@@ -676,6 +685,47 @@ func soloSectionHeading(icon *ui.SVG, title string) {
 	})
 }
 
+type randomSoloCandidate struct {
+	path      string
+	archetype string
+	label     string
+}
+
+// pickRandomSoloOpponent rolls a random opponent from saved decks and Meta Rival presets.
+func (a *App) pickRandomSoloOpponent() (path, archetype, label string) {
+	var pool []randomSoloCandidate
+	seen := map[string]bool{}
+	for _, name := range data.ListDecks(a.Root) {
+		p := filepath.Join(data.DeckDir(a.Root), name+".ydk")
+		key := "deck:" + strings.ToLower(name)
+		if !seen[key] {
+			seen[key] = true
+			pool = append(pool, randomSoloCandidate{path: p, label: name})
+		}
+	}
+	for _, r := range a.metaRivalOptions() {
+		val, isLocal := a.resolveMetaRival(r)
+		if isLocal {
+			key := "path:" + strings.ToLower(val)
+			if !seen[key] {
+				seen[key] = true
+				pool = append(pool, randomSoloCandidate{path: val, label: r})
+			}
+		} else if val != "" {
+			key := "arch:" + strings.ToLower(val)
+			if !seen[key] {
+				seen[key] = true
+				pool = append(pool, randomSoloCandidate{archetype: val, label: r})
+			}
+		}
+	}
+	if len(pool) == 0 {
+		return "", "Blue-Eyes", "Blue-Eyes"
+	}
+	pick := pool[rand.Intn(len(pool))]
+	return pick.path, pick.archetype, pick.label
+}
+
 // The practice hand picker and the engine must use the same opponent.
 func (a *App) soloOpponent() (path, archetype string) {
 	switch a.SoloBotMode.Get() {
@@ -687,6 +737,9 @@ func (a *App) soloOpponent() (path, archetype string) {
 		return "", value
 	case "AI Auto-Build":
 		return "", strings.TrimSpace(a.SoloBotArchetype.Get())
+	case "Random":
+		p, arch, _ := a.pickRandomSoloOpponent()
+		return p, arch
 	default:
 		return filepath.Join(data.DeckDir(a.Root), a.SoloBotDeck.Get()+".ydk"), ""
 	}
@@ -704,7 +757,19 @@ func (a *App) startSoloDuel() {
 	if lp <= 0 {
 		lp = 8000
 	}
-	botPath, botArch := a.soloOpponent()
+	startHand := 5
+	if a.SoloStartHand != nil {
+		if parsed, err := strconv.Atoi(a.SoloStartHand.Get()); err == nil && parsed >= 1 && parsed <= 7 {
+			startHand = parsed
+		}
+	}
+	randomOpp := a.SoloBotMode.Get() == "Random"
+	var botPath, botArch, randomLabel string
+	if randomOpp {
+		botPath, botArch, randomLabel = a.pickRandomSoloOpponent()
+	} else {
+		botPath, botArch = a.soloOpponent()
+	}
 	botMode := "autobuild"
 	var botDeck *data.Deck
 	if botPath != "" {
@@ -782,19 +847,25 @@ func (a *App) startSoloDuel() {
 			botStartHand = filterHandForDeck(botDeck, rawOpp)
 		}
 	}
+	title := pDeckName + " vs " + botLabel
+	if randomOpp && randomLabel != "" {
+		title = pDeckName + " vs " + randomLabel
+	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:                 "solo",
-		Title:                pDeckName + " vs " + botLabel,
+		Title:                title,
 		PlayerName:           a.SetNickname.Get(),
 		PlayerDeck:           pDeck,
 		BotMode:              botMode,
 		BotDeckPath:          botPath,
 		BotArchetype:         botArch,
+		RandomOpponent:       randomOpp,
 		BotEngine:            botEngine,
 		BotThinkMs:           thinkMs,
 		Format:               a.SoloFormat.Get(),
 		Banlist:              list,
 		StartLP:              lp,
+		StartHand:            startHand,
 		GoFirstMode:          goMode,
 		NoShuffle:            a.SetNoShuffle.Get(),
 		Core:                 coreKind,

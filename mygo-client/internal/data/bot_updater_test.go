@@ -272,3 +272,60 @@ func TestUpdateBotToLatestInstallUpgradeAndVerify(t *testing.T) {
 		t.Fatalf("expected zero zip re-downloads when already up to date")
 	}
 }
+
+func TestNeedsCardIndexRebuild(t *testing.T) {
+	tmp := t.TempDir()
+	idx := filepath.Join(tmp, "card_index_ygopro.db")
+	cdb := filepath.Join(tmp, "cards.cdb")
+	scrDir := filepath.Join(tmp, "script")
+	if err := os.MkdirAll(scrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rev := filepath.Join(scrDir, ".revision")
+
+	// Missing index requires rebuild.
+	if !NeedsCardIndexRebuild(idx, cdb, scrDir) {
+		t.Fatal("expected rebuild when index is missing")
+	}
+
+	// Undersized index requires rebuild.
+	if err := os.WriteFile(idx, []byte("tiny"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !NeedsCardIndexRebuild(idx, cdb, scrDir) {
+		t.Fatal("expected rebuild when index is tiny")
+	}
+
+	// Valid index newer than CDB and script revision does not need rebuild.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	midTime := time.Now().Add(-1 * time.Hour)
+	newTime := time.Now()
+	if err := os.WriteFile(cdb, make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rev, []byte("rev1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(idx, make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cdb, oldTime, oldTime)
+	_ = os.Chtimes(rev, oldTime, oldTime)
+	_ = os.Chtimes(idx, midTime, midTime)
+	if NeedsCardIndexRebuild(idx, cdb, scrDir) {
+		t.Fatal("expected up-to-date index not to rebuild")
+	}
+
+	// Updated CDB triggers rebuild.
+	_ = os.Chtimes(cdb, newTime, newTime)
+	if !NeedsCardIndexRebuild(idx, cdb, scrDir) {
+		t.Fatal("expected newer CDB to trigger rebuild")
+	}
+
+	// Updated script revision triggers rebuild even when CDB is older.
+	_ = os.Chtimes(cdb, oldTime, oldTime)
+	_ = os.Chtimes(rev, newTime, newTime)
+	if !NeedsCardIndexRebuild(idx, cdb, scrDir) {
+		t.Fatal("expected newer script .revision to trigger rebuild")
+	}
+}

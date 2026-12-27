@@ -362,6 +362,13 @@ type Prompt struct {
 	EffectCode      uint32
 }
 
+// Replay card visibility modes (YgoMaster-style Fog-of-War POV switcher).
+const (
+	ReplayVisAll = 0 // Reveal both players' hands and face-down cards
+	ReplayVisP1  = 1 // Player 1 (bottom) POV: hide Player 2's hand and face-down cards
+	ReplayVisP2  = 2 // Player 2 (top) POV: hide Player 1's hand and face-down cards
+)
+
 // DuelState holds the complete, renderable state of an active Yu-Gi-Oh! duel.
 type DuelState struct {
 	DB               *data.CardDB
@@ -371,7 +378,8 @@ type DuelState struct {
 	IsOnline         bool
 	IsReplay         bool // Keep the full history for seekable replay statistics.
 	RevealAll        bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
-	PeekOpponentHand bool // Practice mode: visually show opponent's hand without triggering ocgcore reveal effects
+	ReplayVisibility int  // ReplayVisAll, ReplayVisP1, or ReplayVisP2 (effective when IsReplay is true)
+	PeekOpponentHand bool // Practice/Solo Millennium Eye: visually show opponent's hand & face-down cards without revealing to ocgcore
 	TakeOverOpponent bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
 	DualControl      bool // Practice mode: 左右互搏 (manual control of both P1 and P2)
 	PassOnlyWall     bool // Practice mode: 木桩 (opponent only passes/declines optional chains)
@@ -467,18 +475,35 @@ func (s *DuelState) emitVisual(ev VisualEvent) {
 
 // IsCardVisibleToLocal reports whether the local player (0) is legally allowed to know
 // the identity of a card at (con, loc, seq, pos) under Yu-Gi-Oh! hidden-information rules
-// (or local practice-mode peek/takeover overrides).
+// (or local practice-mode Millennium Eye / takeover / replay POV overrides).
 func (s *DuelState) IsCardVisibleToLocal(con int, loc uint32, seq int, pos uint32) bool {
-	if s == nil || s.RevealAll || con == 0 {
+	if s == nil {
 		return true
 	}
 	baseLoc := loc &^ LocOverlay
-	if !s.IsOnline && con == 1 {
-		if s.TakeOverOpponent && baseLoc != LocDeck {
+	if s.IsReplay {
+		switch s.ReplayVisibility {
+		case ReplayVisP1:
+			if con == 0 {
+				return true
+			}
+		case ReplayVisP2:
+			if con == 1 {
+				return true
+			}
+		default:
+			if s.RevealAll {
+				return true
+			}
+		}
+	} else {
+		if s.RevealAll || con == 0 {
 			return true
 		}
-		if s.PeekOpponentHand && baseLoc == LocHand {
-			return true
+		if !s.IsOnline && con == 1 {
+			if (s.TakeOverOpponent || s.PeekOpponentHand) && baseLoc != LocDeck {
+				return true
+			}
 		}
 	}
 	switch baseLoc {

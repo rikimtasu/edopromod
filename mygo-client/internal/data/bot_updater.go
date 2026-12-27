@@ -26,6 +26,32 @@ const (
 	DefaultBotLatestReleaseAPI = "https://api.github.com/repos/rikimtasu/edopbot/releases/latest"
 )
 
+// NeedsCardIndexRebuild reports whether indexPath is missing, corrupt/tiny, or older
+// than the active cards.cdb or script revision markers.
+func NeedsCardIndexRebuild(indexPath, cdbPath, scriptsDir string) bool {
+	if strings.TrimSpace(indexPath) == "" {
+		return false
+	}
+	idxInfo, err := os.Stat(indexPath)
+	if err != nil || idxInfo.IsDir() || idxInfo.Size() < 4096 {
+		return true
+	}
+	idxMod := idxInfo.ModTime()
+	if strings.TrimSpace(cdbPath) != "" {
+		if st, err := os.Stat(cdbPath); err == nil && !st.IsDir() && st.ModTime().After(idxMod) {
+			return true
+		}
+	}
+	if strings.TrimSpace(scriptsDir) != "" {
+		for _, marker := range []string{".revision", "VERSION", "constant.lua"} {
+			if st, err := os.Stat(filepath.Join(scriptsDir, marker)); err == nil && !st.IsDir() && st.ModTime().After(idxMod) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // BotVersionMeta records the installed EDOPBot sidecar version independently of the main app version.
 type BotVersionMeta struct {
 	Version     string `json:"version"`

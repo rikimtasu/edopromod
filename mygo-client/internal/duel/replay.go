@@ -583,3 +583,147 @@ func saveYRPX(path, p0Name, p1Name string, packets []RawPacket, shuffle *opening
 	out.Write(body.Bytes())
 	return writeReplay(path, out.Bytes(), shuffle)
 }
+
+// AutoSaveReplayPrefix marks rolling auto-saved replays eligible for retention pruning.
+// User-renamed replays and starred replays are never pruned.
+const AutoSaveReplayPrefix = "auto_"
+
+// AutoSaveDuelReplay saves both _LastReplay.yrpX and a rolling timestamped auto_* replay,
+// then prunes unstarred auto_* files past maxAutoKeep (when maxAutoKeep > 0).
+// If existingAutoPath is non-empty, that rolling file is updated in place (e.g. when a server
+// replay payload arrives right after MsgWin).
+func AutoSaveDuelReplay(
+	root, p0, p1 string,
+	pkts []RawPacket,
+	serverReplay []byte,
+	shuffle *openingShuffle,
+	mode string,
+	maxAutoKeep int,
+	existingAutoPath string,
+) (string, error) {
+	if root == "" {
+		return "", fmt.Errorf("missing root directory")
+	}
+	if len(pkts) == 0 && len(serverReplay) == 0 {
+		return "", fmt.Errorf("no duel events recorded")
+	}
+	dir := ReplayDir(root)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+
+	writeTo := func(dest string) error {
+		if len(serverReplay) > 0 {
+			return writeReplay(dest, serverReplay, nil)
+		}
+		return saveYRPX(dest, p0, p1, pkts, shuffle)
+	}
+
+	// Always keep _LastReplay.yrpX fresh for instant "Watch Replay".
+	lastPath := filepath.Join(dir, "_LastReplay.yrpX")
+	_ = writeTo(lastPath)
+
+	dest := existingAutoPath
+	if dest == "" {
+		tag := "solo"
+		if strings.EqualFold(mode, "online") {
+			tag = "online"
+		}
+		s0 := data.SanitizeDeckName(p0)
+		if s0 == "" {
+			s0 = "Player"
+		}
+		s1 := data.SanitizeDeckName(p1)
+		if s1 == "" {
+			s1 = "Opponent"
+		}
+		if len(s0) > 18 {
+			s0 = s0[:18]
+		}
+		if len(s1) > 18 {
+			s1 = s1[:18]
+		}
+		base := fmt.Sprintf("%s%s_%s_%s_vs_%s", AutoSaveReplayPrefix, time.Now().Format("20060102_150405"), tag, s0, s1)
+		dest = filepath.Join(dir, base+".yrpX")
+		for idx := 2; ; idx++ {
+			if _, err := os.Stat(dest); os.IsNotExist(err) {
+				break
+			}
+			dest = filepath.Join(dir, fmt.Sprintf("%s_%d.yrpX", base, idx))
+		}
+	}
+
+	if err := writeTo(dest); err != nil {
+		return lastPath, err
+	}
+	if maxAutoKeep > 0 {
+		PruneAutoSavedReplays(root, maxAutoKeep)
+	}
+	return dest, nil
+}
+
+// PruneAutoSavedReplays deletes the oldest unstarred auto_* replay files beyond maxKeep.
+// Renamed replays (without the auto_ prefix), _LastReplay.yrpX, and starred replays are protected.
+func PruneAutoSavedReplays(root string, maxKeep int) int {
+	if root == "" || maxKeep <= 0 {
+		return 0
+	}
+	dir := ReplayDir(root)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	meta := data.LoadReplayMeta(root)
+	type candidate struct {
+		path string
+		name string
+		mod  time.Time
+	}
+	var autos []candidate
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, AutoSaveReplayPrefix) {
+			continue
+		}
+		if !strings.HasSuffix(lower, ".yrpx") && !strings.HasSuffix(lower, ".yrp") {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		if meta != nil && meta.Get(full).Starred {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		autos = append(autos, candidate{path: full, name: name, mod: info.ModTime()})
+	}
+	if len(autos) <= maxKeep {
+		return 0
+	}
+	sort.Slice(autos, func(i, j int) bool {
+		if !autos[i].mod.Equal(autos[j].mod) {
+			return autos[i].mod.After(autos[j].mod)
+		}
+		return autos[i].name > autos[j].name
+	})
+	removed := 0
+	metaChanged := false
+	for _, c := range autos[maxKeep:] {
+		if err := os.Remove(c.path); err == nil {
+			removed++
+			if meta != nil {
+				meta.Delete(c.path)
+				metaChanged = true
+			}
+		}
+	}
+	if metaChanged && meta != nil {
+		_ = data.SaveReplayMeta(root, meta)
+	}
+	return removed
+}

@@ -47,8 +47,10 @@ type DuelLaunchConfig struct {
 	PlayerName           string
 	PlayerDeck           *data.Deck
 	BotMode              string // "deck" or "autobuild"
+	BotDeck              *data.Deck
 	BotDeckPath          string
 	BotArchetype         string
+	RandomOpponent       bool   // Solo: roll a random opponent deck/rival on each start & Play Again
 	BotEngine            string // "edopbot" or "builtin"
 	BotThinkMs           int    // 100, 400, 1200
 	Format               string
@@ -322,6 +324,7 @@ type App struct {
 	SoloMetaRival       *ui.Signal[string]
 	SoloFormat          *ui.Signal[string]
 	SoloStartLP         *ui.Signal[string]
+	SoloStartHand       *ui.Signal[string]
 	SoloTurnOrder       *ui.Signal[string]
 	SoloCustomHandsOpen *ui.Signal[bool]
 	SoloPlayerStartHand *ui.Signal[[]uint32]
@@ -378,8 +381,9 @@ type App struct {
 	SetNoShuffle          *ui.Signal[bool]
 	SetHidePasscodes      *ui.Signal[bool]
 	SetAddCardNames       *ui.Signal[bool]
-	SetAutoSaveReplay     *ui.Signal[bool]
-	SetAutoUpdateBot      *ui.Signal[bool]
+	SetAutoSaveReplay      *ui.Signal[bool]
+	SetAutoSaveReplayLimit *ui.Signal[string]
+	SetAutoUpdateBot       *ui.Signal[bool]
 	SetField3D            *ui.Signal[bool]
 	SetDuelLayout         *ui.Signal[string]
 	SetFanHands           *ui.Signal[bool]
@@ -512,6 +516,8 @@ type App struct {
 	FullSettingsOpen   *ui.Signal[bool]
 	OnOpenDuelSettings func()
 	OnSurrenderDuel    func()
+	OnRetrySameHand    func()
+	CanRetrySameHand   func() bool
 	OnExitDuel         func(goHome bool)
 	IsDuelUnfinished   func() bool
 
@@ -820,6 +826,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloMetaRival:       ui.NewSignal("Maliss (Auto-Build)"),
 		SoloFormat:          ui.NewSignal("ocg"),
 		SoloStartLP:         ui.NewSignal("8000"),
+		SoloStartHand:       ui.NewSignal("5"),
 		SoloTurnOrder:       ui.NewSignal("Go First"),
 		SoloCustomHandsOpen: ui.NewSignal(false),
 		SoloPlayerStartHand: newSliceSignal([]uint32{}),
@@ -875,6 +882,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetHidePasscodes:         ui.NewSignal(cfg.HidePasscodes),
 		SetAddCardNames:          ui.NewSignal(cfg.AddCardNames),
 		SetAutoSaveReplay:        ui.NewSignal(cfg.AutoSaveReplay),
+		SetAutoSaveReplayLimit:   ui.NewSignal(formatAutoSaveReplayLimit(cfg.AutoSaveReplayLimit)),
 		SetAutoUpdateBot:         ui.NewSignal(cfg.AutoUpdateBot),
 		SetField3D:               ui.NewSignal(cfg.Field3D),
 		SetDuelLayout:            ui.NewSignal(cfg.DuelLayout),

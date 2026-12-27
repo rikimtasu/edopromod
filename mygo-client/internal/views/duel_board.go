@@ -107,6 +107,7 @@ type DuelController struct {
 	FX                 *DuelFX
 	zoneElements       map[duel.ZoneRef]ui.Element
 	ReplayCoachEnabled *ui.Signal[bool]
+	ReplayVis          *ui.Signal[int]
 
 	// Save Replay, Save Puzzle, Quick Lobby Deck Edit & In-Match Settings modals
 	SaveReplayOpen *ui.Signal[bool]
@@ -161,6 +162,7 @@ func AttachDuelController(app *App) *DuelController {
 		CounterAlloc:       map[int]int{},
 		FX:                 NewDuelFX(app.Art),
 		ReplayCoachEnabled: ui.NewSignal(true),
+		ReplayVis:          ui.NewSignal(duel.ReplayVisAll),
 		SaveReplayOpen:     ui.NewSignal(false),
 		SaveReplayName:     ui.NewSignal(""),
 		SavePuzzleOpen:     ui.NewSignal(false),
@@ -191,6 +193,16 @@ func AttachDuelController(app *App) *DuelController {
 			return
 		}
 		dc.ConfirmSurrender.Set(true)
+	}
+	app.CanRetrySameHand = func() bool {
+		if dc.Session == nil {
+			return false
+		}
+		_, _, _, _, ok := dc.Session.SoloDealtDeal()
+		return ok
+	}
+	app.OnRetrySameHand = func() {
+		dc.retrySameSoloHand()
 	}
 	app.OnExitDuel = func(goHome bool) {
 		dc.Leave()
@@ -573,6 +585,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	dc.PeekOppHand.Set(cfg.PeekOpponentHand)
 	dc.TakeOverOpp.Set(cfg.TakeOverOpponent)
 	dc.AutoPilot.Set(cfg.CPUvsCPU)
+	if dc.ReplayVis != nil {
+		dc.ReplayVis.Set(duel.ReplayVisAll)
+	}
 
 	db := dc.App.GetDBForProfile(cfg.Core.DBProfile())
 	pDeck := cfg.PlayerDeck
@@ -687,6 +702,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 					}
 					return
 				}
+				sess.Root = dc.App.Root
+				sess.AutoSaveReplay = dc.App.SetAutoSaveReplay.Get()
+				sess.AutoSaveReplayLimit = dc.App.autoSaveReplayLimit()
 				dc.Session = sess
 				dc.wireSessionAudio(sess)
 				dc.bump()
@@ -702,7 +720,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 
 	// Local Solo uses the selected core and EDOPBot or the built-in fallback.
 	var botDeck *data.Deck
-	if cfg.BotMode == "deck" && cfg.BotDeckPath != "" {
+	if cfg.BotDeck != nil {
+		botDeck = cfg.BotDeck.Clone()
+	} else if cfg.BotMode == "deck" && cfg.BotDeckPath != "" {
 		botDeck, _ = data.LoadDeck(cfg.BotDeckPath)
 	}
 	soloOpts := duel.SoloOptions{
@@ -715,7 +735,9 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		Format:               cfg.Format,
 		Banlist:              cfg.Banlist,
 		DisableAutoSave:      !dc.App.SetAutoSaveReplay.Get(),
+		AutoSaveReplayLimit:  dc.App.autoSaveReplayLimit(),
 		StartLP:              cfg.StartLP,
+		StartHand:            cfg.StartHand,
 		GoFirstMode:          cfg.GoFirstMode,
 		NoShuffle:            cfg.NoShuffle,
 		Core:                 cfg.Core,
@@ -783,6 +805,34 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 	}
 	sess, err := duel.StartLocalSoloWithOptions(dc.App.Root, db, dc.App.DeckOpt, soloOpts, dc.bump)
 	attachSolo(sess, err)
+}
+
+func (dc *DuelController) retrySameSoloHand() {
+	if dc.Session == nil {
+		return
+	}
+	pDeal, bDeal, goFirst, startHand, ok := dc.Session.SoloDealtDeal()
+	if !ok {
+		return
+	}
+	retryCfg := dc.LastConfig
+	retryCfg.Mode = "solo"
+	retryCfg.PlayerDeck = pDeal
+	retryCfg.BotMode = "deck"
+	retryCfg.BotDeck = bDeal
+	retryCfg.BotDeckPath = ""
+	retryCfg.BotArchetype = ""
+	retryCfg.RandomOpponent = false
+	retryCfg.GoFirstMode = goFirst
+	retryCfg.StartHand = startHand
+	retryCfg.NoShuffle = true
+	retryCfg.PlayerStartingHand = nil
+	retryCfg.OpponentStartingHand = nil
+	retryCfg.InjectOpponentHand = false
+	dc.Start(retryCfg)
+	if dc.App != nil {
+		dc.App.ShowToast("Retrying exact same opening hand & deck order")
+	}
 }
 
 func (dc *DuelController) Leave() {
@@ -1625,6 +1675,38 @@ func (dc *DuelController) renderReplayControls() {
 			ui.Button(dc.App.T("duel.restart")).Style(s.Padding(4, 8), s.FontSize(10.5)).OnClick(func() {
 				sess.ReplayRestart()
 			})
+			visNow := duel.ReplayVisAll
+			if dc.ReplayVis != nil {
+				visNow = dc.ReplayVis.Get()
+			}
+			visModes := []struct {
+				val int
+				lbl string
+			}{
+				{duel.ReplayVisAll, "POV: All"},
+				{duel.ReplayVisP1, "P1"},
+				{duel.ReplayVisP2, "P2"},
+			}
+			for _, vm := range visModes {
+				modeVal := vm.val
+				if visNow == modeVal {
+					ui.PrimaryButton(vm.lbl).Style(s.Padding(4, 7), s.FontSize(10.5)).OnClick(func() {
+						got := sess.SetReplayVisibility(modeVal)
+						if dc.ReplayVis != nil {
+							dc.ReplayVis.Set(got)
+						}
+						dc.SelectedCard.Set(nil)
+					})
+				} else {
+					ui.Button(vm.lbl).Style(s.Padding(4, 7), s.FontSize(10.5)).OnClick(func() {
+						got := sess.SetReplayVisibility(modeVal)
+						if dc.ReplayVis != nil {
+							dc.ReplayVis.Set(got)
+						}
+						dc.SelectedCard.Set(nil)
+					})
+				}
+			}
 			ui.PrimaryButton("Play From Here").Style(s.Padding(4, 8), s.FontSize(10.5)).OnClick(func() {
 				if sess.State == nil {
 					return
@@ -2983,7 +3065,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		if dc.HoveredCard == nil {
 			return
 		}
-		if in && card != nil && card.Code != 0 && (card.Pos&duel.PosFaceDown == 0 || con == 0 || dc.PeekOppHand.Peek()) {
+		if in && card != nil && card.Code != 0 && st.IsCardVisibleToLocal(con, loc, seq, card.Pos) {
 			dc.HoveredCard.Set(card)
 		} else if !in {
 			if cur := dc.HoveredCard.Peek(); cur == card {
@@ -3071,8 +3153,14 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		}
 
 		knownMemCode := uint32(0)
-		if !card.IsFaceUp() && card.Code == 0 {
-			knownMemCode = st.KnownZoneCard(con, loc, seq)
+		peekGhostCode := uint32(0)
+		if !card.IsFaceUp() {
+			if card.Code != 0 && st.IsCardVisibleToLocal(con, loc, seq, card.Pos) &&
+				((con == 1 && !st.IsOnline && (st.PeekOpponentHand || st.TakeOverOpponent)) || st.IsReplay) {
+				peekGhostCode = card.Code
+			} else if card.Code == 0 && (!st.IsReplay || st.ReplayVisibility == duel.ReplayVisAll) {
+				knownMemCode = st.KnownZoneCard(con, loc, seq)
+			}
 		}
 		bm := dc.App.Art.CardBack()
 		if card.IsFaceUp() && card.Code != 0 {
@@ -3094,17 +3182,25 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 			} else {
 				ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 			}
-			if knownMemCode != 0 && !useSlotFade {
-				// Known-Card Zone Memory ghost overlay: shows remembered card art cleanly inside the face-down back.
+			ghostCode := peekGhostCode
+			ghostBorder := theme.MillenniumGoldBright.Alpha(0.90)
+			ghostOpacity := float32(0.72)
+			if ghostCode == 0 {
+				ghostCode = knownMemCode
+				ghostBorder = theme.DuelCyan.Alpha(0.85)
+				ghostOpacity = 0.58
+			}
+			if ghostCode != 0 && !useSlotFade {
+				// Millennium Eye / Replay Set preview or Known-Card Zone Memory ghost overlay inside the face-down back.
 				ui.Box().Style(
 					s.Position(s.Absolute),
 					s.Top(3), s.Left(3), s.Right(3), s.Bottom(3),
 					s.Radius(2),
-					s.Opacity(0.58),
+					s.Opacity(ghostOpacity),
 					s.BorderWidth(1),
-					s.BorderColor(theme.DuelCyan.Alpha(0.85)),
+					s.BorderColor(ghostBorder),
 				).Children(func() {
-					ui.Image(dc.App.Art.Get(knownMemCode)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Image(dc.App.Art.Get(ghostCode)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		}
@@ -3299,6 +3395,21 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 					s.Background(s.RGBA(14, 116, 144, 0.94)), s.Radius(4), s.Padding(1, 4),
 				).Children(func() {
 					ui.Text("REV").Style(s.FontSize(8.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+				})
+			} else if peekGhostCode != 0 {
+				badgeLbl := "EYE"
+				badgeBg := s.RGBA(120, 86, 18, 0.94)
+				badgeFg := theme.MillenniumGoldBright
+				if st.IsReplay {
+					badgeLbl = "SET"
+					badgeBg = s.RGBA(30, 58, 96, 0.92)
+					badgeFg = theme.TextPrimary
+				}
+				ui.Box().Style(
+					s.Position(s.Absolute), s.Top(2), s.Left(2),
+					s.Background(badgeBg), s.Radius(4), s.Padding(1, 4),
+				).Children(func() {
+					ui.Text(badgeLbl).Style(s.FontSize(8), s.FontWeight(s.Bold), s.TextColor(badgeFg))
 				})
 			} else if knownMemCode != 0 {
 				ui.Box().Style(
@@ -4154,11 +4265,15 @@ func (dc *DuelController) renderAutoPilotToggle(compact bool) {
 }
 
 func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
-	// Only show practice controls (Peek, Opp AI, Undo, Puzzle .lua, Save Combo) in Hand Test mode.
-	if dc.Session == nil || dc.Session.Mode != "handtest" || !dc.Session.SupportsPracticeControls() {
+	// Show full practice controls in Hand Test mode, and a compact Millennium Eye toggle in local Solo mode.
+	if dc.Session == nil || !dc.Session.SupportsPracticeControls() {
 		return
 	}
-	isHandTest := true
+	isHandTest := dc.Session.Mode == "handtest"
+	isSolo := dc.Session.Mode == "solo"
+	if !isHandTest && !isSolo {
+		return
+	}
 	ui.Dynamic(func() {
 		peekOn := dc.PeekOppHand.Get()
 		takeOverOn := dc.TakeOverOpp.Get()
@@ -4178,32 +4293,31 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 			s.Wrap(true),
 			s.Align(s.Center),
 		).Children(func() {
-			// Only show Peek / Take Over Opponent toggles in Hand Test practice mode, not normal Solo matches.
-			if isHandTest {
-				// Peek Opponent Hand toggle
-				peekBg := s.Transparent
-				peekFg := theme.InkMuted
-				peekBorder := s.Transparent
-				if peekOn || takeOverOn {
-					peekBg = theme.ColorSurface
-					peekFg = theme.DuelCyan
-					peekBorder = theme.DuelCyan
+			// Millennium Eye toggle (reveals opponent hand & face-down cards in local Solo / Hand Test).
+			peekBg := s.Transparent
+			peekFg := theme.InkMuted
+			peekBorder := s.Transparent
+			if peekOn || takeOverOn {
+				peekBg = s.RGBA(72, 54, 14, 0.92)
+				peekFg = theme.MillenniumGoldBright
+				peekBorder = theme.MillenniumGoldBright
+			}
+			ui.Box().Style(
+				s.Padding(padV, padH),
+				s.Radius(4),
+				s.Background(peekBg),
+				s.BorderWidth(1),
+				s.BorderColor(peekBorder),
+				s.Cursor(s.CursorPointer),
+			).OnClick(func() {
+				if dc.Session != nil {
+					dc.PeekOppHand.Set(dc.Session.SetPeekOpponentHand(!peekOn))
 				}
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(peekBg),
-					s.BorderWidth(1),
-					s.BorderColor(peekBorder),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					if dc.Session != nil {
-						dc.PeekOppHand.Set(dc.Session.SetPeekOpponentHand(!peekOn))
-					}
-				}).Children(func() {
-					ui.Text("Peek").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(peekFg))
-				})
+			}).Children(func() {
+				ui.Text("Eye").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(peekFg))
+			})
 
+			if isHandTest {
 				// Take Over Opponent toggle
 				toBg := s.Transparent
 				toFg := theme.InkMuted
@@ -4269,32 +4383,34 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 				})
 			}
 
-			// Export current board state as a runnable EDOPro .lua Duel Puzzle
-			ui.Box().Style(
-				s.Padding(padV, padH),
-				s.Radius(4),
-				s.Background(s.Transparent),
-				s.BorderWidth(1),
-				s.BorderColor(theme.ColorBorder),
-				s.Cursor(s.CursorPointer),
-			).OnClick(func() {
-				dc.openSavePuzzleModal()
-			}).Children(func() {
-				ui.Text("Puzzle .lua").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-			})
-			// Save current combo line to the active deck's Combo Guides (great with Pass-Only Wall)
-			ui.Box().Style(
-				s.Padding(padV, padH),
-				s.Radius(4),
-				s.Background(s.Transparent),
-				s.BorderWidth(1),
-				s.BorderColor(theme.ColorBorder),
-				s.Cursor(s.CursorPointer),
-			).OnClick(func() {
-				dc.saveCurrentDuelAsComboGuide()
-			}).Children(func() {
-				ui.Text("Save Combo").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald))
-			})
+			if isHandTest {
+				// Export current board state as a runnable EDOPro .lua Duel Puzzle
+				ui.Box().Style(
+					s.Padding(padV, padH),
+					s.Radius(4),
+					s.Background(s.Transparent),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					dc.openSavePuzzleModal()
+				}).Children(func() {
+					ui.Text("Puzzle .lua").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				})
+				// Save current combo line to the active deck's Combo Guides (great with Pass-Only Wall)
+				ui.Box().Style(
+					s.Padding(padV, padH),
+					s.Radius(4),
+					s.Background(s.Transparent),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+					s.Cursor(s.CursorPointer),
+				).OnClick(func() {
+					dc.saveCurrentDuelAsComboGuide()
+				}).Children(func() {
+					ui.Text("Save Combo").Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald))
+				})
+			}
 		})
 	})
 }
@@ -5137,32 +5253,36 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool, sc,
 				)
 			}
 
-			handEl := ui.Box().Style(handAttrs...).OnHover(func(in bool) {
-				if in {
-					dc.SelectedCard.Set(card)
-					if dc.HoveredCard != nil {
-						dc.HoveredCard.Set(card)
-					}
-				} else if dc.HoveredCard != nil && dc.HoveredCard.Peek() == card {
-					dc.HoveredCard.Set(nil)
-				}
-			}).OnClick(func() {
-				dc.PhaseBarOpen.Set(false)
-				dc.SelectedCard.Set(card)
-				if len(actions) > 0 {
-					if dc.MenuCardKey.Get() == key {
-						if len(actions) == 1 {
-							dc.executeAction(st, actions[0])
-							return
+			p0Visible := card.Code != 0 && (!st.IsReplay || st.IsCardVisibleToLocal(0, duel.LocHand, idx, card.Pos))
+			handEl := ui.Box().Style(handAttrs...)
+			if p0Visible {
+				handEl.OnHover(func(in bool) {
+					if in {
+						dc.SelectedCard.Set(card)
+						if dc.HoveredCard != nil {
+							dc.HoveredCard.Set(card)
 						}
-						dc.MenuCardKey.Set("")
-					} else {
-						dc.MenuCardKey.Set(key)
+					} else if dc.HoveredCard != nil && dc.HoveredCard.Peek() == card {
+						dc.HoveredCard.Set(nil)
 					}
-				} else {
-					dc.MenuCardKey.Set("")
-				}
-			})
+				}).OnClick(func() {
+					dc.PhaseBarOpen.Set(false)
+					dc.SelectedCard.Set(card)
+					if len(actions) > 0 {
+						if dc.MenuCardKey.Get() == key {
+							if len(actions) == 1 {
+								dc.executeAction(st, actions[0])
+								return
+							}
+							dc.MenuCardKey.Set("")
+						} else {
+							dc.MenuCardKey.Set(key)
+						}
+					} else {
+						dc.MenuCardKey.Set("")
+					}
+				})
+			}
 			if len(actions) > 0 {
 				payload := &duelCardDrag{Con: 0, Loc: duel.LocHand, Seq: idx, Code: card.Code, Actions: actions}
 				handEl.Drag(payload).OnDragging(func(dragging bool) {
@@ -5176,7 +5296,11 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool, sc,
 				})
 			}
 			handEl.Children(func() {
-				ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				if p0Visible {
+					ui.Image(dc.App.Art.Get(card.Code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				} else {
+					ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				}
 				if len(actions) > 0 {
 					primaryAct := actions[0]
 					for _, a := range actions {
@@ -5297,7 +5421,7 @@ func (dc *DuelController) renderOpponentHandOverlay(st *duel.DuelState, compact 
 			for i := 0; i < showN; i++ {
 				idx := i
 				card := st.Hand[1][idx]
-				visible := card != nil && card.Code != 0
+				visible := card != nil && card.Code != 0 && (!st.IsReplay || st.IsCardVisibleToLocal(1, duel.LocHand, idx, card.Pos))
 				actions := st.ActionsForCard(1, duel.LocHand, idx)
 				key := fmt.Sprintf("1:%d:%d", duel.LocHand, idx)
 				selected := dc.MenuCardKey.Get() == key
@@ -6439,8 +6563,28 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						}
 						if isSolo {
 							ui.PrimaryButton("Play Again").OnClick(func() {
-								dc.Start(dc.LastConfig)
+								next := dc.LastConfig
+								if next.RandomOpponent && dc.App != nil {
+									p, arch, lbl := dc.App.pickRandomSoloOpponent()
+									next.BotDeck = nil
+									next.BotDeckPath = p
+									next.BotArchetype = arch
+									if p != "" {
+										next.BotMode = "deck"
+									} else {
+										next.BotMode = "autobuild"
+									}
+									if lbl != "" && next.PlayerDeck != nil && next.PlayerDeck.Name != "" {
+										next.Title = next.PlayerDeck.Name + " vs " + lbl
+									}
+								}
+								dc.Start(next)
 							})
+							if _, _, _, _, canRetry := dc.Session.SoloDealtDeal(); canRetry {
+								ui.Button("Retry Same Hand").OnClick(func() {
+									dc.retrySameSoloHand()
+								})
+							}
 							if dc.Session.LastSavedReplayPath != "" || dc.Session.HasReplay() {
 								ui.Button("Watch Replay").OnClick(func() {
 									rpPath := dc.Session.LastSavedReplayPath

@@ -128,6 +128,12 @@ func (a *App) renderEscMenuModal() {
 		}
 
 		if inMatch {
+			if a.CanRetrySameHand != nil && a.CanRetrySameHand() && a.OnRetrySameHand != nil {
+				ui.Button("Retry Same Hand").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+					a.EscMenuOpen.Set(false)
+					a.OnRetrySameHand()
+				})
+			}
 			if unfinished && a.OnSurrenderDuel != nil {
 				ui.Button("Surrender Match").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 					a.EscMenuOpen.Set(false)

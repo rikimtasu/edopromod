@@ -105,7 +105,16 @@ type Session struct {
 	secondOpening       []uint32 // pending seat 1 draw if seat 0 opens Exodia
 	ServerReplay        []byte
 	AutoSaveReplay      bool
+	AutoSaveReplayLimit int
 	LastSavedReplayPath string
+	autoSaved           bool
+	lastAutoSavePath    string
+
+	// Captured solo opening deal for YgoMaster-style "Retry Exact Same Hand"
+	dealtPlayer     *data.Deck
+	dealtBot        *data.Deck
+	dealtPlayerTeam uint8
+	dealtStartHand  int
 
 	// Replay playback state
 	ReplayFile   *ReplayFile
@@ -152,7 +161,9 @@ type SoloOptions struct {
 	Format               string
 	Banlist              *data.Banlist // nil for unrestricted practice
 	DisableAutoSave      bool
+	AutoSaveReplayLimit  int
 	StartLP              int
+	StartHand            int
 	GoFirstMode          string // "first", "second", "rps"
 	NoShuffle            bool
 	Core                 CoreKind // defaults to Fluorohydride
@@ -605,7 +616,14 @@ func StartLocalSoloWithOptions(
 			return nil, err
 		}
 	}
-	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), 5, 1, func(msg string) {
+	startHand := opts.StartHand
+	if startHand <= 0 {
+		startHand = 5
+	}
+	if startHand > 7 {
+		startHand = 7
+	}
+	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(opts.StartLP), uint32(startHand), 1, func(msg string) {
 		st.AddLog("[core] " + msg)
 	})
 	if err != nil {
@@ -680,8 +698,13 @@ func StartLocalSoloWithOptions(
 		AutoPilot:       opts.CPUvsCPU,
 		onChange:        onChange,
 		ChainMode:       "auto",
-		AutoSaveReplay:  !opts.DisableAutoSave,
-		ActiveDeck:      playerDeck.Clone(),
+		AutoSaveReplay:      !opts.DisableAutoSave,
+		AutoSaveReplayLimit: opts.AutoSaveReplayLimit,
+		ActiveDeck:          playerDeck.Clone(),
+		dealtPlayer:         dealPlayer.Clone(),
+		dealtBot:            dealBot.Clone(),
+		dealtPlayerTeam:     playerTeam,
+		dealtStartHand:      startHand,
 	}
 	first, second := dealPlayer.Main, dealBot.Main
 	if playerTeam == 1 {
@@ -1234,8 +1257,10 @@ func (s *Session) ReplayJumpTo(targetIdx int) {
 	}
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
+	origVis := s.State.ReplayVisibility
 	if targetIdx < s.ReplayIdx {
 		s.State = s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
+		s.State.ReplayVisibility = origVis
 		s.ReplayIdx = 0
 	} else {
 		s.State.OnAudio = nil
@@ -1324,7 +1349,9 @@ func (s *Session) ReplayRestart() {
 	}
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
+	origVis := s.State.ReplayVisibility
 	st := s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
+	st.ReplayVisibility = origVis
 	st.OnAudio = origAudio
 	st.OnVisual = origVisual
 	s.State = st
@@ -1637,11 +1664,40 @@ func StartOnlineWithDispatch(
 			}
 		},
 		OnServerReplay: func(payload []byte) {
+			var (
+				doSave      bool
+				root        string
+				p0, p1      string
+				pkts        []RawPacket
+				srvCopy     []byte
+				limit       int
+				existingOut string
+			)
 			runOnUI(func() {
 				sess.mu.Lock()
 				sess.ServerReplay = append([]byte(nil), payload...)
+				if sess.AutoSaveReplay && sess.Root != "" && len(sess.ServerReplay) > 0 {
+					doSave = true
+					root = sess.Root
+					p0, p1 = sess.State.PlayerNames[0], sess.State.PlayerNames[1]
+					pkts = append([]RawPacket(nil), sess.Recorded...)
+					srvCopy = append([]byte(nil), sess.ServerReplay...)
+					limit = sess.AutoSaveReplayLimit
+					existingOut = sess.lastAutoSavePath
+					sess.autoSaved = true
+				}
 				sess.mu.Unlock()
 			})
+			if doSave {
+				go func() {
+					if dest, err := AutoSaveDuelReplay(root, p0, p1, pkts, srvCopy, nil, "online", limit, existingOut); err == nil {
+						sess.mu.Lock()
+						sess.LastSavedReplayPath = dest
+						sess.lastAutoSavePath = dest
+						sess.mu.Unlock()
+					}
+				}()
+			}
 		},
 		OnGameMsg: func(msgType uint8, payload []byte, compat bool) {
 			var (
@@ -1685,6 +1741,8 @@ func StartOnlineWithDispatch(
 					sess.openingDone = false
 					sess.onlineBotStep = 0
 					sess.onlineRetries = 0
+					sess.autoSaved = false
+					sess.lastAutoSavePath = ""
 					st.CoinKnown, st.WonCoin = playedRPS, wonRPS
 					playedRPS, wonRPS = false, false
 					if sess.StartDuelChainMode != "" {
@@ -1693,6 +1751,22 @@ func StartOnlineWithDispatch(
 				}
 				if msgType == MsgWin && sess.Lobby.IsMatch && (st.Winner == 0 || st.Winner == 1) {
 					sess.Lobby.MatchScore[st.Winner]++
+				}
+				if msgType == MsgWin && sess.AutoSaveReplay && sess.Root != "" && !sess.autoSaved && sess.HasReplay() {
+					sess.autoSaved = true
+					saveRoot := sess.Root
+					saveP0, saveP1 := st.PlayerNames[0], st.PlayerNames[1]
+					savePkts := append([]RawPacket(nil), sess.Recorded...)
+					saveSrv := append([]byte(nil), sess.ServerReplay...)
+					saveLimit := sess.AutoSaveReplayLimit
+					go func() {
+						if dest, err := AutoSaveDuelReplay(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, ""); err == nil {
+							sess.mu.Lock()
+							sess.LastSavedReplayPath = dest
+							sess.lastAutoSavePath = dest
+							sess.mu.Unlock()
+						}
+					}()
 				}
 				if msgType == MsgNewTurn || msgType == MsgNewPhase {
 					sess.onlineBotStep = 0
@@ -2051,7 +2125,64 @@ func (s *Session) SupportsPracticeControls() bool {
 	return s.Mode == "solo" || s.Mode == "handtest"
 }
 
-// PeekOpponentHand reports whether visual opponent hand peek is enabled.
+// SoloDealtDeal returns cloned dealt deck orders and turn order for this local Solo duel
+// so the player can immediately retry the exact same opening hand and top-of-deck draws.
+func (s *Session) SoloDealtDeal() (playerDeck, botDeck *data.Deck, goFirstMode string, startHand int, ok bool) {
+	if s == nil {
+		return nil, nil, "", 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Mode != "solo" || s.dealtPlayer == nil || s.dealtBot == nil {
+		return nil, nil, "", 0, false
+	}
+	goFirst := "first"
+	if s.dealtPlayerTeam == 1 {
+		goFirst = "second"
+	}
+	sh := s.dealtStartHand
+	if sh <= 0 {
+		sh = 5
+	}
+	return s.dealtPlayer.Clone(), s.dealtBot.Clone(), goFirst, sh, true
+}
+
+// ReplayVisibility reports the active replay card-visibility mode (ReplayVisAll/P1/P2).
+func (s *Session) ReplayVisibility() int {
+	if s == nil {
+		return ReplayVisAll
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.State == nil {
+		return ReplayVisAll
+	}
+	return s.State.ReplayVisibility
+}
+
+// SetReplayVisibility switches replay Fog-of-War POV (ReplayVisAll, ReplayVisP1, ReplayVisP2).
+func (s *Session) SetReplayVisibility(vis int) int {
+	if s == nil {
+		return ReplayVisAll
+	}
+	if vis != ReplayVisP1 && vis != ReplayVisP2 {
+		vis = ReplayVisAll
+	}
+	s.mu.Lock()
+	if s.closed || s.State == nil || !s.State.IsReplay {
+		s.mu.Unlock()
+		return ReplayVisAll
+	}
+	s.State.ReplayVisibility = vis
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return vis
+}
+
+// PeekOpponentHand reports whether visual opponent hand peek (Millennium Eye) is enabled.
 func (s *Session) PeekOpponentHand() bool {
 	if s == nil {
 		return false
@@ -2835,10 +2966,17 @@ func (s *Session) Close() {
 		close(s.replayStop)
 		s.replayStop = nil
 	}
-	autoSave := s.AutoSaveReplay && s.Mode == "solo" && s.HasReplay() && s.Root != ""
+	autoSave := s.AutoSaveReplay && (s.Mode == "solo" || s.Mode == "online") && !s.autoSaved && s.HasReplay() && s.Root != ""
+	if autoSave {
+		s.autoSaved = true
+	}
 	root := s.Root
+	mode := s.Mode
+	autoLimit := s.AutoSaveReplayLimit
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
+	serverReplay := append([]byte(nil), s.ServerReplay...)
+	shuffle := s.openingShuffle
 	bridge := s.botBridge
 	s.botBridge = nil
 	pBridge := s.playerBotBridge
@@ -2868,7 +3006,7 @@ func (s *Session) Close() {
 				pBridge.Close()
 			}
 			if autoSave {
-				_ = saveYRPX(filepath.Join(ReplayDir(root), "_LastReplay.yrpX"), p0, p1, pkts, s.openingShuffle)
+				_, _ = AutoSaveDuelReplay(root, p0, p1, pkts, serverReplay, shuffle, mode, autoLimit, "")
 			}
 		}()
 	}
@@ -3213,10 +3351,11 @@ func (s *Session) pumpLocal() {
 		}
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
-			if s.AutoSaveReplay && s.Mode == "solo" && s.Root != "" && s.HasReplay() {
-				dest := filepath.Join(ReplayDir(s.Root), "_LastReplay.yrpX")
-				if err := saveYRPX(dest, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, s.openingShuffle); err == nil {
+			if s.AutoSaveReplay && s.Mode == "solo" && !s.autoSaved && s.Root != "" && s.HasReplay() {
+				s.autoSaved = true
+				if dest, err := AutoSaveDuelReplay(s.Root, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, nil, s.openingShuffle, "solo", s.AutoSaveReplayLimit, ""); err == nil {
 					s.LastSavedReplayPath = dest
+					s.lastAutoSavePath = dest
 				}
 			}
 			break

@@ -424,6 +424,12 @@ func (a *App) renderSettings() {
 							formRow(a.T("settings.auto_save_replay"), func() {
 								ui.Switch(a.SetAutoSaveReplay, "")
 							})
+							formRow("Auto-Save Retention", func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Select(a.SetAutoSaveReplayLimit, []string{"20", "50", "100", "200", "Unlimited"}).Style(s.Width(120))
+									ui.Text("Starred & renamed replays are kept").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+								})
+							})
 
 							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
 								ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
@@ -1077,6 +1083,7 @@ func (a *App) saveSettings() {
 	a.Config.HidePasscodes = a.SetHidePasscodes.Get()
 	a.Config.AddCardNames = a.SetAddCardNames.Get()
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
+	a.Config.AutoSaveReplayLimit = a.autoSaveReplayLimit()
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	// Sync Topdown field view <-> Field3D
@@ -1162,6 +1169,27 @@ func (a *App) saveSettings() {
 		return
 	}
 	a.ShowToast(a.T("common.saved"))
+}
+
+func formatAutoSaveReplayLimit(n int) string {
+	if n <= 0 {
+		return "Unlimited"
+	}
+	return strconv.Itoa(n)
+}
+
+func (a *App) autoSaveReplayLimit() int {
+	if a == nil || a.SetAutoSaveReplayLimit == nil {
+		return 50
+	}
+	raw := strings.TrimSpace(a.SetAutoSaveReplayLimit.Get())
+	if raw == "" || strings.EqualFold(raw, "Unlimited") {
+		return 0
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+		return n
+	}
+	return 50
 }
 
 func (a *App) syncAllRepos() {
