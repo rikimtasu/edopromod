@@ -149,3 +149,42 @@ func TestSlotMoveAndPosChangeHandoff(t *testing.T) {
 		t.Fatalf("expected VisualPosChange flip/rotation to render visible pixels, diff=%d", diff)
 	}
 }
+
+func TestNoAnimationsModeSkipsFXTransitionsAndLPRoll(t *testing.T) {
+	noAnim := true
+	fx := NewDuelFX(nil)
+	fx.SetNoAnimationsProvider(func() bool { return noAnim })
+
+	start := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	fx.PushAt(duel.VisualEvent{
+		Kind:    duel.VisualMove,
+		Code:    89631139,
+		FromCon: 0, FromLoc: duel.LocHand, FromSeq: 0,
+		ToCon: 0, ToLoc: duel.LocMZone, ToSeq: 2, ToPos: duel.PosFaceUpAttack,
+	}, start)
+	if fx.ActiveCount(start.Add(100*time.Millisecond)) != 0 {
+		t.Fatal("expected NoAnimations mode to skip queuing transient DuelFX events")
+	}
+	if fx.hasSlotTransition(0, duel.LocMZone, 2, 89631139) {
+		t.Fatal("expected NoAnimations mode to disable slot fade transitions")
+	}
+
+	// LP display must snap immediately with rolling=false when NoAnimations is enabled.
+	got1, roll1 := fx.DisplayLP([2]int{8000, 8000}, start)
+	if roll1 || got1 != [2]int{8000, 8000} {
+		t.Fatalf("initial LP = %v rolling=%v, want [8000 8000] false", got1, roll1)
+	}
+	got2, roll2 := fx.DisplayLP([2]int{8000, 5000}, start.Add(16*time.Millisecond))
+	if roll2 || got2 != [2]int{8000, 5000} {
+		t.Fatalf("NoAnimations LP must snap immediately, got %v rolling=%v", got2, roll2)
+	}
+
+	app := &App{SetNoAnimations: ui.NewSignal(true)}
+	if sc := app.effectiveDuelPaceScale(duel.DuelPaceNormal); sc != 0 {
+		t.Fatalf("effectiveDuelPaceScale with NoAnimations=true = %v, want 0", sc)
+	}
+	app.SetNoAnimations.Set(false)
+	if sc := app.effectiveDuelPaceScale(duel.DuelPaceNormal); sc != duel.PaceScaleForMode(duel.DuelPaceNormal) {
+		t.Fatalf("effectiveDuelPaceScale with NoAnimations=false = %v, want %v", sc, duel.PaceScaleForMode(duel.DuelPaceNormal))
+	}
+}

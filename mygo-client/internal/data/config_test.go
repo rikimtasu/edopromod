@@ -108,3 +108,26 @@ func TestSystemConfigCardArtStylePersistenceAndLegacyMigration(t *testing.T) {
 		t.Fatalf("reloaded CardArtQuality = %q, want %q", reloaded.CardArtQuality, ArtQualityHD)
 	}
 }
+
+func TestSystemConfigNoAnimationsPersistence(t *testing.T) {
+	root := t.TempDir()
+	cfg := LoadSystemConfig(root)
+	if cfg.NoAnimations {
+		t.Fatal("expected NoAnimations default false")
+	}
+	cfg.NoAnimations = true
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded := LoadSystemConfig(root)
+	if !reloaded.NoAnimations {
+		t.Fatal("expected NoAnimations persisted true")
+	}
+	reloaded.NoAnimations = false
+	if err := reloaded.Save(); err != nil {
+		t.Fatalf("Save false: %v", err)
+	}
+	if LoadSystemConfig(root).NoAnimations {
+		t.Fatal("expected NoAnimations persisted false")
+	}
+}

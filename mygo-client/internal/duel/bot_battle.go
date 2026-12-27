@@ -111,6 +111,23 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 			cmd = binary.LittleEndian.Uint32(resp)
 		}
 		valid := cmd == 2 && pr.CanM2 || cmd == 3 && pr.CanEP
+		oppMonsters := 0
+		var soleOpp *FieldCard
+		for _, fc := range st.MZone[opp] {
+			if fc != nil {
+				oppMonsters++
+				soleOpp = fc
+			}
+		}
+
+		// Track best available attacker and total direct-attack lethal potential on open board.
+		var chosenAttacker *ActionOption
+		var bestDirectLethal *ActionOption
+		var bestDirectATK int32 = -1
+		totalOpenDirectATK := 0
+		bestWinRank := battleRank{outcome: -1}
+		var bestWinAttacker *ActionOption
+
 		for i := range pr.Actions {
 			a := &pr.Actions[i]
 			if a.Category == 5 && cmd == uint32(a.Index<<16) {
@@ -120,18 +137,58 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 				continue
 			}
 			attack := uint32(a.Index<<16 | 1)
-			if cmd == attack {
-				b.attacker = a
-				return resp
-			}
-			// A pass can miss an immediately winning direct attack. Require
-			// both the core's permission and a live, face-up attack stat.
-			if valid && a.Direct && st.LP[opp] > 0 {
-				fc := st.getCard(me, LocMZone, a.Seq)
-				if fc.IsFaceUp() && !fc.IsDefense() && int(fc.ATK) >= st.LP[opp] {
-					b.attacker = a
-					return binary.LittleEndian.AppendUint32(nil, attack)
+			fc := st.getCard(me, LocMZone, a.Seq)
+			atk := botActionATK(st, *a)
+			if fc != nil && fc.IsFaceUp() && !fc.IsDefense() && a.Direct && st.LP[opp] > 0 {
+				if int(fc.ATK) >= st.LP[opp] && (bestDirectLethal == nil || fc.ATK > bestDirectATK) {
+					bestDirectLethal = a
+					bestDirectATK = fc.ATK
 				}
+				if oppMonsters == 0 && fc.ATK > 0 {
+					totalOpenDirectATK += int(fc.ATK)
+					if bestDirectLethal == nil || fc.ATK > bestDirectATK {
+						bestDirectLethal = a
+						bestDirectATK = fc.ATK
+					}
+				}
+			}
+			if r := bestBattleRank(st, opp, atk, a.Direct); r.better(bestWinRank) {
+				bestWinRank = r
+				bestWinAttacker = a
+			}
+			if cmd == attack {
+				chosenAttacker = a
+			}
+		}
+
+		// If the bot committed an attack: check for single-blocker suicide when a clean win or pass exists.
+		if chosenAttacker != nil {
+			if sidecar && oppMonsters == 1 && soleOpp != nil && soleOpp.IsFaceUp() && !chosenAttacker.Direct {
+				chosenRank := rankBattle(botActionATK(st, *chosenAttacker), soleOpp, st.LP[opp])
+				if chosenRank.outcome == losingAttack {
+					if bestWinAttacker != nil && bestWinRank.outcome >= clearMonster {
+						b.attacker = bestWinAttacker
+						return binary.LittleEndian.AppendUint32(nil, uint32(bestWinAttacker.Index<<16|1))
+					}
+					if pr.CanM2 {
+						return binary.LittleEndian.AppendUint32(nil, 2)
+					}
+					if pr.CanEP {
+						return binary.LittleEndian.AppendUint32(nil, 3)
+					}
+				}
+			}
+			b.attacker = chosenAttacker
+			return resp
+		}
+
+		// A pass can miss an immediately winning single or multi-attacker direct lethal.
+		if valid && st.LP[opp] > 0 && bestDirectLethal != nil {
+			hasSingleLethal := int(bestDirectATK) >= st.LP[opp]
+			hasOpenMultiLethal := oppMonsters == 0 && totalOpenDirectATK >= st.LP[opp]
+			if hasSingleLethal || hasOpenMultiLethal {
+				b.attacker = bestDirectLethal
+				return binary.LittleEndian.AppendUint32(nil, uint32(bestDirectLethal.Index<<16|1))
 			}
 		}
 		if !valid && sidecar {
@@ -174,10 +231,10 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 		}
 	}
 	// Preserve cancels, unknown encodings, and strategic choices. Intervene
-	// only for apparent lethal or a losing attack with a clean alternative.
+	// only for apparent lethal or a losing/zero-value attack with a clean alternative.
 	if sidecar {
 		missedLethal := best.outcome == lethalDamage && chosen.outcome != lethalDamage
-		avoidableLoss := chosen.outcome == losingAttack && best.outcome >= clearMonster
+		avoidableLoss := (chosen.outcome == losingAttack || chosen.outcome == blockedAttack) && best.outcome >= clearMonster
 		if chosen.outcome < 0 || !(missedLethal || avoidableLoss) {
 			return resp
 		}

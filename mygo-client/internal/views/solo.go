@@ -335,7 +335,7 @@ func (a *App) renderSoloBotForm() {
 								eng := a.SoloBotEngine.Get()
 								if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
 									formRow(a.T("solo.think"), func() {
-										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"}).Style(ctrlW)
+										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)"}).Style(ctrlW)
 									})
 								}
 							})
@@ -837,6 +837,8 @@ func (a *App) startSoloDuel() {
 		thinkMs = 100
 	case "Strong (1200ms)":
 		thinkMs = 1200
+	case "Master (2400ms)":
+		thinkMs = 2400
 	}
 	injectOpp := a.SoloInjectOppHand != nil && a.SoloInjectOppHand.Get()
 	var botStartHand []uint32
@@ -1281,21 +1283,23 @@ type metaRivalArchetype struct {
 
 var builtInMetaRivalArchetypes = []metaRivalArchetype{
 	{Label: "Elfnote (Auto-Build)", Archetype: "Elfnote"},
-	{Label: "Angelechy (Auto-Build)", Archetype: "Angelechy"},
-	{Label: "Kewl Tune (Auto-Build)", Archetype: "Kewl Tune"},
-	{Label: "Dracotail (Auto-Build)", Archetype: "Dracotail"},
-	{Label: "Yummy (Auto-Build)", Archetype: "Yummy"},
-	{Label: "Artmage (Auto-Build)", Archetype: "Artmage"},
+	{Label: "Dark Magician Chaos Ritual (Auto-Build)", Archetype: "Dark Magician Chaos Ritual"},
+	{Label: "Harpie/Amazoness (Auto-Build)", Archetype: "Harpie/Amazoness"},
 	{Label: "Sacred Beast (Auto-Build)", Archetype: "Sacred Beast"},
+	{Label: "Witchcrafter (Auto-Build)", Archetype: "Witchcrafter"},
+	{Label: "Artmage (Auto-Build)", Archetype: "Artmage"},
+	{Label: "Yummy (Auto-Build)", Archetype: "Yummy"},
 	{Label: "Unchained (Auto-Build)", Archetype: "Unchained"},
 	{Label: "Maliss (Auto-Build)", Archetype: "Maliss"},
+	{Label: "Dracotail (Auto-Build)", Archetype: "Dracotail"},
+	{Label: "Sky Striker (Auto-Build)", Archetype: "Sky Striker"},
+	{Label: "Angelechy (Auto-Build)", Archetype: "Angelechy"},
+	{Label: "Kewl Tune (Auto-Build)", Archetype: "Kewl Tune"},
 	{Label: "Mitsurugi (Auto-Build)", Archetype: "Mitsurugi"},
 	{Label: "Ryzeal (Auto-Build)", Archetype: "Ryzeal"},
-	{Label: "Sky Striker (Auto-Build)", Archetype: "Sky Striker"},
 	{Label: "Branded Despia (Auto-Build)", Archetype: "Branded"},
 	{Label: "Blue-Eyes (Auto-Build)", Archetype: "Blue-Eyes"},
-	{Label: "Fiendsmith (Auto-Build)", Archetype: "Fiendsmith"},
-	{Label: "Tenpai Dragon (Auto-Build)", Archetype: "Tenpai"},
+	{Label: "Tenpai Dragon (Auto-Build)", Archetype: "Tenpai Dragon"},
 	{Label: "Labrynth (Auto-Build)", Archetype: "Labrynth"},
 	{Label: "Kashtira (Auto-Build)", Archetype: "Kashtira"},
 }

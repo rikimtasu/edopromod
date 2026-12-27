@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,44 @@ func TestSoloFormatDuelRulesGOATAndEdison(t *testing.T) {
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "-format none") {
 		t.Fatalf("expected -format none for retro deck file, got %q", joined)
+	}
+}
+
+func TestSyncSidecarDataToConfigUpdatesStaleJSON(t *testing.T) {
+	root := t.TempDir()
+	sidecarData := filepath.Join(root, "sidecars", "edopbot", "data")
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(sidecarData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dstFile := filepath.Join(cfgDir, "card_overrides.json")
+	if err := os.WriteFile(dstFile, []byte(`{"version":1,"cards":{"1":{"name":"old"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-24 * time.Hour)
+	_ = os.Chtimes(dstFile, oldTime, oldTime)
+
+	srcFile := filepath.Join(sidecarData, "card_overrides.json")
+	want := `{"version":1,"cards":{"1":{"name":"new-v115"}}}`
+	if err := os.WriteFile(srcFile, []byte(want), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	SyncSidecarDataToConfig(EdopbotPaths{
+		BotExe:  filepath.Join(root, "sidecars", "edopbot", "edopbot.exe"),
+		IndexDB: filepath.Join(cfgDir, "card_index_ygopro.db"),
+	})
+
+	got, err := os.ReadFile(dstFile)
+	if err != nil {
+		t.Fatalf("read synced config file: %v", err)
+	}
+	if string(got) != want {
+		t.Fatalf("synced card_overrides.json = %q, want %q", string(got), want)
 	}
 }
 

@@ -195,3 +195,83 @@ func TestBotIdleKeepsHandtrapInHandOnEmptyBoard(t *testing.T) {
 		t.Fatalf("expected AI to activate Lightning Storm (cat=5) before Normal Summon, got 0x%x", got)
 	}
 }
+
+func TestBotSmartCardSelectionAndPositionAndNegateChain(t *testing.T) {
+	const bossCode uint32 = 84815190     // Baronne de Fleur
+	const fodderCode uint32 = 1000001    // Weak fodder
+	const wallCode uint32 = 1000002      // 0 ATK / 2100 DEF wall
+	const oppThreatCode uint32 = 1000003 // 3000 ATK opponent boss
+
+	db := &data.CardDB{
+		Cards: map[uint32]*data.Card{
+			bossCode:      {ID: bossCode, Name: "Baronne de Fleur", Type: data.TypeMonster | data.TypeSynchro | data.TypeEffect, ATK: 3000, DEF: 2400, DescEN: "Once while face-up on the field, when a card or effect is activated (Quick Effect): You can negate the activation, and if you do, destroy that card."},
+			fodderCode:    {ID: fodderCode, Name: "Weak Token", Type: data.TypeMonster, ATK: 500, DEF: 500},
+			wallCode:      {ID: wallCode, Name: "Defensive Searcher", Type: data.TypeMonster | data.TypeEffect, ATK: 0, DEF: 2100},
+			oppThreatCode: {ID: oppThreatCode, Name: "Opponent Boss", Type: data.TypeMonster | data.TypeFusion | data.TypeEffect, ATK: 3000, DEF: 2500},
+		},
+	}
+
+	// 1. Destroy prompt (hint 502): must pick opponent's 3000 ATK boss (index 1) over own monster (index 0).
+	st := NewDuelState(db, "Test", "P0", "P1", 8000)
+	st.CompatMode = true
+	st.ActivePrompt = Prompt{
+		Kind:       PromptSelectCard,
+		Player:     0,
+		SelectHint: 502,
+		Min:        1,
+		Max:        1,
+		Cards: []CardChoice{
+			{Index: 0, Code: bossCode, Con: 0, Loc: LocMZone, Seq: 0},
+			{Index: 1, Code: oppThreatCode, Con: 1, Loc: LocMZone, Seq: 0},
+		},
+	}
+	resp := computeBotResponse(st, 0)
+	if len(resp) != 2 || resp[1] != 1 {
+		t.Fatalf("destroy prompt should pick opponent boss (index 1), got %v", resp)
+	}
+
+	// 2. Tribute cost prompt (hint 500): must tribute weak fodder (index 1) instead of Baronne (index 0).
+	st.ActivePrompt = Prompt{
+		Kind:       PromptSelectTribute,
+		Player:     0,
+		SelectHint: 500,
+		Min:        1,
+		Max:        1,
+		Cards: []CardChoice{
+			{Index: 0, Code: bossCode, Con: 0, Loc: LocMZone, Seq: 0},
+			{Index: 1, Code: fodderCode, Con: 0, Loc: LocMZone, Seq: 1},
+		},
+	}
+	resp = computeBotResponse(st, 0)
+	if len(resp) != 2 || resp[1] != 1 {
+		t.Fatalf("tribute prompt should sacrifice weak fodder (index 1), got %v", resp)
+	}
+
+	// 3. Position prompt for 0 ATK / 2100 DEF monster -> prefer Face-Up Defense.
+	st.ActivePrompt = Prompt{
+		Kind:    PromptSelectPosition,
+		Player:  0,
+		PosMask: uint8(PosFaceUpAttack | PosFaceUpDefense),
+		Cards:   []CardChoice{{Code: wallCode}},
+	}
+	posResp := binary.LittleEndian.Uint32(computeBotResponse(st, 0))
+	if posResp != uint32(PosFaceUpDefense) {
+		t.Fatalf("expected 0/2100 monster to summon in Face-Up Defense (%d), got %d", PosFaceUpDefense, posResp)
+	}
+
+	// 4. Chain prompt against opponent's chain link with Baronne on field -> fire Baronne negate!
+	st.TurnPlayer = 1
+	st.Phase = PhaseMain1
+	st.ChainStack = []ChainLink{{LinkNo: 1, Code: oppThreatCode, Con: 1, Loc: LocMZone, Seq: 0}}
+	chainPr := Prompt{
+		Kind:       PromptSelectChain,
+		Player:     0,
+		Cancelable: true,
+		Cards: []CardChoice{
+			{Index: 0, Code: bossCode, Con: 0, Loc: LocMZone, Seq: 0},
+		},
+	}
+	if idx := pickSmartChainIndex(st, chainPr); idx != 0 {
+		t.Fatalf("expected on-field Baronne negate to chain against opponent activation, got %d", idx)
+	}
+}

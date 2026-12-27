@@ -29,12 +29,16 @@ var (
 	botDeckCache   = map[string]cachedBotDeck{}
 )
 
-func botDeckCacheKey(archetype, format string, core CoreKind, list *data.Banlist) string {
+func botDeckCacheKey(archetype, format string, core CoreKind, list *data.Banlist, casual bool) string {
 	var hash uint32
 	if list != nil {
 		hash = list.Hash
 	}
-	return fmt.Sprintf("%s|%s|%s|%08x", strings.ToLower(strings.TrimSpace(archetype)), strings.ToLower(strings.TrimSpace(format)), core, hash)
+	casualTag := ""
+	if casual {
+		casualTag = "|casual"
+	}
+	return fmt.Sprintf("%s|%s|%s|%08x%s", strings.ToLower(strings.TrimSpace(archetype)), strings.ToLower(strings.TrimSpace(format)), core, hash, casualTag)
 }
 
 func writeTempBotDeck(key string, deck *data.Deck) string {
@@ -68,6 +72,7 @@ type Session struct {
 	native          DuelEngine
 	botBridge       *BotBridge
 	playerBotBridge *BotBridge // EDOPBot sidecar driving LocalPlayer in CPU vs CPU mode
+	botThinkMs      int
 	botReadyCh      chan struct{}
 	botPending      bool
 	asyncPump       bool
@@ -386,7 +391,7 @@ func StartLocalSoloWithOptions(
 	botDeck := opts.BotDeck
 	botDeckPath := strings.TrimSpace(opts.BotDeckPath)
 	botArch := strings.TrimSpace(opts.BotArchetype)
-	cacheKey := botDeckCacheKey(botArch, opts.Format, coreKind, opts.Banlist)
+	cacheKey := botDeckCacheKey(botArch, opts.Format, coreKind, opts.Banlist, opts.CasualAI)
 	if botDeck == nil && botDeckPath != "" {
 		if loaded, lErr := data.LoadDeck(botDeckPath); lErr == nil && loaded != nil && len(loaded.Main) > 0 {
 			botDeck = loaded
@@ -416,12 +421,51 @@ func StartLocalSoloWithOptions(
 	if opts.PassOnlyWall {
 		opts.BotEngine = "builtin"
 	}
+	// When CasualAI (staple-trimmed) is requested with an archetype auto-build (e.g., PvE Tower F1-F3),
+	// pre-build via deckopt so TrimCompetitiveStaples actually runs BEFORE EDOPBot loads the deck.
+	if opts.CasualAI && botDeck == nil && botArch != "" {
+		r := runner
+		if r == nil && root != "" {
+			r = deckopt.NewRunner(root)
+		}
+		if r != nil && r.Available() {
+			var casualListDir string
+			if opts.Banlist != nil {
+				if dir, err := os.MkdirTemp("", "edopromod-casual-list-*"); err == nil {
+					if writeSoloBanlist(dir, opts.Format, opts.Banlist) == nil {
+						casualListDir = dir
+					}
+					defer os.RemoveAll(dir)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			res := r.Run(ctx, deckopt.Request{
+				EDOPro:     coreKind == CoreEDOPro,
+				Action:     deckopt.ActionAutoBuild,
+				Query:      botArch,
+				LflistsDir: casualListDir,
+				Format:     opts.Format,
+				MainSize:   40,
+				SideSize:   0,
+				SimHands:   8,
+			})
+			cancel()
+			if res.Success && res.OutputDeck != nil && len(res.OutputDeck.Main) > 0 {
+				botDeck = res.OutputDeck
+				botArch = ""
+			}
+		}
+	}
 	if opts.CasualAI && botDeck != nil && len(botDeck.Main) > 0 {
 		trimmed, removed := TrimCompetitiveStaples(botDeck, db)
 		if removed > 0 && trimmed != nil {
 			botDeck = trimmed
-			if p := writeTempBotDeck("casual_"+botDeck.Name, botDeck); p != "" {
+			if p := writeTempBotDeck("casual_"+cacheKey, botDeck); p != "" {
 				botDeckPath = p
+				botArch = ""
+				botDeckCacheMu.Lock()
+				botDeckCache[cacheKey] = cachedBotDeck{Deck: botDeck.Clone(), Path: p}
+				botDeckCacheMu.Unlock()
 			}
 		}
 	}
@@ -695,6 +739,7 @@ func StartLocalSoloWithOptions(
 		native:          nd,
 		botBridge:       bridge,
 		playerBotBridge: playerBridge,
+		botThinkMs:      opts.BotThinkMs,
 		asyncPump:       opts.AsyncPump,
 		stopCh:          make(chan struct{}),
 		paceScale:       opts.PaceScale,
@@ -3735,13 +3780,20 @@ func (s *Session) pumpLocal() {
 			} else if activeBridge != nil && !activeBridge.IsClosed() {
 				bridge := activeBridge
 				cb := s.onChange
+				waitTimeout := 15 * time.Second
+				if scaled := time.Duration(s.botThinkMs) * 8 * time.Millisecond; scaled > waitTimeout {
+					waitTimeout = scaled
+				}
+				if waitTimeout > 35*time.Second {
+					waitTimeout = 35 * time.Second
+				}
 				s.native.SyncFromCore(s.State)
 				s.State.LastBanner = thinkLabel
 				s.mu.Unlock()
 				if cb != nil {
 					cb()
 				}
-				botResp, err := bridge.WaitResponse(15 * time.Second)
+				botResp, err := bridge.WaitResponse(waitTimeout)
 				if err != nil {
 					// Replies have no prompt ID. A late reply after timeout would
 					// otherwise be applied to the next decision.
@@ -3885,7 +3937,26 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 					score += 4000
 				}
 			case 4: // Set Spell/Trap
-				score += 1200
+				// Prefer setting Traps & Quick-Play Spells; avoid clogging S/T zones with dead Normal Spells.
+				if st.DB != nil {
+					if c := st.DB.Cards[a.Code]; c != nil {
+						if c.IsTrap() {
+							score += 1800
+						} else if c.IsSpell() && c.Type&data.TypeQuickPlay != 0 {
+							score += 1500
+						} else {
+							// Keep Normal/Continuous Spells in hand unless hand size would force discard.
+							if len(st.Hand[me]) <= 6 {
+								continue
+							}
+							score += 200
+						}
+					} else {
+						score += 1200
+					}
+				} else {
+					score += 1200
+				}
 			case 3: // Set Monster
 				if isKeepInHandHandtrap(a.Code) {
 					continue
@@ -3928,6 +3999,22 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return intResp(1)
 
 	case PromptSelectPosition:
+		wantDef := false
+		if st.DB != nil && len(pr.Cards) > 0 {
+			if c := st.DB.Cards[pr.Cards[0].Code]; c != nil && !c.IsLink() {
+				if (c.ATK <= 500 && c.DEF > c.ATK) || (c.DEF >= c.ATK+500 && c.ATK < 1500) || (st.Turn == 1 && c.DEF >= c.ATK && c.ATK < 1800) {
+					wantDef = true
+				}
+			}
+		}
+		if wantDef {
+			if pr.PosMask&uint8(PosFaceUpDefense) != 0 {
+				return intResp(int32(PosFaceUpDefense))
+			}
+			if pr.PosMask&uint8(PosFaceDownDefense) != 0 {
+				return intResp(int32(PosFaceDownDefense))
+			}
+		}
 		if pr.PosMask&uint8(PosFaceUpAttack) != 0 {
 			return intResp(int32(PosFaceUpAttack))
 		}
@@ -3979,20 +4066,15 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		if n > len(pr.Cards) {
 			n = len(pr.Cards)
 		}
-		idxs := make([]int, n)
-		for i := 0; i < n; i++ {
-			idxs[i] = i
-		}
+		idxs := selectBotCardIndices(st, pr, n)
 		return encodeCardSelection(idxs, st.CompatMode)
 
 	case PromptSelectUnselect:
 		if pr.Finishable {
 			return encodeUnselectResponse(0, true, st.CompatMode)
 		}
-		for _, ch := range pr.Cards {
-			if !ch.Selected {
-				return encodeUnselectResponse(ch.Index, false, st.CompatMode)
-			}
+		if bestIdx, ok := pickBestBotUnselectIndex(st, pr); ok {
+			return encodeUnselectResponse(bestIdx, false, st.CompatMode)
 		}
 		if pr.Cancelable {
 			return encodeUnselectResponse(0, true, st.CompatMode)
@@ -4258,6 +4340,15 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 				}
 			}
 		}
+		// Generic archetype endboard negates & quick disruptions (Baronne, Savage, Apollousa, archetype traps/quick-plays).
+		for i, ch := range pr.Cards {
+			if alreadyChained(ch.Code) || ch.Code == 10045474 || ch.Code == 97268402 {
+				continue
+			}
+			if botCardIsReactiveDisruption(st, ch) {
+				return i
+			}
+		}
 	}
 
 	// 3. Proactive turn-wide floodgates / board wipes on opponent's turn (Dimension Shifter, Nibiru).
@@ -4272,7 +4363,225 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 		}
 	}
 
+	// 4. Own-turn beneficial trigger/extender effects (avoid wasting reactive handtraps on own turn).
+	if !isOppTurn && !topIsOpp {
+		for i, ch := range pr.Cards {
+			if alreadyChained(ch.Code) || isKeepInHandHandtrap(ch.Code) || ch.Code == 10045474 || ch.Code == 27204311 {
+				continue
+			}
+			if ch.Loc == LocGrave || ch.Loc == LocRemoved || ch.Loc == LocHand || ch.Loc == LocMZone {
+				if botCardIsPositiveTrigger(st, ch) {
+					return i
+				}
+			}
+		}
+	}
+
 	return -1
+}
+
+type botSelectIntent int
+
+const (
+	selectIntentNeutral botSelectIntent = iota
+	selectIntentPositive
+	selectIntentNegative
+	selectIntentCost
+)
+
+func classifyBotSelectHint(pr Prompt) botSelectIntent {
+	if pr.Kind == PromptSelectTribute {
+		return selectIntentCost
+	}
+	switch pr.SelectHint {
+	case 502, 503, 504, 505, 507, 520, 530, 551, 574, 575, 579:
+		// Destroy, Banish, Send to GY, Return to Hand/Deck, Change Control, Opponent Card, Target, Negate
+		return selectIntentNegative
+	case 500, 501, 511, 512, 513, 519, 531, 532, 533:
+		// Tribute, Discard, Fusion/Synchro/Xyz/Link Material, Detach
+		return selectIntentCost
+	case 506, 508, 509, 510, 518, 527, 529, 534, 573:
+		// Add to Hand, Normal/Special Summon, Set/Place, Equip, Own Card, Keep on Field
+		return selectIntentPositive
+	default:
+		return selectIntentNeutral
+	}
+}
+
+func botCardValueScore(st *DuelState, ch CardChoice) int {
+	score := 500
+	if ch.Loc == LocMZone && st != nil && ch.Con >= 0 && ch.Con <= 1 && ch.Seq >= 0 && ch.Seq < len(st.MZone[ch.Con]) {
+		if fc := st.MZone[ch.Con][ch.Seq]; fc != nil && fc.IsFaceUp() {
+			if fc.ATK > 0 {
+				score += int(fc.ATK)
+			}
+		}
+	}
+	if st != nil && st.DB != nil && ch.Code != 0 {
+		if c := st.DB.Cards[ch.Code]; c != nil {
+			if c.ATK > 0 && score == 500 {
+				score += int(c.ATK)
+			}
+			if c.IsExtra() {
+				score += 1200
+			}
+			if isKeepInHandHandtrap(ch.Code) || ch.Code == 10045474 || ch.Code == 27204311 {
+				score += 900
+			}
+			low := strings.ToLower(c.DescEN)
+			if low == "" {
+				low = strings.ToLower(c.Desc)
+			}
+			if strings.Contains(low, "negate") {
+				score += 700
+			}
+			if strings.Contains(low, "add 1 ") || strings.Contains(low, "special summon") {
+				score += 350
+			}
+		}
+	}
+	if ch.Loc == LocMZone {
+		score += 400
+	} else if ch.Loc == LocSZone {
+		score += 250
+	} else if ch.Loc == LocGrave {
+		score -= 200
+	}
+	return score
+}
+
+func scoreBotCardChoice(st *DuelState, pr Prompt, ch CardChoice) int {
+	me := st.mapPlayer(uint8(pr.Player))
+	opp := 1 - (me & 0x1)
+	isOpp := ch.Con == opp
+	val := botCardValueScore(st, ch)
+
+	switch classifyBotSelectHint(pr) {
+	case selectIntentNegative:
+		if isOpp {
+			return 20000 + val
+		}
+		// Forced to affect own card: sacrifice lowest-value card.
+		return 10000 - val
+	case selectIntentCost:
+		if isOpp {
+			// Kaiju / Super Poly / Unchained tribute opponent's threat!
+			return 20000 + val
+		}
+		// Paying own cost: prefer GY/fodder/weakest cards over Extra Deck bosses & handtraps.
+		return 10000 - val
+	case selectIntentPositive:
+		if !isOpp {
+			return 20000 + val
+		}
+		return 10000 + val
+	default:
+		// Neutral hint: if mixed controllers on field, assume targeting opponent's threat;
+		// otherwise prefer higher value.
+		if isOpp && (ch.Loc == LocMZone || ch.Loc == LocSZone) {
+			return 15000 + val
+		}
+		return val
+	}
+}
+
+func selectBotCardIndices(st *DuelState, pr Prompt, n int) []int {
+	if n <= 0 || len(pr.Cards) == 0 {
+		return nil
+	}
+	if n >= len(pr.Cards) {
+		idxs := make([]int, len(pr.Cards))
+		for i := range pr.Cards {
+			idxs[i] = pr.Cards[i].Index
+		}
+		return idxs
+	}
+	type rankedChoice struct {
+		idx   int
+		order int
+		score int
+	}
+	ranked := make([]rankedChoice, len(pr.Cards))
+	for i, ch := range pr.Cards {
+		ranked[i] = rankedChoice{
+			idx:   ch.Index,
+			order: i,
+			score: scoreBotCardChoice(st, pr, ch),
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].score > ranked[j].score
+	})
+	out := make([]int, n)
+	for i := 0; i < n; i++ {
+		out[i] = ranked[i].idx
+	}
+	return out
+}
+
+func pickBestBotUnselectIndex(st *DuelState, pr Prompt) (int, bool) {
+	bestScore := -1 << 30
+	bestIdx := 0
+	found := false
+	for _, ch := range pr.Cards {
+		if ch.Selected {
+			continue
+		}
+		sc := scoreBotCardChoice(st, pr, ch)
+		if !found || sc > bestScore {
+			bestScore = sc
+			bestIdx = ch.Index
+			found = true
+		}
+	}
+	return bestIdx, found
+}
+
+func botCardIsReactiveDisruption(st *DuelState, ch CardChoice) bool {
+	if st == nil || st.DB == nil || ch.Code == 0 {
+		return false
+	}
+	c := st.DB.Cards[ch.Code]
+	if c == nil {
+		return false
+	}
+	low := strings.ToLower(c.DescEN)
+	if low == "" {
+		low = strings.ToLower(c.Desc)
+	}
+	if strings.Contains(low, "negate") {
+		return true
+	}
+	if (ch.Loc == LocMZone || ch.Loc == LocSZone) &&
+		(c.IsTrap() || (c.IsSpell() && c.Type&data.TypeQuickPlay != 0) || strings.Contains(low, "quick effect")) {
+		return strings.Contains(low, "destroy") ||
+			strings.Contains(low, "banish") ||
+			strings.Contains(low, "return") ||
+			strings.Contains(low, "send it to the gy")
+	}
+	return false
+}
+
+func botCardIsPositiveTrigger(st *DuelState, ch CardChoice) bool {
+	if st == nil || st.DB == nil || ch.Code == 0 {
+		return false
+	}
+	c := st.DB.Cards[ch.Code]
+	if c == nil {
+		return false
+	}
+	low := strings.ToLower(c.DescEN)
+	if low == "" {
+		low = strings.ToLower(c.Desc)
+	}
+	if strings.Contains(low, "negate") {
+		return false
+	}
+	return strings.Contains(low, "add 1 ") ||
+		strings.Contains(low, "draw ") ||
+		strings.Contains(low, "special summon") ||
+		strings.Contains(low, "set 1 ") ||
+		strings.Contains(low, "send 1 ")
 }
 
 // LogCrash appends a recovered panic and stack trace to <root>/client-crash.log.

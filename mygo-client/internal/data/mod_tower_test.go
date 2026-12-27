@@ -53,16 +53,37 @@ func TestPvETowerProgressPersistence(t *testing.T) {
 		t.Fatalf("reloaded progress mismatch: %+v", reloaded)
 	}
 	prevThink := 0
+	tierRank := map[string]int{"Casual": 1, "Standard": 2, "Strong": 3, "Boss": 4}
+	prevTier := 0
+	seenArch := map[string]bool{}
 	for i, f := range floors {
 		if f.Floor != i+1 {
 			t.Fatalf("floor[%d].Floor = %d, want %d", i, f.Floor, i+1)
 		}
-		if f.Title == "" || f.TitleCN == "" || f.Archetype == "" || f.Tier == "" {
+		if f.Title == "" || f.TitleCN == "" || f.TitleJA == "" || f.Archetype == "" || f.Tier == "" ||
+			f.Description == "" || f.DescriptionCN == "" || f.DescriptionJA == "" {
 			t.Fatalf("floor %d has incomplete metadata: %+v", f.Floor, f)
 		}
+		if seenArch[f.Archetype] {
+			t.Fatalf("duplicate tower archetype %q on floor %d", f.Archetype, f.Floor)
+		}
+		seenArch[f.Archetype] = true
 		if f.ThinkMs < prevThink || f.ThinkMs <= 0 {
 			t.Fatalf("floor %d ThinkMs=%d should be non-decreasing from %d", f.Floor, f.ThinkMs, prevThink)
 		}
 		prevThink = f.ThinkMs
+		tr := tierRank[f.Tier]
+		if tr == 0 || tr < prevTier {
+			t.Fatalf("floor %d tier %q breaks monotonic difficulty order", f.Floor, f.Tier)
+		}
+		prevTier = tr
+		mode := f.EffectiveGoFirstMode()
+		if mode != "first" && mode != "second" && mode != "rps" {
+			t.Fatalf("floor %d unexpected EffectiveGoFirstMode %q", f.Floor, mode)
+		}
+	}
+	// Final Boss floors should challenge the player going second (boss goes first).
+	if floors[len(floors)-1].EffectiveGoFirstMode() != "second" {
+		t.Fatalf("expected Floor 10 boss to go first (player mode 'second'), got %q", floors[len(floors)-1].EffectiveGoFirstMode())
 	}
 }

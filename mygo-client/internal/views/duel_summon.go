@@ -55,6 +55,9 @@ func (fx *DuelFX) hasSummon(con, seq int, code uint32) bool {
 // summon reveal, incoming card flight (VisualMove), or in-place flip/rotation
 // (VisualPosChange) so the static board card can yield cleanly until handoff.
 func (fx *DuelFX) hasSlotTransition(con int, loc uint32, seq int, code uint32) bool {
+	if fx.noAnimations() {
+		return false
+	}
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	now := fx.fixedNow
@@ -116,7 +119,7 @@ func (fx *DuelFX) summonOpacityLocked(p *ui.Painter, now time.Time, con, seq int
 // summon, incoming VisualMove flight, or VisualPosChange flip/rotation owns
 // that zone, preventing cards from teleporting or duplicating mid-animation.
 func (fx *DuelFX) slotOpacity(p *ui.Painter, con int, loc uint32, seq int, code uint32) float32 {
-	if p.ReduceMotion() {
+	if p.ReduceMotion() || fx.noAnimations() {
 		return 1
 	}
 	fx.mu.Lock()

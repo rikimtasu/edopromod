@@ -110,6 +110,57 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 	return p
 }
 
+// SyncSidecarDataToConfig ensures EDOPBot auxiliary JSON data files (card_overrides.json,
+// eval_weights.json, replay_priors.json, search_config.json, etc.) in the directory beside
+// paths.IndexDB stay up-to-date with the active sidecar's data/ folder.
+func SyncSidecarDataToConfig(paths EdopbotPaths) {
+	if strings.TrimSpace(paths.BotExe) == "" || strings.TrimSpace(paths.IndexDB) == "" {
+		return
+	}
+	srcDir := filepath.Join(filepath.Dir(paths.BotExe), "data")
+	dstDir := filepath.Dir(paths.IndexDB)
+	if srcDir == "" || dstDir == "" {
+		return
+	}
+	if absSrc, err1 := filepath.Abs(srcDir); err1 == nil {
+		if absDst, err2 := filepath.Abs(dstDir); err2 == nil && strings.EqualFold(absSrc, absDst) {
+			return
+		}
+	}
+	st, err := os.Stat(srcDir)
+	if err != nil || !st.IsDir() {
+		return
+	}
+	_ = os.MkdirAll(dstDir, 0o755)
+	for _, name := range []string{
+		"card_overrides.json",
+		"eval_weights.json",
+		"replay_priors.json",
+		"search_config.json",
+		"chokepoints.json",
+		"combo_book.json",
+		"deck_types.json",
+		"md_released.json",
+	} {
+		srcPath := filepath.Join(srcDir, name)
+		srcInfo, err := os.Stat(srcPath)
+		if err != nil || srcInfo.IsDir() || srcInfo.Size() == 0 {
+			continue
+		}
+		dstPath := filepath.Join(dstDir, name)
+		dstInfo, err := os.Stat(dstPath)
+		if err == nil && !dstInfo.IsDir() && dstInfo.Size() == srcInfo.Size() && !srcInfo.ModTime().After(dstInfo.ModTime()) {
+			continue
+		}
+		if err == nil && !dstInfo.IsDir() && dstInfo.ModTime().After(srcInfo.ModTime()) {
+			continue
+		}
+		if raw, rerr := os.ReadFile(srcPath); rerr == nil && len(raw) > 0 {
+			_ = os.WriteFile(dstPath, raw, 0o644)
+		}
+	}
+}
+
 // BotBridgeConfig configures an in-process loopback host + edopbot.exe sidecar.
 type BotBridgeConfig struct {
 	LflistsDir     string
@@ -398,6 +449,9 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 	if paths.BotExe == "" {
 		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/ or ./sidecars/edopbot/")
 	}
+
+	// Keep bot evaluation/override/search configs beside card_index*.db synced with the active sidecar data/.
+	SyncSidecarDataToConfig(paths)
 
 	// Ensure card_index*.db exists and stays fresh whenever cards.cdb or scripts update.
 	if paths.IndexDB != "" && paths.IndexerExe != "" && paths.CDBPath != "" && paths.ScriptsDir != "" {

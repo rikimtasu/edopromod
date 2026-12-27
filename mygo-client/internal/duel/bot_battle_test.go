@@ -103,3 +103,46 @@ func TestBotBattleIgnoresSetStatsAndSavesStrongAttacker(t *testing.T) {
 		t.Fatal("read hidden defense")
 	}
 }
+
+func TestBotBattleReviewMultiAttackerLethalAndSingleBlockerSuicide(t *testing.T) {
+	// 1. Open board multi-attacker lethal: 2000 + 2500 >= 4200 LP -> must not pass Battle Phase.
+	st := NewDuelState(nil, "", "", "", 8000)
+	st.LP[1] = 4200
+	st.MZone[0][0] = &FieldCard{ATK: 2000, Pos: PosFaceUpAttack}
+	st.MZone[0][1] = &FieldCard{ATK: 2500, Pos: PosFaceUpAttack}
+	st.ActivePrompt = Prompt{
+		Kind:   PromptBattleCmd,
+		Player: 0,
+		CanM2:  true,
+		CanEP:  true,
+		Actions: []ActionOption{
+			{Category: 8, Index: 0, Con: 0, Loc: LocMZone, Seq: 0, Direct: true},
+			{Category: 8, Index: 1, Con: 0, Loc: LocMZone, Seq: 1, Direct: true},
+		},
+	}
+	var b botAttack
+	passM2 := binary.LittleEndian.AppendUint32(nil, 2)
+	got := b.review(st, passM2, true)
+	if binary.LittleEndian.Uint32(got) != (1<<16|1) {
+		t.Fatalf("expected multi-attacker lethal to attack with highest-ATK direct attacker (index 1), got 0x%x", binary.LittleEndian.Uint32(got))
+	}
+
+	// 2. Single-blocker suicide: bot picks 800 ATK into opponent's sole 3000 ATK monster while 3500 ATK exists.
+	st.MZone[0][0] = &FieldCard{ATK: 800, Pos: PosFaceUpAttack}
+	st.MZone[0][1] = &FieldCard{ATK: 3500, Pos: PosFaceUpAttack}
+	st.MZone[1][0] = &FieldCard{ATK: 3000, Pos: PosFaceUpAttack}
+	st.ActivePrompt.Actions[0].Direct = false
+	st.ActivePrompt.Actions[1].Direct = false
+	suicideCmd := binary.LittleEndian.AppendUint32(nil, 0<<16|1)
+	got = b.review(st, suicideCmd, true)
+	if binary.LittleEndian.Uint32(got) != (1<<16|1) {
+		t.Fatalf("expected suicide guard to switch to 3500 ATK attacker (index 1), got 0x%x", binary.LittleEndian.Uint32(got))
+	}
+
+	// 3. Single-blocker suicide with no winning attacker -> pass to M2.
+	st.MZone[0][1] = &FieldCard{ATK: 1200, Pos: PosFaceUpAttack}
+	got = b.review(st, suicideCmd, true)
+	if binary.LittleEndian.Uint32(got) != 2 {
+		t.Fatalf("expected suicide guard with no winner to pass to M2 (2), got 0x%x", binary.LittleEndian.Uint32(got))
+	}
+}

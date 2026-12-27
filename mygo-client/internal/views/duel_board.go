@@ -172,8 +172,9 @@ func AttachDuelController(app *App) *DuelController {
 		SettingsOpen:       ui.NewSignal(false),
 	}
 	dc.FX.SetLangProvider(func() string { return app.SetUILang.Get() })
-	dc.FX.SetPaceProvider(func() float64 { return duel.PaceScaleForMode(app.SetDuelPace.Get()) })
+	dc.FX.SetPaceProvider(func() float64 { return app.effectiveDuelPaceScale(app.SetDuelPace.Get()) })
 	dc.FX.SetSuppressHeavyProvider(func() bool { return app != nil && app.SetSuppressHeavyFX != nil && app.SetSuppressHeavyFX.Get() })
+	dc.FX.SetNoAnimationsProvider(func() bool { return app != nil && app.noAnimations() })
 	app.DuelViewFunc = func(_ *App) {
 		dc.Render()
 	}
@@ -423,7 +424,7 @@ func (dc *DuelController) wireSessionAudio(sess *duel.Session) {
 	dc.bossBGMPlayed = false
 	dc.autoTPApplied = false
 	sess.State.OnVisual = func(ev duel.VisualEvent) {
-		if dc.FX != nil {
+		if dc.FX != nil && (dc.App == nil || !dc.App.noAnimations()) {
 			suppress := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
 			if !suppress || (ev.Kind != duel.VisualSummon && ev.Kind != duel.VisualSpSummon && ev.Kind != duel.VisualAttack && ev.Kind != duel.VisualBattle && ev.Kind != duel.VisualDamage && ev.Kind != duel.VisualTurn) {
 				dc.FX.Push(ev)
@@ -456,7 +457,7 @@ func (dc *DuelController) wireSessionAudio(sess *duel.Session) {
 		if dc.LastConfig.PaceOverride != "" {
 			paceMode = dc.LastConfig.PaceOverride
 		}
-		sess.SetPaceScale(duel.PaceScaleForMode(paceMode))
+		sess.SetPaceScale(dc.App.effectiveDuelPaceScale(paceMode))
 		delayOn := dc.App.SetFakeDelay != nil && dc.App.SetFakeDelay.Get()
 		sess.SetDelayChain(delayOn)
 		dc.DelayChain.Set(delayOn)
@@ -746,7 +747,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		BotEngine:            cfg.BotEngine,
 		BotThinkMs:           cfg.BotThinkMs,
 		AsyncPump:            dc.App.Dispatch != nil,
-		PaceScale:            duel.PaceScaleForMode(dc.App.SetDuelPace.Get()),
+		PaceScale:            dc.App.effectiveDuelPaceScale(dc.App.SetDuelPace.Get()),
 		PlayerStartingHand:   cfg.PlayerStartingHand,
 		OpponentStartingHand: cfg.OpponentStartingHand,
 		InjectOpponentHand:   cfg.InjectOpponentHand,
@@ -1303,18 +1304,45 @@ func (dc *DuelController) renderDuelSettingsModal() {
 							}
 							for _, o := range opts {
 								opt := o
-								if pace == opt.id {
+								if pace == opt.id && !dc.App.noAnimations() {
 									ui.PrimaryButton(opt.lbl).Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {})
 								} else {
 									ui.Button(opt.lbl).Style(s.Padding(4, 9), s.FontSize(11.5)).OnClick(func() {
+										if dc.App.SetNoAnimations != nil && dc.App.SetNoAnimations.Get() {
+											dc.App.SetNoAnimations.Set(false)
+										}
 										dc.App.SetDuelPace.Set(opt.id)
 										dc.App.saveSettings()
 										if dc.Session != nil && dc.Session.Mode != "replay" {
-											dc.Session.SetPaceScale(duel.PaceScaleForMode(opt.id))
+											dc.Session.SetPaceScale(dc.App.effectiveDuelPaceScale(opt.id))
 										}
 									})
 								}
 							}
+						})
+					})
+
+					matchSettingRow(dc.App.T("duel.no_animations"), func() {
+						ui.Dynamic(func() {
+							on := dc.App.noAnimations()
+							text, fg, bg := dc.App.T("common.off"), theme.TextSecondary, theme.ColorSurfaceRaised
+							if on {
+								text, fg, bg = dc.App.T("common.on"), theme.DuelEmerald, theme.DuelEmerald.Alpha(0.13)
+							}
+							ui.Button(text).Style(s.Width(62), s.Padding(5, 8), s.FontSize(12), s.Radius(7), s.Background(bg), s.TextColor(fg), s.BorderColor(fg.Alpha(0.35)), s.Hover(s.BorderColor(fg))).OnClick(func() {
+								next := !on
+								if dc.App.SetNoAnimations != nil {
+									dc.App.SetNoAnimations.Set(next)
+								}
+								dc.App.saveSettings()
+								if next && dc.FX != nil {
+									dc.FX.Clear()
+								}
+								if dc.Session != nil && dc.Session.Mode != "replay" {
+									dc.Session.SetPaceScale(dc.App.effectiveDuelPaceScale(dc.App.SetDuelPace.Get()))
+								}
+								dc.bump()
+							})
 						})
 					})
 
@@ -2594,7 +2622,7 @@ func (dc *DuelController) cycleDuelPace() {
 	dc.App.SetDuelPace.Set(next)
 	dc.App.saveSettings()
 	if dc.Session != nil && dc.Session.Mode != "replay" {
-		dc.Session.SetPaceScale(duel.PaceScaleForMode(next))
+		dc.Session.SetPaceScale(dc.App.effectiveDuelPaceScale(next))
 	}
 	dc.bump()
 }
@@ -2606,7 +2634,8 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 		return
 	}
 
-	suppressFX := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
+	noAnim := dc.App != nil && dc.App.noAnimations()
+	suppressFX := noAnim || (dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get())
 
 	// 2. Transient Negate Ping
 	if st.LastNegateBanner != "" && time.Since(st.LastNegateAt) < 4*time.Second {
@@ -2631,7 +2660,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 
 	// 2.5. Transient Dice Roll Visual Overlay (animated 6-sided dice pips, click-through)
 	const diceDur = 2600 * time.Millisecond
-	if len(st.LastDiceResults) > 0 && !st.LastDiceAt.IsZero() && time.Since(st.LastDiceAt) < diceDur {
+	if !noAnim && len(st.LastDiceResults) > 0 && !st.LastDiceAt.IsZero() && time.Since(st.LastDiceAt) < diceDur {
 		diceVals := append([]int(nil), st.LastDiceResults...)
 		diceAt := st.LastDiceAt
 		roller := st.PlayerNames[st.LastDicePlayer]
@@ -2719,7 +2748,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 
 	// 2.6. Transient Coin Toss Visual Overlay (click-through)
 	const coinDur = 2400 * time.Millisecond
-	if len(st.LastCoinResults) > 0 && !st.LastCoinAt.IsZero() && time.Since(st.LastCoinAt) < coinDur {
+	if !noAnim && len(st.LastCoinResults) > 0 && !st.LastCoinAt.IsZero() && time.Since(st.LastCoinAt) < coinDur {
 		coins := append([]bool(nil), st.LastCoinResults...)
 		roller := st.PlayerNames[0]
 		if st.LastCoinPlayer == 1 {
@@ -4492,7 +4521,7 @@ func (dc *DuelController) renderFloatingLPPill(name string, targetLP [2]int, pla
 			avatar = dc.App.Art.PlayerAvatar()
 		}
 	}
-	suppress := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
+	suppress := (dc.App != nil && dc.App.noAnimations()) || (dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get())
 	// Show the exact packet value in replays. Rolling from the previous
 	// playhead position disagrees with the LP graph after a jump or pause.
 	suppress = suppress || (dc.Session != nil && dc.Session.Mode == "replay")
@@ -5255,7 +5284,7 @@ func (dc *DuelController) renderPlayerHand(st *duel.DuelState, compact bool, sc,
 		s.Align(s.End),
 		s.Justify(s.Center),
 	).Children(func() {
-		suppressFX := dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get()
+		suppressFX := (dc.App != nil && dc.App.noAnimations()) || (dc.App != nil && dc.App.SetSuppressHeavyFX != nil && dc.App.SetSuppressHeavyFX.Get())
 		fanHands := dc.App.SetFanHands != nil && dc.App.SetFanHands.Get()
 		dragNow := dc.DraggingCard.Get()
 		for i, hc := range st.Hand[0] {

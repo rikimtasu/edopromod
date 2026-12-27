@@ -15,7 +15,9 @@ import (
 func (a *App) renderPvETower() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Dynamic(func() {
-			isZH := i18n.NormalizeCode(a.SetUILang.Get()) == "zh"
+			langCode := i18n.NormalizeCode(a.SetUILang.Get())
+			isZH := langCode == "zh"
+			isJA := langCode == "ja"
 			compact := a.isCompact()
 			pad := theme.Sp4
 			if compact {
@@ -114,6 +116,29 @@ func (a *App) renderPvETower() {
 								statusLbl = a.T("solo.tower_unlocked")
 							}
 
+							tierCol := theme.StatusEmerald
+							tierLbl := a.T("solo.tower_tier_casual")
+							switch floor.Tier {
+							case "Standard":
+								tierCol = theme.DuelCyan
+								tierLbl = a.T("solo.tower_tier_standard")
+							case "Strong":
+								tierCol = theme.MillenniumGoldBright
+								tierLbl = a.T("solo.tower_tier_strong")
+							case "Boss":
+								tierCol = theme.DuelCrimson
+								tierLbl = a.T("solo.tower_tier_boss")
+							}
+
+							orderLbl := a.T("solo.tower_order_first")
+							if floor.GoSecond {
+								orderLbl = a.T("solo.tower_order_breaker")
+							} else if floor.EffectiveGoFirstMode() == "rps" {
+								orderLbl = a.T("solo.tower_order_rps")
+							} else if floor.EffectiveGoFirstMode() == "second" {
+								orderLbl = a.T("solo.tower_order_boss_first")
+							}
+
 							ui.Column().Style(
 								s.Width(s.Fill),
 								s.Background(theme.ColorSurface),
@@ -135,27 +160,53 @@ func (a *App) renderPvETower() {
 										floorTitle := floor.Title
 										if isZH && floor.TitleCN != "" {
 											floorTitle = floor.TitleCN
+										} else if isJA && floor.TitleJA != "" {
+											floorTitle = floor.TitleJA
 										}
 										ui.Text(floorTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 									})
-									ui.Text(statusLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(badgeCol))
+									ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+										if best := prog.BestTurns[floor.Floor]; best > 0 {
+											ui.Text(a.Tf("solo.tower_best_turns", best)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.StatusEmerald))
+										}
+										ui.Text(statusLbl).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(badgeCol))
+									})
 								})
 
 								floorSub := floor.Theme
+								if floor.StyleTag != "" {
+									floorSub += " · " + floor.StyleTag
+								}
 								if isZH && floor.TitleCN != "" {
-									floorSub = floor.Title + " · " + floor.Theme
+									floorSub = floor.Title + " · " + floorSub
+								} else if isJA && floor.TitleJA != "" {
+									floorSub = floor.Title + " · " + floorSub
 								}
 								ui.Text(floorSub).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
-								ui.Text(floor.Description).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 
-								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-									modeTag := floor.Tier
-									if floor.CasualTrim {
-										modeTag += " · Trimmed Staples"
-									}
-									ui.Text(fmt.Sprintf("%s · %dms", modeTag, floor.ThinkMs)).Style(
-										s.FontSize(10.5), s.TextColor(theme.InkMuted),
-									)
+								floorDesc := floor.Description
+								if isZH && floor.DescriptionCN != "" {
+									floorDesc = floor.DescriptionCN
+								} else if isJA && floor.DescriptionJA != "" {
+									floorDesc = floor.DescriptionJA
+								}
+								ui.Text(floorDesc).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(5)).Children(func() {
+										ui.Box().Style(
+											s.Padding(1, 6),
+											s.Radius(4),
+											s.Background(tierCol.Alpha(0.14)),
+										).Children(func() {
+											ui.Text(tierLbl).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(tierCol))
+										})
+										meta := fmt.Sprintf("%s · %dms", orderLbl, floor.ThinkMs)
+										if floor.CasualTrim {
+											meta = a.T("solo.tower_trimmed") + " · " + meta
+										}
+										ui.Text(meta).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+									})
 									if unlocked {
 										btnLbl := a.T("solo.tower_challenge")
 										if cleared {
@@ -203,22 +254,18 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 
 	coreKind := a.soloCoreKind()
 
-	goMode := "first"
-	if floor.GoSecond {
-		goMode = "first" // player goes first while boss plays going-2nd OTK
-	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:         "solo",
 		Title:        fmt.Sprintf("Tower F%d · %s", floor.Floor, floor.Title),
 		PlayerName:   a.SetNickname.Get(),
 		PlayerDeck:   pDeck,
-		BotMode:      "archetype",
+		BotMode:      "autobuild",
 		BotArchetype: floor.Archetype,
 		BotEngine:    "edopbot",
 		BotThinkMs:   floor.ThinkMs,
 		Format:       a.SoloFormat.Get(),
 		StartLP:      8000,
-		GoFirstMode:  goMode,
+		GoFirstMode:  floor.EffectiveGoFirstMode(),
 		NoShuffle:    a.SetNoShuffle.Get(),
 		Core:         coreKind,
 		CasualAI:     floor.CasualTrim,

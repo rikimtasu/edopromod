@@ -40,6 +40,7 @@ type DuelFX struct {
 	langFn          func() string
 	paceScaleFn     func() float64
 	suppressHeavyFn func() bool
+	noAnimFn        func() bool
 	events          []fxEvent
 	lastBurstAt     time.Time
 	dispLP          [2]float64
@@ -86,7 +87,24 @@ func (fx *DuelFX) SetSuppressHeavyProvider(fn func() bool) {
 	fx.suppressHeavyFn = fn
 }
 
+// SetNoAnimationsProvider sets an optional callback returning whether No Animations mode is active.
+func (fx *DuelFX) SetNoAnimationsProvider(fn func() bool) {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	fx.noAnimFn = fn
+}
+
+func (fx *DuelFX) noAnimations() bool {
+	if fx.noAnimFn != nil {
+		return fx.noAnimFn()
+	}
+	return false
+}
+
 func (fx *DuelFX) suppressHeavy() bool {
+	if fx.noAnimations() {
+		return true
+	}
 	if fx.suppressHeavyFn != nil {
 		return fx.suppressHeavyFn()
 	}
@@ -126,6 +144,9 @@ func (fx *DuelFX) SetFixedNow(t time.Time) {
 }
 
 func (fx *DuelFX) Push(ev duel.VisualEvent) {
+	if fx.noAnimations() {
+		return
+	}
 	now := time.Now()
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
@@ -168,6 +189,9 @@ func isDuelNotice(kind duel.VisualEventKind) bool {
 }
 
 func (fx *DuelFX) PushAt(ev duel.VisualEvent, now time.Time) {
+	if fx.noAnimations() {
+		return
+	}
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	fx.pushLocked(ev, now)
@@ -308,6 +332,14 @@ func (fx *DuelFX) ActiveCount(now time.Time) int {
 func (fx *DuelFX) DisplayLP(target [2]int, now time.Time) ([2]int, bool) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
+	if fx.noAnimations() {
+		fx.dispLP = [2]float64{float64(target[0]), float64(target[1])}
+		fx.velLP = [2]float64{}
+		fx.targetLP = target
+		fx.lpInitialized = true
+		fx.lastFrame = now
+		return target, false
+	}
 	if !fx.lpInitialized {
 		fx.dispLP = [2]float64{float64(target[0]), float64(target[1])}
 		fx.velLP = [2]float64{}
@@ -374,22 +406,27 @@ func (fx *DuelFX) paintOverlay(p *ui.Painter, r ui.Rect, st *duel.DuelState, dra
 			now = time.Now()
 		}
 	}
+	noAnim := fx.noAnimations()
 	active := fx.events[:0]
 	snapshot := make([]fxEvent, 0, len(fx.events))
 	hasScheduled := false
-	for _, it := range fx.events {
-		elapsed := now.Sub(it.start)
-		if elapsed < 0 {
-			active = append(active, it)
-			hasScheduled = true
-			continue
+	if noAnim {
+		fx.events = fx.events[:0]
+	} else {
+		for _, it := range fx.events {
+			elapsed := now.Sub(it.start)
+			if elapsed < 0 {
+				active = append(active, it)
+				hasScheduled = true
+				continue
+			}
+			if elapsed <= it.duration && (it.cutoff.IsZero() || now.Before(it.cutoff)) {
+				active = append(active, it)
+				snapshot = append(snapshot, it)
+			}
 		}
-		if elapsed <= it.duration && (it.cutoff.IsZero() || now.Before(it.cutoff)) {
-			active = append(active, it)
-			snapshot = append(snapshot, it)
-		}
+		fx.events = active
 	}
-	fx.events = active
 	fx.mu.Unlock()
 
 	hasChainArrows := false

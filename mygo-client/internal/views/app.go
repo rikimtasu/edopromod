@@ -328,7 +328,7 @@ type App struct {
 	SoloBanlist         *ui.Signal[string]
 	SoloPlayerDeck      *ui.Signal[string]
 	SoloBotEngine       *ui.Signal[string] // "EDOPBot" or "Built-in AI"
-	SoloBotDifficulty   *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)"
+	SoloBotDifficulty   *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)"
 	SoloBotMode         *ui.Signal[string]
 	SoloBotDeck         *ui.Signal[string]
 	SoloBotArchetype    *ui.Signal[string]
@@ -436,6 +436,7 @@ type App struct {
 	SetMuteOpponents         *ui.Signal[bool]
 	SetMuteSpectators        *ui.Signal[bool]
 	SetQuickAnimations       *ui.Signal[bool]
+	SetNoAnimations          *ui.Signal[bool]
 	SetTopdownField          *ui.Signal[bool]
 	SetKeepFieldAspect       *ui.Signal[bool]
 	SetKeepCardAspect        *ui.Signal[bool]
@@ -955,6 +956,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetMuteOpponents:         ui.NewSignal(cfg.MuteOpponents),
 		SetMuteSpectators:        ui.NewSignal(cfg.MuteSpectators),
 		SetQuickAnimations:       ui.NewSignal(cfg.QuickAnimations),
+		SetNoAnimations:          ui.NewSignal(cfg.NoAnimations),
 		SetTopdownField:          ui.NewSignal(!cfg.Field3D),
 		SetKeepFieldAspect:       ui.NewSignal(cfg.KeepFieldAspect),
 		SetKeepCardAspect:        ui.NewSignal(cfg.KeepCardAspect),
@@ -2774,6 +2776,17 @@ func (a *App) renderDuelPlaceholder() {
 			ui.Button(a.T("nav.servers")).OnClick(func() { a.SwitchTab(TabServers) })
 		})
 	})
+}
+
+func (a *App) noAnimations() bool {
+	return a != nil && a.SetNoAnimations != nil && a.SetNoAnimations.Get()
+}
+
+func (a *App) effectiveDuelPaceScale(paceMode string) float64 {
+	if a.noAnimations() {
+		return 0
+	}
+	return duel.PaceScaleForMode(paceMode)
 }
 
 func newSliceSignal[T any](v []T) *ui.Signal[[]T] {

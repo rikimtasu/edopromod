@@ -67,6 +67,7 @@ type SystemConfig struct {
 	MuteOpponents         bool
 	MuteSpectators        bool
 	QuickAnimations       bool
+	NoAnimations          bool
 	KeepFieldAspect       bool
 	KeepCardAspect        bool
 	AlignPhaseRight       bool
@@ -288,6 +289,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.MuteSpectators = v != "0"
 		case "quick_animations":
 			cfg.QuickAnimations = v != "0"
+		case "no_animations":
+			cfg.NoAnimations = v == "1" || strings.EqualFold(v, "true")
 		case "keep_field_aspect":
 			cfg.KeepFieldAspect = v != "0"
 		case "keep_card_aspect":
@@ -438,6 +441,7 @@ func (c *SystemConfig) Save() error {
 	set("mute_opponents", b2s(c.MuteOpponents))
 	set("mute_spectators", b2s(c.MuteSpectators))
 	set("quick_animations", b2s(c.QuickAnimations))
+	set("no_animations", b2s(c.NoAnimations))
 	set("keep_field_aspect", b2s(c.KeepFieldAspect))
 	set("keep_card_aspect", b2s(c.KeepCardAspect))
 	set("align_phase_right", b2s(c.AlignPhaseRight))

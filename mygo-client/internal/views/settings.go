@@ -602,7 +602,8 @@ func (a *App) renderSettings() {
 							formRow(a.T("settings.duel_action_speed"), func() {
 								ui.Dynamic(func() {
 									cur := a.SetDuelPace.Get()
-									ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+									noAnim := a.noAnimations()
+									ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center), s.Wrap(true)).Children(func() {
 										for _, opt := range []struct {
 											id, lbl string
 										}{
@@ -612,14 +613,27 @@ func (a *App) renderSettings() {
 											{duel.DuelPaceTurbo, a.T("duel.pace_turbo")},
 										} {
 											o := opt
-											if cur == o.id {
+											if cur == o.id && !noAnim {
 												ui.PrimaryButton(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {})
 											} else {
 												ui.Button(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+													if a.SetNoAnimations != nil && a.SetNoAnimations.Get() {
+														a.SetNoAnimations.Set(false)
+													}
 													a.SetDuelPace.Set(o.id)
 													a.saveSettings()
 												})
 											}
+										}
+										if noAnim {
+											ui.PrimaryButton(a.T("duel.no_animations_short")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {})
+										} else {
+											ui.Button(a.T("duel.no_animations_short")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												if a.SetNoAnimations != nil {
+													a.SetNoAnimations.Set(true)
+												}
+												a.saveSettings()
+											})
 										}
 									})
 								})
@@ -889,6 +903,9 @@ func (a *App) renderSettings() {
 							})
 							formRow(a.T("settings.opt_quick_animations"), func() {
 								ui.Switch(a.SetQuickAnimations, "")
+							})
+							formRow(a.T("settings.opt_no_animations"), func() {
+								ui.Switch(a.SetNoAnimations, "")
 							})
 							formRow(a.T("settings.opt_topdown_field"), func() {
 								ui.Switch(a.SetTopdownField, "")
@@ -1498,6 +1515,7 @@ func (a *App) saveSettings() {
 	a.Config.MuteOpponents = a.SetMuteOpponents.Get()
 	a.Config.MuteSpectators = a.SetMuteSpectators.Get()
 	a.Config.QuickAnimations = a.SetQuickAnimations.Get()
+	a.Config.NoAnimations = a.SetNoAnimations.Get()
 	a.Config.KeepFieldAspect = a.SetKeepFieldAspect.Get()
 	a.Config.KeepCardAspect = a.SetKeepCardAspect.Get()
 	a.Config.AlignPhaseRight = a.SetAlignPhaseRight.Get()
