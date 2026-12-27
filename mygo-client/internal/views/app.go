@@ -396,6 +396,11 @@ type App struct {
 	SetActiveAssetPack    *ui.Signal[string]
 	PackImportPath        *ui.Signal[string]
 	PackImportStatus      *ui.Signal[string]
+	PackImportSFX         *ui.Signal[bool]
+	PackImportBGM         *ui.Signal[bool]
+	PackImportFields      *ui.Signal[bool]
+	PackImportSleeves     *ui.Signal[bool]
+	PackImportCutIns      *ui.Signal[bool]
 	AssetPacksVersion     *ui.Signal[int]
 	SetPlayerAvatar       *ui.Signal[string]
 	// EDOPro Quick Settings: Client
@@ -901,6 +906,11 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetActiveAssetPack:       ui.NewSignal(cfg.ActiveAssetPack),
 		PackImportPath:           ui.NewSignal(""),
 		PackImportStatus:         ui.NewSignal(""),
+		PackImportSFX:            ui.NewSignal(true),
+		PackImportBGM:            ui.NewSignal(true),
+		PackImportFields:         ui.NewSignal(true),
+		PackImportSleeves:        ui.NewSignal(true),
+		PackImportCutIns:         ui.NewSignal(true),
 		AssetPacksVersion:        ui.NewSignal(0),
 		SetPlayerAvatar:          ui.NewSignal(cfg.PlayerAvatar),
 		SetShowScopeLabels:       ui.NewSignal(cfg.ShowScopeLabels),

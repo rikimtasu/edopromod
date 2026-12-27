@@ -104,9 +104,19 @@ func (a *App) applyActiveAssetPack(packID string) {
 		a.Art.SetSplitPlaymat(pack.FieldP1Path, pack.FieldP2Path)
 	} else if pack.PlaymatPath != "" {
 		a.Art.SetCustomPlaymat(pack.PlaymatPath)
+	} else {
+		// Audio-only pack: preserve/restore the user's configured playmat.
+		p1, p2 := a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get()
+		if p1 != "" && p2 != "" {
+			a.Art.SetSplitPlaymat(p1, p2)
+		} else {
+			a.Art.SetCustomPlaymat(p1)
+		}
 	}
 	if pack.SleevePath != "" {
 		a.Art.SetCustomCardBack(pack.SleevePath)
+	} else {
+		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
 	}
 	a.SetActiveAssetPack.Set(pack.ID)
 	a.saveSettings()
@@ -137,6 +147,26 @@ func (a *App) renderSplitPlaymatP2Picker() {
 	})
 }
 
+func (a *App) buildImportPackOptions() data.ImportPackOptions {
+	opts := data.DefaultImportPackOptions()
+	if a.PackImportSFX != nil {
+		opts.IncludeSFX = a.PackImportSFX.Get()
+	}
+	if a.PackImportBGM != nil {
+		opts.IncludeBGM = a.PackImportBGM.Get()
+	}
+	if a.PackImportFields != nil {
+		opts.IncludeFields = a.PackImportFields.Get()
+	}
+	if a.PackImportSleeves != nil {
+		opts.IncludeSleeves = a.PackImportSleeves.Get()
+	}
+	if a.PackImportCutIns != nil {
+		opts.IncludeCutIns = a.PackImportCutIns.Get()
+	}
+	return opts
+}
+
 func (a *App) renderAssetPacksSection() {
 	ui.Dynamic(func() {
 		_ = a.AssetPacksVersion.Get()
@@ -159,23 +189,100 @@ func (a *App) renderAssetPacksSection() {
 							paths := data.DetectSteamMasterDuelPaths()
 							if len(paths) == 0 {
 								a.uiDo(func() {
-									a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter a local extracted Master Duel / MDPro3-Lite folder path below.")
+									a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter a local Master Duel install or custom pack folder path below.")
 								})
 								return
 							}
 							info := data.InspectMasterDuelInstall(paths[0])
-							msg := fmt.Sprintf("Detected Steam MD: %s", info.Path)
-							if info.LooseAudioCount > 0 || info.LooseImageCount > 0 || info.WEMCount > 0 {
-								msg += fmt.Sprintf(" (%d audio, %d images, %d .wem ready)", info.LooseAudioCount, info.LooseImageCount, info.WEMCount)
-							} else if info.HasLocalData {
-								msg += " — raw Unity/Wwise LocalData found; point below at an extracted audio/textures folder (or MDPro3-Lite pack) to selectively import ~50–180 MB without 3D bloat."
-							}
+							msg := fmt.Sprintf("Detected Steam MD: %s — ready for direct 1-click extraction (~55–75 MB, skipping 3D bloat).", info.Path)
 							a.uiDo(func() {
 								a.PackImportPath.Set(info.Path)
 								a.PackImportStatus.Set(msg)
 							})
 						}()
 					})
+					ui.PrimaryButton("1-Click Steam MD Extract").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+						opts := a.buildImportPackOptions()
+						if !opts.HasAnyCategory() {
+							a.PackImportStatus.Set("Select at least one category (SFX, BGM, Playfields, Sleeves, or Cut-Ins) first.")
+							return
+						}
+						a.PackImportStatus.Set("Locating Steam Master Duel & extracting selected categories...")
+						go func() {
+							src := strings.TrimSpace(a.PackImportPath.Get())
+							if src == "" || !data.IsRawMasterDuelInstall(src) {
+								paths := data.DetectSteamMasterDuelPaths()
+								if len(paths) == 0 {
+									a.uiDo(func() {
+										a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter your Master Duel folder path below and click Import.")
+									})
+									return
+								}
+								src = paths[0]
+							}
+							res, err := data.ExtractMasterDuelLocalData(a.Root, src, "master-duel", opts)
+							a.uiDo(func() {
+								a.PackImportPath.Set(src)
+								if err != nil {
+									a.PackImportStatus.Set("Extraction failed: " + err.Error())
+									return
+								}
+								a.PackImportStatus.Set(fmt.Sprintf("Extracted %q (%s): %d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins — ready!",
+									res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied))
+								a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
+								a.applyActiveAssetPack(res.PackID)
+							})
+						}()
+					})
+				})
+			})
+
+			// Selective category filter pills + quick presets (SFX / BGM / Playfields / Sleeves / Cut-Ins)
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+				ui.Text("Import:").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+				renderTogglePill := func(label string, sig *ui.Signal[bool]) {
+					if sig == nil {
+						return
+					}
+					on := sig.Get()
+					bg, bd, fg := theme.ColorCanvas, theme.ColorBorder, theme.InkMuted
+					prefix := "[ ] "
+					if on {
+						bg, bd, fg = theme.AccentSubtle, theme.ColorAccent, theme.ColorAccent
+						prefix = "[✓] "
+					}
+					ui.Box().Style(
+						s.Padding(3, 8), s.Radius(5),
+						s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						sig.Set(!on)
+					}).Children(func() {
+						ui.Text(prefix+label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
+					})
+				}
+				renderTogglePill("SFX", a.PackImportSFX)
+				renderTogglePill("BGM", a.PackImportBGM)
+				renderTogglePill("Playfields", a.PackImportFields)
+				renderTogglePill("Sleeves", a.PackImportSleeves)
+				renderTogglePill("Cut-Ins", a.PackImportCutIns)
+
+				setCats := func(sfx, bgm, fields, sleeves, cutins bool) {
+					a.PackImportSFX.Set(sfx)
+					a.PackImportBGM.Set(bgm)
+					a.PackImportFields.Set(fields)
+					a.PackImportSleeves.Set(sleeves)
+					a.PackImportCutIns.Set(cutins)
+				}
+				ui.Box().Style(s.Width(6))
+				ui.Button("SFX + BGM Only").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+					setCats(true, true, false, false, false)
+				})
+				ui.Button("SFX Only").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+					setCats(true, false, false, false, false)
+				})
+				ui.Button("All").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+					setCats(true, true, true, true, true)
 				})
 			})
 
@@ -223,9 +330,14 @@ func (a *App) renderAssetPacksSection() {
 						a.PackImportStatus.Set("Enter a folder path containing extracted audio/textures or click Detect Steam MD first.")
 						return
 					}
-					a.PackImportStatus.Set("Importing lightweight assets (skipping 3D bundles & bloat)...")
+					opts := a.buildImportPackOptions()
+					if !opts.HasAnyCategory() {
+						a.PackImportStatus.Set("Select at least one category (SFX, BGM, Playfields, Sleeves, or Cut-Ins) first.")
+						return
+					}
+					a.PackImportStatus.Set("Importing selected lightweight assets (skipping 3D bundles & bloat)...")
 					go func() {
-						res, err := data.ImportAssetPackFromDir(a.Root, src, "", data.DefaultImportPackOptions())
+						res, err := data.ImportAssetPackFromDir(a.Root, src, "", opts)
 						a.uiDo(func() {
 							if err != nil {
 								a.PackImportStatus.Set("Import failed: " + err.Error())
@@ -233,11 +345,11 @@ func (a *App) renderAssetPacksSection() {
 							}
 							total := res.SFXImported + res.BGMImported + res.FieldsCopied + res.SleevesFound + res.CutInsCopied
 							if total == 0 {
-								a.PackImportStatus.Set(fmt.Sprintf("No loose audio/images imported (skipped %d packed/bloat files). Point at an extracted sound/textures folder.", res.SkippedBloat))
+								a.PackImportStatus.Set(fmt.Sprintf("No matching assets found for selected categories (skipped %d bloat files).", res.SkippedBloat))
 								return
 							}
-							a.PackImportStatus.Set(fmt.Sprintf("Imported %q (%s): %d SFX, %d BGM, %d fields, %d cut-ins (skipped %d bloat files).",
-								res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.CutInsCopied, res.SkippedBloat))
+							a.PackImportStatus.Set(fmt.Sprintf("Imported %q (%s): %d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins.",
+								res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied))
 							a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
 							a.applyActiveAssetPack(res.PackID)
 						})
@@ -612,18 +724,34 @@ func (a *App) renderSettings() {
 
 							formRow(a.T("settings.sound_effects"), func() {
 								ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Slider(a.SetSoundVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
+									ui.Slider(a.SetSoundVol, 0, 1.5).Style(s.Grow(1), s.MinWidth(0))
 									ui.Dynamic(func() {
-										ui.Text(fmt.Sprintf("%d%%", int(a.SetSoundVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+										sv := a.SetSoundVol.Get()
+										enS := a.SetEnableSound.Get()
+										if a.Audio != nil {
+											a.Audio.ApplySettings(enS, a.SetEnableMusic.Get(), sv, a.SetMusicVol.Get())
+										}
+										ui.Text(fmt.Sprintf("%d%%", int(sv*100+0.5))).Style(s.Width(42), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+									})
+									ui.Button("Test").Style(s.Padding(3, 7), s.FontSize(theme.TypeXS)).OnClick(func() {
+										if a.Audio != nil {
+											a.Audio.ApplySettings(a.SetEnableSound.Get(), a.SetEnableMusic.Get(), a.SetSoundVol.Get(), a.SetMusicVol.Get())
+											a.Audio.PlaySFX(audio.SFXSummonSynchro)
+										}
 									})
 									ui.Switch(a.SetEnableSound, "")
 								})
 							})
 							formRow(a.T("settings.music"), func() {
 								ui.Row().Style(sliderW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Slider(a.SetMusicVol, 0, 1).Style(s.Grow(1), s.MinWidth(0))
+									ui.Slider(a.SetMusicVol, 0, 1.5).Style(s.Grow(1), s.MinWidth(0))
 									ui.Dynamic(func() {
-										ui.Text(fmt.Sprintf("%d%%", int(a.SetMusicVol.Get()*100+0.5))).Style(s.Width(36), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+										mv := a.SetMusicVol.Get()
+										enM := a.SetEnableMusic.Get()
+										if a.Audio != nil {
+											a.Audio.ApplySettings(a.SetEnableSound.Get(), enM, a.SetSoundVol.Get(), mv)
+										}
+										ui.Text(fmt.Sprintf("%d%%", int(mv*100+0.5))).Style(s.Width(42), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 									})
 									ui.Switch(a.SetEnableMusic, "")
 								})

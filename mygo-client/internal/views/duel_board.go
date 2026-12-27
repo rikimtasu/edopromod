@@ -1259,6 +1259,7 @@ func (dc *DuelController) renderDuelSettingsModal() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Shrink(0)).Children(func() {
 			duelDialogHeading(theme.IconSettings, "Match Settings", theme.ColorAccentBright)
 			ui.Button("×").Style(s.Width(30), s.Height(30), s.FontSize(16)).OnClick(func() {
+				dc.App.saveSettings()
 				dc.SettingsOpen.Set(false)
 			})
 		})
@@ -1320,6 +1321,30 @@ func (dc *DuelController) renderDuelSettingsModal() {
 				})
 
 				matchSection("AUDIO & TOOLS", func() {
+					matchSettingRow("SFX Volume", func() {
+						ui.Row().Style(s.Width(210), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Slider(dc.App.SetSoundVol, 0, 1.5).Style(s.Grow(1), s.MinWidth(0))
+							ui.Dynamic(func() {
+								sv := dc.App.SetSoundVol.Get()
+								if dc.App.Audio != nil {
+									dc.App.Audio.ApplySettings(dc.App.SetEnableSound.Get(), dc.App.SetEnableMusic.Get(), sv, dc.App.SetMusicVol.Get())
+								}
+								ui.Text(fmt.Sprintf("%d%%", int(sv*100+0.5))).Style(s.Width(38), s.FontSize(11.5), s.TextColor(theme.TextSecondary))
+							})
+						})
+					})
+					matchSettingRow("Music Volume", func() {
+						ui.Row().Style(s.Width(210), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Slider(dc.App.SetMusicVol, 0, 1.5).Style(s.Grow(1), s.MinWidth(0))
+							ui.Dynamic(func() {
+								mv := dc.App.SetMusicVol.Get()
+								if dc.App.Audio != nil {
+									dc.App.Audio.ApplySettings(dc.App.SetEnableSound.Get(), dc.App.SetEnableMusic.Get(), dc.App.SetSoundVol.Get(), mv)
+								}
+								ui.Text(fmt.Sprintf("%d%%", int(mv*100+0.5))).Style(s.Width(38), s.FontSize(11.5), s.TextColor(theme.TextSecondary))
+							})
+						})
+					})
 					matchSettingRow("Sound & music", func() {
 						ui.Dynamic(func() {
 							lbl := "Mute"

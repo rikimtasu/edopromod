@@ -2,6 +2,8 @@ package audio
 
 import (
 	"encoding/binary"
+	"encoding/json"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -48,6 +50,8 @@ const (
 	SFXChainHigh      = "chain_high"
 	SFXNegate         = "negate"
 	SFXLethal         = "lethal"
+	SFXBanished       = "banished"
+	SFXDirectAttack   = "directattack"
 )
 
 // sfxFallbackChain maps granular Master Duel-style SFX keys to standard EDOPro SFX
@@ -64,6 +68,35 @@ var sfxFallbackChain = map[string]string{
 	SFXChain:          SFXActivate,
 	SFXNegate:         SFXActivate,
 	SFXLethal:         SFXDamage,
+	SFXBanished:       SFXDestroyed,
+	SFXDirectAttack:   SFXAttack,
+}
+
+// sfxRelativeGain balances subtle frequent foley (draw/set/shuffle/phase) below
+// high-impact hero cues (Extra Deck summons, negates, lethal blows) so the mix stays
+// crisp and non-fatiguing over long duels.
+func sfxRelativeGain(key string) float64 {
+	switch key {
+	case SFXDraw, SFXSet, SFXFlip, SFXShuffle, SFXPhase, SFXAddCounter, SFXRemoveCounter, SFXChat:
+		return 0.68
+	case SFXSummon, SFXActivate, SFXChain, SFXGainLP, SFXEquip, SFXNextTurn, SFXCoinFlip, SFXDiceRoll, SFXPlayerEnter:
+		return 0.85
+	default:
+		return 1.0
+	}
+}
+
+// isHeroDuckSFX reports whether an SFX should subtly duck BGM (~-4.5 dB for ~400ms)
+// so dramatic summons, negates, and final blows cut cleanly through orchestral music.
+func isHeroDuckSFX(key string) bool {
+	switch key {
+	case SFXSummonFusion, SFXSummonSynchro, SFXSummonXyz, SFXSummonLink,
+		SFXSummonRitual, SFXSummonPendulum, SFXSummonBoss,
+		SFXNegate, SFXLethal, SFXChainHigh, SFXDirectAttack:
+		return true
+	default:
+		return false
+	}
 }
 
 // BGMCategory names matching EDOPro's sound/BGM/ subdirectories.
@@ -92,6 +125,7 @@ type Config struct {
 type sfxVoice struct {
 	samples []int16
 	pos     int
+	gain    float64
 }
 
 // Engine is a pure-Go, zero-CGO software-mixed audio engine playing looping BGM,
@@ -112,16 +146,19 @@ type Engine struct {
 
 	custom       CustomAudioConfig
 	assetPackDir string
+	packSFXGain  float64
+	packBGMGain  float64
 	defaultSFX   map[string]string
 	sfxFiles    map[string]string
 	bgmFiles    map[BGMCategory][]string
 	sfxCache    map[string][]int16
 	bgmCache    map[string][]int16
 	bgmOrder    []string // LRU order (oldest first, capped at maxBGMCacheTracks)
-	sfxLoading  map[string]bool
-	jukeboxList []BGMTrack
-	voicePacks  []VoicePack
-	lastVoiceAt time.Time
+	sfxLoading   map[string]bool
+	lastSFXAt    map[string]time.Time
+	jukeboxList  []BGMTrack
+	voicePacks   []VoicePack
+	lastVoiceAt  time.Time
 
 	currentCat   BGMCategory
 	currentTrack string
@@ -130,6 +167,8 @@ type Engine struct {
 	bgmLoop      bool
 	bgmStreaming bool // true while background progressive decoder is still appending PCM
 	bgmFadeIn    int  // remaining fade-in frames
+	bgmDuckHold  int  // remaining frames holding BGM duck on hero SFX
+	bgmDuckGain  float64
 
 	voices []sfxVoice
 
@@ -163,8 +202,10 @@ func newBaseEngine(root string, cfg Config, headless bool) *Engine {
 		headless:    headless,
 		enableSound: cfg.EnableSound,
 		enableMusic: cfg.EnableMusic,
-		soundVol:    clampUnit(cfg.SoundVolume),
-		musicVol:    clampUnit(cfg.MusicVolume),
+		soundVol:    clampVolume(cfg.SoundVolume),
+		musicVol:    clampVolume(cfg.MusicVolume),
+		packSFXGain: 1.0,
+		packBGMGain: 1.0,
 		custom:      loadCustomConfig(root),
 		defaultSFX:  make(map[string]string),
 		sfxFiles:    make(map[string]string),
@@ -172,6 +213,8 @@ func newBaseEngine(root string, cfg Config, headless bool) *Engine {
 		sfxCache:    make(map[string][]int16),
 		bgmCache:    make(map[string][]int16),
 		sfxLoading:  make(map[string]bool),
+		lastSFXAt:   make(map[string]time.Time),
+		bgmDuckGain: 1.0,
 	}
 	e.scanAssetsLocked()
 	e.applyCustomOverridesLocked()
@@ -213,6 +256,7 @@ func (e *Engine) PreloadSFX() {
 		if err != nil || len(pcm) == 0 {
 			continue
 		}
+		pcm = normalizeSFXLevel(trimSFXLeadingSilence(pcm))
 		e.mu.Lock()
 		if !e.closed && e.sfxFiles[key] == path {
 			if _, exists := e.sfxCache[key]; !exists {
@@ -415,8 +459,12 @@ func (e *Engine) SetAssetPack(packDir string) {
 	if e == nil {
 		return
 	}
+	dir := strings.TrimSpace(packDir)
+	sfxGain, bgmGain := readPackAudioGains(dir)
 	e.mu.Lock()
-	e.assetPackDir = strings.TrimSpace(packDir)
+	e.assetPackDir = dir
+	e.packSFXGain = sfxGain
+	e.packBGMGain = bgmGain
 	curCat := e.currentCat
 	e.scanAssetsLocked()
 	e.applyCustomOverridesLocked()
@@ -425,10 +473,136 @@ func (e *Engine) SetAssetPack(packDir string) {
 	e.bgmCache = map[string][]int16{}
 	e.bgmOrder = nil
 	e.currentTrack = ""
+	headless := e.headless
 	e.mu.Unlock()
+	if !headless {
+		go e.PreloadSFX()
+	}
 	if curCat != BGMNone {
 		e.PlayBGM(curCat)
 	}
+}
+
+func readPackAudioGains(packDir string) (sfxGain, bgmGain float64) {
+	sfxGain, bgmGain = 1.0, 1.0
+	if packDir == "" {
+		return sfxGain, bgmGain
+	}
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.json"))
+	if err != nil {
+		return sfxGain, bgmGain
+	}
+	var mf struct {
+		SFXGain float64 `json:"sfx_gain"`
+		BGMGain float64 `json:"bgm_gain"`
+	}
+	if json.Unmarshal(raw, &mf) != nil {
+		return sfxGain, bgmGain
+	}
+	if mf.SFXGain >= 0.25 && mf.SFXGain <= 2.5 {
+		sfxGain = mf.SFXGain
+	}
+	if mf.BGMGain >= 0.25 && mf.BGMGain <= 2.5 {
+		bgmGain = mf.BGMGain
+	}
+	return sfxGain, bgmGain
+}
+
+// normalizeSFXLevel brings quiet SFX clips (such as Master Duel's -13 dBFS damage/draw/shuffle
+// clips) up toward a consistent -1.5 dBFS peak without clipping or boosting silence.
+func normalizeSFXLevel(pcm []int16) []int16 {
+	if len(pcm) == 0 {
+		return pcm
+	}
+	var peak int32
+	for _, s := range pcm {
+		v := int32(s)
+		if v < 0 {
+			v = -v
+		}
+		if v > peak {
+			peak = v
+		}
+	}
+	// Ignore near-silent clips (< -44 dBFS) and already-loud clips (>= -2 dBFS).
+	if peak < 200 || peak >= 26000 {
+		return pcm
+	}
+	const targetPeak = 27500.0 // ~ -1.5 dBFS
+	gain := targetPeak / float64(peak)
+	if gain > 4.5 {
+		gain = 4.5 // cap at +13 dB
+	}
+	out := make([]int16, len(pcm))
+	for i, s := range pcm {
+		out[i] = clamp16(int32(math.Round(float64(s) * gain)))
+	}
+	return out
+}
+
+// trimSFXLeadingSilence strips dead leading silence (common in Unity Timeline SFX clips,
+// e.g. 50–255ms in Master Duel) while keeping a 3ms attack pre-roll so sound effects
+// trigger crisply on frame 1 with zero click/pop.
+func trimSFXLeadingSilence(pcm []int16) []int16 {
+	frames := len(pcm) / 2
+	if frames < 512 {
+		return pcm
+	}
+	scanFrames := frames
+	if scanFrames > TargetSampleRate*2 {
+		scanFrames = TargetSampleRate * 2
+	}
+	var peak int32
+	for f := 0; f < scanFrames; f++ {
+		l := int32(pcm[f*2])
+		if l < 0 {
+			l = -l
+		}
+		r := int32(pcm[f*2+1])
+		if r < 0 {
+			r = -r
+		}
+		if l > peak {
+			peak = l
+		}
+		if r > peak {
+			peak = r
+		}
+	}
+	if peak < 128 {
+		return pcm
+	}
+	thresh := peak / 25 // ~ -28 dB relative to peak
+	if thresh < 96 {
+		thresh = 96
+	}
+	maxTrimFrames := (TargetSampleRate * 600) / 1000 // never trim more than 600ms
+	if maxTrimFrames > frames-256 {
+		maxTrimFrames = frames - 256
+	}
+	firstActive := 0
+	for f := 0; f < maxTrimFrames; f++ {
+		l := int32(pcm[f*2])
+		if l < 0 {
+			l = -l
+		}
+		r := int32(pcm[f*2+1])
+		if r < 0 {
+			r = -r
+		}
+		if l >= thresh || r >= thresh {
+			firstActive = f
+			break
+		}
+	}
+	const preRollFrames = 132 // ~3ms at 44.1kHz
+	if firstActive <= preRollFrames+88 {
+		return pcm
+	}
+	trimFrames := firstActive - preRollFrames
+	out := make([]int16, (frames-trimFrames)*2)
+	copy(out, pcm[trimFrames*2:])
+	return out
 }
 
 // Rescan reloads base sound assets, enabled mod overlay audio, and modular voicepacks.
@@ -944,13 +1118,13 @@ func (e *Engine) PlayPrevTrack() {
 	e.PlayTrack(list[idx].Path, list[idx].Category)
 }
 
-// ApplySettings updates enable flags and volume levels in real time.
+// ApplySettings updates enable flags and volume levels in real time (0.0..1.5 = 0%..150%).
 func (e *Engine) ApplySettings(enableSound, enableMusic bool, soundVol, musicVol float64) {
 	e.mu.Lock()
 	e.enableSound = enableSound
 	e.enableMusic = enableMusic
-	e.soundVol = clampUnit(soundVol)
-	e.musicVol = clampUnit(musicVol)
+	e.soundVol = clampVolume(soundVol)
+	e.musicVol = clampVolume(musicVol)
 	e.mu.Unlock()
 }
 
@@ -979,13 +1153,24 @@ func (e *Engine) PlaySFX(name string) {
 		e.mu.Unlock()
 		return
 	}
+	// Coalesce identical rapid-fire SFX bursts (e.g. Dark Hole destroying 5 monsters on the same tick)
+	// within 45ms so identical waveforms don't phase-stack into distortion.
+	if !e.headless {
+		now := time.Now()
+		if prev, ok := e.lastSFXAt[key]; ok && now.Sub(prev) < 45*time.Millisecond {
+			e.mu.Unlock()
+			return
+		}
+		e.lastSFXAt[key] = now
+	}
+	origKey := key
 	// Resolve granular Master Duel-style SFX keys through fallback chain when not installed.
 	resolveKey := key
 	var path string
 	var found bool
 	for depth := 0; depth < 4; depth++ {
 		if pcm, ok := e.sfxCache[resolveKey]; ok {
-			e.enqueueVoiceLocked(pcm)
+			e.enqueueVoiceLocked(pcm, origKey)
 			e.mu.Unlock()
 			return
 		}
@@ -1010,12 +1195,15 @@ func (e *Engine) PlaySFX(name string) {
 
 	decodeAndPlay := func() {
 		pcm, err := DecodeFile(path)
+		if err == nil && len(pcm) > 0 {
+			pcm = normalizeSFXLevel(trimSFXLeadingSilence(pcm))
+		}
 		e.mu.Lock()
 		delete(e.sfxLoading, key)
 		if err == nil && len(pcm) > 0 {
 			e.sfxCache[key] = pcm
 			if e.enableSound && !e.muted && !e.closed {
-				e.enqueueVoiceLocked(pcm)
+				e.enqueueVoiceLocked(pcm, origKey)
 			}
 		}
 		e.mu.Unlock()
@@ -1028,11 +1216,21 @@ func (e *Engine) PlaySFX(name string) {
 	}
 }
 
-func (e *Engine) enqueueVoiceLocked(pcm []int16) {
+func (e *Engine) enqueueVoiceLocked(pcm []int16, key string) {
 	if len(e.voices) >= 16 {
 		e.voices = e.voices[1:]
 	}
-	e.voices = append(e.voices, sfxVoice{samples: pcm, pos: 0})
+	e.voices = append(e.voices, sfxVoice{
+		samples: pcm,
+		pos:     0,
+		gain:    sfxRelativeGain(key),
+	})
+	if isHeroDuckSFX(key) {
+		e.bgmDuckHold = (TargetSampleRate * 380) / 1000 // hold duck ~380ms
+		if e.bgmDuckGain > 0.58 {
+			e.bgmDuckGain = 0.58
+		}
+	}
 }
 
 // PlayBGM transitions the background music to the requested category.
@@ -1134,11 +1332,19 @@ func (e *Engine) MixPCM(dst []byte) int {
 
 	bgmGain := 0.0
 	if e.enableMusic && !e.paused && len(e.bgmSamples) >= 2 {
-		bgmGain = e.musicVol * 0.55 // keep headroom for SFX punch
+		pBGM := e.packBGMGain
+		if pBGM <= 0 {
+			pBGM = 1.0
+		}
+		bgmGain = e.musicVol * 0.72 * pBGM
 	}
 	sfxGain := 0.0
 	if e.enableSound {
-		sfxGain = e.soundVol * 0.85
+		pSFX := e.packSFXGain
+		if pSFX <= 0 {
+			pSFX = 1.0
+		}
+		sfxGain = e.soundVol * 1.00 * pSFX
 	}
 
 	const fadeFrames = TargetSampleRate / 12
@@ -1174,7 +1380,16 @@ func (e *Engine) MixPCM(dst []byte) int {
 				}
 			}
 			if len(e.bgmSamples) >= 2 && e.bgmPos+1 < len(e.bgmSamples) {
-				g := bgmGain
+				// Smooth BGM ducking envelope recovery after hero SFX
+				if e.bgmDuckHold > 0 {
+					e.bgmDuckHold--
+				} else if e.bgmDuckGain < 1.0 {
+					e.bgmDuckGain += 0.42 / float64((TargetSampleRate*420)/1000)
+					if e.bgmDuckGain > 1.0 {
+						e.bgmDuckGain = 1.0
+					}
+				}
+				g := bgmGain * e.bgmDuckGain
 				if e.bgmFadeIn > 0 {
 					progress := float64(fadeFrames-e.bgmFadeIn) / float64(fadeFrames)
 					if progress < 0 {
@@ -1204,6 +1419,10 @@ func (e *Engine) MixPCM(dst []byte) int {
 		}
 
 		if sfxGain > 0 && len(e.voices) > 0 {
+			polyScale := 1.0
+			if len(e.voices) > 2 {
+				polyScale = 1.0 / math.Sqrt(float64(len(e.voices))/2.0)
+			}
 			for vi := 0; vi < len(e.voices); {
 				v := &e.voices[vi]
 				if v.pos+1 >= len(v.samples) {
@@ -1211,15 +1430,20 @@ func (e *Engine) MixPCM(dst []byte) int {
 					e.voices = e.voices[:len(e.voices)-1]
 					continue
 				}
-				mixL += int32(float64(v.samples[v.pos]) * sfxGain)
-				mixR += int32(float64(v.samples[v.pos+1]) * sfxGain)
+				vg := v.gain
+				if vg <= 0 {
+					vg = 1.0
+				}
+				g := sfxGain * vg * polyScale
+				mixL += int32(float64(v.samples[v.pos]) * g)
+				mixR += int32(float64(v.samples[v.pos+1]) * g)
 				v.pos += 2
 				vi++
 			}
 		}
 
-		binary.LittleEndian.PutUint16(dst[i*4:], uint16(clamp16(mixL)))
-		binary.LittleEndian.PutUint16(dst[i*4+2:], uint16(clamp16(mixR)))
+		binary.LittleEndian.PutUint16(dst[i*4:], uint16(softClip16(mixL)))
+		binary.LittleEndian.PutUint16(dst[i*4+2:], uint16(softClip16(mixR)))
 	}
 	e.mu.Unlock()
 
@@ -1240,6 +1464,36 @@ func (m *mixerReader) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	return m.e.MixPCM(p[:n]), nil
+}
+
+func clampVolume(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1.5 {
+		return 1.5
+	}
+	return v
+}
+
+// softClip16 applies a smooth knee above ±28000 so boosted BGM + overlapping SFX
+// stay full and punchy without harsh digital clipping.
+func softClip16(x int32) int16 {
+	const knee = 28000.0
+	const ceiling = 32767.0
+	ax := math.Abs(float64(x))
+	if ax <= knee {
+		return int16(x)
+	}
+	excess := (ax - knee) / (ceiling - knee)
+	shaped := knee + (ceiling-knee)*math.Tanh(excess)
+	if shaped > ceiling {
+		shaped = ceiling
+	}
+	if x < 0 {
+		return int16(-math.Round(shaped))
+	}
+	return int16(math.Round(shaped))
 }
 
 func clampUnit(v float64) float64 {

@@ -90,3 +90,39 @@ func TestGranularSFXFallbacksAndAssetPackHotSwap(t *testing.T) {
 		t.Fatal("expected summon_synchro pack file to be cleared after reverting to default pack")
 	}
 }
+
+func TestTrimSFXLeadingSilenceStripsDeadPadding(t *testing.T) {
+	// 250ms of dead silence followed by 100ms of loud signal at 44100Hz stereo.
+	silentFrames := (TargetSampleRate * 250) / 1000
+	activeFrames := (TargetSampleRate * 100) / 1000
+	pcm := make([]int16, (silentFrames+activeFrames)*2)
+	for f := silentFrames; f < silentFrames+activeFrames; f++ {
+		pcm[f*2] = 16000
+		pcm[f*2+1] = -16000
+	}
+	trimmed := trimSFXLeadingSilence(pcm)
+	gotFrames := len(trimmed) / 2
+	// Should keep only ~3ms pre-roll + 100ms active audio (~4542 frames, well under 5000).
+	if gotFrames < activeFrames || gotFrames > activeFrames+300 {
+		t.Fatalf("unexpected trimmed frame count: got %d, want ~%d", gotFrames, activeFrames+132)
+	}
+}
+
+func TestNormalizeSFXLevelAndPackAudioGains(t *testing.T) {
+	// Quiet clip (~ -13 dBFS, peak 7000) should be normalized up to ~27500 without clipping.
+	quiet := []int16{7000, -7000, 3500, -3500}
+	norm := normalizeSFXLevel(quiet)
+	if norm[0] < 26000 || norm[0] > 28000 {
+		t.Fatalf("expected normalized peak ~27500, got %d", norm[0])
+	}
+
+	// Verify pack.json sfx_gain / bgm_gain loading.
+	packDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(packDir, "pack.json"), []byte(`{"sfx_gain": 1.25, "bgm_gain": 1.35}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sg, bg := readPackAudioGains(packDir)
+	if sg != 1.25 || bg != 1.35 {
+		t.Fatalf("readPackAudioGains = (%v, %v), want (1.25, 1.35)", sg, bg)
+	}
+}

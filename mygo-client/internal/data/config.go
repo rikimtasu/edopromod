@@ -192,17 +192,17 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.EnableMusic = v != "0"
 		case "sound_volume":
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
-				if f > 1 {
+				if f > 2.0 {
 					f /= 100.0
 				}
-				cfg.SoundVolume = clamp01(f)
+				cfg.SoundVolume = clampVol(f)
 			}
 		case "music_volume":
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
-				if f > 1 {
+				if f > 2.0 {
 					f /= 100.0
 				}
-				cfg.MusicVolume = clamp01(f)
+				cfg.MusicVolume = clampVol(f)
 			}
 		case "vsync":
 			cfg.VSync = v != "0"
@@ -511,6 +511,16 @@ func DisplayPlayerName(realName string, isOpponent, streamingMode bool) string {
 		return StreamingLocalAlias
 	}
 	return realName
+}
+
+func clampVol(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1.5 {
+		return 1.5
+	}
+	return v
 }
 
 func clamp01(v float64) float64 {

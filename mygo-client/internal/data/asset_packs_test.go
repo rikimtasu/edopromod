@@ -158,3 +158,33 @@ func TestConfigPersistsAssetPackAndSplitPlaymat(t *testing.T) {
 		t.Fatalf("round-trip failed: pack=%q p2=%q", loaded.ActiveAssetPack, loaded.CustomPlaymatP2)
 	}
 }
+
+func TestSteamVDFAndACFParsers(t *testing.T) {
+	vdf := `"libraryfolders"
+{
+	"0"
+	{
+		"path"		"G:\\Games\\Steam"
+	}
+	"1"
+	{
+		"path"		"D:\\Video_Game\\SteamLibrary"
+	}
+}`
+	libs := parseSteamLibraryPaths(vdf)
+	if len(libs) != 2 {
+		t.Fatalf("expected 2 libraries, got %v", libs)
+	}
+	acf := `"AppState"
+{
+	"appid"		"1449850"
+	"installdir"		"Yu-Gi-Oh!  Master Duel"
+}`
+	if got := parseSteamACFInstallDir(acf); got != "Yu-Gi-Oh!  Master Duel" {
+		t.Fatalf("parseSteamACFInstallDir = %q, want Yu-Gi-Oh!  Master Duel", got)
+	}
+	if detected := DetectSteamMasterDuelPaths(); len(detected) > 0 {
+		info := InspectMasterDuelInstall(detected[0])
+		t.Logf("Detected local Steam Master Duel: %s (LocalData=%v, packedBundles=%d)", info.Path, info.HasLocalData, info.PackedBundleCnt)
+	}
+}

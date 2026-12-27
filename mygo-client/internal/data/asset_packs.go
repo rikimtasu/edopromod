@@ -73,13 +73,15 @@ func (p AssetPack) SummaryLine() string {
 }
 
 type packManifest struct {
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	Source      string `json:"source,omitempty"`
-	Playmat     string `json:"playmat,omitempty"`
-	FieldP1     string `json:"field_p1,omitempty"`
-	FieldP2     string `json:"field_p2,omitempty"`
-	Sleeve      string `json:"sleeve,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	Description string  `json:"description,omitempty"`
+	Source      string  `json:"source,omitempty"`
+	Playmat     string  `json:"playmat,omitempty"`
+	FieldP1     string  `json:"field_p1,omitempty"`
+	FieldP2     string  `json:"field_p2,omitempty"`
+	Sleeve      string  `json:"sleeve,omitempty"`
+	SFXGain     float64 `json:"sfx_gain,omitempty"`
+	BGMGain     float64 `json:"bgm_gain,omitempty"`
 }
 
 // PacksRoot returns <root>/packs.
@@ -254,58 +256,115 @@ type MasterDuelInstallInfo struct {
 	HasFFmpeg       bool
 }
 
-var steamVDFPathRe = regexp.MustCompile(`"path"\s+"([^"]+)"`)
+var (
+	steamVDFPathRe       = regexp.MustCompile(`"path"\s+"([^"]+)"`)
+	steamACFInstallDirRe = regexp.MustCompile(`"installdir"\s+"([^"]+)"`)
+	mdHashedBundleRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}$`)
+)
 
-// DetectSteamMasterDuelPaths discovers local Steam Master Duel installations across
-// default Steam folders and all libraries listed in libraryfolders.vdf.
+// parseSteamLibraryPaths extracts all Steam library folder paths from libraryfolders.vdf.
+func parseSteamLibraryPaths(vdfContent string) []string {
+	var out []string
+	for _, m := range steamVDFPathRe.FindAllStringSubmatch(vdfContent, -1) {
+		if len(m) > 1 {
+			lib := strings.ReplaceAll(m[1], `\\`, `\`)
+			lib = filepath.Clean(filepath.FromSlash(strings.TrimSpace(lib)))
+			if lib != "" {
+				out = append(out, lib)
+			}
+		}
+	}
+	return out
+}
+
+// parseSteamACFInstallDir extracts the "installdir" value from an appmanifest_*.acf file.
+func parseSteamACFInstallDir(acfContent string) string {
+	if m := steamACFInstallDirRe.FindStringSubmatch(acfContent); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+// DetectSteamMasterDuelPaths discovers local Steam Master Duel (AppID 1449850) installations
+// via Windows Registry (InstallLocation + SteamPath on any drive), Steam libraryfolders.vdf,
+// appmanifest_1449850.acf, and standard fallback directories.
 func DetectSteamMasterDuelPaths() []string {
-	var steamRoots []string
+	var found []string
+	seenFound := map[string]bool{}
+	addFound := func(cand string) {
+		cand = filepath.Clean(filepath.FromSlash(strings.TrimSpace(cand)))
+		if cand == "" {
+			return
+		}
+		key := strings.ToLower(cand)
+		if seenFound[key] {
+			return
+		}
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			seenFound[key] = true
+			found = append(found, cand)
+		}
+	}
+
+	steamRoots := make([]string, 0, 8)
+	seenRoots := map[string]bool{}
 	addRoot := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		p = filepath.Clean(filepath.FromSlash(strings.TrimSpace(p)))
+		if p == "" || seenRoots[strings.ToLower(p)] {
 			return
 		}
 		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			seenRoots[strings.ToLower(p)] = true
 			steamRoots = append(steamRoots, p)
 		}
 	}
+
+	// 1. Platform-specific detection (Windows Registry: Steam App 1449850 InstallLocation + SteamPath)
+	regRoots, directGames := detectPlatformSteamRootsAndGames()
+	for _, g := range directGames {
+		addFound(g)
+	}
+	for _, r := range regRoots {
+		addRoot(r)
+	}
+
+	// 2. Standard fallback Steam roots
 	addRoot(`C:\Program Files (x86)\Steam`)
 	addRoot(`C:\Program Files\Steam`)
 	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
 		addRoot(filepath.Join(localApp, "Steam"))
 	}
 
+	// 3. Parse libraryfolders.vdf (both steamapps/ and config/) to discover all Steam libraries
 	libraryDirs := map[string]bool{}
 	for _, root := range steamRoots {
 		libraryDirs[filepath.Clean(root)] = true
-		vdfPath := filepath.Join(root, "steamapps", "libraryfolders.vdf")
-		if raw, err := os.ReadFile(vdfPath); err == nil {
-			for _, m := range steamVDFPathRe.FindAllStringSubmatch(string(raw), -1) {
-				if len(m) > 1 {
-					lib := strings.ReplaceAll(m[1], `\\`, `\`)
-					libraryDirs[filepath.Clean(lib)] = true
+		for _, vdfRel := range []string{
+			filepath.Join("steamapps", "libraryfolders.vdf"),
+			filepath.Join("config", "libraryfolders.vdf"),
+		} {
+			if raw, err := os.ReadFile(filepath.Join(root, vdfRel)); err == nil {
+				for _, lib := range parseSteamLibraryPaths(string(raw)) {
+					libraryDirs[lib] = true
 				}
 			}
 		}
 	}
 
-	var found []string
-	seen := map[string]bool{}
+	// 4. Resolve Master Duel inside every library via appmanifest_1449850.acf and known folder names
 	folderNames := []string{
 		"Yu-Gi-Oh!  Master Duel", // Steam's actual double-spaced directory name
 		"Yu-Gi-Oh! Master Duel",
 	}
 	for lib := range libraryDirs {
+		acfPath := filepath.Join(lib, "steamapps", "appmanifest_1449850.acf")
+		if raw, err := os.ReadFile(acfPath); err == nil {
+			if dirName := parseSteamACFInstallDir(string(raw)); dirName != "" {
+				addFound(filepath.Join(lib, "steamapps", "common", dirName))
+			}
+		}
 		for _, name := range folderNames {
-			cand := filepath.Join(lib, "steamapps", "common", name)
-			key := strings.ToLower(filepath.Clean(cand))
-			if seen[key] {
-				continue
-			}
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				seen[key] = true
-				found = append(found, cand)
-			}
+			addFound(filepath.Join(lib, "steamapps", "common", name))
 		}
 	}
 	sort.Strings(found)
@@ -357,7 +416,7 @@ func InspectMasterDuelInstall(dir string) MasterDuelInstallInfo {
 			info.LooseImageCount++
 		case ext == ".wem":
 			info.WEMCount++
-		case ext == ".bundle" || ext == ".pck" || ext == ".bnk" || ext == ".assets":
+		case ext == ".bundle" || ext == ".pck" || ext == ".bnk" || ext == ".assets" || ext == ".unity3d" || (ext == "" && mdHashedBundleRe.MatchString(d.Name())):
 			info.PackedBundleCnt++
 		}
 		return nil
@@ -367,28 +426,73 @@ func InspectMasterDuelInstall(dir string) MasterDuelInstallInfo {
 
 // ImportPackOptions enforces lean anti-bloat limits when importing into <root>/packs/<packID>/.
 type ImportPackOptions struct {
-	DisplayName   string
-	MaxBGMTracks  int   // default 16
-	MaxCutIns     int   // default 120
-	MaxFileBytes  int64 // default 12 MB per file (skips 3D bundles / videos / huge archives)
-	TranscodeWEM  bool  // convert loose .wem files via vgmstream-cli or ffmpeg if installed
-	IncludeBGM    bool
-	IncludeSFX    bool
-	IncludeFields bool
-	IncludeCutIns bool
+	DisplayName    string
+	MaxBGMTracks   int   // default 16
+	MaxCutIns      int   // default 120
+	MaxFileBytes   int64 // default 12 MB per file (skips 3D bundles / videos / huge archives)
+	TranscodeWEM   bool  // convert loose .wem files via vgmstream-cli or ffmpeg if installed
+	IncludeBGM     bool
+	IncludeSFX     bool
+	IncludeFields  bool
+	IncludeSleeves bool
+	IncludeCutIns  bool
 }
 
 // DefaultImportPackOptions returns lean Master Duel import caps (~30–180 MB total instead of 30 GB).
 func DefaultImportPackOptions() ImportPackOptions {
 	return ImportPackOptions{
-		MaxBGMTracks:  16,
-		MaxCutIns:     120,
-		MaxFileBytes:  12 << 20,
-		TranscodeWEM:  true,
-		IncludeBGM:    true,
-		IncludeSFX:    true,
-		IncludeFields: true,
-		IncludeCutIns: true,
+		MaxBGMTracks:   16,
+		MaxCutIns:      120,
+		MaxFileBytes:   12 << 20,
+		TranscodeWEM:   true,
+		IncludeBGM:     true,
+		IncludeSFX:     true,
+		IncludeFields:  true,
+		IncludeSleeves: true,
+		IncludeCutIns:  true,
+	}
+}
+
+// HasAnyCategory reports whether at least one asset category is enabled for import.
+func (o ImportPackOptions) HasAnyCategory() bool {
+	return o.IncludeSFX || o.IncludeBGM || o.IncludeFields || o.IncludeSleeves || o.IncludeCutIns
+}
+
+// cleanUnselectedPackCategories removes previously imported files from any category
+// unchecked in opts so re-importing e.g. "SFX + BGM only" leaves no stale playmats/sleeves.
+func cleanUnselectedPackCategories(packDir string, opts ImportPackOptions) {
+	if !opts.IncludeSFX {
+		if entries, err := os.ReadDir(filepath.Join(packDir, "sound")); err == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() {
+					_ = os.Remove(filepath.Join(packDir, "sound", ent.Name()))
+				}
+			}
+		}
+	}
+	if !opts.IncludeBGM {
+		_ = os.RemoveAll(filepath.Join(packDir, "sound", "BGM"))
+	}
+	if !opts.IncludeCutIns {
+		_ = os.RemoveAll(filepath.Join(packDir, "textures", "cutins"))
+		_ = os.RemoveAll(filepath.Join(packDir, "cutins"))
+	}
+	if !opts.IncludeFields || !opts.IncludeSleeves {
+		texDir := filepath.Join(packDir, "textures")
+		if entries, err := os.ReadDir(texDir); err == nil {
+			for _, ent := range entries {
+				if ent.IsDir() {
+					continue
+				}
+				lower := strings.ToLower(ent.Name())
+				isSleeve := strings.HasPrefix(lower, "sleeve") || strings.HasPrefix(lower, "cover") || strings.Contains(lower, "sleeve")
+				if isSleeve && !opts.IncludeSleeves {
+					_ = os.Remove(filepath.Join(texDir, ent.Name()))
+				} else if !isSleeve && !opts.IncludeFields {
+					_ = os.Remove(filepath.Join(texDir, ent.Name()))
+				}
+			}
+		}
 	}
 }
 
@@ -531,6 +635,17 @@ func ImportAssetPackFromDir(root, srcDir, packID string, opts ImportPackOptions)
 	if err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("source directory not found: %s", srcDir)
 	}
+	if !opts.HasAnyCategory() {
+		return nil, fmt.Errorf("select at least one asset category to import")
+	}
+	// If pointed directly at a raw Steam Yu-Gi-Oh! Master Duel installation, run our
+	// pure-Go selective UnityFS/FSB5/BC7 extractor (~55–75 MB instead of 30 GB)!
+	if IsRawMasterDuelInstall(srcDir) {
+		if strings.TrimSpace(packID) == "" {
+			packID = "master-duel"
+		}
+		return ExtractMasterDuelLocalData(root, srcDir, packID, opts)
+	}
 	packID = sanitizePackID(packID)
 	if packID == "" {
 		packID = sanitizePackID(filepath.Base(srcDir))
@@ -552,6 +667,7 @@ func ImportAssetPackFromDir(root, srcDir, packID string, opts ImportPackOptions)
 	if err := os.MkdirAll(packDir, 0o755); err != nil {
 		return nil, err
 	}
+	cleanUnselectedPackCategories(packDir, opts)
 
 	vgmBin, _ := exec.LookPath("vgmstream-cli")
 	ffmpegBin, _ := exec.LookPath("ffmpeg")
@@ -644,21 +760,21 @@ func ImportAssetPackFromDir(root, srcDir, packID string, opts ImportPackOptions)
 				}
 				return nil
 			}
-			if !opts.IncludeFields {
+			if !opts.IncludeFields && !opts.IncludeSleeves {
 				return nil
 			}
 			destDir := filepath.Join(packDir, "textures")
 			var targetName string
 			switch {
-			case lowerStem == "field_p1" || lowerStem == "mat_p1" || strings.Contains(lowerStem, "field_self") || strings.Contains(lowerStem, "playmat_p1"):
+			case opts.IncludeFields && (lowerStem == "field_p1" || lowerStem == "mat_p1" || strings.Contains(lowerStem, "field_self") || strings.Contains(lowerStem, "playmat_p1")):
 				targetName = "field_p1" + ext
-			case lowerStem == "field_p2" || lowerStem == "mat_p2" || strings.Contains(lowerStem, "field_opp") || strings.Contains(lowerStem, "playmat_p2"):
+			case opts.IncludeFields && (lowerStem == "field_p2" || lowerStem == "mat_p2" || strings.Contains(lowerStem, "field_opp") || strings.Contains(lowerStem, "playmat_p2")):
 				targetName = "field_p2" + ext
-			case lowerStem == "playmat" || lowerStem == "field" || strings.HasPrefix(lowerStem, "mat_") || strings.Contains(lowerStem, "playfield"):
+			case opts.IncludeFields && (lowerStem == "playmat" || lowerStem == "field" || strings.HasPrefix(lowerStem, "mat_") || strings.Contains(lowerStem, "playfield")):
 				if res.FieldsCopied == 0 {
 					targetName = "playmat" + ext
 				}
-			case lowerStem == "sleeve" || lowerStem == "cover" || strings.HasPrefix(lowerStem, "protector"):
+			case opts.IncludeSleeves && (lowerStem == "sleeve" || lowerStem == "cover" || strings.HasPrefix(lowerStem, "protector")):
 				if res.SleevesFound == 0 {
 					targetName = "sleeve" + ext
 				}

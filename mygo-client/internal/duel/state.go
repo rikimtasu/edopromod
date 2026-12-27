@@ -1809,6 +1809,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				})
 			}
 		} else if uint32(curr.loc) == LocRemoved {
+			if prevBaseLoc != LocRemoved {
+				s.emitAudio("banished", "")
+			}
 			if !isMaterialMove || matCode == 0 {
 				if card.Code != 0 {
 					s.AddLogEvent(LogMove, pCurr, card.Code, fmt.Sprintf("%s banished", s.cardName(card.Code)))
@@ -2502,7 +2505,11 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.addLogEntry(LogEntry{Turn: s.Turn, Phase: s.PhaseLabel(), Kind: LogAttack, Player: pAtt,
 				CardCode: attCode, Target: target, Text: fmt.Sprintf("%s attacks %s!", attName, target.Name)})
 		}
-		s.emitAudio("attack", "")
+		atkSFX := "attack"
+		if def.loc == 0 {
+			atkSFX = "directattack"
+		}
+		s.emitAudio(atkSFX, "")
 		s.emitVisual(VisualEvent{
 			Kind: VisualAttack, Code: attCode, CardName: attName,
 			FromCon: pAtt, FromLoc: uint32(att.loc), FromSeq: int(att.seq),
