@@ -905,6 +905,10 @@ func (dc *DuelController) Render() {
 			dc.App.EscMenuOpen.Set(false)
 			return
 		}
+		if dc.PhaseBarOpen.Peek() {
+			dc.PhaseBarOpen.Set(false)
+			return
+		}
 		if dc.DraggingCard.Get() != nil || dc.PendingAttackTarget != nil || dc.PendingDropZone != nil {
 			if dc.Session != nil && dc.Session.State != nil {
 				dc.handleRightClickCancel(dc.Session.State)
@@ -1254,6 +1258,8 @@ func (dc *DuelController) renderDuelSettingsModal() {
 					dc.App.renderDuelLayoutPicker()
 					matchSettingRow(dc.App.T("duel.hand_arrangement"), dc.App.renderHandArrangement)
 					matchSettingRow(dc.App.T("duel.perspective"), func() { dc.App.duelChoicePair(dc.App.SetField3D, dc.App.T("duel.field_2d"), dc.App.T("duel.field_3d")) })
+					matchSettingRow(dc.App.T("duel.show_field_icons"), dc.App.renderFieldIconsSwitch)
+					matchSettingRow(dc.App.T("settings.show_fps"), dc.App.renderShowFPSSwitch)
 					dc.App.matchToggle(dc.App.T("duel.field_spell_backdrop_3d"), dc.App.SetFieldSpellBackdrop, false)
 					ui.Dynamic(func() {
 						if !dc.App.SetFieldSpellBackdrop.Get() {
@@ -1439,10 +1445,10 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 		).Children(func() {
 			// Row 1: Player LP | Turn/Phase | Opponent LP
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP[0], st.StartLP, theme.ColorAccent, theme.ColorAccent, false, st.TurnPlayer == 0, true, mode != "replay")
+				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP[0], st.StartLP, theme.DuelCyan, theme.DuelCyan, false, st.TurnPlayer == 0, true, mode != "replay")
 				turnNum := maxInt(st.Turn, 1)
 				ui.Column().Style(s.Align(s.Center), s.Shrink(0), s.Gap(2)).Children(func() {
-					ui.Text(fmt.Sprintf("T%d", turnNum)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Text(dc.App.Tf("duel.turn_fmt", turnNum)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(arenaTurnAccent(st.TurnPlayer)))
 					phaseTxt := st.PhaseLabel()
 					phaseCol := theme.ColorInk
 					if subShort, _ := st.BattleSubPhaseLabel(); subShort != "" {
@@ -1455,31 +1461,13 @@ func (dc *DuelController) renderTopHUD(st *duel.DuelState, compact bool) {
 					}
 					ui.Text(phaseTxt).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(phaseCol))
 				})
-				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP[1], st.StartLP, theme.ColorInk, theme.ColorInk, true, st.TurnPlayer == 1, true, false)
+				dc.renderLPBlock(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP[1], st.StartLP, theme.DuelCrimson, theme.DuelCrimson, true, st.TurnPlayer == 1, true, false)
 			})
-			// Row 2: Phase advance + Log + Jukebox + Mute + Surrender/Exit
+			// Row 2: Log and match controls. Phase actions live on the field.
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp1)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 					if mode == "replay" {
 						ui.Text(dc.App.T("duel.replay_badge")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-					} else {
-						if st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanBP {
-							ui.Button("BP").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-								dc.MenuCardKey.Set("")
-								dc.Session.SendInt(6)
-							})
-						}
-						if (st.ActivePrompt.Kind == duel.PromptIdleCmd && st.ActivePrompt.CanEP) ||
-							(st.ActivePrompt.Kind == duel.PromptBattleCmd && st.ActivePrompt.CanEP) {
-							ui.PrimaryButton("EP").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-								dc.MenuCardKey.Set("")
-								if st.ActivePrompt.Kind == duel.PromptBattleCmd {
-									dc.Session.SendInt(3)
-								} else {
-									dc.Session.SendInt(7)
-								}
-							})
-						}
 					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(5, 8), s.Radius(6),
 						s.Background(theme.AccentSubtle), s.BorderWidth(1), s.BorderColor(theme.ColorAccent.Alpha(0.48)),
@@ -2100,7 +2088,7 @@ func (dc *DuelController) renderLPBlock(name string, lp, startLP int, c1, _ s.Co
 	}
 	frameBorder := theme.ColorBorder
 	if isActiveTurn {
-		frameBorder = theme.ColorAccent
+		frameBorder = c1
 	}
 	sc := dc.duelScale()
 	blockW := s.Width(216 * sc)
@@ -2187,6 +2175,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 	layout := dc.App.duelLayout()
 	grid := gridForLayout(layout, compact, field3D)
 	showFieldSpellBackdrop := dc.App.SetFieldSpellBackdrop.Get()
+	showIcons := dc.App.showFieldIcons()
 	sz := ui.Current().Size().Get()
 	arenaW, arenaH := sz.Width, sz.Height
 	if !compact {
@@ -2374,7 +2363,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						} else {
 							ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 								if layout == data.LayoutArena {
-									paintDefaultDuelTableSurface(p, r, field3D, backdrop)
+									paintDefaultDuelTableSurface(p, r, field3D, showIcons, backdrop)
 								} else {
 									backdrop.draw(p, r)
 									paintLayoutMat(p, r, layout)
@@ -2503,17 +2492,25 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(3), s.Shrink(0), s.Y(playerHandShiftY)).Children(func() {
 				dc.renderQuickPileActions(st)
 				dc.renderActionRibbon(st, sc, arenaW)
-				dc.renderPlayerHand(st, compact, sc, arenaW, playerH)
+				handW := arenaW
+				if layout == data.LayoutArena && !compact {
+					// Reserve both ends so the cards stay centered and clear of LP and the attack estimate.
+					handW -= 2 * (dc.arenaLPWidth() + 14)
+				}
+				dc.renderPlayerHand(st, compact, sc, handW, playerH)
 			})
 		})
 
-		// Layer 2.2: Shadowverse: Worlds Beyond Floating Translucent HUD Pills (desktop full-bleed arena)
+		// Life Points sit over the desktop field.
 		if !compact {
 			dc.renderFloatingArenaHUD(st)
 		}
 
-		// Phase controls share the center opening unless right alignment is enabled.
-		dc.renderCenterPhaseBar(st, compact, sc)
+		if compact || layout == data.LayoutArena {
+			dc.renderArenaPhase(st, grid, sc)
+		} else {
+			dc.renderRightTurnPhaseOrb(st, sc)
+		}
 
 		// Status, dice and hover details.
 		dc.renderLiveActionSpotlight(st, compact)
@@ -2840,7 +2837,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 
 // paintDefaultDuelTableSurface renders an ornate EDOPro-style carved stone-and-gold 3D arena tabletop
 // that is projected by the GPU perspective matrix along with every zone and card on the board.
-func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D bool, backdrop fieldSpellBackdropArt) {
+func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D, showIcons bool, backdrop fieldSpellBackdropArt) {
 	// A cool, low-contrast bed keeps both the gold interaction cues and art readable.
 	p.FillGradient(r, ui.LinearGradient{
 		Stops: []ui.GradientStop{
@@ -2863,7 +2860,9 @@ func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D bool, backdr
 		},
 	}, 10)
 
+	if showIcons {
 	paintArenaMeridian(p, r)
+	}
 	paintDuelTableFrame(p, r, field3D)
 }
 
@@ -3033,6 +3032,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 	border := s.RGBA(144, 182, 218, 0.38)
 	bg := s.RGBA(6, 16, 34, 0.53)
 	layout := dc.App.duelLayout()
+	showIcons := dc.App.showFieldIcons()
 	grid := gridForLayout(layout, compact, field3D)
 	radius := float32(3)
 	if layout != data.LayoutArena {
@@ -3126,7 +3126,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 			}
 			return
 		}
-		paintLayoutSlot(p, r, layout, con, loc, seq, label, field3D, linked)
+		paintLayoutSlot(p, r, layout, con, loc, seq, label, field3D, linked, showIcons)
 	}).OnDragOver(func(v *duelCardDrag, over bool) {
 		if over && canDropOnSlot(st, v, con, loc, seq, card != nil) {
 			dc.DragHoverZone.Set(dragHoverState{Active: true, Zone: duel.ZoneRef{Con: con, Loc: loc, Seq: seq}})
@@ -3421,7 +3421,9 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 				s.Radius(4),
 				s.Padding(1, 3), s.Align(s.Center), s.Gap(2),
 			).Children(func() {
+				if showIcons {
 				ui.Icon(glyph).Style(s.Width(13), s.Height(13), s.TextColor(bdCol))
+				}
 				ui.Text(fmt.Sprint(pScale)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(bdCol), s.SingleLine(true))
 			})
 		}
@@ -3586,6 +3588,7 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 	}
 	layout := dc.App.duelLayout()
 	grid := gridForLayout(layout, compact, field3D)
+	showIcons := dc.App.showFieldIcons()
 	pw, ph := grid.pile*scale, grid.row*scale
 	isRoundSocket := (layout == data.LayoutOmega || layout == data.LayoutArena && field3D) && (label == "GY" || label == "BAN")
 	isDeck := label == "DECK" || label == "EX" || label == "EXTRA"
@@ -3748,7 +3751,7 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 				ui.Image(dc.App.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.55))
 			}
 		}
-		if count == 0 && isDeck {
+		if showIcons && count == 0 && isDeck {
 			d := min32(pw, ph) * 0.44
 			ui.Icon(deckGlyph).Style(s.Width(d), s.Height(d), s.Y(-ph*0.08), s.TextColor(accent.Alpha(0.62)))
 		}
@@ -3786,16 +3789,25 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 			if label == "BAN" {
 				glyph, tint = banishedGlyph, s.Hex("#C0A5FF")
 			}
+			if showIcons && !hasArt {
 			d := min32(pw, ph) * 0.40
-			if !hasArt {
 				ui.Icon(glyph).Style(s.Width(d), s.Height(d), s.Y(-ph*0.115), s.TextColor(tint.Alpha(0.90)))
 			}
 			font := clampFloat(pw/7, 8, 13)
 			if len(countText) > 3 {
 				font = clampFloat(pw/9, 7, 11)
 			}
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(3), s.Y(ph*0.21), s.Background(s.RGBA(6, 10, 20, 0.92)), s.Padding(1, 3), s.Radius(4)).Children(func() {
-				if pw >= 58 || len(countText) <= 3 {
+			badge, gap, y := ui.Row, float32(3), ph*0.21
+			if !showIcons {
+				if !hasArt {
+					y = 0
+				}
+				if pw < 58 && len(countText) > 3 {
+					badge, gap = ui.Column, 0
+				}
+			}
+			badge().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(gap), s.Y(y), s.Background(s.RGBA(6, 10, 20, 0.92)), s.Padding(1, 3), s.Radius(4)).Children(func() {
+				if !showIcons || pw >= 58 || len(countText) <= 3 {
 					ui.Text(label).Style(s.FontSize(font*0.86), s.FontWeight(s.Bold), s.TextColor(tint), s.SingleLine(true))
 				}
 				ui.Text(countText).Style(s.FontSize(font), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
@@ -3829,7 +3841,6 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 	}
 }
 
-// renderFloatingArenaHUD draws the unified EDOPro-style top LP + Turn header and top-right Controls pill.
 func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 	mode := ""
 	if dc.Session != nil {
@@ -3839,23 +3850,19 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 	if turnNum == 0 {
 		turnNum = 1
 	}
-	turnCol := theme.MillenniumGoldBright
-	if st.TurnPlayer == 1 {
-		turnCol = theme.DuelCrimson
-	}
-
 	layout := dc.App.duelLayout()
-	split := layout != data.LayoutArena
-	playerColor, opponentColor := theme.ColorAccent, theme.DuelCrimson
-	if split {
-		playerColor, opponentColor = fieldAccent(layout, 0), fieldAccent(layout, 1)
+	if layout == data.LayoutArena {
+		dc.renderArenaLifePoints(st)
+		dc.renderLethalSummary(st)
+		return
+	}
+	playerColor, opponentColor := fieldAccent(layout, 0), fieldAccent(layout, 1)
 		if layout == data.LayoutNexus {
 			playerColor, opponentColor = theme.DuelCyan, theme.DuelViolet
 		}
-		turnCol = playerColor
+	turnCol := playerColor
 		if st.TurnPlayer == 1 {
 			turnCol = opponentColor
-		}
 	}
 	ui.Box().PassThrough(true).Style(
 		s.Position(s.Absolute),
@@ -3868,13 +3875,10 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 			s.Justify(s.SpaceBetween),
 			s.Gap(theme.Sp2),
 		).Children(func() {
-			score := ui.Row().PassThrough(true).Style(s.Shrink(0), s.Align(s.Center), s.Gap(6))
-			if split {
-				score = score.Style(s.Width(s.Fill), s.Justify(s.SpaceBetween))
-			}
+			score := ui.Row().PassThrough(true).Style(s.Shrink(0), s.Align(s.Center), s.Gap(6), s.Width(s.Fill), s.Justify(s.SpaceBetween))
 			score.Children(func() {
 				dc.renderFloatingLPPill(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP, 0, st.StartLP, playerColor, st.TurnPlayer == 0, mode != "replay")
-				if layout == data.LayoutArena || layout == data.LayoutEDOPro {
+				if layout == data.LayoutEDOPro {
 					ui.Column().Style(
 						s.MinWidth(42),
 						s.Background(s.RGBA(12, 16, 26, 0.88)),
@@ -3892,21 +3896,15 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 				}
 				dc.renderFloatingLPPill(dc.App.DisplayPlayerName(st.PlayerNames[1], true), st.LP, 1, st.StartLP, opponentColor, st.TurnPlayer == 1, false)
 			})
-			if !split {
-				dc.renderArenaControls(st)
-			}
 		})
 	})
 	dc.renderLethalSummary(st)
 }
 
-func (dc *DuelController) renderArenaControls(st *duel.DuelState) {
+func (dc *DuelController) renderDuelSidebarControls(st *duel.DuelState) {
 	mode := dc.Session.Mode
-	row := ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Wrap(true), s.Justify(s.End))
-	if dc.App.duelLayout() != data.LayoutArena {
-		row = row.Style(s.Shrink(0), s.Width(s.Fill), s.Justify(s.Center))
-	}
-	row.Style(
+	ui.Row().Style(
+		s.Shrink(0), s.MinWidth(0), s.Width(s.Fill), s.Wrap(true), s.Justify(s.Center),
 		s.Align(s.Center),
 		s.Gap(5),
 		s.Background(s.RGBA(10, 15, 26, 0.94)),
@@ -4513,16 +4511,29 @@ func (dc *DuelController) renderFloatingLPPill(name string, targetLP [2]int, pla
 	sc := dc.duelScale()
 	avatarSize := float32(26) * sc
 	denom := float32(maxInt(startLP, 1))
+	width, radius, lpSize := 178*sc, float32(9), float32(18.5)
+	isArena := dc.App.duelLayout() == data.LayoutArena
+	if isArena {
+		width, radius, lpSize = dc.arenaLPWidth(), 6, 21
+		borderCol = accent.Alpha(0.34)
+		if isActiveTurn {
+			borderCol = accent.Alpha(0.85)
+		}
+	}
 	ui.Column().Style(
-		s.Width(178*sc),
+		s.Width(width),
 		s.Background(s.RGBA(12, 16, 26, 0.84)),
 		s.BorderWidth(1.5),
 		s.BorderColor(borderCol),
-		s.Radius(9),
+		s.Radius(radius),
 		s.Padding(5, 9),
 		s.Gap(4),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.62)}),
-	).Children(func() {
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		if isArena {
+			p.FillGradient(r, ui.LinearGradient{From: accent.Alpha(0.18), To: accent.Alpha(0.02), Angle: 120}, radius)
+		}
+	}).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 				if isLocalPlayer && avatar != nil {
@@ -4554,7 +4565,10 @@ func (dc *DuelController) renderFloatingLPPill(name string, targetLP [2]int, pla
 				if suppress || p.ReduceMotion() {
 					scale = 1.0
 				}
-				l := p.ShapeText(fmt.Sprintf("%d", dispLP), s.Of(s.Font(theme.UIFontMono), s.FontSize(18.5), s.FontWeight(s.Bold)), 0)
+				l := p.ShapeText(fmt.Sprintf("%d", dispLP), s.Of(s.Font(theme.UIFontMono), s.FontSize(lpSize), s.FontWeight(s.Bold)), 0)
+				if l.Width > r.W {
+					l = p.ShapeText(fmt.Sprintf("%d", dispLP), s.Of(s.Font(theme.UIFontMono), s.FontSize(lpSize*r.W/l.Width), s.FontWeight(s.Bold)), 0)
+				}
 				tx := r.X + r.W - l.Width
 				ty := r.Y + (r.H-l.Height)*0.5
 				draw := func() {
@@ -4695,76 +4709,8 @@ func (dc *DuelController) renderRightTurnPhaseOrb(st *duel.DuelState, sc float32
 
 	if !alignRight {
 		layout := dc.App.duelLayout()
-		if layout != data.LayoutArena {
 			grid := gridForLayout(layout, false, dc.App.SetField3D.Get())
 			dc.renderLayoutPhases(st, layout, grid, sc, phases)
-			return
-		}
-		// Two rows keep every phase inside the one-column opening between the EMZs.
-		unit := clampFloat(sc, 0.68, 1.28)
-		renderCompactPhaseChip := func(idx int) {
-			p := phases[idx]
-			bg := s.Transparent
-			fg := theme.TextSecondary
-			bc := s.Transparent
-			if p.match {
-				bg = turnBadgeCol
-				fg = s.Hex("#101524")
-				bc = turnBadgeCol
-			} else if p.can {
-				bg = s.RGBA(63, 169, 130, 0.24)
-				fg = s.Hex("#6EE7B7")
-				bc = s.RGBA(63, 169, 130, 0.72)
-			}
-			chip := ui.Box().Style(
-				s.Width(29*unit), s.Height(21*unit),
-				s.Align(s.Center), s.Justify(s.Center),
-				s.Radius(4),
-				s.Background(bg),
-				s.BorderWidth(1),
-				s.BorderColor(bc),
-			)
-			if p.can && p.click != nil {
-				chip = chip.Style(s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(63, 169, 130, 0.40)))).OnClick(p.click)
-			}
-			chip.Children(func() {
-				ui.Text(p.lbl).Style(s.FontSize(max32(9, 11*unit)), s.FontWeight(s.Bold), s.TextColor(fg))
-			})
-		}
-
-		ui.Box().PassThrough(true).Style(
-			s.Position(s.Absolute),
-			s.Top(0), s.Bottom(0), s.Left(0), s.Right(0),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-		).Children(func() {
-			ui.Column().Style(
-				s.Y(-18*sc),
-				s.Background(s.RGBA(8, 15, 30, 0.96)),
-				s.BorderWidth(1),
-				s.BorderColor(turnBadgeCol.Alpha(0.75)),
-				s.Radius(7),
-				s.Padding(4*unit),
-				s.Gap(2),
-				s.Align(s.Center),
-				s.Shadow(s.BoxShadow{Y: 3, Blur: 10, Color: s.RGBA(0, 0, 0, 0.65)}),
-			).Children(func() {
-				for start := 0; start < len(phases); start += 3 {
-					ui.Row().Style(s.Gap(2 * unit)).Children(func() {
-						for i := start; i < start+3; i++ {
-							renderCompactPhaseChip(i)
-						}
-					})
-				}
-				if subShort, _ := st.BattleSubPhaseLabel(); subShort != "" {
-					subTagCol := theme.MillenniumGoldBright
-					if st.Phase == duel.PhaseDamage || st.Phase == duel.PhaseDamageCal {
-						subTagCol = s.Hex("#FCA5A5")
-					}
-					ui.Text("· "+subShort).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(subTagCol), s.Padding(0, 2, 0, 2))
-				}
-			})
-		})
 		return
 	}
 
@@ -4917,170 +4863,6 @@ func (dc *DuelController) renderRightTurnPhaseOrb(st *duel.DuelState, sc float32
 					ui.Text(st.PhaseLabel()).Style(s.FontSize(19), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 					ui.Text(turnCaption).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(orbBorder), s.LetterSpacing(0.4))
 				})
-			})
-		})
-	})
-}
-
-// renderCenterPhaseBar shows the right-edge Turn/Phase Orb on desktop, or the compact
-// phase control bar on narrow mobile layouts.
-func (dc *DuelController) renderCenterPhaseBar(st *duel.DuelState, compact bool, sc float32) {
-	if !compact {
-		dc.renderRightTurnPhaseOrb(st, sc)
-		return
-	}
-	if dc.Session == nil || dc.Session.Mode == "replay" || st.Winner >= 0 {
-		return
-	}
-	pr := st.ActivePrompt
-	if pr.Kind != duel.PromptIdleCmd && pr.Kind != duel.PromptBattleCmd {
-		return
-	}
-	canBP := pr.Kind == duel.PromptIdleCmd && pr.CanBP
-	canM2 := pr.Kind == duel.PromptBattleCmd && pr.CanM2
-	canEP := (pr.Kind == duel.PromptIdleCmd && pr.CanEP) || (pr.Kind == duel.PromptBattleCmd && pr.CanEP)
-	canShuffle := pr.Kind == duel.PromptIdleCmd && pr.CanShuffle
-	if !canBP && !canM2 && !canEP && !canShuffle {
-		return
-	}
-
-	ui.Dynamic(func() {
-		open := dc.PhaseBarOpen.Get()
-		noActionsLeft := len(pr.Actions) == 0
-
-		if !open && !noActionsLeft {
-			ui.Box().PassThrough(true).Style(
-				s.Position(s.Absolute),
-				s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Y(-4*sc),
-			).Children(func() {
-				ui.Row().Style(
-					s.Background(s.RGBA(12, 16, 26, 0.86)),
-					s.BorderWidth(1.2),
-					s.BorderColor(theme.MillenniumGold.Alpha(0.75)),
-					s.Radius(18),
-					s.Padding(6, 5),
-					s.Gap(2),
-					s.Align(s.Center),
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(s.RGBA(24, 30, 46, 0.96)), s.BorderColor(theme.MillenniumGoldBright)),
-					s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.60)}),
-				).OnClick(func() {
-					dc.PhaseBarOpen.Set(true)
-				}).Children(func() {
-					ui.Text(st.PhaseLabel()).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-					ui.Text("▾").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.TextPrimary))
-				})
-			})
-			return
-		}
-
-		btnFont := float32(12.5)
-		padV, padH := float32(7), float32(14)
-		if compact {
-			btnFont = 11
-			padV, padH = 5, 10
-		}
-
-		sc := dc.duelScale()
-		centerLift := float32(96) * sc
-		if compact {
-			centerLift = 58
-		}
-		ui.Box().PassThrough(true).Style(
-			s.Position(s.Absolute),
-			s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Padding(0, 0, centerLift, 0),
-		).Children(func() {
-			ui.Row().Style(
-				s.Background(s.RGBA(12, 16, 26, 0.94)),
-				s.BorderWidth(1.5),
-				s.BorderColor(theme.MillenniumGold.Alpha(0.90)),
-				s.Radius(24),
-				s.Padding(5, 10),
-				s.Gap(8),
-				s.Align(s.Center),
-				s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.78)}),
-			).Children(func() {
-				ui.Box().Style(
-					s.Padding(4, 10),
-					s.Radius(14),
-					s.Background(s.RGBA(229, 188, 97, 0.20)),
-					s.BorderWidth(1),
-					s.BorderColor(theme.MillenniumGold),
-				).Children(func() {
-					ui.Text(st.PhaseLabel()).Style(s.FontSize(btnFont), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-				})
-
-				if canBP {
-					ui.Box().Style(
-						s.Padding(padV, padH),
-						s.Radius(16),
-						s.Background(s.RGBA(186, 46, 54, 0.92)),
-						s.BorderWidth(1),
-						s.BorderColor(s.Hex("#F29298")),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(s.Hex("#C93A43"))),
-					).OnClick(func() {
-						dc.PhaseBarOpen.Set(false)
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(6)
-					}).Children(func() {
-						ui.Text("⚔ Battle").Style(s.FontSize(btnFont), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-					})
-				}
-				if canM2 {
-					ui.Box().Style(
-						s.Padding(padV, padH),
-						s.Radius(16),
-						s.Background(s.RGBA(42, 92, 138, 0.92)),
-						s.BorderWidth(1),
-						s.BorderColor(theme.DuelCyan),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(s.Hex("#3576B0"))),
-					).OnClick(func() {
-						dc.PhaseBarOpen.Set(false)
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(2)
-					}).Children(func() {
-						ui.Text(dc.App.T("duel.main_2")).Style(s.FontSize(btnFont), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-					})
-				}
-				if canEP {
-					ui.PrimaryButton("⏭ "+dc.App.T("duel.end_turn")).Style(s.Padding(padV, padH), s.Radius(16), s.FontSize(btnFont), s.FontWeight(s.Bold)).OnClick(func() {
-						dc.PhaseBarOpen.Set(false)
-						dc.MenuCardKey.Set("")
-						if st.ActivePrompt.Kind == duel.PromptBattleCmd {
-							dc.Session.SendInt(3)
-						} else {
-							dc.Session.SendInt(7)
-						}
-					})
-				}
-				if canShuffle {
-					ui.Button(dc.App.T("duel.shuffle")).Style(s.Padding(padV, padH), s.Radius(16), s.FontSize(btnFont)).OnClick(func() {
-						dc.PhaseBarOpen.Set(false)
-						dc.MenuCardKey.Set("")
-						dc.Session.SendInt(8)
-					})
-				}
-				if !noActionsLeft {
-					ui.Box().Style(
-						s.Padding(4, 8),
-						s.Radius(12),
-						s.Background(s.RGBA(255, 255, 255, 0.08)),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(s.RGBA(255, 255, 255, 0.18))),
-					).OnClick(func() {
-						dc.PhaseBarOpen.Set(false)
-					}).Children(func() {
-						ui.Text("×").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(theme.TextSecondary))
-					})
-				}
 			})
 		})
 	})
@@ -5822,8 +5604,8 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 		if !fullWidth && !dc.Session.Lobby.InLobby && ((dc.Session.Mode == "online") || len(st.Chat) > 0) {
 			dc.renderDuelChatBox(st, true)
 		}
-		if !fullWidth && dc.App.duelLayout() != data.LayoutArena {
-			dc.renderArenaControls(st)
+		if !fullWidth {
+			dc.renderDuelSidebarControls(st)
 		}
 	})
 }
@@ -5916,6 +5698,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 		scrimAlpha := float32(0.70)
 		justifyMode := s.Center
 		padBot := float32(0)
+		rightPad := float32(16)
 		modalW := float32(600)
 		modalMaxH := float32(540)
 		if pr.Kind == duel.PromptGameOver {
@@ -5926,6 +5709,10 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			justifyMode = s.End
 			padBot = 16
 			modalW = 700
+			if !compactDuel() && dc.App.duelLayout() == data.LayoutArena {
+				// Leave the near-side LP display visible during card decisions.
+				rightPad += dc.arenaLPWidth() + 8
+			}
 		}
 
 		ui.Box().Style(
@@ -5934,7 +5721,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			s.Background(s.RGBA(8, 11, 18, scrimAlpha)),
 			s.Align(s.Center),
 			s.Justify(justifyMode),
-			s.Padding(12, 16, padBot, leftPad),
+			s.Padding(12, rightPad, padBot, leftPad),
 		).OnPointer(func(e ui.PointerEvent) {
 			if e.Kind == ui.PointerPress && e.Button == 1 {
 				dc.handleRightClickCancel(st)

@@ -112,6 +112,20 @@ func TestVisualPhase1Views(t *testing.T) {
 
 	app.ActiveTab.Set(views.TabHome)
 	saveShot(t, tr, outDir, "00_home.png")
+	tr.Resize(1000, 720)
+	saveShot(t, tr, outDir, "00_home_laptop.png")
+	tr.Resize(720, 768)
+	saveShot(t, tr, outDir, "00_home_tablet.png")
+	if len(app.DeckNames.Get()) > 0 && !app.DeckDirty.Get() {
+		tr.Resize(390, 844)
+		tr.Frame()
+		if err := tr.Click(app.T("home.switch")); err != nil {
+			t.Fatal(err)
+		}
+		saveShot(t, tr, outDir, "00_home_switch.png")
+		tr.Key(0, ui.KeyEscape)
+	}
+	tr.Resize(1440, 900)
 
 	app.ActiveTab.Set(views.TabServers)
 	saveShot(t, tr, outDir, "01_servers.png")
@@ -122,6 +136,19 @@ func TestVisualPhase1Views(t *testing.T) {
 
 	app.ActiveTab.Set(views.TabDeck)
 	saveShot(t, tr, outDir, "02_deck_studio.png")
+	if card := app.InspectedCard.Get(); card != nil {
+		app.OpenCardArtLightbox(card.ID)
+		tr.Advance(250 * time.Millisecond)
+		saveShot(t, tr, outDir, "02c_full_card.png")
+		tr.Resize(390, 844)
+		saveShot(t, tr, outDir, "02c_full_card_compact.png")
+		tr.Resize(1024, 640)
+		app.ArtLightboxZoom.Set(true)
+		saveShot(t, tr, outDir, "02c_full_card_zoom.png")
+		app.CloseCardArtLightbox()
+		tr.Resize(1440, 900)
+		tr.Advance(250 * time.Millisecond)
+	}
 
 	app.FiltersOpen.Set(true)
 	app.SearchLinkMask.Set(0x001 | 0x004) // ↙ ↘ Link arrows active
@@ -157,6 +184,12 @@ func TestVisualPhase1Views(t *testing.T) {
 
 	app.ActiveTab.Set(views.TabSettings)
 	saveShot(t, tr, outDir, "05_settings.png")
+	tr.Resize(390, 844)
+	saveShot(t, tr, outDir, "05_settings_compact.png")
+
+	tr.Resize(1024, 720)
+	app.ActiveTab.Set(views.TabDeck)
+	saveShot(t, tr, outDir, "02_deck_studio_1024.png")
 }
 
 // TestVanillaPuzzleHandTestAndReplay verifies real ocgcore64.dll Lua Puzzle execution,

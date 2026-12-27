@@ -21,9 +21,10 @@ func TestArtCacheLRUAndFailedTTL(t *testing.T) {
 	ac.SetMaxEntries(16)
 
 	bm := makeCardBackBitmap()
+	key := func(id uint32) cardArtKey { return cardArtKey{id, ArtStyleTCG} }
 	ac.mu.Lock()
 	for id := uint32(1); id <= 20; id++ {
-		ac.putBitmapLocked(id, bm)
+		ac.putBitmapLocked(key(id), bm)
 	}
 	ac.mu.Unlock()
 
@@ -31,8 +32,8 @@ func TestArtCacheLRUAndFailedTTL(t *testing.T) {
 		t.Fatalf("expected ArtCache LRU len=16, got %d", got)
 	}
 	ac.mu.Lock()
-	_, hasOldest := ac.bitmaps[1]
-	_, hasNewest := ac.bitmaps[20]
+	_, hasOldest := ac.bitmaps[key(1)]
+	_, hasNewest := ac.bitmaps[key(20)]
 	ac.mu.Unlock()
 	if hasOldest {
 		t.Fatalf("expected oldest entry id=1 to be evicted")
@@ -44,10 +45,10 @@ func TestArtCacheLRUAndFailedTTL(t *testing.T) {
 	// Failed retry TTL should expire entries older than artFailedRetryTTL.
 	now := time.Now()
 	ac.mu.Lock()
-	ac.failed[42] = now.Add(-artFailedRetryTTL - time.Second)
-	ac.failed[43] = now
-	expired := ac.isFailedRecentlyLocked(42, now)
-	stillFresh := ac.isFailedRecentlyLocked(43, now)
+	ac.failed[key(42)] = now.Add(-artFailedRetryTTL - time.Second)
+	ac.failed[key(43)] = now
+	expired := ac.isFailedRecentlyLocked(key(42), now)
+	stillFresh := ac.isFailedRecentlyLocked(key(43), now)
 	ac.mu.Unlock()
 	if expired {
 		t.Fatalf("expected expired failed entry 42 to be retryable")
@@ -167,13 +168,50 @@ func TestUnifiedCardArtStyleResolutionAndCacheInvalidation(t *testing.T) {
 	} else if w, h := bm.Size(); w >= 110 || h >= 160 {
 		t.Fatalf("ArtStyleArtwork should return cropped illustration smaller than full card, got %dx%d", w, h)
 	}
-
+	thumb := ac.Get(100)
+	if w, h := ac.GetFullCard(100).Size(); w != 100 || h != 145 {
+		t.Fatalf("English full-card preview = %dx%d, want 100x145", w, h)
+	}
+	if ac.Get(100) != thumb || ac.EffectiveStyle() != ArtStyleArtwork {
+		t.Fatal("preview replaced the cached illustration or changed the global art style")
+	}
+	ac.SetArtStyle(ArtStyleArtwork, "Japanese (ja)")
+	if w, h := ac.GetFullCard(100).Size(); w != 110 || h != 160 {
+		t.Fatalf("Japanese full-card preview = %dx%d, want 110x160", w, h)
+	}
 	// DecodeCardArtImage (used by ExportDeckPNGWithStyle) matches the exact same unified pipeline!
 	if img := DecodeCardArtImage(root, 100, ArtStyleSC); img == nil || img.Bounds().Dx() != 120 {
 		t.Fatalf("DecodeCardArtImage(SC) unexpected: %v", img)
 	}
 	if img := DecodeCardArtImage(root, 100, ArtStyleArtwork); img == nil || img.Bounds().Dx() >= 110 {
 		t.Fatalf("DecodeCardArtImage(Artwork) should crop illustration, got %v", img)
+	}
+}
+
+func TestFullCardLoadsAlongsideCachedIllustration(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "pics"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	print := makeTestPNGBytes(t, 120, 175, color.RGBA{B: 200, A: 255})
+	if err := os.WriteFile(filepath.Join(root, "pics", "100.png"), print, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	updates := make(chan func(), 1)
+	ac := NewArtCacheWithStyle(root, ArtStyleArtwork, "English", func(fn func()) { updates <- fn })
+	ac.SetAllowNetwork(false)
+	thumb := ac.GetSync(100)
+	if thumb == ac.CardBack() || ac.GetFullCard(100) != ac.CardBack() {
+		t.Fatal("the preview should load independently of the cached thumbnail")
+	}
+	select {
+	case redraw := <-updates:
+		redraw()
+	case <-time.After(3 * time.Second):
+		t.Fatal("full-card image did not trigger a redraw")
+	}
+	if w, h := ac.GetFullCard(100).Size(); w != 120 || h != 175 || ac.Get(100) != thumb {
+		t.Fatalf("expected separate cached print and illustration; print is %dx%d", w, h)
 	}
 }
 

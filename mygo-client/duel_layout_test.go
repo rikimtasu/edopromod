@@ -197,6 +197,16 @@ func TestDuelLayoutShots(t *testing.T) {
 	saveShot(t, tr, out, "layout-settings.png")
 	dc.SettingsOpen.Set(false)
 	app.SetDuelLayout.Set(data.LayoutArena)
+	app.SetField3D.Set(true)
+	tr.Advance(300 * time.Millisecond)
+	if err := tr.Click(app.T("duel.phase_main_1")); err != nil {
+		t.Fatal(err)
+	}
+	saveShot(t, tr, out, "arena-phase-choices.png")
+	tr.Resize(390, 844)
+	saveShot(t, tr, out, "arena-phase-choices-compact.png")
+	tr.Resize(1440, 900)
+	dc.PhaseBarOpen.Set(false)
 	app.SetFanHands.Set(true)
 	tr.Frame()
 	saveShot(t, tr, out, "hand-fan.png")
@@ -211,7 +221,11 @@ func TestDuelLayoutShots(t *testing.T) {
 	tr.Resize(390, 844)
 	tr.Frame()
 	saveShot(t, tr, out, "field-icons-compact.png")
+	app.SetShowFieldIcons.Set(false)
+	saveShot(t, tr, out, "field-icons-off-compact.png")
 	tr.Resize(1440, 900)
+	saveShot(t, tr, out, "field-icons-off.png")
+	app.SetShowFieldIcons.Set(true)
 	st.MZone[0][5], st.SZone[0][0] = nil, nil
 	st.ActivePrompt = duel.Prompt{Kind: duel.PromptSelectPosition, Title: "Choose a battle position", EffectCode: 70095154, PosMask: uint8(duel.PosFaceUpAttack | duel.PosFaceUpDefense | duel.PosFaceDownDefense)}
 	dc.Version.Set(dc.Version.Get() + 1)
@@ -221,6 +235,10 @@ func TestDuelLayoutShots(t *testing.T) {
 	dc.Version.Set(dc.Version.Get() + 1)
 	tr.Frame()
 	saveShot(t, tr, out, "duel-activate.png")
+	tr.Resize(1024, 640)
+	tr.Frame()
+	saveShot(t, tr, out, "duel-activate-1024.png")
+	tr.Resize(1440, 900)
 	st.ActivePrompt = duel.Prompt{}
 	st.Grave[0] = st.Hand[0]
 	dc.Version.Set(dc.Version.Get() + 1)

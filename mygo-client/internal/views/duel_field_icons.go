@@ -8,6 +8,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) showFieldIcons() bool {
+	return a.SetShowFieldIcons == nil || a.SetShowFieldIcons.Get()
+}
+
+func (a *App) renderFieldIconsSwitch() {
+	ui.Switch(a.SetShowFieldIcons, "").Label(a.T("duel.show_field_icons")).OnChange(a.saveSettings)
+}
+
 // screenLinkMarkers returns a Link Monster's 8-directional marker bitmask oriented in
 // screen space (rotating Opponent Link markers 180 degrees so arrows point to the exact
 // visual zones on screen).
@@ -264,9 +272,12 @@ func pendulumSymbol(con, seq int) (*ui.SVG, s.Color) {
 	return glyph, s.Hex("#FF7585")
 }
 
-func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint32, seq int, label string, field3D, linked bool) {
+func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint32, seq int, label string, field3D, linked, showIcons bool) {
 	if layout == data.LayoutArena || linked {
 		paintZoneCorners(p, r, loc, field3D, linked)
+	}
+	if !showIcons {
+		return
 	}
 	size := min32(r.W, r.H)
 	if size < 16 {

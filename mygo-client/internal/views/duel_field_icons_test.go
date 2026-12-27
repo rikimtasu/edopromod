@@ -1,8 +1,10 @@
 package views
 
 import (
+	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
@@ -10,6 +12,88 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestFieldIconsToggleDuringDuel(t *testing.T) {
+	root := t.TempDir()
+	app := NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	if !app.showFieldIcons() {
+		t.Fatal("field icons should appear by default")
+	}
+	dc := AttachDuelController(app)
+	st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)
+	dc.Session = &duel.Session{Mode: "solo", State: st}
+	tr := ui.NewTester(dc.Render, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+	before := tr.Image()
+	anchors := dc.windowZoneAnchors()
+	click := func(label string) {
+		t.Helper()
+		if err := tr.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click(app.T("nav.settings"))
+	tr.Frame()
+	click(app.T("duel.show_field_icons"))
+	if app.showFieldIcons() || data.LoadSystemConfig(root).ShowFieldIcons {
+		t.Fatal("disabling icons from duel settings did not save")
+	}
+	click(app.T("common.done"))
+	// Let the dialog leave before comparing the painted board.
+	tr.Advance(300 * time.Millisecond)
+	after := tr.Image()
+	afterAnchors := dc.windowZoneAnchors()
+	for _, ref := range []duel.ZoneRef{
+		{Loc: duel.LocMZone, Seq: 2}, {Loc: duel.LocMZone, Seq: 5},
+		{Loc: duel.LocSZone, Seq: 0}, {Loc: duel.LocSZone, Seq: 5},
+		{Loc: duel.LocDeck, Seq: -1}, {Loc: duel.LocGrave, Seq: -1}, {Loc: duel.LocRemoved, Seq: -1},
+	} {
+		pt, ok := anchors[ref]
+		if !ok || afterAnchors[ref] != pt {
+			t.Fatalf("zone moved or disappeared after disabling icons: %+v", ref)
+		}
+		x, y := int(pt.X), int(pt.Y)
+		if changedPixelCount(before, after, image.Rect(x-15, y-15, x+15, y+15)) < 32 {
+			t.Errorf("expected the icon to disappear at %+v", ref)
+		}
+	}
+	for _, label := range []string{"DECK 0", "EX 0", "GY", "BAN"} {
+		if !tr.HasExactText(label) {
+			t.Errorf("pile label %q disappeared", label)
+		}
+	}
+	tr.ClickAt(anchors[duel.ZoneRef{Loc: duel.LocGrave, Seq: -1}])
+	if !dc.PileModalOpen.Get() {
+		t.Fatal("graveyard should still open with icons hidden")
+	}
+	if NewApp(root, nil).showFieldIcons() {
+		t.Fatal("reopening the client restored hidden icons")
+	}
+}
+
+func TestHiddenFieldIconsKeepLinkedZoneOutline(t *testing.T) {
+	for _, layout := range []string{data.LayoutArena, data.LayoutNexus, data.LayoutOmega, data.LayoutEDOPro} {
+		view := func(linked bool) *image.RGBA {
+			tr := ui.NewTester(func() {
+				ui.Box().Style(s.Width(80), s.Height(80)).Draw(func(p *ui.Painter, r ui.Rect) {
+					paintLayoutSlot(p, r, layout, 0, duel.LocMZone, 5, "EMZ", false, linked, false)
+				})
+			}, 80, 80)
+			defer tr.Close()
+			tr.Frame()
+			return tr.Image()
+		}
+		base, linked := view(false), view(true)
+		if changedPixelCount(base, linked, image.Rect(20, 20, 60, 60)) != 0 {
+			t.Errorf("%s: linked zone still shows a center icon", layout)
+		}
+		if changedPixelCount(base, linked, linked.Bounds()) < 100 {
+			t.Errorf("%s: linked zone outline disappeared", layout)
+		}
+	}
+}
 
 func TestFieldGlyphsAtCompactSize(t *testing.T) {
 	for name, glyph := range map[string]*ui.SVG{

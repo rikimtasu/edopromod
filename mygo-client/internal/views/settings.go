@@ -394,7 +394,15 @@ func (a *App) renderFieldImagePicker(playmat bool) {
 }
 
 func (a *App) renderSettings() {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	var anchors [settingsSectionCount]ui.Element
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.renderSettingsNavigation(&anchors)
+		a.renderSettingsContents(&anchors)
+	})
+}
+
+func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Dynamic(func() {
 			compact := a.isCompact()
 			outerPad := theme.Sp5
@@ -402,6 +410,9 @@ func (a *App) renderSettings() {
 			ctrlW := s.Width(244)
 			sliderW := s.Width(244)
 			cols := 2
+			if ui.Current().Size().Get().Width < 960 {
+				cols = 1
+			}
 			if compact {
 				outerPad = theme.Sp3
 				cardPad = theme.Sp3
@@ -418,7 +429,7 @@ func (a *App) renderSettings() {
 				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(1280), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(theme.Sp4), s.Align(s.Start)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
 						// Section 1: Profile & Display
-						ui.Column().Style(
+						profile := ui.Column().Style(
 							s.Width(s.Fill),
 							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
@@ -427,7 +438,9 @@ func (a *App) renderSettings() {
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 							s.Shadow(theme.SoftCardShadow),
-						).Children(func() {
+						)
+						anchors[settingsProfile] = profile
+						profile.Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill),
 								s.Align(s.Center),
@@ -457,6 +470,7 @@ func (a *App) renderSettings() {
 									ui.Select(a.DisplayResolution, modes).Style(ctrlW)
 								})
 							})
+							formRow(a.T("settings.show_fps"), a.renderShowFPSSwitch)
 
 							formRow(a.T("settings.ui_language"), func() {
 								ui.Select(a.SetUILang, i18n.Options()).Style(ctrlW)
@@ -521,7 +535,7 @@ func (a *App) renderSettings() {
 									ui.Column().Style(s.Align(s.End), s.Gap(3)).Children(func() {
 										ui.Select(a.SetCardArtStyle, data.CardArtStyleLabels()).Style(ctrlW)
 										if style == data.ArtStyleAuto {
-											ui.Text("→ " + data.CardArtStyleLabel(eff)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+											ui.Text("→ "+data.CardArtStyleLabel(eff)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 										}
 									})
 								})
@@ -553,9 +567,6 @@ func (a *App) renderSettings() {
 								})
 							})
 							a.renderCardArtDownloadControls()
-							formRow(a.T("settings.show_fps"), func() {
-								ui.Switch(a.SetShowFPS, "")
-							})
 							formRow(a.T("settings.vsync"), func() {
 								ui.Switch(a.SetVSync, "")
 							})
@@ -596,6 +607,7 @@ func (a *App) renderSettings() {
 							formRow(a.T("settings.field_3d"), func() {
 								ui.Switch(a.SetField3D, "")
 							})
+							formRow(a.T("duel.show_field_icons"), a.renderFieldIconsSwitch)
 							formRow(a.T("settings.field_spell_backdrop"), func() {
 								ui.Switch(a.SetFieldSpellBackdrop, "")
 							})
@@ -743,7 +755,7 @@ func (a *App) renderSettings() {
 						})
 
 						// Section 2: Audio Levels & Duel Rules
-						ui.Column().Style(
+						audioOptions := ui.Column().Style(
 							s.Width(s.Fill),
 							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
@@ -751,7 +763,9 @@ func (a *App) renderSettings() {
 							s.Radius(10),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
-						).Children(func() {
+						)
+						anchors[settingsAudio] = audioOptions
+						audioOptions.Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill),
 								s.Align(s.Center),
@@ -817,10 +831,7 @@ func (a *App) renderSettings() {
 								})
 							})
 
-							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
-								ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
-								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp2, theme.Sp5)).OnClick(func() { a.saveSettings() })
-							})
+							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 						})
 
 						// Section 2B: EDOPro Client Quick Settings
@@ -879,10 +890,12 @@ func (a *App) renderSettings() {
 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
 						// Section 2C: EDOPro Duel Quick Settings
-						ui.Column().Style(
+						duelOptions := ui.Column().Style(
 							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
 							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
-						).Children(func() {
+						)
+						anchors[settingsDuel] = duelOptions
+						duelOptions.Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
 								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
@@ -892,7 +905,6 @@ func (a *App) renderSettings() {
 									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
 									ui.Text(a.T("settings.duel_options")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
-								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
 							})
 
 							formRow(a.T("settings.opt_mute_opponents"), func() {
@@ -1125,10 +1137,12 @@ func (a *App) renderSettings() {
 						})
 
 						// Section 4: Client Updater
-						ui.Column().Style(
+						updates := ui.Column().Style(
 							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
 							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
-						).Children(func() {
+						)
+						anchors[settingsUpdates] = updates
+						updates.Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
 								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
@@ -1452,6 +1466,15 @@ func discoverTexturePresets(root, kind string) []string {
 	return out
 }
 
+func (a *App) renderShowFPSSwitch() {
+	ui.Switch(a.SetShowFPS, "").Label(a.T("settings.show_fps")).OnChange(func() {
+		a.Config.ShowFPS = a.SetShowFPS.Get()
+		if err := a.Config.Save(); err != nil {
+			a.ShowToast("Save failed: " + err.Error())
+		}
+	})
+}
+
 func (a *App) saveSettings() {
 	prevLang := a.Config.Language
 	a.Config.Nickname = a.SetNickname.Get()
@@ -1486,6 +1509,7 @@ func (a *App) saveSettings() {
 	a.Config.Field3D = a.SetField3D.Get()
 	a.Config.DuelLayout = a.SetDuelLayout.Get()
 	a.Config.FanHands = a.SetFanHands.Get()
+	a.Config.ShowFieldIcons = a.showFieldIcons()
 	a.Config.FieldSpellBackdrop = a.SetFieldSpellBackdrop.Get()
 	if a.SetQuickAnimations.Get() && !a.Config.QuickAnimations {
 		a.SetDuelPace.Set("fast")

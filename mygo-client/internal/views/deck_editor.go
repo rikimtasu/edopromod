@@ -78,7 +78,8 @@ func (a *App) renderDeckEditor() {
 	})
 
 	ui.Dynamic(func() {
-		compact := a.isCompact()
+		// The inspector and card pool need 720 DIPs together. Keep enough room for the deck toolbar.
+		compact := ui.Current().Size().Get().Width < 1240
 		if compact {
 			// Mobile 390px: Full-width segmented workspace (Deck | Search | Inspect)
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
@@ -108,7 +109,7 @@ func (a *App) renderDeckEditor() {
 							fg = theme.ColorAccent
 							bc = theme.ColorAccent
 						}
-						ui.Box().Style(
+						ui.ButtonBase().Style(
 							s.Grow(1), s.MinWidth(0),
 							s.Padding(theme.Sp1, theme.Sp2),
 							s.Radius(6),
@@ -157,7 +158,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 	cols := 10
 	pad := theme.Sp3
 	if compact {
-		cols = 6
+		cols = min(10, max(4, int(ui.Current().Size().Get().Width/64)))
 		pad = theme.Sp2
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {

@@ -108,8 +108,8 @@ func TestOnlineSoloScreens(t *testing.T) {
 	st.ActivePrompt = duel.Prompt{Kind: duel.PromptRPS, OpeningRPS: true, Title: "Rock · Paper · Scissors"}
 	dc.Version.Set(dc.Version.Get() + 1)
 	shot("rps-compact")
-	for _, key := range []string{"duel.rock", "duel.paper", "duel.scissors"} {
-		r, ok := tr.Find(a.T(key))
+	for i, key := range []string{"duel.rock", "duel.paper", "duel.scissors"} {
+		r, ok := tr.Find(fmt.Sprintf("[%d] %s", i+1, a.T(key)))
 		if !ok || r.X < 0 || r.X+r.W > 390 || r.Y < 0 || r.Y+r.H > 844 {
 			t.Errorf("RPS button %s: %v", key, r)
 		}

@@ -406,6 +406,7 @@ type App struct {
 	SetField3D            *ui.Signal[bool]
 	SetDuelLayout         *ui.Signal[string]
 	SetFanHands           *ui.Signal[bool]
+	SetShowFieldIcons      *ui.Signal[bool]
 	SetFieldSpellBackdrop *ui.Signal[bool]
 	SetDuelPace           *ui.Signal[string]
 	SetCustomBG           *ui.Signal[string]
@@ -928,6 +929,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetField3D:               ui.NewSignal(cfg.Field3D),
 		SetDuelLayout:            ui.NewSignal(cfg.DuelLayout),
 		SetFanHands:              ui.NewSignal(cfg.FanHands),
+		SetShowFieldIcons:        ui.NewSignal(cfg.ShowFieldIcons),
 		SetFieldSpellBackdrop:    ui.NewSignal(cfg.FieldSpellBackdrop),
 		SetDuelPace:              ui.NewSignal(cfg.DuelPace),
 		SetCustomBG:              ui.NewSignal(cfg.CustomBG),
@@ -2385,9 +2387,9 @@ func (a *App) View() {
 
 func (a *App) renderTopBar() {
 	ui.Dynamic(func() {
-		compact := a.isCompact()
-		if compact {
-			// Two-tier flat mobile header (390px): Row 1 brand + utility icons, Row 2 full-width nav strip
+		width := ui.Current().Size().Get().Width
+		if width < 1000 {
+			// Reserve a separate row for navigation when the utilities would crowd the tabs.
 			ui.Column().Style(
 				s.Width(s.Fill),
 				s.Shrink(0),
@@ -2405,51 +2407,25 @@ func (a *App) renderTopBar() {
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.ColorBorder),
 				).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+					ui.ButtonBase().Label("EDOPROMOD").Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(theme.Sp2), s.Cursor(s.CursorPointer)).OnClick(func() {
+						a.SwitchTab(TabHome)
+					}).Children(func() {
 						ui.Box().Style(s.Width(20), s.Height(20)).Draw(func(p *ui.Painter, r ui.Rect) {
 							theme.PaintMillenniumEmblem(p, r)
 						})
 						ui.Text("EDOPROMOD").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-						a.renderClockPill()
-						a.renderUtilityIcon(theme.IconMusic, theme.ColorAccent, func() {
-							a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
-						})
-						ui.Dynamic(func() {
-							ic := theme.IconVolume
-							col := theme.ColorAccent
-							if a.AudioMuted.Get() {
-								ic = theme.IconMuted
-								col = theme.InkMuted
-							}
-							a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
-						})
-						ui.Dynamic(func() {
-							col := theme.InkSecondary
-							if a.ActiveTab.Get() == TabSettings {
-								col = theme.ColorAccent
-							}
-							a.renderUtilityIcon(theme.IconSettings, col, func() { a.SwitchTab(TabSettings) })
-						})
-						if a.Exit != nil {
-							a.renderUtilityIcon(theme.IconExit, theme.StatusCrimson, func() { a.Exit() })
-						}
-					})
+					a.renderHeaderUtilities(width)
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Height(42), s.Gap(0)).Children(func() {
-					a.compactNavTab(TabHome, a.T("nav.home"))
-					a.compactNavTab(TabServers, a.T("nav.servers"))
-					a.compactNavTab(TabSolo, a.T("nav.solo"))
-					a.compactNavTab(TabDeck, a.T("nav.decks"))
-					a.compactNavTab(TabReplays, a.T("nav.replays"))
+					a.renderNavTabs(true)
 				})
 			})
 			return
 		}
 
-		// Desktop single-row 50px dark-glass header with pill navigation & quiet utility cluster
+		// Keep the workspace at full height on laptops by collapsing utility labels first.
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Height(50),
@@ -2462,7 +2438,8 @@ func (a *App) renderTopBar() {
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
-				ui.Row().Style(
+				ui.ButtonBase().Label("EDOPROMOD").Style(
+					s.Direction(s.Horizontal),
 					s.Align(s.Center),
 					s.Gap(theme.Sp2),
 					s.Padding(theme.Sp1, theme.Sp2),
@@ -2494,63 +2471,88 @@ func (a *App) renderTopBar() {
 					)
 				})
 				ui.Box().Style(s.Width(1), s.Height(20), s.Background(theme.BorderSubtle), s.Margin(0, theme.Sp2))
-				a.topTab(TabHome, theme.IconHome, a.T("nav.home"))
-				a.topTab(TabServers, theme.IconGlobe, a.T("nav.servers"))
-				a.topTab(TabSolo, theme.IconSwords, a.T("nav.solo"))
-				a.topTab(TabDeck, theme.IconCards, a.T("nav.decks"))
-				a.topTab(TabReplays, theme.IconPlay, a.T("nav.replays"))
-				ui.Dynamic(func() {
-					if a.DuelActive.Get() || a.ActiveTab.Get() == TabDuel {
-						a.topTab(TabDuel, theme.IconSparkles, a.T("nav.duel"))
-					}
-				})
+				a.renderNavTabs(false)
 			})
-
-			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Height(s.Fill)).Children(func() {
-				a.renderInlineTopFPS()
-				a.renderClockPill()
-				ui.Box().Style(s.Width(1), s.Height(16), s.Background(theme.BorderSubtle), s.Margin(0, 2))
-				ui.Select(a.SetUILang, i18n.Options()).Style(s.Width(112))
-				ui.Box().Style(
-					s.Height(32),
-					s.Padding(0, 10),
-					s.Radius(7),
-					s.Background(s.Transparent),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(theme.ColorSurfaceHover)),
-					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}),
-				).OnClick(func() {
-					a.JukeboxOpen.Set(!a.JukeboxOpen.Get())
-				}).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Icon(theme.IconMusic).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccent))
-						ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Medium), s.TextColor(theme.InkSecondary))
-					})
-				})
-				ui.Dynamic(func() {
-					ic := theme.IconVolume
-					col := theme.InkSecondary
-					if a.AudioMuted.Get() {
-						ic = theme.IconMuted
-						col = theme.InkMuted
-					}
-					a.renderUtilityIcon(ic, col, func() { a.ToggleMute() })
-				})
-				a.topTab(TabSettings, theme.IconSettings, a.T("nav.settings"))
-				if a.Exit != nil {
-					a.renderUtilityIcon(theme.IconExit, theme.StatusCrimson, func() { a.Exit() })
-				}
-			})
+			a.renderHeaderUtilities(width)
 		})
 	})
 }
 
-func (a *App) renderUtilityIcon(icon *ui.SVG, col s.Color, onClick func()) {
-	ui.Box().Style(
-		s.Width(30),
-		s.Height(30),
+func (a *App) renderNavTabs(stacked bool) {
+	for _, item := range []struct {
+		tab  NavTab
+		icon *ui.SVG
+		key  string
+	}{
+		{TabHome, theme.IconHome, "nav.home"},
+		{TabServers, theme.IconGlobe, "nav.servers"},
+		{TabSolo, theme.IconSwords, "nav.solo"},
+		{TabDeck, theme.IconCards, "nav.decks"},
+		{TabReplays, theme.IconPlay, "nav.replays"},
+		{TabDuel, theme.IconSparkles, "nav.duel"},
+	} {
+		if item.tab == TabDuel && !a.DuelActive.Get() && a.ActiveTab.Get() != TabDuel {
+			continue
+		}
+		if stacked {
+			a.compactNavTab(item.tab, item.icon, a.T(item.key))
+		} else {
+			a.topTab(item.tab, item.icon, a.T(item.key))
+		}
+	}
+}
+
+func (a *App) renderHeaderUtilities(width float32) {
+	iconsOnly := width < 1200
+	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1), s.Shrink(0)).Children(func() {
+		a.renderInlineTopFPS()
+		if width >= 350 {
+			a.renderClockPill()
+		}
+		if !a.isCompact() {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Background(theme.BorderSubtle), s.Margin(0, 2))
+			ui.Select(a.SetUILang, i18n.Options()).Label(a.T("settings.ui_language")).Style(s.Width(112), s.MinWidth(0))
+		}
+		music := func() { a.JukeboxOpen.Set(!a.JukeboxOpen.Get()) }
+		if iconsOnly {
+			a.renderUtilityIcon(theme.IconMusic, a.T("nav.jukebox"), theme.ColorAccent, music)
+		} else {
+			ui.ButtonBase().Label(a.T("nav.jukebox")).Style(
+				s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5), s.Height(32), s.Padding(0, 10), s.Radius(7),
+				s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover)),
+			).OnClick(music).Children(func() {
+				ui.Icon(theme.IconMusic).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccent))
+				ui.Text(a.T("nav.jukebox")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Medium), s.TextColor(theme.InkSecondary))
+			})
+		}
+		ui.Dynamic(func() {
+			if a.AudioMuted.Get() {
+				a.renderUtilityIcon(theme.IconMuted, a.T("jukebox.unmute"), theme.InkMuted, a.ToggleMute)
+			} else {
+				a.renderUtilityIcon(theme.IconVolume, a.T("jukebox.mute"), theme.InkSecondary, a.ToggleMute)
+			}
+		})
+		if iconsOnly {
+			ui.Dynamic(func() {
+				col := theme.InkSecondary
+				if a.ActiveTab.Get() == TabSettings {
+					col = theme.ColorAccent
+				}
+				a.renderUtilityIcon(theme.IconSettings, a.T("nav.settings"), col, func() { a.SwitchTab(TabSettings) })
+			})
+		} else {
+			a.topTab(TabSettings, theme.IconSettings, a.T("nav.settings"))
+		}
+		if a.Exit != nil {
+			a.renderUtilityIcon(theme.IconExit, a.T("home.exit"), theme.StatusCrimson, a.Exit)
+		}
+	})
+}
+
+func (a *App) renderUtilityIcon(icon *ui.SVG, label string, col s.Color, onClick func()) {
+	ui.ButtonBase().Label(label).Tooltip(label).Style(
+		s.Width(34),
+		s.Height(34), s.Shrink(0),
 		s.Radius(6),
 		s.Align(s.Center),
 		s.Justify(s.Center),
@@ -2562,10 +2564,10 @@ func (a *App) renderUtilityIcon(icon *ui.SVG, col s.Color, onClick func()) {
 	})
 }
 
-func (a *App) compactNavTab(tab NavTab, label string) {
+func (a *App) compactNavTab(tab NavTab, icon *ui.SVG, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
-		fg := theme.InkMuted
+		fg := theme.InkSecondary
 		borderB := theme.ColorSurface
 		bg := theme.ColorSurface
 		weight := s.Medium
@@ -2575,7 +2577,9 @@ func (a *App) compactNavTab(tab NavTab, label string) {
 			bg = theme.AccentSubtle
 			weight = s.Semibold
 		}
-		ui.Box().Style(
+		ui.ButtonBase().Label(label).Style(
+			s.Direction(s.Horizontal), s.Gap(6),
+			s.Width(0),
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(s.Fill),
@@ -2588,6 +2592,9 @@ func (a *App) compactNavTab(tab NavTab, label string) {
 		).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
+			if ui.Current().Size().Get().Width >= 600 {
+				ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(fg))
+			}
 			ui.Text(label).Style(s.FontSize(theme.TypeSM), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true))
 		})
 	})
@@ -2610,9 +2617,13 @@ func (a *App) topTab(tab NavTab, icon *ui.SVG, label string) {
 			hoverBg = theme.AccentSubtle
 			weight = s.Semibold
 		}
-		ui.Box().Style(
+		pad := theme.Sp3
+		if ui.Current().Size().Get().Width < 1200 {
+			pad = 6
+		}
+		ui.ButtonBase().Label(label).Style(
 			s.Height(34),
-			s.Padding(0, 12),
+			s.Padding(0, pad),
 			s.Radius(7),
 			s.Background(bg),
 			s.BorderWidth(1),

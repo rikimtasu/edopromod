@@ -40,6 +40,7 @@ func (a *App) quickMatchServerLabel(name string, srvs []data.ServerConfig) strin
 }
 
 func (a *App) renderQuickMatchBar(compact bool) {
+	optionsOpen := ui.NewSignal(false)
 	padH := theme.Sp4
 	if compact {
 		padH = theme.Sp3
@@ -93,6 +94,22 @@ func (a *App) renderQuickMatchBar(compact bool) {
 			}
 		})
 
+		heading := func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+				ui.Icon(theme.IconGlobe).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccentBright))
+				ui.Text(a.T("qm.title")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+			})
+		}
+		action := func() {
+			if searching {
+				ui.Button(a.T("common.cancel")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM),
+					s.BorderColor(theme.StatusCrimson.Alpha(0.65)), s.TextColor(theme.StatusCrimson)).OnClick(a.cancelQuickMatchSearch)
+			} else {
+				ui.PrimaryButton(a.T("qm.find_match")).Style(s.Padding(theme.Sp1, theme.Sp4), s.FontSize(theme.TypeSM), s.FontWeight(s.Bold)).OnClick(func() {
+					a.startQuickMatch(nil)
+				})
+			}
+		}
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Shrink(0),
@@ -102,42 +119,60 @@ func (a *App) renderQuickMatchBar(compact bool) {
 			s.Padding(theme.Sp2, padH),
 			s.Gap(theme.Sp2),
 		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Icon(theme.IconGlobe).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccentBright))
-						ui.Text(a.T("qm.title")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+			if compact {
+				a.renderCompactQuickMatch(heading, action, optionsOpen, serverPickerSig, serverLabels, pingPickerSig, pingLabels)
+			} else {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+						heading()
+						ui.Select(a.QuickMatchFormat, data.MatchmakingFormats()).Style(s.Width(96))
+						ui.Select(a.QuickMatchMode, data.MatchmakingModes()).Style(s.Width(122))
+						ui.Select(serverPickerSig, serverLabels).Style(s.Width(190))
+						ui.Select(pingPickerSig, pingLabels).Style(s.Width(104))
 					})
-					ui.Select(a.QuickMatchFormat, data.MatchmakingFormats()).Style(s.Width(96))
-					ui.Select(a.QuickMatchMode, data.MatchmakingModes()).Style(s.Width(122))
-					ui.Select(serverPickerSig, serverLabels).Style(s.Width(190))
-					ui.Select(pingPickerSig, pingLabels).Style(s.Width(104))
+					action()
 				})
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					if searching {
-						ui.Button(a.T("common.cancel")).Style(
-							s.Padding(theme.Sp1, theme.Sp3),
-							s.FontSize(theme.TypeSM),
-							s.BorderColor(theme.StatusCrimson.Alpha(0.65)),
-							s.TextColor(theme.StatusCrimson),
-						).OnClick(func() {
-							a.cancelQuickMatchSearch()
-						})
-					} else {
-						ui.PrimaryButton(a.T("qm.find_match")).Style(
-							s.Padding(theme.Sp1, theme.Sp4),
-							s.FontSize(theme.TypeSM),
-							s.FontWeight(s.Bold),
-						).OnClick(func() {
-							a.startQuickMatch(nil)
-						})
-					}
-				})
-			})
+			}
 			if status != "" {
 				ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 			}
 		})
+	})
+}
+
+func (a *App) renderCompactQuickMatch(heading, action func(), open *ui.Signal[bool], server *ui.Signal[string], servers []string, ping *ui.Signal[string], pings []string) {
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp2), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+		heading()
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+			label := a.T("qm.options")
+			ui.Dynamic(func() {
+				expanded := open.Get()
+				ui.ButtonBase().Label(label).Expanded(expanded).Style(s.Padding(4, 8), s.Gap(4), s.Radius(6),
+					s.Background(theme.ColorSurfaceRaised), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+					s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover))).OnClick(func() { open.Set(!expanded) }).Children(func() {
+					ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+					icon := theme.IconChevronDown
+					if expanded {
+						icon = theme.IconChevronUp
+					}
+					ui.Icon(icon).Style(s.Width(12), s.Height(12), s.TextColor(theme.InkSecondary))
+				})
+			})
+			action()
+		})
+	})
+	ui.Dynamic(func() {
+		if open.Get() {
+			ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(theme.Sp2)).Children(func() {
+				ui.Select(a.QuickMatchFormat, data.MatchmakingFormats()).Label(a.T("qm.format")).Style(s.Width(s.Fill), s.MinWidth(0))
+				ui.Select(a.QuickMatchMode, data.MatchmakingModes()).Label(a.T("host.duel_mode")).Style(s.Width(s.Fill), s.MinWidth(0))
+				ui.Select(server, servers).Label(a.T("servers.title")).Style(s.Width(s.Fill), s.MinWidth(0))
+				ui.Select(ping, pings).Label(a.T("qm.max_ping")).Style(s.Width(s.Fill), s.MinWidth(0))
+			})
+			return
+		}
+		ui.Text(strings.Join([]string{a.QuickMatchFormat.Get(), a.QuickMatchMode.Get(), server.Get(), ping.Get()}, " · ")).Style(
+			s.Width(s.Fill), s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 	})
 }
 

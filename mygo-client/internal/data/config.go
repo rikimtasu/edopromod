@@ -43,6 +43,7 @@ type SystemConfig struct {
 	Field3D            bool
 	DuelLayout         string
 	FanHands           bool
+	ShowFieldIcons      bool
 	FieldSpellBackdrop bool
 	DuelPace           string // "slow", "normal", "fast", "turbo"
 	DisplayFullscreen  bool
@@ -119,6 +120,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoUpdateBot:         true,
 		Field3D:               true,
 		DuelLayout:            LayoutArena,
+		ShowFieldIcons:        true,
 		DisplayFullscreen:     true,
 		DisplayResolution:     DefaultDisplayMode(),
 		FieldSpellBackdrop:    false,
@@ -240,6 +242,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			}
 		case "fan_hands":
 			cfg.FanHands = v == "1"
+		case "show_field_icons":
+			cfg.ShowFieldIcons = v != "0"
 		case "field_spell_backdrop":
 			cfg.FieldSpellBackdrop = v != "0"
 		case "duel_pace":
@@ -419,6 +423,7 @@ func (c *SystemConfig) Save() error {
 	set("field_3d", b2s(c.Field3D))
 	set("duel_layout", c.DuelLayout)
 	set("fan_hands", b2s(c.FanHands))
+	set("show_field_icons", b2s(c.ShowFieldIcons))
 	set("field_spell_backdrop", b2s(c.FieldSpellBackdrop))
 	set("duel_pace", c.DuelPace)
 	set("display_fullscreen", b2s(c.DisplayFullscreen))

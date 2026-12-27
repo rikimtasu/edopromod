@@ -144,6 +144,12 @@ const (
 	artBumpDebounce    = 32 * time.Millisecond
 )
 
+// A framed preview and an illustration of the same card can be visible at once.
+type cardArtKey struct {
+	id    uint32
+	style CardArtStyle
+}
+
 // ArtCache asynchronously loads & caches card artwork bitmaps using a unified CardArtStyle
 // pipeline across overlays, local folders, CDN fallbacks, full-art crops, and field backdrops.
 type ArtCache struct {
@@ -158,17 +164,17 @@ type ArtCache struct {
 
 	mu               sync.Mutex
 	maxEntries       int
-	bitmaps          map[uint32]*ui.Bitmap
+	bitmaps          map[cardArtKey]*ui.Bitmap
 	lruOrder         *list.List
-	lruNodes         map[uint32]*list.Element
+	lruNodes         map[cardArtKey]*list.Element
 	textures         map[string]*ui.Bitmap
 	fieldArt         map[uint32]*ui.Bitmap
 	fullArt          map[uint32]*ui.Bitmap
 	cutInArt         map[uint32]*ui.Bitmap
 	activePackDir    string
 	fullArtInflight  map[uint32]bool
-	inflight         map[uint32]bool
-	failed           map[uint32]time.Time
+	inflight         map[cardArtKey]bool
+	failed           map[cardArtKey]time.Time
 	cardBack         *ui.Bitmap
 	customBG         *ui.Bitmap
 	customPlaymat    *ui.Bitmap
@@ -208,16 +214,16 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		allowNetwork:    true,
 		client:          &http.Client{Timeout: 8 * time.Second},
 		maxEntries:      defaultArtCacheCap,
-		bitmaps:         make(map[uint32]*ui.Bitmap, defaultArtCacheCap),
+		bitmaps:         make(map[cardArtKey]*ui.Bitmap, defaultArtCacheCap),
 		lruOrder:        list.New(),
-		lruNodes:        make(map[uint32]*list.Element, defaultArtCacheCap),
+		lruNodes:        make(map[cardArtKey]*list.Element, defaultArtCacheCap),
 		textures:        make(map[string]*ui.Bitmap, 16),
 		fieldArt:        make(map[uint32]*ui.Bitmap),
 		fullArt:         make(map[uint32]*ui.Bitmap),
 		cutInArt:        make(map[uint32]*ui.Bitmap),
 		fullArtInflight: make(map[uint32]bool),
-		inflight:        make(map[uint32]bool),
-		failed:          make(map[uint32]time.Time),
+		inflight:        make(map[cardArtKey]bool),
+		failed:          make(map[cardArtKey]time.Time),
 		cardBack:        makeCardBackBitmap(),
 		Version:         ui.NewSignal(0),
 		dispatch:        dispatch,
@@ -267,25 +273,24 @@ func (ac *ArtCache) Len() int {
 	return len(ac.bitmaps)
 }
 
-func (ac *ArtCache) putBitmapLocked(id uint32, bm *ui.Bitmap) {
-	ac.bitmaps[id] = bm
-	delete(ac.failed, id)
-	if el, ok := ac.lruNodes[id]; ok {
+func (ac *ArtCache) putBitmapLocked(key cardArtKey, bm *ui.Bitmap) {
+	ac.bitmaps[key] = bm
+	delete(ac.failed, key)
+	if el, ok := ac.lruNodes[key]; ok {
 		ac.lruOrder.MoveToFront(el)
 	} else {
-		ac.lruNodes[id] = ac.lruOrder.PushFront(id)
+		ac.lruNodes[key] = ac.lruOrder.PushFront(key)
 	}
 	ac.evictOverflowLocked()
 }
 
-func (ac *ArtCache) getBitmapLocked(id uint32) (*ui.Bitmap, bool) {
-	bm, ok := ac.bitmaps[id]
-	if ok {
-		if el, exists := ac.lruNodes[id]; exists {
-			ac.lruOrder.MoveToFront(el)
-		}
+func (ac *ArtCache) removeBitmapLocked(key cardArtKey) {
+	if el := ac.lruNodes[key]; el != nil {
+		ac.lruOrder.Remove(el)
+		delete(ac.lruNodes, key)
+		delete(ac.bitmaps, key)
 	}
-	return bm, ok
+	delete(ac.failed, key)
 }
 
 func (ac *ArtCache) evictOverflowLocked() {
@@ -298,20 +303,17 @@ func (ac *ArtCache) evictOverflowLocked() {
 		if back == nil {
 			break
 		}
-		evictID := back.Value.(uint32)
-		ac.lruOrder.Remove(back)
-		delete(ac.lruNodes, evictID)
-		delete(ac.bitmaps, evictID)
+		ac.removeBitmapLocked(back.Value.(cardArtKey))
 	}
 }
 
-func (ac *ArtCache) isFailedRecentlyLocked(id uint32, now time.Time) bool {
-	ts, ok := ac.failed[id]
+func (ac *ArtCache) isFailedRecentlyLocked(key cardArtKey, now time.Time) bool {
+	ts, ok := ac.failed[key]
 	if !ok {
 		return false
 	}
 	if now.Sub(ts) >= artFailedRetryTTL {
-		delete(ac.failed, id)
+		delete(ac.failed, key)
 		return false
 	}
 	return true
@@ -382,19 +384,19 @@ func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
 	eff := ResolveCardArtStyle(normStyle, cardLang)
 	ac.mu.Lock()
 	changed := ac.artStyle != normStyle || ac.effectiveStyle != eff || ac.cardLang != cardLang
-	effChanged := ac.effectiveStyle != eff
+	effChanged := ac.effectiveStyle != eff || (eff == ArtStyleArtwork && ac.cardLang != cardLang)
 	ac.artStyle = normStyle
 	ac.effectiveStyle = eff
 	ac.cardLang = cardLang
 	ac.preferOCG = eff == ArtStyleOCG
 	if effChanged {
-		ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
+		clear(ac.bitmaps)
 		ac.fieldArt = make(map[uint32]*ui.Bitmap)
 		ac.fullArt = make(map[uint32]*ui.Bitmap)
 		ac.fullArtInflight = make(map[uint32]bool)
 		ac.lruOrder.Init()
-		ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
-		ac.failed = make(map[uint32]time.Time)
+		clear(ac.lruNodes)
+		clear(ac.failed)
 	}
 	ac.mu.Unlock()
 	if changed {
@@ -496,11 +498,16 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 		return ac.CardBack()
 	}
 	ac.mu.Lock()
+	if ac.effectiveStyle == ArtStyleArtwork {
+		ac.mu.Unlock()
+		return ac.Get(id)
+	}
 	if bm, ok := ac.fullArt[id]; ok && bm != nil {
 		ac.mu.Unlock()
 		return bm
 	}
 	effStyle := ac.effectiveStyle
+	allowNet := ac.allowNetwork
 	alreadyInflight := ac.fullArtInflight[id]
 	if !alreadyInflight {
 		ac.fullArtInflight[id] = true
@@ -512,7 +519,7 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 			ac.sem <- struct{}{}
 			defer func() { <-ac.sem }()
 
-			bm := ac.loadFullArtBitmap(id, effStyle, ac.allowNetwork)
+			bm := ac.loadFullArtBitmap(id, effStyle, allowNet)
 
 			ac.mu.Lock()
 			delete(ac.fullArtInflight, id)
@@ -991,100 +998,96 @@ func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 
 // GetSync loads a card bitmap synchronously from local disk using the unified CardArtStyle.
 func (ac *ArtCache) GetSync(id uint32) *ui.Bitmap {
-	if id == 0 {
-		return ac.CardBack()
-	}
-	ac.mu.Lock()
-	if bm, ok := ac.getBitmapLocked(id); ok {
-		ac.mu.Unlock()
-		return bm
-	}
-	effStyle := ac.effectiveStyle
-	cb := ac.cardBack
-	ac.mu.Unlock()
-
-	var bm *ui.Bitmap
-	if effStyle == ArtStyleArtwork {
-		bm = ac.loadFullArtBitmap(id, effStyle, false)
-	} else {
-		bm = ac.loadLocal(id, effStyle)
-	}
-	if bm == nil {
-		if fb := ac.resolveArtFallbackID(id); fb != 0 {
-			if effStyle == ArtStyleArtwork {
-				bm = ac.loadFullArtBitmap(fb, effStyle, false)
-			} else {
-				bm = ac.loadLocal(fb, effStyle)
-			}
-		}
-	}
-	if bm != nil {
-		ac.mu.Lock()
-		if ac.effectiveStyle == effStyle {
-			ac.putBitmapLocked(id, bm)
-		}
-		ac.mu.Unlock()
-		return bm
-	}
-	return cb
+	return ac.getCard(id, false, false)
 }
 
 // Get returns the cached bitmap for card id, or returns the card back immediately while kicking
 // off an async load (and optional HTTP download) in the background following the unified CardArtStyle.
 func (ac *ArtCache) Get(id uint32) *ui.Bitmap {
+	return ac.getCard(id, false, ac.dispatch != nil)
+}
+
+// GetFullCard preserves the printed frame and text even when thumbnails use Full Artwork.
+// In that mode, choose the print for the current card language, just as Auto does.
+func (ac *ArtCache) GetFullCard(id uint32) *ui.Bitmap {
+	return ac.getCard(id, true, ac.dispatch != nil)
+}
+
+func (ac *ArtCache) cardKeyLocked(id uint32, framed bool) cardArtKey {
+	style := ac.effectiveStyle
+	if framed && style == ArtStyleArtwork {
+		style = ResolveCardArtStyle(ArtStyleAuto, ac.cardLang)
+	}
+	return cardArtKey{id, style}
+}
+
+func (ac *ArtCache) getCard(id uint32, framed, async bool) *ui.Bitmap {
 	if id == 0 {
 		return ac.CardBack()
 	}
-	if ac.dispatch == nil {
-		return ac.GetSync(id)
-	}
-	now := time.Now()
 	ac.mu.Lock()
-	if bm, ok := ac.getBitmapLocked(id); ok {
+	key := ac.cardKeyLocked(id, framed)
+	if bm := ac.bitmaps[key]; bm != nil {
+		ac.lruOrder.MoveToFront(ac.lruNodes[key])
 		ac.mu.Unlock()
 		return bm
 	}
 	cb := ac.cardBack
-	if ac.inflight[id] || ac.isFailedRecentlyLocked(id, now) {
-		ac.mu.Unlock()
-		return cb
+	if async {
+		if ac.inflight[key] || ac.isFailedRecentlyLocked(key, time.Now()) {
+			ac.mu.Unlock()
+			return cb
+		}
+		ac.inflight[key] = true
 	}
-	effStyle := ac.effectiveStyle
-	allowNet := ac.allowNetwork
-	ac.inflight[id] = true
+	allowNet := async && ac.allowNetwork
 	ac.mu.Unlock()
 
+	load := func() *ui.Bitmap {
+		bm := ac.loadCardBitmap(id, key.style, allowNet)
+		if bm == nil && !allowNet {
+			if fb := ac.resolveArtFallbackID(id); fb != 0 {
+				bm = ac.loadCardBitmap(fb, key.style, false)
+			}
+		}
+		ac.mu.Lock()
+		if async {
+			delete(ac.inflight, key)
+		}
+		if ac.cardKeyLocked(id, framed) == key {
+			if bm != nil {
+				ac.putBitmapLocked(key, bm)
+			} else if async {
+				ac.failed[key] = time.Now()
+			}
+		}
+		ac.mu.Unlock()
+		return bm
+	}
+	if !async {
+		if bm := load(); bm != nil {
+			return bm
+		}
+		return cb
+	}
 	go func() {
 		ac.sem <- struct{}{}
 		defer func() { <-ac.sem }()
-
-		var bm *ui.Bitmap
-		if effStyle == ArtStyleArtwork {
-			bm = ac.loadFullArtBitmap(id, effStyle, allowNet)
-		} else {
-			bm = ac.loadLocal(id, effStyle)
-			if bm == nil && allowNet {
-				bm = ac.downloadAndSave(id, effStyle)
-			}
-		}
-
-		ac.mu.Lock()
-		delete(ac.inflight, id)
-		if ac.effectiveStyle == effStyle {
-			if bm != nil {
-				ac.putBitmapLocked(id, bm)
-			} else {
-				ac.failed[id] = time.Now()
-			}
-		}
-		ac.mu.Unlock()
-
-		if bm != nil {
+		if load() != nil {
 			ac.scheduleBumpVersion()
 		}
 	}()
-
 	return cb
+}
+
+func (ac *ArtCache) loadCardBitmap(id uint32, style CardArtStyle, allowNet bool) *ui.Bitmap {
+	if style == ArtStyleArtwork {
+		return ac.loadFullArtBitmap(id, style, allowNet)
+	}
+	if bm := ac.loadLocal(id, style); bm != nil || !allowNet {
+		return bm
+	}
+	return ac.downloadAndSave(id, style)
 }
 
 // scheduleBumpVersion coalesces bursts of async art loads into a single redraw every 32ms.
@@ -1118,13 +1121,13 @@ func (ac *ArtCache) bumpVersion() {
 // ClearCache drops cached card art and textures so toggling a mod overlay takes effect immediately.
 func (ac *ArtCache) ClearCache() {
 	ac.mu.Lock()
-	ac.bitmaps = make(map[uint32]*ui.Bitmap, ac.maxEntries)
+	clear(ac.bitmaps)
 	ac.textures = make(map[string]*ui.Bitmap, 16)
 	ac.fieldArt = make(map[uint32]*ui.Bitmap)
 	ac.fullArt = make(map[uint32]*ui.Bitmap)
 	ac.lruOrder.Init()
-	ac.lruNodes = make(map[uint32]*list.Element, ac.maxEntries)
-	ac.failed = make(map[uint32]time.Time)
+	clear(ac.lruNodes)
+	clear(ac.failed)
 	ac.mu.Unlock()
 	ac.bumpVersion()
 }
@@ -1809,19 +1812,21 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 					bm, _ = decodeBitmapBytes(raw)
 				}
 				ac.mu.Lock()
-				delete(ac.failed, id)
+				key := cardArtKey{id, effStyle}
+				delete(ac.failed, key)
 				if ac.effectiveStyle == effStyle {
+					if effStyle == ArtStyleArtwork {
+						ac.removeBitmapLocked(ac.cardKeyLocked(id, true))
+					}
 					if replace {
 						delete(ac.fullArt, id)
 						if bm != nil {
-							ac.putBitmapLocked(id, bm)
-						} else if el, ok := ac.lruNodes[id]; ok {
-							ac.lruOrder.Remove(el)
-							delete(ac.lruNodes, id)
-							delete(ac.bitmaps, id)
+							ac.putBitmapLocked(key, bm)
+						} else {
+							ac.removeBitmapLocked(key)
 						}
-					} else if _, cached := ac.bitmaps[id]; !cached && bm != nil && len(ac.bitmaps) < ac.maxEntries {
-						ac.putBitmapLocked(id, bm)
+					} else if _, cached := ac.bitmaps[key]; !cached && bm != nil && len(ac.bitmaps) < ac.maxEntries {
+						ac.putBitmapLocked(key, bm)
 					}
 				}
 				ac.mu.Unlock()

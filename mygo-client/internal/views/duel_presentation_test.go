@@ -118,7 +118,14 @@ func TestDuelLayoutSwitchDuringMatch(t *testing.T) {
 		if dc.Session.State != st || st.Turn != 3 || !st.ActivePrompt.CanEP {
 			t.Fatal("layout changed the duel state")
 		}
-		if err := tr.Click("EP"); err != nil || st.ActivePrompt.Kind != duel.PromptNone {
+		end := "EP"
+		if item.id == data.LayoutArena {
+			if err := tr.Click(app.T("duel.phase_main_1")); err != nil {
+				t.Fatal(err)
+			}
+			end = app.T("duel.end_turn")
+		}
+		if err := tr.Click(end); err != nil || st.ActivePrompt.Kind != duel.PromptNone {
 			t.Fatalf("%s End Phase action did not submit the prompt: %v", item.label, err)
 		}
 		st.ActivePrompt = st.LastPrompt

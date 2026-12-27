@@ -206,6 +206,11 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 			rulingsMode := a.InspectorRulings != nil && a.InspectorRulings.Get()
 			card := a.InspectedCard.Get()
 			if card == nil {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Sp5), s.Gap(theme.Sp2), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Icon(theme.IconCards).Style(s.Width(28), s.Height(28), s.TextColor(theme.ColorAccentBright))
+					ui.Text(a.T("deck.tab_inspect")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+					ui.Text(a.T("deck.inspect_empty")).Style(s.MaxWidth(260), s.TextAlign(s.Center), s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+				})
 				return
 			}
 
@@ -971,11 +976,6 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	a := dc.App
 	fc := dc.SelectedCard.Get()
 	frameCol := theme.ColorBorder
-	bm := a.Art.CardBack()
-	if card != nil {
-		frameCol = cardFrameAccent(card.Type)
-		bm = a.Art.Get(card.ID)
-	}
 	artW := float32(102) * scale
 	artH := float32(148) * scale
 	portrait := a.duelLayout() != data.LayoutArena && ui.Current().Size().Get().Height >= 680 && dc.Session != nil && dc.Session.Mode != "online"
@@ -986,6 +986,15 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	} else if portrait {
 		artH = min32(ui.Current().Size().Get().Height*0.32, 350)
 		artW = artH * (59.0 / 86.0)
+	}
+	bm, fit := a.Art.CardBack(), ui.Contain
+	if card != nil {
+		frameCol = cardFrameAccent(card.Type)
+		if portrait {
+			bm = a.Art.GetFullCard(card.ID)
+		} else {
+			bm, fit = a.Art.Get(card.ID), a.cardArtFit()
+		}
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Shrink(0)).Children(func() {
@@ -1012,7 +1021,7 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 				})
 			}
 			artBox.Children(func() {
-				ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(artW), s.Height(artH), s.Radius(4))
+				ui.Image(bm).Fit(fit).Style(s.Width(artW), s.Height(artH), s.Radius(4))
 			})
 
 			if card == nil {

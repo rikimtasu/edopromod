@@ -163,7 +163,21 @@ func (a *App) renderSolo() {
 }
 
 func (a *App) renderSoloBotForm() {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.renderSoloBotOptions()
+		ui.Dynamic(func() {
+			if a.isCompact() {
+				ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Padding(theme.Sp2, theme.Sp3),
+					s.Background(theme.ColorSurface), s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorBorder)).Children(func() {
+					a.renderSoloLaunchControls(true)
+				})
+			}
+		})
+	})
+}
+
+func (a *App) renderSoloBotOptions() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Dynamic(func() {
 			compact := a.isCompact()
 			outerPad := theme.Sp5
@@ -385,27 +399,30 @@ func (a *App) renderSoloBotForm() {
 					// Collapsible Practice Options: Custom Starting Hands (both players) + Peek / Take Over Opponent
 					a.renderSoloPracticeSection(compact)
 
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Sp2, 0, 0, 0)).Children(func() {
-						btnStyle := s.Padding(theme.Sp2, theme.Sp5)
-						if compact {
-							btnStyle = s.Width(s.Fill)
-						}
-						ui.PrimaryButton(a.T("solo.start_duel")).Style(btnStyle, s.FontWeight(s.Semibold)).OnClick(func() {
-							a.startSoloDuel()
-						})
-					})
-
-					ui.Dynamic(func() {
-						if msg := a.SoloStatus.Get(); msg != "" {
-							ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
-						}
-						if bmsg := a.BotUpdateStatus.Get(); bmsg != "" {
-							ui.Text(bmsg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-						}
-					})
+					if !compact {
+						a.renderSoloLaunchControls(false)
+					}
 				})
 			})
 		})
+	})
+}
+
+func (a *App) renderSoloLaunchControls(compact bool) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1), s.Align(s.End)).Children(func() {
+		ui.Dynamic(func() {
+			if msg := a.SoloStatus.Get(); msg != "" {
+				ui.Text(msg).Style(s.Width(s.Fill), s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccentBright), s.MaxLines(2))
+			}
+			if msg := a.BotUpdateStatus.Get(); msg != "" {
+				ui.Text(msg).Style(s.Width(s.Fill), s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.MaxLines(2))
+			}
+		})
+		width := s.MinWidth(128)
+		if compact {
+			width = s.Width(s.Fill)
+		}
+		ui.PrimaryButton(a.T("solo.start_duel")).Style(width, s.MinHeight(36), s.FontWeight(s.Semibold)).OnClick(a.startSoloDuel)
 	})
 }
 
