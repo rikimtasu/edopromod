@@ -75,10 +75,10 @@ func (a *App) renderReplayRoadmapPanel(padH float32) {
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					ui.Text("Combo Roadmap · "+baseName).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-					ui.Text("(Click any step to launch & seek)").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					ui.Text(a.Tf("replays.roadmap_title", baseName)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Text(a.T("replays.roadmap_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				})
-				ui.Button("Close").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+				ui.Button(a.T("common.close")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 					a.ReplayRoadmapOpen.Set(false)
 				})
 			})
@@ -101,7 +101,7 @@ func (a *App) renderReplayRoadmapPanel(padH float32) {
 							s.Padding(theme.Sp2),
 							s.Gap(4),
 						).Children(func() {
-							ui.Text(fmt.Sprintf("Turn %d (P%d) · %d steps", turn.Turn, turn.TurnPlayer+1, len(turn.Steps))).Style(
+							ui.Text(a.Tf("replays.roadmap_turn", turn.Turn, turn.TurnPlayer+1, len(turn.Steps))).Style(
 								s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk),
 							)
 							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {

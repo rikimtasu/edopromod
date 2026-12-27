@@ -241,7 +241,7 @@ func (a *App) renderDeckSnapshotsModal() {
 						}
 						snapDeck, err := data.LoadDeck(selSnap.Path)
 						if err != nil {
-							ui.Text("Failed to load snapshot: "+err.Error()).Style(s.FontSize(theme.TypeSM), s.TextColor(s.Hex("#E06666")))
+							ui.Text(a.Tf("common.load_failed", err.Error())).Style(s.FontSize(theme.TypeSM), s.TextColor(s.Hex("#E06666")))
 							return
 						}
 						diff := data.CompareDecks(cur, snapDeck, a.GetDB())

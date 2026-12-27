@@ -52,7 +52,7 @@ func (a *App) renderPvETower() {
 					).Children(func() {
 						ui.Column().Style(s.Gap(4)).Children(func() {
 							ui.Text(a.T("solo.tower_title")).Style(s.FontSize(theme.TypeXL), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-							ui.Text(fmt.Sprintf("Cleared %d / %d floors · Highest Floor: %d · Total Wins: %d", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
+							ui.Text(a.Tf("solo.tower_progress", clearedCount, len(floors), prog.HighestCleared, prog.TotalWins)).Style(
 								s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary),
 							)
 						})
@@ -71,13 +71,13 @@ func (a *App) renderPvETower() {
 								s.BorderWidth(1),
 								s.BorderColor(theme.ColorBorder),
 							).Children(func() {
-								ui.Text("Deck: "+deckName).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+								ui.Text(a.Tf("solo.tower_deck_fmt", deckName)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 							})
-							ui.Button("Reset Progress").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button(a.T("solo.tower_reset")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 								if err := data.ResetPvETowerProgress(a.Root); err == nil {
 									p := data.LoadPvETowerProgress(a.Root)
 									a.TowerProgress.Set(&p)
-									a.ShowToast("PvE Tower progress reset")
+									a.ShowToast(a.T("solo.tower_reset_toast"))
 								}
 							})
 						})
@@ -101,17 +101,17 @@ func (a *App) renderPvETower() {
 							borderCol := theme.ColorBorder
 							badgeCol := theme.InkMuted
 							badgeBg := theme.ColorCanvas
-							statusLbl := "Locked"
+							statusLbl := a.T("solo.tower_locked")
 							if cleared {
 								borderCol = theme.StatusEmerald
 								badgeCol = theme.StatusEmerald
 								badgeBg = theme.StatusEmerald.Alpha(0.14)
-								statusLbl = "Cleared ✓"
+								statusLbl = a.T("solo.tower_cleared")
 							} else if unlocked {
 								borderCol = theme.ColorAccent
 								badgeCol = theme.ColorAccent
 								badgeBg = theme.AccentSubtle
-								statusLbl = "Unlocked"
+								statusLbl = a.T("solo.tower_unlocked")
 							}
 
 							ui.Column().Style(
@@ -157,16 +157,16 @@ func (a *App) renderPvETower() {
 										s.FontSize(10.5), s.TextColor(theme.InkMuted),
 									)
 									if unlocked {
-										btnLbl := "Challenge"
+										btnLbl := a.T("solo.tower_challenge")
 										if cleared {
-											btnLbl = "Rematch"
+											btnLbl = a.T("solo.tower_rematch")
 										}
 										ui.PrimaryButton(btnLbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.launchPvETowerFloor(floor)
 										})
 									} else {
-										ui.Button("Locked").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.ShowToast(fmt.Sprintf("Clear Floor %d first to unlock Floor %d", floor.Floor-1, floor.Floor))
+										ui.Button(a.T("solo.tower_locked")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+											a.ShowToast(a.Tf("solo.tower_unlock_hint", floor.Floor-1, floor.Floor))
 										})
 									}
 								})

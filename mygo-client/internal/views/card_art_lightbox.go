@@ -255,7 +255,7 @@ func (a *App) renderCardArtLightbox() {
 					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(0, 4, 4, 0)).Children(func() {
 							if cardText == "" {
-								ui.Text("No card text available.").Style(s.FontSize(12), s.TextColor(theme.InkMuted))
+								ui.Text(a.T("card.no_text")).Style(s.FontSize(12), s.TextColor(theme.InkMuted))
 							} else {
 								ui.Text(cardText).Style(s.FontSize(12.5), s.TextColor(theme.ColorInk))
 							}
@@ -365,7 +365,7 @@ func (a *App) renderCardArtLightbox() {
 					a.renderAlternateArtsStrip(card, true)
 				}
 
-				ui.Text("Click artwork to toggle Full Card / Full Art · Esc or click outside to close").Style(
+				ui.Text(a.T("card.lightbox_hint")).Style(
 					s.FontSize(10.5), s.TextColor(theme.InkMuted), s.Shrink(0),
 				)
 			})

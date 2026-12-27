@@ -1,6 +1,12 @@
 package i18n
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
 
 func TestLocalizationParityAndFallback(t *testing.T) {
 	enKeys := catalog[LocaleEN]
@@ -13,6 +19,11 @@ func TestLocalizationParityAndFallback(t *testing.T) {
 		for k := range enKeys {
 			if v, ok := tbl[k]; !ok || v == "" {
 				t.Errorf("locale %q missing translation for key %q", loc, k)
+			}
+		}
+		for k := range tbl {
+			if _, ok := enKeys[k]; !ok {
+				t.Errorf("locale %q has extra key %q missing from English catalog", loc, k)
 			}
 		}
 	}
@@ -34,5 +45,46 @@ func TestLocalizationParityAndFallback(t *testing.T) {
 	}
 	if got := T("ja", "unknown.key"); got != "unknown.key" {
 		t.Fatalf("fallback for unknown key failed: got %q", got)
+	}
+}
+
+func TestAllReferencedLocalizationKeysExist(t *testing.T) {
+	re := regexp.MustCompile(`\.Tf?\("([a-z0-9_]+\.[a-z0-9_.]+)"[,)]`)
+	internalRoot := filepath.Clean("..")
+	seen := map[string]string{}
+
+	err := filepath.WalkDir(internalRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+			if len(m) > 1 {
+				if _, ok := seen[m[1]]; !ok {
+					seen[m[1]] = path
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/: %v", err)
+	}
+	if len(seen) == 0 {
+		t.Fatalf("expected referenced localization keys in internal/")
+	}
+
+	for key, src := range seen {
+		for _, loc := range []string{LocaleEN, LocaleJA, LocaleZH} {
+			if v, ok := catalog[loc][key]; !ok || v == "" {
+				t.Errorf("referenced key %q (from %s) missing in locale %q", key, src, loc)
+			}
+		}
 	}
 }

@@ -137,6 +137,8 @@ func keyNameToMygo(name string) ui.Key {
 		return ui.KeyTab
 	case "ENTER":
 		return ui.KeyEnter
+	case "BACKSPACE":
+		return ui.KeyBackspace
 	case "ESCAPE", "ESC":
 		return ui.KeyEscape
 	default:
@@ -155,6 +157,18 @@ func (a *App) bindShortcut(action data.KeybindAction, fn func()) {
 		return
 	}
 	ui.Shortcut(mod, key, fn)
+}
+
+// keybindLabel returns the formatted shortcut string for action (e.g. "Space").
+func (a *App) keybindLabel(action data.KeybindAction) string {
+	if a == nil || a.Keybinds == nil {
+		return ""
+	}
+	store := a.Keybinds.Get()
+	if store == nil {
+		return ""
+	}
+	return store.Get(action).Format()
 }
 
 func (a *App) startEditingKeybind(action data.KeybindAction) {

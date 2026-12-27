@@ -108,7 +108,7 @@ func (a *App) renderReplays() {
 								a.ShowToast(a.Tf("replays.shuffle_error", err.Error()))
 							}
 						})
-						ui.Button("Combo Roadmap").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.Button(a.T("replays.combo_roadmap")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							if a.SelectedReplay.Get() == "" {
 								a.ShowToast(a.T("replays.select_first"))
 								return
@@ -143,11 +143,11 @@ func (a *App) renderReplays() {
 							}
 							rf, err := duel.LoadReplay(sel)
 							if err != nil {
-								a.ShowToast("Load failed: " + err.Error())
+								a.ShowToast(a.Tf("common.load_failed", err.Error()))
 								return
 							}
 							if len(rf.Decks) == 0 {
-								a.ShowToast("This replay does not contain embedded deck lists")
+								a.ShowToast(a.T("replays.no_embedded_decks"))
 								return
 							}
 							exported := 0
@@ -185,7 +185,7 @@ func (a *App) renderReplays() {
 								return
 							}
 							if err := duel.DeleteReplay(sel); err != nil {
-								a.ShowToast("Delete failed: " + err.Error())
+								a.ShowToast(a.Tf("common.delete_failed", err.Error()))
 								return
 							}
 							if rm := a.ReplayMeta.Get(); rm != nil {
@@ -294,9 +294,9 @@ func (a *App) renderReplays() {
 					hdrStyle := []s.Attr{s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted), s.SingleLine(true)}
 					ui.Box().Style(s.Width(28), s.Shrink(0))
 					ui.Text(a.T("replays.tab_replays")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
-					ui.Text("FMT").Style(append([]s.Attr{s.Width(52), s.Shrink(0)}, hdrStyle...)...)
-					ui.Text("SIZE").Style(append([]s.Attr{s.Width(68), s.Shrink(0)}, hdrStyle...)...)
-					ui.Text("DATE").Style(append([]s.Attr{s.Width(126), s.Shrink(0)}, hdrStyle...)...)
+					ui.Text(a.T("replays.col_fmt")).Style(append([]s.Attr{s.Width(52), s.Shrink(0)}, hdrStyle...)...)
+					ui.Text(a.T("replays.col_size")).Style(append([]s.Attr{s.Width(68), s.Shrink(0)}, hdrStyle...)...)
+					ui.Text(a.T("replays.col_date")).Style(append([]s.Attr{s.Width(126), s.Shrink(0)}, hdrStyle...)...)
 					ui.Box().Style(s.Width(136), s.Shrink(0))
 				})
 			}
@@ -549,10 +549,10 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 					s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp3),
 				).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp3)).Children(func() {
-						ui.Text("LIVE SESSION").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(a.T("replays.live_session")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 						ui.Text(fmt.Sprintf("%dW - %dL (%.1f%%)", sessStats.Wins, sessStats.Losses, sessStats.WinRate)).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						if sessStats.CoinTotal > 0 {
-							ui.Text(fmt.Sprintf("Coin %.0f%% (%d/%d)", sessStats.CoinWinRate, sessStats.CoinWins, sessStats.CoinTotal)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(colGold))
+							ui.Text(a.Tf("replays.coin_stats", sessStats.CoinWinRate, sessStats.CoinWins, sessStats.CoinTotal)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(colGold))
 						}
 						sessStreak := "—"
 						sessStreakCol := theme.InkMuted
@@ -563,9 +563,9 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 							sessStreak = fmt.Sprintf("L%d", -sessStats.Streak)
 							sessStreakCol = colLoss
 						}
-						ui.Text(fmt.Sprintf("Streak %s · Best W%d", sessStreak, sessStats.BestStreak)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(sessStreakCol))
+						ui.Text(a.Tf("replays.streak_best", sessStreak, sessStats.BestStreak)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(sessStreakCol))
 					})
-					ui.Button("Reset Session").Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("replays.reset_session")).Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.ResetSessionStats()
 					})
 				})
@@ -579,7 +579,7 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 					if overall.CoinTotal > 0 {
 						coinVal = fmt.Sprintf("%.1f%%", overall.CoinWinRate)
 					}
-					renderStatTile("Coin Flip", coinVal, fmt.Sprintf("%dW / %d", overall.CoinWins, overall.CoinTotal), colGold)
+					renderStatTile(a.T("replays.coin_flip"), coinVal, fmt.Sprintf("%dW / %d", overall.CoinWins, overall.CoinTotal), colGold)
 					streakVal := fmt.Sprintf("W%d", overall.Streak)
 					streakCol := colWin
 					if overall.Streak < 0 {
@@ -604,7 +604,7 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 							ui.Text(a.T("history.by_deck")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 							if deckFilter != "" {
-								ui.Button("Show All Decks").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+								ui.Button(a.T("replays.show_all_decks")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 									a.HistoryDeckFilter.Set("")
 								})
 							}
@@ -663,13 +663,13 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 
 					// 2b. Per-Matchup Win-Rate Breakdown
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-						muTitle := "Matchup Breakdown (All Decks)"
+						muTitle := a.T("replays.matchup_all")
 						if deckFilter != "" {
-							muTitle = fmt.Sprintf("Matchup Breakdown · %s", deckFilter)
+							muTitle = a.Tf("replays.matchup_deck_fmt", deckFilter)
 						}
 						ui.Text(muTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						if len(matchupStats) == 0 {
-							ui.Text("No matches recorded for this deck filter yet.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+							ui.Text(a.T("replays.no_deck_matches")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 						} else {
 							ui.Column().Style(
 								s.Width(s.Fill),

@@ -351,7 +351,7 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 			}
 			if len(others) > 0 {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-					ui.Text("CHECK INTERACTION VS BOARD").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("card.rulings_vs_board")).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 						for _, oc := range others {
 							other := oc
@@ -405,12 +405,12 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 					})
 				})
 				if interState.loading {
-					ui.Text("Checking official Q&A intersection…").Style(s.FontSize(11), s.TextColor(theme.InkSecondary))
+					ui.Text(a.T("card.rulings_checking_inter")).Style(s.FontSize(11), s.TextColor(theme.InkSecondary))
 				} else if interState.errMsg != "" {
-					ui.Text("Interaction lookup failed: " + interState.errMsg).Style(s.FontSize(11), s.TextColor(psctQuickColor))
+					ui.Text(a.Tf("card.rulings_inter_err", interState.errMsg)).Style(s.FontSize(11), s.TextColor(psctQuickColor))
 				} else if interState.data != nil {
 					if len(interState.data.QAs) == 0 {
-						ui.Text("No direct official Konami Q&A specifically references both cards together. Review each card's individual FAQ notes below.").Style(
+						ui.Text(a.T("card.rulings_inter_none")).Style(
 							s.FontSize(11), s.LineHeight(1.32), s.TextColor(theme.InkSecondary),
 						)
 					} else {
@@ -431,7 +431,7 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 				s.Width(s.Fill), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 				s.Radius(6), s.Padding(10),
 			).Children(func() {
-				ui.Text("Loading Official OCG Rulings & Q&A from YGOResources…").Style(s.FontSize(11.5), s.TextColor(theme.InkSecondary))
+				ui.Text(a.T("card.rulings_loading")).Style(s.FontSize(11.5), s.TextColor(theme.InkSecondary))
 			})
 			return
 		}
@@ -440,8 +440,8 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 				s.Width(s.Fill), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 				s.Radius(6), s.Padding(8), s.Gap(5),
 			).Children(func() {
-				ui.Text("Could not load live rulings: " + state.errMsg).Style(s.FontSize(11.5), s.TextColor(psctQuickColor))
-				ui.Button("Retry").Style(s.Padding(3, 10), s.FontSize(11)).OnClick(func() {
+				ui.Text(a.Tf("card.rulings_load_err", state.errMsg)).Style(s.FontSize(11.5), s.TextColor(psctQuickColor))
+				ui.Button(a.T("common.retry")).Style(s.Padding(3, 10), s.FontSize(11)).OnClick(func() {
 					_ = a.getOrFetchCardRulings(card, lang, true)
 				})
 			})
@@ -497,7 +497,7 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 				}
 			})
 		} else if len(r.FAQGroups) == 0 {
-			ui.Text("No official FAQ notes or Q&As indexed for this card yet.").Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("card.rulings_none")).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
 		}
 
 		// Explicit source provenance & evidence boundary notice (from Duel Compass)

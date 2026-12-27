@@ -20,7 +20,7 @@ func (a *App) duelLayout() string {
 
 func (a *App) renderDuelLayoutPicker() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
-		ui.Text("Duel field layout").Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+		ui.Text(a.T("duel.field_layout")).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
 		ui.Dynamic(func() {
 			current := a.duelLayout()
 			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {

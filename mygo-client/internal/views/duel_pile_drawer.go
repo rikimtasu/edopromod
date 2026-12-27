@@ -158,7 +158,7 @@ func (dc *DuelController) renderPileModal() {
 			if len(ordered) == 0 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(dc.App.T("pile.no_matches")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextSecondary))
-					ui.Button("Clear filters").Style(s.MarginTop(10), s.Padding(6, 12), s.FontSize(12)).OnClick(func() {
+					ui.Button(dc.App.T("duel.pile_clear_filters")).Style(s.MarginTop(10), s.Padding(6, 12), s.FontSize(12)).OnClick(func() {
 						dc.PileQuery.Set("")
 						dc.PileType.Set("ALL")
 					})

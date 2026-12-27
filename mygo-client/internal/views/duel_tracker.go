@@ -134,7 +134,7 @@ func (dc *DuelController) renderDeckTrackerTab(st *duel.DuelState) {
 						ui.Text(fmt.Sprintf("RM:%d", snap.OppBanishedCount)).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
 					})
 					if len(snap.OpponentCards) == 0 {
-						ui.Text("No opponent cards seen yet.").Style(s.FontSize(11), s.TextColor(theme.TextDim))
+						ui.Text(dc.App.T("duel.tracker_no_opp")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
 						return
 					}
 					for _, row := range snap.OpponentCards {
@@ -173,7 +173,7 @@ func (dc *DuelController) renderDeckTrackerTab(st *duel.DuelState) {
 
 				if curSub == "extra" {
 					if len(snap.ExtraCards) == 0 {
-						ui.Text("No Extra Deck cards tracked.").Style(s.FontSize(11), s.TextColor(theme.TextDim))
+						ui.Text(dc.App.T("duel.tracker_no_extra")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
 						return
 					}
 					for _, row := range snap.ExtraCards {
@@ -184,7 +184,7 @@ func (dc *DuelController) renderDeckTrackerTab(st *duel.DuelState) {
 
 				// My Remaining Main Deck
 				if len(snap.MyCards) == 0 {
-					ui.Text("Active deck list unavailable for tracking.").Style(s.FontSize(11), s.TextColor(theme.TextDim))
+					ui.Text(dc.App.T("duel.tracker_unavailable")).Style(s.FontSize(11), s.TextColor(theme.TextDim))
 					return
 				}
 				for _, row := range snap.MyCards {

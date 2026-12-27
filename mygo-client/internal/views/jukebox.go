@@ -188,7 +188,7 @@ func (a *App) renderJukeboxModal() {
 						}
 						if shown == 0 {
 							ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Sp5), s.Align(s.Center)).Children(func() {
-								ui.Text("No tracks — click + Track to import MP3 / OGG / FLAC / WAV").Style(
+								ui.Text(a.T("jukebox.empty_hint")).Style(
 									s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
 								)
 							})
@@ -431,12 +431,12 @@ func (a *App) renderAudioCustomizerPanel() {
 			s.Gap(theme.Sp3),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
-				ui.Text("BGM Jukebox & Audio").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.Text(a.T("jukebox.panel_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 				ui.Row().Style(s.Gap(theme.Sp2)).Children(func() {
-					ui.Button("Open Jukebox").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.Button(a.T("jukebox.open")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 						a.JukeboxOpen.Set(true)
 					})
-					ui.Button("+ Track").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.Button(a.T("jukebox.add_track")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 						go a.pickAndAddJukeboxTrack()
 					})
 				})
@@ -447,8 +447,8 @@ func (a *App) renderAudioCustomizerPanel() {
 			// Sub-tabs: Custom BGM | Custom SE
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 				for _, t := range []struct{ id, lbl string }{
-					{"bgm", "Custom BGM"},
-					{"se", "Custom SE"},
+					{"bgm", a.T("jukebox.custom_bgm")},
+					{"se", a.T("jukebox.custom_se")},
 				} {
 					item := t
 					active := tab == item.id
@@ -475,7 +475,7 @@ func (a *App) renderAudioCustomizerPanel() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
 					for _, info := range bgmCats {
 						bi := info
-						activeText := fmt.Sprintf("Default (%d)", bi.TrackCount)
+						activeText := a.Tf("jukebox.default_tracks", bi.TrackCount)
 						if bi.CustomPath != "" {
 							activeText = filepath.Base(bi.CustomPath)
 						}
@@ -490,7 +490,7 @@ func (a *App) renderAudioCustomizerPanel() {
 								ui.Text(activeText).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 							})
 							ui.Row().Style(s.Gap(theme.Sp1), s.Shrink(0)).Children(func() {
-								ui.Button("Play").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+								ui.Button(a.T("jukebox.play")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 									if bi.CustomPath != "" {
 										eng.PlayTrack(bi.CustomPath, bi.Category)
 									} else {
@@ -498,11 +498,11 @@ func (a *App) renderAudioCustomizerPanel() {
 									}
 									a.bumpAudioUI()
 								})
-								ui.Button("Browse").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+								ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 									go a.pickCustomBGM(bi.Category, bi.Label)
 								})
 								if bi.CustomPath != "" {
-									ui.Button("Reset").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										_ = eng.ClearCustomBGM(bi.Category)
 										a.bumpAudioUI()
 									})
@@ -516,7 +516,7 @@ func (a *App) renderAudioCustomizerPanel() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
 						for _, info := range sfxList {
 							si := info
-							fileLbl := "Default"
+							fileLbl := a.T("common.default")
 							if si.CustomPath != "" {
 								fileLbl = filepath.Base(si.CustomPath)
 							} else if si.ActivePath != "" {
@@ -533,14 +533,14 @@ func (a *App) renderAudioCustomizerPanel() {
 									ui.Text(fileLbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.SingleLine(true))
 								})
 								ui.Row().Style(s.Gap(theme.Sp1), s.Shrink(0)).Children(func() {
-									ui.Button("Test").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.test")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										eng.PlaySFX(si.Key)
 									})
-									ui.Button("Browse").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 										go a.pickCustomSFX(si.Key, si.Label)
 									})
 									if si.CustomPath != "" {
-										ui.Button("Reset").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											_ = eng.ClearCustomSFX(si.Key)
 											a.bumpAudioUI()
 										})

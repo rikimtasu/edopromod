@@ -270,24 +270,24 @@ func (a *App) renderSoloBotForm() {
 							ui.Dynamic(func() {
 								switch a.SoloBotMode.Get() {
 								case "Meta Rival":
-									formRow("Meta Rival Preset", func() {
+									formRow(a.T("solo.meta_rival_preset"), func() {
 										rivals := a.metaRivalOptions()
 										ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 											ui.Select(a.SoloMetaRival, rivals).Style(s.Width(s.Fill))
 											if _, isLocal := a.resolveMetaRival(a.SoloMetaRival.Get()); isLocal {
-												ui.Text("Local deck file").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+												ui.Text(a.T("solo.local_deck_file")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 											} else {
-												ui.Text("EDOPBot builds this deck on first use.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+												ui.Text(a.T("solo.bot_first_use")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 											}
 										})
 									})
 								case "AI Auto-Build":
 									formRow(a.T("solo.bot_archetype"), func() {
-										ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder("Archetype...").Style(ctrlW)
+										ui.Combobox(a.SoloBotArchetype, a.DeckAIArchetype.Get()).Placeholder(a.T("solo.archetype_hint")).Style(ctrlW)
 									})
 								case "Random":
-									formRow("Opponent Pool", func() {
-										ui.Text("Randomly picks from your decks & Meta Rivals each match.").Style(ctrlW, s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+									formRow(a.T("solo.opponent_pool"), func() {
+										ui.Text(a.T("solo.random_pool_hint")).Style(ctrlW, s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 									})
 								default:
 									formRow(a.T("solo.bot_deck"), func() {
@@ -302,7 +302,7 @@ func (a *App) renderSoloBotForm() {
 							formRow(a.T("solo.starting_lp"), func() {
 								ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
 									ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Grow(1), s.MinWidth(0))
-									ui.Text("Hand").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.Shrink(0))
+									ui.Text(a.T("solo.hand_label")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.Shrink(0))
 									ui.Select(a.SoloStartHand, []string{"5", "4", "6", "7"}).Style(s.Width(64), s.Shrink(0))
 								})
 							})
@@ -322,7 +322,7 @@ func (a *App) renderSoloBotForm() {
 									ui.Select(a.SoloCore, []string{soloCoreYGO, soloCoreEDO}).Style(s.Width(s.Fill))
 									ui.Dynamic(func() {
 										if a.soloCoreKind() == duel.CoreYGOPro && !duel.HasYGOProCore(a.Root) {
-											ui.Text("Install the DLL and scripts in profiles/ygopro/ or choose EDOPro.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+											ui.Text(a.T("solo.ygopro_core_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 										}
 									})
 								})
@@ -339,10 +339,10 @@ func (a *App) renderSoloBotForm() {
 									})
 								}
 							})
-							formRow("Casual AI", func() {
+							formRow(a.T("solo.casual_ai"), func() {
 								ui.Row().Style(ctrlW, s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Switch(a.SoloCasualAI, "")
-									ui.Text("Remove common hand traps and floodgates").Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+									ui.Text(a.T("solo.casual_ai_hint")).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 								})
 							})
 							formRow(a.T("solo.format_order"), func() {
@@ -359,9 +359,9 @@ func (a *App) renderSoloBotForm() {
 													lbl = "Go Second"
 												}
 												ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-													ui.Text("Deck default: "+data.GoFirstPrefLabel(pref)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+													ui.Text(a.Tf("solo.deck_default_fmt", data.GoFirstPrefLabel(pref))).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 													if a.SoloTurnOrder.Get() != lbl {
-														ui.Button("Apply").Style(s.Padding(1, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+														ui.Button(a.T("common.apply")).Style(s.Padding(1, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
 															a.SoloTurnOrder.Set(lbl)
 														})
 													}
@@ -372,9 +372,9 @@ func (a *App) renderSoloBotForm() {
 									ui.Dynamic(func() {
 										switch a.SoloFormat.Get() {
 										case "goat":
-											ui.Text("GOAT (2005): Master Rule 1 · 1st-turn draw · 1 Field Spell · Ignition Priority").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+											ui.Text(a.T("solo.goat_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 										case "edison":
-											ui.Text("Edison (2010): Master Rule 1 · 1st-turn draw · 1 Field Spell · TCG SEGOC").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+											ui.Text(a.T("solo.edison_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 										}
 									})
 								})
@@ -550,7 +550,7 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 			s.Gap(theme.Sp2),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-				ui.TextInput(a.PuzzleQuery).Placeholder("Search puzzles...").Style(s.Grow(1), s.MinWidth(0))
+				ui.TextInput(a.PuzzleQuery).Placeholder(a.T("solo.search_puzzles")).Style(s.Grow(1), s.MinWidth(0))
 				ui.Dynamic(func() {
 					ui.Select(a.PuzzleCategory, a.PuzzleCategories.Get()).Style(s.Width(132))
 				})
@@ -602,7 +602,7 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 				if len(filtered) == 0 {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp5), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 						ui.Icon(theme.IconSearch).Style(s.Width(20), s.Height(20), s.TextColor(theme.InkMuted))
-						ui.Text("No puzzles found").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("solo.no_puzzles")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 					})
 					return
 				}
@@ -1013,11 +1013,11 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 						s.Padding(theme.Sp3),
 						s.Gap(theme.Sp1),
 					).Children(func() {
-						ui.Text("Opponent Starting Hand").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
-						ui.Text("Switch Bot Source to \"Deck File\" to pick guaranteed cards for the opponent's opening hand.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("solo.opp_start_hand")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("solo.opp_hand_deck_file_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 					})
 				} else {
-					a.renderCustomHandPicker("Opponent Starting Hand", bDeck, a.SoloBotStartHand, 5, 132)
+					a.renderCustomHandPicker(a.T("solo.opp_start_hand"), bDeck, a.SoloBotStartHand, 5, 132)
 				}
 			})
 		})
@@ -1067,7 +1067,7 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				if len(sel) < maxCards && deck != nil && len(deck.Main) > 0 {
-					ui.Text("Fill Random").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.Cursor(s.CursorPointer)).OnClick(func() {
+					ui.Text(a.T("solo.fill_random")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent), s.Cursor(s.CursorPointer)).OnClick(func() {
 						remaining := make([]uint32, 0, len(deck.Main))
 						used := make(map[uint32]int, len(pickedCounts))
 						for k, v := range pickedCounts {
@@ -1095,14 +1095,14 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 					})
 				}
 				if len(sel) > 0 {
-					ui.Text("Clear").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(theme.ColorAccent))).OnClick(func() {
+					ui.Text(a.T("common.clear")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(theme.ColorAccent))).OnClick(func() {
 						sig.Set([]uint32{})
 					})
 				}
 			})
 		})
 		if a.HandTestStartFilter != nil {
-			ui.TextInput(a.HandTestStartFilter).Placeholder("Filter deck cards by name...").Style(s.Width(s.Fill), s.FontSize(theme.TypeXS))
+			ui.TextInput(a.HandTestStartFilter).Placeholder(a.T("solo.filter_deck_cards")).Style(s.Width(s.Fill), s.FontSize(theme.TypeXS))
 		}
 
 		// Selected guaranteed cards strip (click any thumbnail to remove)
@@ -1140,11 +1140,11 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 				}
 			})
 		} else {
-			ui.Text("Click cards below to lock into opening hand (remaining slots draw randomly).").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("solo.lock_hand_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 		}
 
 		if len(groups) == 0 {
-			ui.Text("No main-deck cards found.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("solo.no_main_cards")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 			return
 		}
 
@@ -1223,9 +1223,9 @@ func (a *App) renderHandtrapPresetStrip(sig *ui.Signal[[]uint32], onSelect func(
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("One-Click Handtrap Interruption Presets (Opponent Opening Hand)").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
+			ui.Text(a.T("solo.ht_presets_title")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 			if len(cur) > 0 {
-				ui.Button("Clear").Style(s.Padding(1, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+				ui.Button(a.T("common.clear")).Style(s.Padding(1, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
 					sig.Set([]uint32{})
 				})
 			}

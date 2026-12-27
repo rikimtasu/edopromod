@@ -457,7 +457,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 								renderLegendDot(a.T("card.effect"), psctEffColor)
 							})
 						} else if readerMode {
-							ui.Text("Reader").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+							ui.Text(a.T("card.reader")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 						} else {
 							ui.Text(a.T("card.raw")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 						}
@@ -472,7 +472,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 									a.InspectorRulings.Set(false)
 								}
 							})
-							renderModeChip("Reader", readerMode && !rulingsMode, func() {
+							renderModeChip(a.T("card.reader"), readerMode && !rulingsMode, func() {
 								if a.InspectorReader != nil {
 									a.InspectorReader.Set(true)
 								}
@@ -531,7 +531,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 								})
 							}
 							if pend != "" {
-								ui.Text("PENDULUM: "+pend).Style(s.FontSize(14.5), s.LineHeight(1.45), s.TextColor(framePendulum))
+								ui.Text(a.Tf("card.pendulum_prefix", pend)).Style(s.FontSize(14.5), s.LineHeight(1.45), s.TextColor(framePendulum))
 								ui.Divider()
 							}
 							if mainEff != "" {
@@ -637,7 +637,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 									curRole = data.InferDefaultCardRole(card, db)
 								}
 								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-									ui.Text("Role:").Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									ui.Text(a.T("card.role_prefix")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 									for _, rl := range []data.CardRole{data.RoleStarter, data.RoleExtender, data.RoleHandtrap, data.RoleBoardbreaker, data.RoleGarnet} {
 										r := rl
 										active := curRole == r
@@ -735,7 +735,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 
 							if related := data.FindRelatedCards(db, a.Root, card, 8); len(related) > 0 {
 								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-									ui.Text("RELATED & CO-PLAYED CARDS").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+									ui.Text(a.T("card.related_coplayed")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 									for _, rel := range related {
 										r := rel
 										rCard := r.Card
@@ -1020,7 +1020,7 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 					return
 				}
 				ui.Box().Style(s.Grow(1), s.Height(artH), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text("Click any card to inspect").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
+					ui.Text(a.T("card.click_inspect")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
 				})
 				return
 			}
@@ -1078,7 +1078,7 @@ func (dc *DuelController) renderDuelCardInfoTab(card *data.Card, fc *duel.FieldC
 	a := dc.App
 	if card == nil {
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Sp3)).Children(func() {
-			ui.Text("Click any card to inspect").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
+			ui.Text(dc.App.T("card.click_inspect")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextDim))
 		})
 		return
 	}

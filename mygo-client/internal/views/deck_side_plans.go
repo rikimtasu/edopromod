@@ -45,12 +45,12 @@ func (a *App) renderSidePlansModal() {
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("Side Deck Matchup Plans").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text("Save Going 1st / Going 2nd side-in & side-out presets for "+deckName).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("side.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(a.Tf("side.subtitle_fmt", deckName)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 					if d != nil && len(d.Side) > 0 {
-						ui.PrimaryButton("Auto-Gen Plans").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.PrimaryButton(a.T("side.auto_gen")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							autoPlans := data.AutoGenerateSidePlans(d, db, data.LoadDeckRoles(a.Root, deckName))
 							if len(autoPlans) == 0 {
 								a.ShowToast("Need cards in both Main and Side Deck")
@@ -65,14 +65,14 @@ func (a *App) renderSidePlansModal() {
 							a.ShowToast(fmt.Sprintf("Generated %d Side Plan(s)", len(autoPlans)))
 						})
 					}
-					ui.Button("Close").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.SidePlansOpen.Set(false)
 					})
 				})
 			})
 
 			if d == nil {
-				ui.Text("Load a deck first to manage Side Deck matchup plans.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("side.load_first")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 				return
 			}
 
@@ -92,7 +92,7 @@ func (a *App) renderSidePlansModal() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 					// Saved Plans List
 					if len(plans) == 0 {
-						ui.Text("No matchup plans saved for this deck yet. Create one below!").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("side.empty")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 					} else {
 						for _, pl := range plans {
 							plan := pl
@@ -120,7 +120,7 @@ func (a *App) renderSidePlansModal() {
 										ui.Text(fmt.Sprintf("%d-for-%d swap", len(plan.SideOut), len(plan.SideIn))).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 									})
 									ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-										ui.PrimaryButton("Apply Swap").Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.PrimaryButton(a.T("side.apply_swap")).Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.pushDeckUndo()
 											n, err := data.ApplySidePlan(d, db, plan)
 											if err != nil {
@@ -132,7 +132,7 @@ func (a *App) renderSidePlansModal() {
 											a.Audio.PlaySFX(audio.SFXShuffle)
 											a.ShowToast(fmt.Sprintf("Applied %s (%d cards swapped)", plan.Name, n))
 										})
-										ui.Button("Delete").Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.delete")).Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 											store.DeletePlan(deckName, plan.ID)
 											_ = data.SaveSidePlans(a.Root, store)
 											a.SidePlansRev.Set(a.SidePlansRev.Get() + 1)
@@ -163,9 +163,9 @@ func (a *App) renderSidePlansModal() {
 						s.Padding(theme.Sp3),
 						s.Gap(8),
 					).Children(func() {
-						ui.Text("New Matchup Plan").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(a.T("side.new_plan")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
-							ui.TextInput(a.SidePlanDraftName).Placeholder("e.g. vs Tenpai (Go 1st)").Style(s.Grow(1), s.MinWidth(180))
+							ui.TextInput(a.SidePlanDraftName).Placeholder(a.T("side.name_hint")).Style(s.Grow(1), s.MinWidth(180))
 							go1 := a.SidePlanDraftGoFirst.Get()
 							lbl := "Go 1st"
 							if !go1 {
@@ -176,7 +176,7 @@ func (a *App) renderSidePlansModal() {
 							})
 							outList := a.SidePlanDraftOut.Get()
 							inList := a.SidePlanDraftIn.Get()
-							ui.PrimaryButton(fmt.Sprintf("Save Plan (%d/%d)", len(outList), len(inList))).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.PrimaryButton(a.Tf("side.save_plan_fmt", len(outList), len(inList))).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 								if len(outList) == 0 || len(outList) != len(inList) {
 									a.ShowToast("Select an equal number of Side-Out and Side-In cards first")
 									return
@@ -281,7 +281,7 @@ func (a *App) renderSidePlansModal() {
 							})
 						}
 						if len(outList) > 0 || len(inList) > 0 {
-							ui.Button("Clear Selection").Style(s.Padding(2, 8), s.FontSize(10)).OnClick(func() {
+							ui.Button(a.T("side.clear_sel")).Style(s.Padding(2, 8), s.FontSize(10)).OnClick(func() {
 								a.SidePlanDraftOut.Set(nil)
 								a.SidePlanDraftIn.Set(nil)
 							})

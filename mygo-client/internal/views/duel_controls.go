@@ -1,6 +1,8 @@
 package views
 
 import (
+	"fmt"
+
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
@@ -15,18 +17,21 @@ func (dc *DuelController) renderPositionChoices(pr duel.Prompt) {
 	h := min32(w-24, 136)
 	ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(min32(410, sz.Height-144))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10), s.Justify(s.Center)).Children(func() {
+			posIdx := 0
 			for _, opt := range []struct {
 				pos  uint32
 				name string
 			}{
 				{duel.PosFaceUpAttack, dc.App.T("duel.pos_atk")},
-				{duel.PosFaceDownAttack, "Face-Down Attack"},
+				{duel.PosFaceDownAttack, dc.App.T("duel.pos_fd_atk")},
 				{duel.PosFaceUpDefense, dc.App.T("duel.pos_def")},
 				{duel.PosFaceDownDefense, dc.App.T("duel.pos_set")},
 			} {
 				if uint32(pr.PosMask)&opt.pos == 0 {
 					continue
 				}
+				posIdx++
+				keyNum := posIdx
 				bm := dc.App.Art.CardBack()
 				if opt.pos&duel.PosFaceUp != 0 && pr.EffectCode != 0 {
 					bm = dc.App.Art.Get(pr.EffectCode)
@@ -38,7 +43,12 @@ func (dc *DuelController) renderPositionChoices(pr duel.Prompt) {
 				ui.Column().Style(s.Width(w), s.Align(s.Center), s.Gap(8), s.Padding(10, 5), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(accent.Alpha(0.48)), s.Radius(10), s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(accent))).OnClick(func() {
 					dc.Session.SendInt(int32(opt.pos))
 				}).Children(func() {
-					ui.Image(bm).Fit(ui.Contain).Style(s.Width(h*59/86), s.Height(h), s.Rotate(rotation), s.Radius(4))
+					ui.Box().Style(s.Direction(s.Stacked)).Children(func() {
+						ui.Image(bm).Fit(ui.Contain).Style(s.Width(h*59/86), s.Height(h), s.Rotate(rotation), s.Radius(4))
+						ui.Box().Style(s.Position(s.Absolute), s.Top(3), s.Left(3)).Children(func() {
+							renderKeycapBadge(fmt.Sprintf("%d", keyNum), accent)
+						})
+					})
 					ui.Text(opt.name).Style(s.FontSize(12), s.TextColor(accent), s.FontWeight(s.Bold), s.TextAlign(s.Center))
 				})
 			}
@@ -48,7 +58,7 @@ func (dc *DuelController) renderPositionChoices(pr duel.Prompt) {
 
 // Keep the choice independent of the board preset, including on compact screens.
 func (a *App) renderHandArrangement() {
-	a.duelChoicePair(a.SetFanHands, "Straight", "Fan")
+	a.duelChoicePair(a.SetFanHands, a.T("duel.hand_straight"), a.T("duel.hand_fan"))
 }
 
 func (a *App) duelChoicePair(value *ui.Signal[bool], off, on string) {
@@ -117,9 +127,9 @@ func (a *App) matchToggle(label string, value *ui.Signal[bool], invert bool) {
 	matchSettingRow(label, func() {
 		ui.Dynamic(func() {
 			on := value.Get() != invert
-			text, fg, bg := "Off", theme.TextSecondary, theme.ColorSurfaceRaised
+			text, fg, bg := a.T("common.off"), theme.TextSecondary, theme.ColorSurfaceRaised
 			if on {
-				text, fg, bg = "On", theme.DuelEmerald, theme.DuelEmerald.Alpha(0.13)
+				text, fg, bg = a.T("common.on"), theme.DuelEmerald, theme.DuelEmerald.Alpha(0.13)
 			}
 			ui.Button(text).Style(s.Width(62), s.Padding(5, 8), s.FontSize(12), s.Radius(7), s.Background(bg), s.TextColor(fg), s.BorderColor(fg.Alpha(0.35)), s.Hover(s.BorderColor(fg))).OnClick(func() {
 				value.Set(!value.Get())

@@ -84,9 +84,9 @@ func (a *App) renderEscMenuModal() {
 		unfinished := inMatch && a.IsDuelUnfinished != nil && a.IsDuelUnfinished()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			title := "Menu"
+			title := a.T("esc.menu")
 			if inMatch {
-				title = "Match Paused"
+				title = a.T("esc.paused")
 			}
 			ui.Text(title).Style(
 				s.FontSize(17),
@@ -107,11 +107,11 @@ func (a *App) renderEscMenuModal() {
 
 		ui.Divider()
 
-		ui.PrimaryButton("Resume").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+		ui.PrimaryButton(a.T("esc.resume")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 			a.EscMenuOpen.Set(false)
 		})
 
-		ui.Button("Settings").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+		ui.Button(a.T("nav.settings")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 			a.EscMenuOpen.Set(false)
 			if inMatch && a.FullSettingsOpen != nil {
 				a.FullSettingsOpen.Set(true)
@@ -121,7 +121,7 @@ func (a *App) renderEscMenuModal() {
 		})
 
 		if inMatch && a.OnOpenDuelSettings != nil {
-			ui.Button("Quick Match Settings").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+			ui.Button(a.T("esc.quick_match_settings")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 				a.EscMenuOpen.Set(false)
 				a.OnOpenDuelSettings()
 			})
@@ -129,18 +129,18 @@ func (a *App) renderEscMenuModal() {
 
 		if inMatch {
 			if a.CanRetrySameHand != nil && a.CanRetrySameHand() && a.OnRetrySameHand != nil {
-				ui.Button("Retry Same Hand").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+				ui.Button(a.T("esc.retry_same_hand")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 					a.EscMenuOpen.Set(false)
 					a.OnRetrySameHand()
 				})
 			}
 			if unfinished && a.OnSurrenderDuel != nil {
-				ui.Button("Surrender Match").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+				ui.Button(a.T("esc.surrender_match")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 					a.EscMenuOpen.Set(false)
 					a.OnSurrenderDuel()
 				})
 			}
-			ui.Button("Exit Match").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+			ui.Button(a.T("esc.exit_match")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 				a.EscMenuOpen.Set(false)
 				if a.OnExitDuel != nil {
 					a.OnExitDuel(false)
@@ -152,7 +152,7 @@ func (a *App) renderEscMenuModal() {
 		}
 
 		if a.ActiveTab.Get() != TabHome || inMatch {
-			ui.Button("Return to Main Menu").Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
+			ui.Button(a.T("esc.return_main_menu")).Style(s.Width(s.Fill), s.Padding(8, 14)).OnClick(func() {
 				a.EscMenuOpen.Set(false)
 				if inMatch && a.OnExitDuel != nil {
 					a.OnExitDuel(true)
@@ -164,7 +164,7 @@ func (a *App) renderEscMenuModal() {
 
 		if a.Exit != nil {
 			ui.Divider()
-			ui.Button("Exit Game").Style(
+			ui.Button(a.T("esc.exit_game")).Style(
 				s.Width(s.Fill),
 				s.Padding(8, 14),
 				s.TextColor(theme.StatusCrimson),

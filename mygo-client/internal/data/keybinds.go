@@ -23,10 +23,12 @@ const (
 	ActionDeckTestHand    KeybindAction = "deck.test_hand"
 	ActionDeckExportPNG   KeybindAction = "deck.export_png"
 
-	ActionDuelChainCycle   KeybindAction = "duel.chain_cycle"
-	ActionDuelReplayPlay   KeybindAction = "duel.replay_play"
-	ActionDuelReplayStep   KeybindAction = "duel.replay_step"
-	ActionDuelReplayRewind KeybindAction = "duel.replay_rewind"
+	ActionDuelChainCycle    KeybindAction = "duel.chain_cycle"
+	ActionDuelPromptAccept  KeybindAction = "duel.prompt_accept"
+	ActionDuelPromptDecline KeybindAction = "duel.prompt_decline"
+	ActionDuelReplayPlay    KeybindAction = "duel.replay_play"
+	ActionDuelReplayStep    KeybindAction = "duel.replay_step"
+	ActionDuelReplayRewind  KeybindAction = "duel.replay_rewind"
 
 	ActionGlobalShortcuts KeybindAction = "global.shortcuts"
 )
@@ -101,6 +103,8 @@ func DefaultKeybindDefs() []KeybindActionDef {
 		{ID: ActionDeckTestHand, Group: "deck", LabelKey: "deck.test_hand", Default: KeyBinding{Ctrl: true, Key: "T"}},
 		{ID: ActionDeckExportPNG, Group: "deck", LabelKey: "deck.export_png", Default: KeyBinding{Ctrl: true, Key: "E"}},
 
+		{ID: ActionDuelPromptAccept, Group: "duel", LabelKey: "shortcuts.prompt_accept", Default: KeyBinding{Key: "Space"}},
+		{ID: ActionDuelPromptDecline, Group: "duel", LabelKey: "shortcuts.prompt_decline", Default: KeyBinding{Key: "Backspace"}},
 		{ID: ActionDuelChainCycle, Group: "duel", LabelKey: "shortcuts.chain_cycle", Default: KeyBinding{Key: "C"}},
 		{ID: ActionDuelReplayPlay, Group: "duel", LabelKey: "shortcuts.replay_play", Default: KeyBinding{Key: "Space"}},
 		{ID: ActionDuelReplayStep, Group: "duel", LabelKey: "shortcuts.replay_step", Default: KeyBinding{Key: "Right"}},
@@ -121,7 +125,7 @@ func ValidKeyNames() []string {
 	}
 	keys = append(keys,
 		"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-		"Space", "Left", "Right", "Up", "Down", "Tab", "Enter", "Escape",
+		"Space", "Enter", "Backspace", "Left", "Right", "Up", "Down", "Tab", "Escape",
 	)
 	return keys
 }
@@ -225,6 +229,14 @@ func (s *KeybindStore) FindConflict(action KeybindAction, kb KeyBinding) Keybind
 		// Deck and Duel shortcuts don't conflict with each other; Global conflicts with both.
 		if d.Group != targetDef.Group && d.Group != "global" && targetDef.Group != "global" {
 			continue
+		}
+		// Replay-only controls and live-duel controls never execute in the same mode.
+		if d.Group == "duel" && targetDef.Group == "duel" {
+			dReplay := strings.HasPrefix(string(d.ID), "duel.replay_")
+			tReplay := strings.HasPrefix(string(targetDef.ID), "duel.replay_")
+			if dReplay != tReplay {
+				continue
+			}
 		}
 		if s.Get(d.ID).Equals(kb) {
 			return d.ID

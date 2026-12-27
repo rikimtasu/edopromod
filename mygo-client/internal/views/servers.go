@@ -17,9 +17,10 @@ func (a *App) renderServers() {
 	ui.Dynamic(func() {
 		compact := ui.Current().Size().Get().Width < 940
 		if compact {
-			// Mobile 390px: Server selector strip on top + wrapped toolbar + clean 2-line room cards
+			// Mobile 390px: Server selector strip on top + Quick Match + wrapped toolbar + clean 2-line room cards
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 				a.renderCompactServerBar()
+				a.renderQuickMatchBar(true)
 				a.renderRoomsToolbar(true)
 				a.renderRoomsList(true)
 			})
@@ -135,6 +136,7 @@ func (a *App) renderServers() {
 			})
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
+				a.renderQuickMatchBar(false)
 				a.renderRoomsToolbar(false)
 				a.renderRoomsList(ui.Current().Size().Get().Width < 1190)
 			})
@@ -186,7 +188,7 @@ func (a *App) renderCompactServerBar() {
 				if srv.Online {
 					ui.Text(fmt.Sprintf("%d ms", srv.PingMs)).Style(s.FontSize(12), s.TextColor(theme.StatusEmerald))
 				} else if srv.PingMs < 0 {
-					ui.Text("Offline").Style(s.FontSize(12), s.TextColor(theme.StatusCrimson))
+					ui.Text(a.T("servers.offline")).Style(s.FontSize(12), s.TextColor(theme.StatusCrimson))
 				}
 			}
 		})
@@ -255,7 +257,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 				ui.Button(a.T("common.refresh")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeSM)).OnClick(func() {
 					a.refreshSelectedServer()
 				})
-				ui.Button("Filters").Style(s.Padding(4, 8), s.FontSize(theme.TypeSM)).OnClick(func() { a.RoomFiltersOpen.Set(!a.RoomFiltersOpen.Get()) })
+				ui.Button(a.T("servers.filters")).Style(s.Padding(4, 8), s.FontSize(theme.TypeSM)).OnClick(func() { a.RoomFiltersOpen.Set(!a.RoomFiltersOpen.Get()) })
 				return
 			}
 
@@ -347,7 +349,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 					).OnClick(func() {
 						a.CustomRoomPass.Set("")
 					}).Children(func() {
-						ui.Text("Clear").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("common.clear")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 					})
 				}
 			})
@@ -471,9 +473,9 @@ func (a *App) renderRoomsList(compact bool) {
 				}
 				if msg := a.RoomError.Get(); msg != "" {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.Text("Could not load rooms").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("servers.load_error")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						ui.Text(msg).Style(s.FontSize(12), s.TextColor(theme.InkSecondary), s.MaxLines(3))
-						ui.Button("Retry").OnClick(a.refreshSelectedServer)
+						ui.Button(a.T("common.retry")).OnClick(a.refreshSelectedServer)
 					})
 					return
 				}
@@ -517,8 +519,8 @@ func (a *App) renderRoomsList(compact bool) {
 						if len(rooms) == 0 {
 							ui.Text(a.T("servers.no_rooms")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkSecondary))
 						} else {
-							ui.Text("No rooms match your filters").Style(s.FontSize(14), s.TextColor(theme.InkSecondary))
-							ui.Button("Show all rooms").OnClick(func() {
+							ui.Text(a.T("servers.no_match_filters")).Style(s.FontSize(14), s.TextColor(theme.InkSecondary))
+							ui.Button(a.T("servers.show_all_rooms")).OnClick(func() {
 								a.RoomFilter.Set("")
 								a.RoomRelayOnly.Set(false)
 								a.RoomAllowedFilter.Set("All Cards")
@@ -881,12 +883,12 @@ const (
 func (a *App) startLocalRoom() {
 	port, err := strconv.Atoi(strings.TrimSpace(a.HostPort.Get()))
 	if err != nil || port < 1 || port > 65535 {
-		a.ShowToast("Enter a TCP port from 1 to 65535.")
+		a.ShowToast(a.T("servers.err_port"))
 		return
 	}
 	list := a.LocalRoomBanlist.Get()
 	if a.GetDBForProfile(data.DBProfileYGOPro).FindBanlist(list) == nil {
-		a.ShowToast("Select an installed YGOPro banlist.")
+		a.ShowToast(a.T("servers.err_banlist"))
 		return
 	}
 	opts := &duel.HostedRoomOptions{Port: port, Password: a.HostPass.Get(), Banlist: list, Single: a.LocalRoomMode.Get() == "Single (Bo1)", Public: true}
@@ -911,8 +913,8 @@ func (a *App) renderLocalRoomForm() {
 		})
 		formRow(a.T("direct.port"), func() { ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(125)) })
 		formRow(a.T("host.password"), func() { ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(s.Width(240)) })
-		ui.Text("OCG · Master Rule 5 · 8,000 LP · 180 seconds").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
-		ui.Text("Opens a TCP port on this PC until you leave. Guests join via Direct IP with YGOPro enabled. Internet play requires a reachable port or a shared VPN.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+		ui.Text(a.T("servers.local_host_summary")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+		ui.Text(a.T("servers.local_host_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
 			ui.Button(a.T("common.cancel")).OnClick(func() { a.HostOpen.Set(false) })
 			ui.PrimaryButton(a.T("host.create_room")).OnClick(a.startLocalRoom)
@@ -1025,7 +1027,7 @@ func (a *App) renderHostRoomModal() {
 					return
 				}
 				if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
-					ui.Text("SrvPro chooses its own banlist. For an exact dated list, host on this PC.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+					ui.Text(a.T("servers.srvpro_banlist_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 				}
 				// Quick-Host Presets strip (Built-in + User-saved custom profiles)
 				ui.Column().Style(
@@ -1120,31 +1122,31 @@ func (a *App) renderHostRoomModal() {
 							case "deck":
 								// EDOPro Deck Options tab
 								ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-									ui.Checkbox(a.HostNoShuffle, "Don't shuffle Deck")
-									ui.Checkbox(a.HostNoCheck, "Don't check Deck contents")
-									ui.Checkbox(a.HostNoCheckSize, "Don't check Deck size")
+									ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
+									ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
+									ui.Checkbox(a.HostNoCheckSize, a.T("host.no_check_size"))
 								})
 								ui.Dynamic(func() {
 									if a.HostNoCheckSize.Get() {
-										ui.Text("Deck size limits disabled (0–999)").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										ui.Text(a.T("servers.deck_limits_disabled")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 										return
 									}
-									formRow("Minimum Main Deck size", func() {
+									formRow(a.T("servers.min_main"), func() {
 										ui.TextInput(a.HostMainMin).Placeholder("40").Style(s.Width(96))
 									})
-									formRow("Maximum Main Deck size", func() {
+									formRow(a.T("servers.max_main"), func() {
 										ui.TextInput(a.HostMainMax).Placeholder("60").Style(s.Width(96))
 									})
-									formRow("Minimum Extra Deck size", func() {
+									formRow(a.T("servers.min_extra"), func() {
 										ui.TextInput(a.HostExtraMin).Placeholder("0").Style(s.Width(96))
 									})
-									formRow("Maximum Extra Deck size", func() {
+									formRow(a.T("servers.max_extra"), func() {
 										ui.TextInput(a.HostExtraMax).Placeholder("15").Style(s.Width(96))
 									})
-									formRow("Minimum Side Deck size", func() {
+									formRow(a.T("servers.min_side"), func() {
 										ui.TextInput(a.HostSideMin).Placeholder("0").Style(s.Width(96))
 									})
-									formRow("Maximum Side Deck size", func() {
+									formRow(a.T("servers.max_side"), func() {
 										ui.TextInput(a.HostSideMax).Placeholder("15").Style(s.Width(96))
 									})
 								})
@@ -1233,7 +1235,7 @@ func (a *App) renderHostRoomModal() {
 											lists = []string{"N/A (Unlimited)"}
 										}
 										if srv, ok := a.selectedServerConfig(); ok && srv.IsSrvPro() {
-											ui.Text("Server default").Style(s.TextColor(theme.InkSecondary))
+											ui.Text(a.T("servers.server_default")).Style(s.TextColor(theme.InkSecondary))
 										} else {
 											ui.Select(a.HostBanlist, lists).Style(ctrlW)
 										}
@@ -1260,13 +1262,13 @@ func (a *App) renderHostRoomModal() {
 								})
 								formRow(a.T("host.deck_rules"), func() {
 									ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
-										ui.Checkbox(a.HostNoShuffle, "Don't shuffle Deck")
-										ui.Checkbox(a.HostTCGSegoc, "TCG SEGOC Rulings")
-										ui.Checkbox(a.HostNoCheck, "Don't check Deck contents")
-										ui.Checkbox(a.HostNoCheckSize, "Don't check Deck size")
+										ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
+										ui.Checkbox(a.HostTCGSegoc, "TCG SEGOC")
+										ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
+										ui.Checkbox(a.HostNoCheckSize, a.T("host.no_check_size"))
 									})
 								})
-								formRow("Starting LP & Port", func() {
+								formRow(a.T("servers.lp_and_port"), func() {
 									ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
 										ui.Combobox(a.HostLP, []string{"8000", "4000", "16000"}).Placeholder("8000").Style(s.Grow(1), s.MinWidth(0))
 										ui.TextInput(a.HostPort).Placeholder("7911").Style(s.Width(76))
@@ -1279,17 +1281,17 @@ func (a *App) renderHostRoomModal() {
 										ui.TextInput(a.HostTime).Placeholder("180").Style(s.Grow(1), s.MinWidth(0))
 									})
 								})
-								formRow("Notes & Password", func() {
+								formRow(a.T("servers.notes_and_pass"), func() {
 									ui.Row().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 										ui.TextInput(a.HostNotes).Placeholder(a.T("host.notes_hint")).Style(s.Grow(1), s.MinWidth(0))
 										ui.TextInput(a.HostPass).Placeholder(a.T("host.optional")).Style(s.Width(96))
 									})
 								})
-								formRow("Extra Rules", func() {
+								formRow(a.T("servers.extra_rules"), func() {
 									ui.Row().Style(ctrlW, s.Gap(theme.Sp2), s.Align(s.Center)).Children(func() {
-										extraLabel := "Configure Extra Rules"
+										extraLabel := a.T("servers.config_extra_rules")
 										if er := a.HostExtraRules.Get(); er != 0 {
-											extraLabel = fmt.Sprintf("Extra Rules (0x%X)", er)
+											extraLabel = fmt.Sprintf("%s (0x%X)", a.T("servers.extra_rules"), er)
 										}
 										ui.Button(extraLabel).Style(s.Width(s.Fill), s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.HostExtraRulesOpen.Set(!a.HostExtraRulesOpen.Get())
@@ -1307,7 +1309,7 @@ func (a *App) renderHostRoomModal() {
 										s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 										s.Radius(6), s.Padding(theme.Sp2), s.Gap(4),
 									).Children(func() {
-										ui.Text("Extra Rules").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+										ui.Text(a.T("servers.extra_rules")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 										ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 											for _, opt := range data.ExtraRuleOptions() {
 												o := opt
@@ -1406,7 +1408,7 @@ func (a *App) currentDirectEntry(name string) data.DirectServerEntry {
 
 func (a *App) validDirectEntry(e data.DirectServerEntry) bool {
 	if strings.TrimSpace(e.Host) == "" || e.Port < 1 || e.Port > 65535 {
-		a.ShowToast("Enter a host and a port from 1 to 65535.")
+		a.ShowToast(a.T("servers.err_host_port"))
 		return false
 	}
 	return true

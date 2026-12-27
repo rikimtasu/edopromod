@@ -173,7 +173,7 @@ func (a *App) renderDeckNotesModal() {
 										ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 											if hasSwaps && curDeck != nil {
 												planCopy := mu
-												ui.PrimaryButton("Apply to Deck").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+												ui.PrimaryButton(a.T("deck.ai_apply")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 													d := a.CurrentDeck.Get()
 													if d == nil {
 														return
@@ -259,7 +259,7 @@ func (a *App) renderDeckNotesModal() {
 										ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 											ui.Text(fmt.Sprintf("Quick Swap Builder (+%d in / -%d out)", len(inCards), len(outCards))).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(balCol))
 											if len(inCards) > 0 || len(outCards) > 0 {
-												ui.Button("Clear Swaps").Style(s.Padding(2, 7), s.FontSize(9.5)).OnClick(func() {
+												ui.Button(a.T("notes.clear_swaps")).Style(s.Padding(2, 7), s.FontSize(9.5)).OnClick(func() {
 													a.NoteNewSideInCards.Set(nil)
 													a.NoteNewSideOutCards.Set(nil)
 													a.NoteNewSideIn.Set("")
@@ -271,7 +271,7 @@ func (a *App) renderDeckNotesModal() {
 										// Side Deck cards -> click to add to + Side In
 										if len(curDeck.Side) > 0 {
 											sideOrder, sideMax := uniqueDeckPool(curDeck.Side)
-											ui.Text("Click Side Deck card to + Side In:").Style(s.FontSize(9.5), s.TextColor(colIn))
+											ui.Text(a.T("notes.click_side_in")).Style(s.FontSize(9.5), s.TextColor(colIn))
 											ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 												for _, cid := range sideOrder {
 													id := cid
@@ -320,7 +320,7 @@ func (a *App) renderDeckNotesModal() {
 										// Main Deck cards -> click to add to - Side Out
 										if len(curDeck.Main) > 0 {
 											mainOrder, mainMax := uniqueDeckPool(curDeck.Main)
-											ui.Text("Click Main Deck card to - Side Out:").Style(s.FontSize(9.5), s.TextColor(colOut))
+											ui.Text(a.T("notes.click_side_out")).Style(s.FontSize(9.5), s.TextColor(colOut))
 											ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 												for _, cid := range mainOrder {
 													id := cid

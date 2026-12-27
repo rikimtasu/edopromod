@@ -46,7 +46,7 @@ func (dc *DuelController) renderChat(st *duel.DuelState, title string) {
 				ui.Text(m.Sender).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(col), s.SingleLine(true))
 				ui.Text(m.Text).Style(s.FontSize(13), s.LineHeight(1.28), s.TextColor(theme.ColorInk))
 				if m.Failed {
-					ui.Text("Not sent · Connection error").Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))
+					ui.Text(dc.App.T("duel.chat_not_sent")).Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))
 				}
 			})
 		}).EstimatedRowHeight(46).FollowEnd().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))

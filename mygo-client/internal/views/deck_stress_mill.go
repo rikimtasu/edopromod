@@ -27,8 +27,8 @@ func (a *App) renderBatchHandtrapStressSection(d *data.Deck, db *data.CardDB) {
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text("Batch Handtrap Stress-Test (1,000 Hands)").Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-				ui.Text("Monte Carlo resilience against 1 HT, 2 HTs, Maxx \"C\" / Fuwalos, Nibiru & Droll").Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("odds.stress_title")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+				ui.Text(a.T("odds.stress_desc")).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Dynamic(func() {
@@ -44,7 +44,7 @@ func (a *App) renderBatchHandtrapStressSection(d *data.Deck, db *data.CardDB) {
 						a.StressReport.Set(&rep)
 					})
 				})
-				ui.PrimaryButton("Run 1,000-Hand Stress Test").Style(s.Padding(4, 10), s.FontSize(10), s.FontWeight(s.Semibold)).OnClick(func() {
+				ui.PrimaryButton(a.T("odds.stress_run")).Style(s.Padding(4, 10), s.FontSize(10), s.FontWeight(s.Semibold)).OnClick(func() {
 					rep := data.RunBatchHandtrapStressTestWithRoles(d, db, data.LoadDeckRoles(a.Root, d.Name), 1000, a.StressGoSecond.Get(), 0)
 					a.StressReport.Set(&rep)
 				})
@@ -140,7 +140,7 @@ func (a *App) renderRNGMillMathSection(d *data.Deck) {
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text("RNG Mill & Excavate Math").Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#B48EAD")))
+				ui.Text(a.T("odds.mill_title")).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#B48EAD")))
 				ui.Text(fmt.Sprintf("Exact hypergeometric mill odds on your %d-card Main Deck", deckSize)).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
 			})
 			// Quick mill presets
@@ -191,7 +191,7 @@ func (a *App) renderRNGMillMathSection(d *data.Deck) {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(10)).Children(func() {
 				// Target Copies Stepper
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Text("Targets in Deck:").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("odds.mill_targets")).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 					ui.Button("-").Style(s.Padding(2, 7), s.FontSize(10)).OnClick(func() {
 						if targets > 1 {
 							a.MillTargets.Set(targets - 1)
@@ -206,7 +206,7 @@ func (a *App) renderRNGMillMathSection(d *data.Deck) {
 				})
 				// Mill Count Stepper
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Text("Mill / Excavate:").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("odds.mill_count")).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 					ui.Button("-").Style(s.Padding(2, 7), s.FontSize(10)).OnClick(func() {
 						if mills > 1 {
 							a.MillCount.Set(mills - 1)

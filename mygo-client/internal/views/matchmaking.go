@@ -1,0 +1,395 @@
+package views
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
+	"edopromod/mygo-client/internal/theme"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) quickMatchPingLabel(maxPing int) string {
+	if maxPing <= 0 {
+		return a.T("qm.ping_any")
+	}
+	return a.Tf("qm.ping_cap_fmt", maxPing)
+}
+
+func (a *App) quickMatchServerLabel(name string, srvs []data.ServerConfig) string {
+	if name == "" || name == data.MatchServerAny {
+		return a.T("qm.server_any")
+	}
+	for _, sv := range srvs {
+		if sv.Name == name {
+			if sv.Online && sv.PingMs >= 0 {
+				return fmt.Sprintf("%s (%dms)", sv.Name, sv.PingMs)
+			}
+			if sv.PingMs < 0 {
+				return fmt.Sprintf("%s (%s)", sv.Name, a.T("servers.offline"))
+			}
+			return sv.Name
+		}
+	}
+	return name
+}
+
+func (a *App) renderQuickMatchBar(compact bool) {
+	padH := theme.Sp4
+	if compact {
+		padH = theme.Sp3
+	}
+	ui.Dynamic(func() {
+		_ = a.SetUILang.Get()
+		srvs := a.Servers.Get()
+		searching := a.QuickMatchSearching.Get()
+		status := a.QuickMatchStatus.Get()
+		curServer := a.QuickMatchServer.Get()
+		curPing := a.QuickMatchMaxPing.Get()
+
+		// Build server dropdown labels + reverse map to ServerConfig.Name
+		serverLabels := make([]string, 0, len(srvs)+1)
+		labelToName := make(map[string]string, len(srvs)+1)
+		anyLbl := a.T("qm.server_any")
+		serverLabels = append(serverLabels, anyLbl)
+		labelToName[anyLbl] = data.MatchServerAny
+		curServerLbl := anyLbl
+		for _, sv := range srvs {
+			lbl := a.quickMatchServerLabel(sv.Name, srvs)
+			serverLabels = append(serverLabels, lbl)
+			labelToName[lbl] = sv.Name
+			if strings.EqualFold(curServer, sv.Name) {
+				curServerLbl = lbl
+			}
+		}
+		serverPickerSig := ui.NewSignal(curServerLbl)
+		ui.Effect(func() {
+			picked := serverPickerSig.Get()
+			if mapped, ok := labelToName[picked]; ok && mapped != a.QuickMatchServer.Peek() {
+				a.QuickMatchServer.Set(mapped)
+			}
+		})
+
+		// Build ping range dropdown labels + reverse map to MaxPingMs
+		pingCaps := data.MatchmakingPingCaps()
+		pingLabels := make([]string, 0, len(pingCaps))
+		pingToMs := make(map[string]int, len(pingCaps))
+		curPingLbl := a.quickMatchPingLabel(curPing)
+		for _, ms := range pingCaps {
+			lbl := a.quickMatchPingLabel(ms)
+			pingLabels = append(pingLabels, lbl)
+			pingToMs[lbl] = ms
+		}
+		pingPickerSig := ui.NewSignal(curPingLbl)
+		ui.Effect(func() {
+			picked := pingPickerSig.Get()
+			if ms, ok := pingToMs[picked]; ok && ms != a.QuickMatchMaxPing.Peek() {
+				a.QuickMatchMaxPing.Set(ms)
+			}
+		})
+
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Shrink(0),
+			s.Background(theme.AccentSubtle.Alpha(0.32)),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.AccentBorder),
+			s.Padding(theme.Sp2, padH),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						ui.Icon(theme.IconGlobe).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorAccentBright))
+						ui.Text(a.T("qm.title")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+					})
+					ui.Select(a.QuickMatchFormat, data.MatchmakingFormats()).Style(s.Width(96))
+					ui.Select(a.QuickMatchMode, data.MatchmakingModes()).Style(s.Width(122))
+					ui.Select(serverPickerSig, serverLabels).Style(s.Width(190))
+					ui.Select(pingPickerSig, pingLabels).Style(s.Width(104))
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+					if searching {
+						ui.Button(a.T("common.cancel")).Style(
+							s.Padding(theme.Sp1, theme.Sp3),
+							s.FontSize(theme.TypeSM),
+							s.BorderColor(theme.StatusCrimson.Alpha(0.65)),
+							s.TextColor(theme.StatusCrimson),
+						).OnClick(func() {
+							a.cancelQuickMatchSearch()
+						})
+					} else {
+						ui.PrimaryButton(a.T("qm.find_match")).Style(
+							s.Padding(theme.Sp1, theme.Sp4),
+							s.FontSize(theme.TypeSM),
+							s.FontWeight(s.Bold),
+						).OnClick(func() {
+							a.startQuickMatch(nil)
+						})
+					}
+				})
+			})
+			if status != "" {
+				ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+			}
+		})
+	})
+}
+
+func (a *App) cancelQuickMatchSearch() {
+	if a.cancelQuickMatch != nil {
+		a.cancelQuickMatch()
+		a.cancelQuickMatch = nil
+	}
+	a.quickMatchSeq++
+	a.QuickMatchSearching.Set(false)
+	a.QuickMatchStatus.Set("")
+}
+
+func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
+	if a.cancelQuickMatch != nil {
+		a.cancelQuickMatch()
+		a.cancelQuickMatch = nil
+	}
+	deck := a.CurrentDeck.Get()
+	if deck == nil || len(deck.Main) < 40 {
+		a.ShowToast(a.T("qm.err_deck_empty"))
+		return
+	}
+
+	req := data.MatchmakingRequest{
+		Format:     a.QuickMatchFormat.Get(),
+		Mode:       a.QuickMatchMode.Get(),
+		ServerName: a.QuickMatchServer.Get(),
+		MaxPingMs:  a.QuickMatchMaxPing.Get(),
+		AutoReady:  true,
+	}
+	if overrideReq != nil {
+		req = *overrideReq
+		req.AutoReady = true
+	}
+	req = req.Normalized()
+
+	a.quickMatchSeq++
+	seq := a.quickMatchSeq
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	a.cancelQuickMatch = cancel
+	a.QuickMatchSearching.Set(true)
+	a.QuickMatchStatus.Set(a.T("qm.status_probing"))
+
+	serversSnapshot := append([]data.ServerConfig(nil), a.Servers.Get()...)
+	nick := a.SetNickname.Get()
+	deckCopy := deck.Clone()
+
+	go func() {
+		defer cancel()
+		stillActive := func() bool {
+			return ctx.Err() == nil
+		}
+		setStatus := func(msg string) {
+			a.uiDo(func() {
+				if a.quickMatchSeq == seq {
+					a.QuickMatchStatus.Set(msg)
+				}
+			})
+		}
+		failWith := func(msg string) {
+			a.uiDo(func() {
+				if a.quickMatchSeq == seq {
+					a.QuickMatchSearching.Set(false)
+					a.QuickMatchStatus.Set(msg)
+					a.ShowToast(msg)
+				}
+			})
+		}
+
+		// Probe servers if any haven't been probed yet (or if all currently appear offline)
+		needsProbe := len(serversSnapshot) == 0
+		anyOnline := false
+		for _, sv := range serversSnapshot {
+			if sv.Online && sv.PingMs >= 0 {
+				anyOnline = true
+			}
+			if !sv.Online && sv.PingMs == 0 {
+				needsProbe = true
+			}
+		}
+		if !anyOnline {
+			needsProbe = true
+		}
+		if needsProbe && len(serversSnapshot) > 0 {
+			probeCtx, probeCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			probed := data.ProbeServers(probeCtx, serversSnapshot)
+			probeCancel()
+			if !stillActive() {
+				return
+			}
+			serversSnapshot = probed
+			a.uiDo(func() {
+				if a.quickMatchSeq == seq {
+					a.Servers.Set(probed)
+				}
+			})
+		}
+
+		candidates, errCode := data.FilterMatchmakingServers(serversSnapshot, req)
+		if errCode != "" || len(candidates) == 0 {
+			switch errCode {
+			case "server_offline":
+				failWith(a.Tf("qm.err_server_offline", req.ServerName))
+			case "server_over_ping":
+				failWith(a.Tf("qm.err_server_over_ping", req.ServerName, req.MaxPingMs))
+			case "no_servers_in_ping":
+				failWith(a.Tf("qm.err_no_servers_ping", req.MaxPingMs))
+			default:
+				failWith(a.T("qm.err_no_online"))
+			}
+			return
+		}
+
+		var fallbackEDO *data.ServerConfig
+		var fallbackSrvPro *data.ServerConfig
+		reqCopy := req
+
+		for i := range candidates {
+			if !stillActive() {
+				return
+			}
+			srv := candidates[i]
+			if srv.IsSrvPro() {
+				// If user explicitly chose this SrvPro server, or if it's 233 (native random queue)
+				// and ranks first, join its queue directly; otherwise keep as fallback while checking EDOPro rooms.
+				if req.ServerName != data.MatchServerAny || (srv.RoomCodeProfile() == "ygo233" && fallbackEDO == nil) {
+					pw := data.BuildSrvProQueuePassword(srv, req)
+					setStatus(a.Tf("qm.status_joining_queue", srv.Name, srv.PingMs))
+					a.uiDo(func() {
+						if a.quickMatchSeq != seq {
+							return
+						}
+						a.QuickMatchSearching.Set(false)
+						a.QuickMatchStatus.Set("")
+						a.LaunchDuel(DuelLaunchConfig{
+							Mode:          "online",
+							Title:         fmt.Sprintf("%s · %s %s", srv.Name, req.Format, req.Mode),
+							Host:          srv.ConnectHost(),
+							Port:          srv.DuelPort,
+							Pass:          pw,
+							IsSrvPro:      true,
+							SrvProVersion: srv.SrvProVersion,
+							QuickMatch:    &reqCopy,
+							PlayerName:    nick,
+							PlayerDeck:    deckCopy,
+						})
+					})
+					return
+				}
+				if fallbackSrvPro == nil {
+					cp := srv
+					fallbackSrvPro = &cp
+				}
+				continue
+			}
+
+			// EDOPro server: scan open waiting rooms first for an instant match.
+			if fallbackEDO == nil {
+				cp := srv
+				fallbackEDO = &cp
+			}
+			setStatus(a.Tf("qm.status_scanning", srv.Name, srv.PingMs))
+			db := a.GetDBForProfile(duel.ServerCore(false).DBProfile())
+			fetchCtx, fetchCancel := context.WithTimeout(ctx, 4500*time.Millisecond)
+			rooms, _, err := data.FetchRooms(fetchCtx, srv, db)
+			fetchCancel()
+			if err != nil || !stillActive() {
+				continue
+			}
+			if bestRoom, ok := data.PickBestWaitingRoom(rooms, req); ok {
+				setStatus(a.Tf("qm.status_found_room", srv.Name, srv.PingMs))
+				a.uiDo(func() {
+					if a.quickMatchSeq != seq {
+						return
+					}
+					a.QuickMatchSearching.Set(false)
+					a.QuickMatchStatus.Set("")
+					a.LaunchDuel(DuelLaunchConfig{
+						Mode:       "online",
+						Title:      fmt.Sprintf("%s · %s", srv.Name, bestRoom.Mode),
+						Host:       srv.ConnectHost(),
+						Port:       srv.DuelPort,
+						GameID:     bestRoom.NumericID,
+						Pass:       "",
+						IsSrvPro:   false,
+						QuickMatch: &reqCopy,
+						PlayerName: nick,
+						PlayerDeck: deckCopy,
+					})
+				})
+				return
+			}
+		}
+
+		if !stillActive() {
+			return
+		}
+
+		// No instant open waiting room found — automatically host a public Quick Match room on the best eligible EDOPro server!
+		if fallbackEDO != nil {
+			srv := *fallbackEDO
+			db := a.GetDBForProfile(duel.ServerCore(false).DBProfile())
+			preset := data.BuildQuickMatchHostPreset(req, db)
+			setStatus(a.Tf("qm.status_hosting", srv.Name, srv.PingMs))
+			a.uiDo(func() {
+				if a.quickMatchSeq != seq {
+					return
+				}
+				a.QuickMatchSearching.Set(false)
+				a.QuickMatchStatus.Set("")
+				a.LaunchDuel(DuelLaunchConfig{
+					Mode:       "online",
+					Title:      fmt.Sprintf("%s · %s %s", srv.Name, req.Format, req.Mode),
+					Host:       srv.ConnectHost(),
+					Port:       srv.DuelPort,
+					CreateRoom: &preset,
+					QuickMatch: &reqCopy,
+					PlayerName: nick,
+					PlayerDeck: deckCopy,
+				})
+			})
+			return
+		}
+
+		// Final fallback: eligible SrvPro queue
+		if fallbackSrvPro != nil {
+			srv := *fallbackSrvPro
+			pw := data.BuildSrvProQueuePassword(srv, req)
+			setStatus(a.Tf("qm.status_joining_queue", srv.Name, srv.PingMs))
+			a.uiDo(func() {
+				if a.quickMatchSeq != seq {
+					return
+				}
+				a.QuickMatchSearching.Set(false)
+				a.QuickMatchStatus.Set("")
+				a.LaunchDuel(DuelLaunchConfig{
+					Mode:          "online",
+					Title:         fmt.Sprintf("%s · %s %s", srv.Name, req.Format, req.Mode),
+					Host:          srv.ConnectHost(),
+					Port:          srv.DuelPort,
+					Pass:          pw,
+					IsSrvPro:      true,
+					SrvProVersion: srv.SrvProVersion,
+					QuickMatch:    &reqCopy,
+					PlayerName:    nick,
+					PlayerDeck:    deckCopy,
+				})
+			})
+			return
+		}
+
+		failWith(a.T("qm.err_no_online"))
+	}()
+}

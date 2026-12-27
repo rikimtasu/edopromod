@@ -438,7 +438,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-							ui.Text("FILE").Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
+							ui.Text(a.T("deck.sec_file")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
 							ui.Button(a.T("deck.save_as")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								if cur := a.CurrentDeck.Get(); cur != nil {
 									a.SaveAsName.Set(cur.Name + " Copy")
@@ -465,17 +465,17 @@ func (a *App) renderDeckCanvas(compact bool) {
 						})
 
 						ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-							ui.Text("ANALYZE").Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
-							ui.Button("Combos").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Text(a.T("deck.sec_analyze")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.6), s.TextColor(theme.InkMuted), s.Padding(0, 4, 0, 0))
+							ui.Button(a.T("deck.combos")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.ComboGuidesOpen.Set(true)
 							})
-							ui.Button("Side Plans").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button(a.T("deck.side_plans")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.openSidePlansModal()
 							})
 							ui.Button(a.T("deck.notes")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.openDeckNotes()
 							})
-							ui.Button("Stats").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button(a.T("deck.stats")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								deckName := a.SelectedDeck.Get()
 								if d := a.CurrentDeck.Get(); d != nil && d.Name != "" {
 									deckName = d.Name
@@ -490,7 +490,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 							ui.Button(a.T("banlist.diff_btn")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.openBanlistDiff()
 							})
-							ui.Button("Hand Config").Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button(a.T("deck.hand_config")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.HandTestOpen.Set(true)
 							})
 							ui.Button("?").Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -599,7 +599,7 @@ func (a *App) renderDeckSection(
 				s.Align(s.Center),
 				s.Justify(s.Center),
 			).Children(func() {
-				ui.Text("Right-click cards in the pool to add").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("deck.pool_add_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 			})
 			return
 		}
@@ -805,9 +805,9 @@ func (a *App) renderCardPool(fullWidth bool) {
 							}
 						})
 					} else {
-						ui.Text("Try: imperm · atk>=2500 · lv:4 · type:tuner").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+						ui.Text(a.T("deck.search_syntax_hint")).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 					}
-					ui.Text(fmt.Sprintf("%d cards", count)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+					ui.Text(a.Tf("deck.results_count", count)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(2)).Children(func() {
@@ -925,7 +925,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 						for _, pr := range data.BuiltInSearchPresets() {
 							if pr.ID == activePreset {
 								ui.Box().Style(s.Padding(2, 7), s.Radius(5), s.Background(theme.AccentSubtle)).Children(func() {
-									ui.Text("Filter: "+a.T(pr.I18nKey)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccentBright))
+									ui.Text(a.Tf("deck.filter_prefix", a.T(pr.I18nKey))).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccentBright))
 								})
 								break
 							}
@@ -972,7 +972,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						ui.TextInput(a.SearchLevel).Placeholder("Lv/Rk/Lk").Style(s.Grow(1), s.MinWidth(0))
-						ui.TextInput(a.SearchScale).Placeholder("Scale").Style(s.Grow(1), s.MinWidth(0))
+						ui.TextInput(a.SearchScale).Placeholder(a.T("card.scale")).Style(s.Grow(1), s.MinWidth(0))
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						ui.TextInput(a.SearchATKMin).Placeholder("ATK >=").Style(s.Grow(1), s.MinWidth(0))
@@ -981,7 +981,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 						ui.TextInput(a.SearchDEFMin).Placeholder("DEF >=").Style(s.Grow(1), s.MinWidth(0))
 						ui.TextInput(a.SearchDEFMax).Placeholder("DEF <=").Style(s.Grow(1), s.MinWidth(0))
-						ui.Button("Reset").Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
+						ui.Button(a.T("common.reset")).Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
 							a.SearchQuery.Set("")
 							a.SearchCategory.Set("All")
 							a.SearchSubtype.Set("All Type")
@@ -1057,7 +1057,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 									a.EffectFilterOpen.Set(true)
 								})
 							})
-							ui.Button("Download Deck Art").Style(s.Width(s.Fill), s.Padding(5, 8), s.FontSize(11)).OnClick(func() {
+							ui.Button(a.T("deck.download_art")).Style(s.Width(s.Fill), s.Padding(5, 8), s.FontSize(11)).OnClick(func() {
 								if d := a.CurrentDeck.Get(); d != nil {
 									ids := make([]uint32, 0, len(d.Main)+len(d.Extra)+len(d.Side))
 									ids = append(ids, d.Main...)
@@ -1197,8 +1197,8 @@ func (a *App) renderClearDeckConfirmModal() {
 				s.BorderWidth(1), s.BorderColor(theme.AccentBorder), s.Radius(10),
 				s.Padding(theme.Sp5), s.Gap(theme.Sp3),
 			).Children(func() {
-				ui.Text("Clear Deck?").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-				ui.Text("Remove all cards from Main, Extra, and Side Deck?").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("deck.clear_confirm_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+				ui.Text(a.T("deck.clear_confirm_body")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
 					ui.Button(a.T("common.cancel")).OnClick(func() { a.DeckClearConfirmOpen.Set(false) })
 					ui.PrimaryButton(a.T("deck.clear_deck")).OnClick(func() {
@@ -1421,11 +1421,11 @@ func (a *App) renderYDKEModal() {
 		// Import section: ydke://, Omega Base64, .ydk text/path, or card names
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				ui.TextInput(a.YDKEInput).Placeholder("ydke://... · Omega code · .ydk path/text · card list").Style(s.Grow(1))
-				ui.Button("Paste").OnClick(func() {
+				ui.TextInput(a.YDKEInput).Placeholder(a.T("deck.ydke_input_hint")).Style(s.Grow(1))
+				ui.Button(a.T("common.paste")).OnClick(func() {
 					txt, err := data.ReadClipboard()
 					if err != nil {
-						a.YDKEError.Set("Clipboard read failed: " + err.Error())
+						a.YDKEError.Set(a.Tf("common.clipboard_err", err.Error()))
 						return
 					}
 					a.YDKEInput.Set(strings.TrimSpace(txt))
@@ -1434,11 +1434,11 @@ func (a *App) renderYDKEModal() {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.TextInput(a.YDKESaveName).Placeholder("Optional deck name for Import & Save").Style(s.Grow(1))
-				ui.Button("Import").OnClick(func() {
+				ui.TextInput(a.YDKESaveName).Placeholder(a.T("deck.ydke_save_hint")).Style(s.Grow(1))
+				ui.Button(a.T("common.import")).OnClick(func() {
 					a.applyYDKEImport(false)
 				})
-				ui.PrimaryButton("Import & Save").OnClick(func() {
+				ui.PrimaryButton(a.T("deck.import_save")).OnClick(func() {
 					a.applyYDKEImport(true)
 				})
 			})
@@ -1522,11 +1522,11 @@ func (a *App) renderSaveAsModal() {
 			s.Padding(16),
 			s.Gap(12),
 		)
-		ui.Text("Save Deck As").Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
-		ui.TextInput(a.SaveAsName).Placeholder("Deck name").Style(s.Width(s.Fill))
+		ui.Text(a.T("deck.save_as_title")).Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.TextPrimary))
+		ui.TextInput(a.SaveAsName).Placeholder(a.T("deck.deck_name_hint")).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.SaveAsOpen.Set(false) })
-			ui.PrimaryButton("Save").OnClick(func() {
+			ui.Button(a.T("common.cancel")).OnClick(func() { a.SaveAsOpen.Set(false) })
+			ui.PrimaryButton(a.T("common.save")).OnClick(func() {
 				name := data.SanitizeDeckName(a.SaveAsName.Get())
 				if name == "" {
 					return
@@ -1539,14 +1539,14 @@ func (a *App) renderSaveAsModal() {
 				cp.Name = name
 				cp.Path = filepath.Join(data.DeckDir(a.Root), name+".ydk")
 				if err := data.SaveDeck(cp); err != nil {
-					a.ShowToast("Save failed: " + err.Error())
+					a.ShowToast(a.Tf("common.save_failed", err.Error()))
 					return
 				}
 				a.CurrentDeck.Set(cp)
 				a.DeckDirty.Set(false)
 				a.SaveAsOpen.Set(false)
 				a.RefreshDeckList(name)
-				a.ShowToast("Saved " + name)
+				a.ShowToast(a.Tf("common.saved_fmt", name))
 			})
 		})
 	})
@@ -1563,11 +1563,11 @@ func (a *App) renderRenameDeckModal() {
 			s.Padding(16),
 			s.Gap(12),
 		)
-		ui.Text("Rename Deck").Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-		ui.TextInput(a.RenameName).Placeholder("New deck name").Style(s.Width(s.Fill))
+		ui.Text(a.T("deck.rename_title")).Style(s.FontSize(14.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+		ui.TextInput(a.RenameName).Placeholder(a.T("deck.new_deck_name_hint")).Style(s.Width(s.Fill))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.RenameOpen.Set(false) })
-			ui.PrimaryButton("Rename").OnClick(func() {
+			ui.Button(a.T("common.cancel")).OnClick(func() { a.RenameOpen.Set(false) })
+			ui.PrimaryButton(a.T("common.rename")).OnClick(func() {
 				cur := a.CurrentDeck.Get()
 				if cur == nil {
 					return
@@ -1587,7 +1587,7 @@ func (a *App) renderRenameDeckModal() {
 				cur.Path = newPath
 				a.RenameOpen.Set(false)
 				a.RefreshDeckList(newName)
-				a.ShowToast("Renamed to " + newName)
+				a.ShowToast(a.Tf("common.renamed_fmt", newName))
 			})
 		})
 	})
@@ -1608,13 +1608,13 @@ func (a *App) renderDeleteDeckModal() {
 		if cur := a.CurrentDeck.Get(); cur != nil {
 			name = cur.Name
 		}
-		ui.Text("Delete Deck?").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.DuelCrimson))
+		ui.Text(a.T("deck.delete_confirm_title")).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.DuelCrimson))
 		ui.Text(name).Style(s.FontSize(13), s.TextColor(theme.TextPrimary))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.DeleteDeckOpen.Set(false) })
-			ui.PrimaryButton("Delete").OnClick(func() {
+			ui.Button(a.T("common.cancel")).OnClick(func() { a.DeleteDeckOpen.Set(false) })
+			ui.PrimaryButton(a.T("common.delete")).OnClick(func() {
 				if err := data.DeleteDeck(a.Root, name); err != nil {
-					a.ShowToast("Delete failed: " + err.Error())
+					a.ShowToast(a.Tf("common.delete_failed", err.Error()))
 					return
 				}
 				if org := a.DeckOrganizer.Get(); org != nil {
@@ -1631,7 +1631,7 @@ func (a *App) renderDeleteDeckModal() {
 					a.CurrentDeck.Set(&data.Deck{Name: "Untitled"})
 					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 				}
-				a.ShowToast("Deleted " + name)
+				a.ShowToast(a.Tf("common.deleted_fmt", name))
 			})
 		})
 	})
@@ -1651,19 +1651,19 @@ func (a *App) renderDeckAIModal() {
 		)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("Deck AI Studio (EDOPBot Engine)").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Text(a.T("deck.ai_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 			ui.Row().Style(s.Gap(6)).Children(func() {
-				ui.Button("Update Meta").Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+				ui.Button(a.T("deck.ai_update_meta")).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 					a.runDeckOpt(deckopt.ActionUpdateMeta)
 				})
-				ui.Button("Close").Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(false) })
+				ui.Button(a.T("common.close")).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() { a.DeckAIOpen.Set(false) })
 			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Dynamic(func() {
 				ui.Combobox(a.DeckAIQuery, a.DeckAIArchetype.Get()).
-					Placeholder("Archetype or combo e.g. Blue-Eyes + Primite + Bystial (blank = current deck)").
+					Placeholder(a.T("deck.ai_query_hint")).
 					Style(s.Grow(1))
 			})
 			ui.Button("+ Add").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -1701,14 +1701,14 @@ func (a *App) renderDeckAIModal() {
 				).OnClick(func() {
 					a.DeckAICombo.Set([]string{})
 				}).Children(func() {
-					ui.Text("Clear").Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("common.clear")).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 				})
 			})
 		})
 
 		// Quick Combine Splash Engines (appends to unlimited combination list)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
-			ui.Text("Quick Splash:").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("deck.ai_quick_splash")).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 			splashes := []string{"Fiendsmith", "Primite", "Horus", "Kashtira", "Bystial", "Adventure", "Toy Box", "Azamina", "Millennium"}
 			for _, eng := range splashes {
 				engine := eng
@@ -1728,11 +1728,11 @@ func (a *App) renderDeckAIModal() {
 		// Simulation & Stress-Test Controls (Sim Hands, Opp Hand-Trap Rate, Side Size, Pure Archetype, GA Polish)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text("Sim Hands").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("deck.ai_sim_hands")).Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 				ui.Select(a.DeckAISimHands, []string{"32", "64", "128"}).Style(s.Width(68))
-				ui.Text("Opp HT").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("deck.ai_opp_ht")).Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 				ui.Select(a.DeckAIOppHTRate, []string{"0%", "35%", "50%", "75%"}).Style(s.Width(72))
-				ui.Text("Side").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("deck.side")).Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 				ui.Select(a.DeckAISideSize, []string{"15", "0"}).Style(s.Width(58))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
@@ -1743,7 +1743,7 @@ func (a *App) renderDeckAIModal() {
 
 		// 1-Click Banlist-Aware Staple Packages & Native Deck Completion
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text("Quick Fill:").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("deck.ai_quick_fill")).Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 			ui.Button("+ Handtraps").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.applyNativePackage(data.PackageHandtraps)
 			})
@@ -1756,31 +1756,31 @@ func (a *App) renderDeckAIModal() {
 			ui.Button("+ Side 15").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.applyNativePackage(data.PackageSideStaples)
 			})
-			ui.Button("Complete Deck").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+			ui.Button(a.T("deck.ai_complete")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.runNativeCompleteDeck()
 			})
 		})
 
 		// Out-of-the-Box Deck Lab: Mechanical DNA Wild Hybrids, Small World Solver, Secret Tech Radar, Counter-Meta Assassin & Constraints
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text("Deck Lab:").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.AccentFrost))
+			ui.Text(a.T("deck.ai_lab")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.AccentFrost))
 			ui.Select(a.DeckAIConstraint, data.ConstraintModes).Style(s.Width(132))
-			ui.Button("Wild Hybrid (DNA)").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+			ui.Button(a.T("deck.ai_wild_hybrid")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.runWildHybridDNA()
 			})
-			ui.Button("Small World Solver").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+			ui.Button(a.T("deck.ai_small_world")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.runSmallWorldSolver()
 			})
-			ui.Button("Secret Tech Radar").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+			ui.Button(a.T("deck.ai_secret_tech")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.runSecretTechRadar()
 			})
-			ui.Button("Counter-Meta vs Query").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+			ui.Button(a.T("deck.ai_counter_meta")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 				a.runCounterMetaAssassin()
 			})
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(6)).Children(func() {
-			ui.PrimaryButton("Auto-Build").OnClick(func() {
+			ui.PrimaryButton(a.T("deck.ai_auto_build")).OnClick(func() {
 				q := a.effectiveDeckAIQuery()
 				terms := data.ParseArchetypeComboTerms(q)
 				pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
@@ -1794,13 +1794,13 @@ func (a *App) renderDeckAIModal() {
 				}
 				a.runDeckOpt(act)
 			})
-			ui.Button("Pure Build").OnClick(func() {
+			ui.Button(a.T("deck.ai_pure_build")).OnClick(func() {
 				a.runOfflineNativeAutoBuildWithPure(true)
 			})
-			ui.Button("Quick Build (Offline)").OnClick(func() {
+			ui.Button(a.T("deck.ai_quick_build")).OnClick(func() {
 				a.runOfflineNativeAutoBuild()
 			})
-			ui.Button("Randomize").OnClick(func() {
+			ui.Button(a.T("deck.ai_randomize")).OnClick(func() {
 				arches := a.DeckAIArchetype.Get()
 				if len(arches) > 0 {
 					pick := arches[rand.Intn(len(arches))]
@@ -1813,9 +1813,9 @@ func (a *App) renderDeckAIModal() {
 					}
 				}
 			})
-			ui.Button("Optimize (GA)").OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
-			ui.Button("Analyze").OnClick(func() { a.runDeckOpt(deckopt.ActionAnalyze) })
-			ui.Button("Brew").OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
+			ui.Button(a.T("deck.ai_optimize")).OnClick(func() { a.runDeckOpt(deckopt.ActionOptimize) })
+			ui.Button(a.T("deck.ai_analyze")).OnClick(func() { a.runDeckOpt(deckopt.ActionAnalyze) })
+			ui.Button(a.T("deck.ai_brew")).OnClick(func() { a.runDeckOpt(deckopt.ActionBrew) })
 		})
 
 		// Before vs. After Stress-Test & Diff Preview Card
@@ -1857,16 +1857,16 @@ func (a *App) renderDeckAIModal() {
 						remShow = remShow[:6]
 					}
 					if len(addShow) > 0 {
-						ui.Text("Added: "+strings.Join(addShow, ", ")+addSuffix).Style(s.FontSize(10.5), s.TextColor(theme.StatusEmerald))
+						ui.Text(a.Tf("deck.ai_added_fmt", strings.Join(addShow, ", ")+addSuffix)).Style(s.FontSize(10.5), s.TextColor(theme.StatusEmerald))
 					}
 					if len(remShow) > 0 {
-						ui.Text("Removed: "+strings.Join(remShow, ", ")+remSuffix).Style(s.FontSize(10.5), s.TextColor(theme.StatusCrimson))
+						ui.Text(a.Tf("deck.ai_removed_fmt", strings.Join(remShow, ", ")+remSuffix)).Style(s.FontSize(10.5), s.TextColor(theme.StatusCrimson))
 					}
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6)).Children(func() {
-					ui.PrimaryButton("Apply to Deck").OnClick(func() { a.applyPendingDeckAI(false) })
-					ui.Button("Save as New").OnClick(func() { a.applyPendingDeckAI(true) })
-					ui.Button("Discard").OnClick(func() {
+					ui.PrimaryButton(a.T("deck.ai_apply")).OnClick(func() { a.applyPendingDeckAI(false) })
+					ui.Button(a.T("deck.ai_save_new")).OnClick(func() { a.applyPendingDeckAI(true) })
+					ui.Button(a.T("common.discard")).OnClick(func() {
 						a.DeckAIPending.Set(nil)
 						a.DeckAIPendingName.Set("")
 						a.DeckAIDiff.Set(nil)
@@ -1891,7 +1891,7 @@ func (a *App) renderDeckAIModal() {
 				s.Padding(10),
 			).Children(func() {
 				if running {
-					ui.Text("Running...").Style(s.FontSize(12), s.TextColor(theme.AccentFrost))
+					ui.Text(a.T("common.running")).Style(s.FontSize(12), s.TextColor(theme.AccentFrost))
 					return
 				}
 				ui.Text(rep).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.TextSecondary))
@@ -2340,30 +2340,30 @@ func (a *App) renderHandTestSettingsModal() {
 				s.Padding(20),
 				s.Gap(12),
 			).Children(func() {
-				ui.Text("Hand Test Settings").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-				formRow("Starting Hand", func() {
+				ui.Text(a.T("deck.handtest_title")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+				formRow(a.T("deck.handtest_start_hand"), func() {
 					ui.TextInput(a.HandTestHand).Placeholder("5").Style(s.Width(180))
 				})
-				formRow("Starting LP", func() {
+				formRow(a.T("deck.handtest_start_lp"), func() {
 					ui.TextInput(a.HandTestLP).Placeholder("8000").Style(s.Width(180))
 				})
-				formRow("Master Rule", func() {
+				formRow(a.T("deck.handtest_mr"), func() {
 					ui.Select(a.HandTestRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(180))
 				})
-				formRow("No Shuffle Deck", func() {
+				formRow(a.T("deck.handtest_no_shuffle"), func() {
 					ui.Switch(a.HandTestNoShuffle, "")
 				})
-				formRow("Turbo Speed (Combo Drill)", func() {
+				formRow(a.T("deck.handtest_turbo"), func() {
 					ui.Switch(a.HandTestTurbo, "")
 				})
 				a.renderCustomHandPicker("Exact Opening Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 148)
 				a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
-				formRow("AI Auto-Pilot Opp Hand Traps", func() {
+				formRow(a.T("deck.handtest_ai_ht"), func() {
 					ui.Switch(a.HandTestAutoOpp, "")
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
-					ui.Button("Close").OnClick(func() { a.HandTestOpen.Set(false) })
-					ui.PrimaryButton("Start Test Hand").OnClick(func() {
+					ui.Button(a.T("common.close")).OnClick(func() { a.HandTestOpen.Set(false) })
+					ui.PrimaryButton(a.T("deck.handtest_start")).OnClick(func() {
 						a.HandTestOpen.Set(false)
 						a.launchConfiguredHandTest()
 					})
@@ -2396,8 +2396,8 @@ func (a *App) renderEffectFilterModal() {
 				s.Gap(12),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text("Effect Category Filter").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-					ui.Button("Clear All").Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
+					ui.Text(a.T("deck.effect_filter_title")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					ui.Button(a.T("common.clear_all")).Style(s.Padding(4, 10), s.FontSize(11.5)).OnClick(func() {
 						a.SearchEffectMask.Set(0)
 					})
 				})
@@ -2425,7 +2425,7 @@ func (a *App) renderEffectFilterModal() {
 					}
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(6, 0, 0, 0)).Children(func() {
-					ui.PrimaryButton("Done").Style(s.Padding(6, 20)).OnClick(func() {
+					ui.PrimaryButton(a.T("common.done")).Style(s.Padding(6, 20)).OnClick(func() {
 						a.EffectFilterOpen.Set(false)
 					})
 				})

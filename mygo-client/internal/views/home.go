@@ -196,10 +196,10 @@ func (a *App) renderHomeStatsStrip(compact bool) {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				homeHeading(a.T("home.stats"))
 				if a.OBSOverlayStatus != nil && strings.HasPrefix(a.OBSOverlayStatus.Get(), "Running") {
-					ui.Text("OBS Live").Style(s.TextColor(theme.StatusEmerald))
+					ui.Text(a.T("home.obs_live")).Style(s.TextColor(theme.StatusEmerald))
 				}
 				if a.SetStreamingMode.Get() {
-					ui.Text("Streaming · Playmaker").Style(s.TextColor(theme.InkSecondary))
+					ui.Text(a.T("home.streaming_badge")).Style(s.TextColor(theme.InkSecondary))
 				}
 				ui.Button(a.T("home.reset")).Style(s.FontSize(theme.TypeXS), s.Padding(4, 10)).OnClick(a.ResetSessionStats)
 			})

@@ -124,9 +124,12 @@ type Session struct {
 	replayStop   chan struct{}
 
 	// Online Waiting Room & Side Decking state
-	Lobby      LobbyState
-	ActiveDeck *data.Deck
-	BaseDeck   *data.Deck // Game 1 deck snapshot for 1-click Reset Side
+	Lobby         LobbyState
+	ActiveDeck    *data.Deck
+	BaseDeck      *data.Deck // Game 1 deck snapshot for 1-click Reset Side
+	AutoReady     bool
+	autoReadySent bool
+	autoStartSent bool
 
 	// Hand Test deterministic undo replay state
 	handTestInit    *handTestSnapshot
@@ -1581,6 +1584,7 @@ func StartOnlineWithDispatch(
 			}
 		},
 		OnLobby: func(fn func(*LobbyState)) {
+			var triggerReady, triggerStart bool
 			runOnUI(func() {
 				sess.mu.Lock()
 				fn(&sess.Lobby)
@@ -1592,8 +1596,45 @@ func StartOnlineWithDispatch(
 					}
 					st.Winner = -1
 				}
+				if sess.AutoReady {
+					if sess.Lobby.DeckError != "" || !sess.Lobby.InLobby {
+						sess.autoReadySent = false
+						sess.autoStartSent = false
+					} else if !sess.Lobby.WaitingSide && !sess.Lobby.SideDecking {
+						slot := sess.Lobby.SelfSlot
+						if slot >= 0 && slot < len(sess.Lobby.Ready) && !sess.Lobby.Ready[slot] && !sess.autoReadySent {
+							sess.autoReadySent = true
+							triggerReady = true
+						}
+						if sess.Lobby.IsHost && !sess.autoStartSent {
+							seated, readyCnt := 0, 0
+							limit := sess.Lobby.PlayerCount
+							if limit <= 0 || limit > len(sess.Lobby.Players) {
+								limit = 2
+							}
+							for i := 0; i < limit; i++ {
+								if sess.Lobby.Players[i] != "" {
+									seated++
+									if sess.Lobby.Ready[i] {
+										readyCnt++
+									}
+								}
+							}
+							if seated >= 2 && readyCnt == seated {
+								sess.autoStartSent = true
+								triggerStart = true
+							}
+						}
+					}
+				}
 				sess.mu.Unlock()
 			})
+			if triggerReady {
+				go sess.LobbySetReady(true)
+			}
+			if triggerStart {
+				go sess.LobbyStartDuel()
+			}
 			if onChange != nil {
 				onChange()
 			}
@@ -2853,6 +2894,27 @@ func (s *Session) SendTP(goFirst bool) {
 }
 
 // Lobby helpers for Online Waiting Room & Side Decking.
+// SetAutoReady enables Quick Match auto-readying and host auto-starting in the lobby.
+func (s *Session) SetAutoReady(on bool) {
+	if s == nil {
+		return
+	}
+	var triggerReady bool
+	s.mu.Lock()
+	s.AutoReady = on
+	if on && s.Lobby.InLobby && !s.Lobby.WaitingSide && !s.Lobby.SideDecking && s.Lobby.DeckError == "" {
+		slot := s.Lobby.SelfSlot
+		if slot >= 0 && slot < len(s.Lobby.Ready) && !s.Lobby.Ready[slot] && !s.autoReadySent {
+			s.autoReadySent = true
+			triggerReady = true
+		}
+	}
+	s.mu.Unlock()
+	if triggerReady {
+		go s.LobbySetReady(true)
+	}
+}
+
 func (s *Session) LobbySetReady(ready bool) {
 	s.mu.Lock()
 	cli := s.netCli

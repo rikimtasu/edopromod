@@ -111,12 +111,12 @@ func (a *App) renderComboGuidesModal() {
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("Deck Combo Guides").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text("Record lines in Pass-Only Wall or Hand Test using 'Save Combo'").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("combo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(a.T("combo.subtitle")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 					if d != nil {
-						ui.PrimaryButton("Open Pass-Only Wall").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.PrimaryButton(a.T("combo.open_wall")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 							a.ComboGuidesOpen.Set(false)
 							a.LaunchDuel(DuelLaunchConfig{
 								Mode:         "solo",
@@ -133,7 +133,7 @@ func (a *App) renderComboGuidesModal() {
 							})
 						})
 					}
-					ui.Button("Close").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("common.close")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.ComboGuidesOpen.Set(false)
 					})
 				})
@@ -151,7 +151,7 @@ func (a *App) renderComboGuidesModal() {
 			store := data.LoadComboGuides(a.Root)
 			guides := store.GuidesForDeck(deckName)
 			if len(guides) == 0 {
-				ui.Text("No combo guides recorded for this deck yet. Click 'Open Pass-Only Wall', play out a combo, and press 'Save Combo' in the duel bar.").Style(
+				ui.Text(a.T("combo.empty")).Style(
 					s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted),
 				)
 				return
@@ -177,7 +177,7 @@ func (a *App) renderComboGuidesModal() {
 								})
 								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 									if d != nil {
-										ui.PrimaryButton("Practice Line").Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.PrimaryButton(a.T("combo.practice_line")).Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.ComboGuidesOpen.Set(false)
 											a.LaunchDuel(DuelLaunchConfig{
 												Mode:               "solo",
@@ -195,7 +195,7 @@ func (a *App) renderComboGuidesModal() {
 											})
 										})
 									}
-									ui.Button("Delete").Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.delete")).Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 										store.DeleteGuide(deckName, guide.ID)
 										_ = data.SaveComboGuides(a.Root, store)
 										a.ComboGuidesRev.Set(a.ComboGuidesRev.Get() + 1)
@@ -208,7 +208,7 @@ func (a *App) renderComboGuidesModal() {
 								for _, c := range guide.Endboard {
 									names = append(names, cardName(c))
 								}
-								ui.Text("Endboard: "+strings.Join(names, " · ")).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.StatusEmerald))
+								ui.Text(a.Tf("combo.endboard_fmt", strings.Join(names, " · "))).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.StatusEmerald))
 							}
 
 							if len(guide.Steps) > 0 {

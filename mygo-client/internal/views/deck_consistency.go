@@ -303,7 +303,7 @@ func (a *App) renderConsistencyModal() {
 						s.Gap(6),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 0, 4, 0), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder)).Children(func() {
-							ui.Text("Multivariate Combo Odds (Exact)").Style(s.Grow(1), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Text(a.T("odds.multivariate")).Style(s.Grow(1), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 							ui.Text(a.T("odds.going_first")).Style(s.Width(120), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 							ui.Text(a.T("odds.going_second")).Style(s.Width(120), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(psctEffColor))
 						})
@@ -328,8 +328,8 @@ func (a *App) renderConsistencyModal() {
 						s.Gap(6),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("Card Role Tags (Click Role to Cycle)").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-							ui.Button("Reset Roles").Style(s.Padding(2, 8), s.FontSize(10)).OnClick(func() {
+							ui.Text(a.T("odds.role_tags")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Button(a.T("odds.reset_roles")).Style(s.Padding(2, 8), s.FontSize(10)).OnClick(func() {
 								_ = data.SaveDeckRoles(a.Root, deckName, map[uint32]data.CardRole{})
 								a.DeckRolesVersion.Set(a.DeckRolesVersion.Get() + 1)
 							})
@@ -484,8 +484,8 @@ func (a *App) renderConsistencyModal() {
 						s.Gap(8),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-							ui.Text("MULTI-CONDITION COMBO ODDS (EXACT)").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-							ui.Button("Auto-Fill from Deck").Style(s.Padding(2, 8), s.FontSize(10.5)).OnClick(func() {
+							ui.Text(a.T("odds.multi_cond")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+							ui.Button(a.T("odds.auto_fill")).Style(s.Padding(2, 8), s.FontSize(10.5)).OnClick(func() {
 								sC, eC, hC, gC := 0, 0, 0, 0
 								for _, m := range rep.Metrics {
 									switch m.Key {
@@ -529,7 +529,7 @@ func (a *App) renderConsistencyModal() {
 								ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 									ui.Text(label).Style(s.Width(86), s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(col))
 									ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-										ui.Text("Copies:").Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+										ui.Text(a.T("odds.copies_label")).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
 										ui.Button("-").Style(s.Padding(1, 7), s.FontSize(10.5)).OnClick(func() {
 											if v := copiesSig.Get(); v > 0 {
 												copiesSig.Set(v - 1)
@@ -727,7 +727,7 @@ func (a *App) renderLegalityBanner(d *data.Deck, db *data.CardDB, bl *data.Banli
 						a.ShowToast(a.Tf("deck.trimmed_fmt", removed))
 					}
 				})
-				ui.PrimaryButton("Trim & Fill (40)").Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
+				ui.PrimaryButton(a.T("odds.trim_fill_40")).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
 					a.pushDeckUndo()
 					removed := data.TrimBanlistViolations(d, db, bl)
 					added := fillDeckToMinimum(d, db, bl, 40)
@@ -740,7 +740,7 @@ func (a *App) renderLegalityBanner(d *data.Deck, db *data.CardDB, bl *data.Banli
 				})
 			}
 			if len(d.Main) < 40 {
-				ui.PrimaryButton(fmt.Sprintf("Fill Deck (%d→40)", len(d.Main))).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
+				ui.PrimaryButton(a.Tf("odds.fill_40_fmt", len(d.Main))).Style(s.Padding(3, 10), s.FontSize(10.5)).OnClick(func() {
 					a.pushDeckUndo()
 					added := fillDeckToMinimum(d, db, bl, 40)
 					if added > 0 {
@@ -962,7 +962,7 @@ func (a *App) renderDeckGameplanFlow(d *data.Deck, db *data.CardDB, mvRep *data.
 				}
 			})
 			if len(items) == 0 {
-				ui.Text("None tagged").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("odds.none_tagged")).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 				return
 			}
 			maxShow := len(items)
@@ -1001,8 +1001,8 @@ func (a *App) renderDeckGameplanFlow(d *data.Deck, db *data.CardDB, mvRep *data.
 		s.Gap(8),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("Deck Gameplan Flowchart").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-			ui.Text("Click any card to inspect").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("odds.flowchart")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Text(a.T("card.click_inspect")).Style(s.FontSize(10), s.TextColor(theme.InkMuted))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
 			renderCol("1. Starters", fmt.Sprintf("%.0f%%", pStarter), theme.CatGreen, starters)
@@ -1027,14 +1027,14 @@ func (a *App) renderSmallWorldBridges(d *data.Deck, db *data.CardDB) {
 		s.Gap(6),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Text("Small World Bridge Finder").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Text(a.T("odds.small_world")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 			renderSmallPill(
 				fmt.Sprintf("%d paths · %d monsters", sum.TotalPaths, sum.MonsterCount),
 				theme.CatTeal, theme.CatTeal.Alpha(0.14), theme.CatTeal.Alpha(0.45),
 			)
 		})
 		if sum.TotalPaths == 0 {
-			ui.Text("No valid Small World monster bridges found in Main Deck.").Style(s.FontSize(11), s.TextColor(theme.InkMuted))
+			ui.Text(a.T("odds.small_world_none")).Style(s.FontSize(11), s.TextColor(theme.InkMuted))
 			return
 		}
 		maxShow := len(sum.TopBridges)

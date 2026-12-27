@@ -87,12 +87,12 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								if sess.HostedPort != 0 {
 									ui.Text(fmt.Sprintf("Direct IP · YGOPro · TCP %d", sess.HostedPort)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 								} else if lb.RoomID != 0 {
-									ui.Text(fmt.Sprintf("Room ID: %d", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(dc.App.Tf("lobby.room_id_fmt", lb.RoomID)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								}
 							})
 							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 								if st.Disconnected {
-									ui.Button("Rejoin Room").Style(
+									ui.Button(dc.App.T("lobby.rejoin_room")).Style(
 										s.Padding(theme.Sp1, theme.Sp3),
 										s.Background(theme.DuelCrimson.Alpha(0.18)),
 										s.BorderColor(theme.DuelCrimson.Alpha(0.72)),
@@ -148,7 +148,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								}
 								ui.Text(heading).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 								if lb.IsMatch {
-									ui.Text(fmt.Sprintf("Match Score: %s %d – %d %s", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
+									ui.Text(dc.App.Tf("lobby.match_score_fmt", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
 										s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
 									)
 								}
@@ -282,24 +282,24 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 							).Children(func() {
 								ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
 								ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.PrimaryButton("Quick Deck Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
+									ui.PrimaryButton(dc.App.T("lobby.quick_deck_edit")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
 									if lb.DeckErrorCard != 0 && sess.ActiveDeck != nil {
 										copies := countCardInDeck(sess.ActiveDeck, lb.DeckErrorCard)
 										if copies > 0 {
-											ui.Button("Remove 1x").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											ui.Button(dc.App.T("lobby.remove_1x")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 												d := sess.ActiveDeck.Clone()
 												if removeOneFromDeck(d, lb.DeckErrorCard) {
 													sess.LobbyUpdateDeck(d)
-													dc.App.ShowToast("Removed 1 copy and resent deck")
+													dc.App.ShowToast(dc.App.T("lobby.toast_removed_1"))
 												}
 											})
 										}
 										if copies > 1 {
-											ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											ui.Button(dc.App.Tf("lobby.remove_all_fmt", copies)).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 												d := sess.ActiveDeck.Clone()
 												removeAllFromDeck(d, lb.DeckErrorCard)
 												sess.LobbyUpdateDeck(d)
-												dc.App.ShowToast("Removed offending card and resent deck")
+												dc.App.ShowToast(dc.App.T("lobby.toast_removed_all"))
 											})
 										}
 									}
@@ -321,10 +321,10 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									nm := dc.App.SelectedDeck.Get()
 									if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
 										sess.LobbyUpdateDeck(d)
-										dc.App.ShowToast("Sent deck: " + nm)
+										dc.App.ShowToast(dc.App.Tf("lobby.toast_sent_deck", nm))
 									}
 								})
-								ui.Button("Quick Edit").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(openQuickEdit)
+								ui.Button(dc.App.T("lobby.quick_edit")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(openQuickEdit)
 							})
 						}
 
@@ -398,9 +398,9 @@ func (dc *DuelController) renderRematchOverlay(lb duel.LobbyState) {
 			s.Gap(theme.Sp3),
 			s.Align(s.Center),
 		).Children(func() {
-			ui.Text("Match rematch").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+			ui.Text(dc.App.T("lobby.rematch_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 			if lb.RematchPending {
-				ui.Text("Your opponent is asking to continue the match.").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
+				ui.Text(dc.App.T("lobby.rematch_desc")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary))
 				ui.Row().Style(s.Gap(theme.Sp2)).Children(func() {
 					ui.PrimaryButton(dc.App.T("common.yes")).OnClick(func() {
 						dc.Session.LobbyRespondRematch(true)
@@ -473,7 +473,7 @@ func (dc *DuelController) renderSideDeckOverlay() {
 				})
 				ui.PrimaryButton(dc.App.T("lobby.confirm_side")).Style(s.Padding(theme.Sp2, theme.Sp4)).OnClick(func() {
 					if countMismatch {
-						dc.App.ShowToast("Main, Extra, and Side Deck counts must match Game 1 before confirming.")
+						dc.App.ShowToast(dc.App.T("lobby.toast_side_mismatch"))
 						return
 					}
 					sess.LobbyUpdateDeck(deck)
@@ -515,7 +515,7 @@ func (dc *DuelController) renderSideDeckOverlay() {
 					s.BorderColor(theme.ColorBorder),
 					s.Radius(6),
 				).Children(func() {
-					ui.Text("Quick Side Plans:").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.Text(dc.App.T("lobby.quick_side_plans")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 					for _, mu := range notes.Matchups {
 						plan := mu
 						isDetected := detectedArch != "" && (strings.Contains(strings.ToLower(detectedArch), strings.ToLower(plan.Opponent)) ||
@@ -547,13 +547,13 @@ func (dc *DuelController) renderSideDeckOverlay() {
 						}
 					}
 					if sess.BaseDeck != nil {
-						ui.Button("Reset Side (G1)").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+						ui.Button(dc.App.T("lobby.reset_side_g1")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 							base := sess.BaseDeck.Clone()
 							deck.Main = base.Main
 							deck.Extra = base.Extra
 							deck.Side = base.Side
 							dc.bump()
-							dc.App.ShowToast("Restored Game 1 deck")
+							dc.App.ShowToast(dc.App.T("lobby.toast_restored_g1"))
 						})
 					}
 				})
@@ -708,7 +708,7 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 			// Header: Title, live counts, Apply/Save/Cancel
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					title := "Quick Deck Edit"
+					title := dc.App.T("lobby.quick_deck_edit")
 					if deck.Name != "" {
 						title += " · " + deck.Name
 					}
@@ -717,30 +717,30 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 					if len(deck.Main) < 40 || len(deck.Main) > 60 {
 						mainCol = theme.DuelCrimson
 					}
-					ui.Text(fmt.Sprintf("Main: %d · Extra: %d · Side: %d  (Click any deck card to remove 1 copy)", len(deck.Main), len(deck.Extra), len(deck.Side))).Style(
+					ui.Text(dc.App.Tf("lobby.deck_counts_hint", len(deck.Main), len(deck.Extra), len(deck.Side))).Style(
 						s.FontSize(theme.TypeXS), s.TextColor(mainCol),
 					)
 				})
 				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-					ui.PrimaryButton("Apply & Send").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.PrimaryButton(dc.App.T("lobby.apply_send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 						sess.LobbyUpdateDeck(deck)
 						dc.QuickDeckOpen.Set(false)
-						dc.App.ShowToast("Updated deck sent to room")
+						dc.App.ShowToast(dc.App.T("lobby.toast_sent_updated"))
 						dc.bump()
 					})
 					if deck.Path != "" {
-						ui.Button("Save .ydk & Send").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+						ui.Button(dc.App.T("lobby.save_ydk_send")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 							if err := data.SaveDeck(deck); err != nil {
-								dc.App.ShowToast("Save failed: " + err.Error())
+								dc.App.ShowToast(dc.App.Tf("common.save_failed", err.Error()))
 								return
 							}
 							sess.LobbyUpdateDeck(deck)
 							dc.QuickDeckOpen.Set(false)
-							dc.App.ShowToast("Saved .ydk and sent deck to room")
+							dc.App.ShowToast(dc.App.T("lobby.toast_saved_sent"))
 							dc.bump()
 						})
 					}
-					ui.Button("Cancel").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+					ui.Button(dc.App.T("common.cancel")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 						dc.QuickDeckOpen.Set(false)
 						dc.bump()
 					})
@@ -758,7 +758,7 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 					ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
 					if lb.DeckErrorCard != 0 {
 						if copies := countCardInDeck(deck, lb.DeckErrorCard); copies > 0 {
-							ui.Button(fmt.Sprintf("Remove All (%d)", copies)).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+							ui.Button(dc.App.Tf("lobby.remove_all_fmt", copies)).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 								removeAllFromDeck(deck, lb.DeckErrorCard)
 								dc.bump()
 							})
@@ -776,15 +776,15 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 				// Left: Current Deck Main / Extra / Side
 				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Height(520)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
-						dc.renderQuickDeckSection("Main Deck", deck.Main, lb.DeckErrorCard, func(idx int) {
+						dc.renderQuickDeckSection(dc.App.T("deck.main_deck"), deck.Main, lb.DeckErrorCard, func(idx int) {
 							deck.RemoveAt("main", idx)
 							dc.bump()
 						})
-						dc.renderQuickDeckSection("Extra Deck", deck.Extra, lb.DeckErrorCard, func(idx int) {
+						dc.renderQuickDeckSection(dc.App.T("deck.extra_deck"), deck.Extra, lb.DeckErrorCard, func(idx int) {
 							deck.RemoveAt("extra", idx)
 							dc.bump()
 						})
-						dc.renderQuickDeckSection("Side Deck", deck.Side, lb.DeckErrorCard, func(idx int) {
+						dc.renderQuickDeckSection(dc.App.T("deck.side_deck"), deck.Side, lb.DeckErrorCard, func(idx int) {
 							deck.RemoveAt("side", idx)
 							dc.bump()
 						})
@@ -804,18 +804,18 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 					s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 					s.Radius(6), s.Padding(theme.Sp2), s.Gap(theme.Sp2),
 				).Children(func() {
-					ui.Text("Add Card").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
-					ui.TextInput(dc.QuickDeckQuery).Placeholder("Search card name...").Style(s.Width(s.Fill))
+					ui.Text(dc.App.T("lobby.add_card")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+					ui.TextInput(dc.QuickDeckQuery).Placeholder(dc.App.T("lobby.search_card_hint")).Style(s.Width(s.Fill))
 					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 						ui.Dynamic(func() {
 							q := strings.ToLower(strings.TrimSpace(dc.QuickDeckQuery.Get()))
 							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp1)).Children(func() {
 								if db == nil {
-									ui.Text("Card database loading...").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(dc.App.T("lobby.db_loading")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 									return
 								}
 								if q == "" {
-									ui.Text("Type a card name to add replacements.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(dc.App.T("lobby.type_card_replace")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 									return
 								}
 								shown := 0
@@ -864,7 +864,7 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 									}
 								}
 								if shown == 0 {
-									ui.Text("No matching cards.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(dc.App.T("deck.no_results")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								}
 							})
 						})

@@ -43,6 +43,7 @@ type DuelLaunchConfig struct {
 	IsSrvPro             bool
 	SrvProVersion        uint16
 	CreateRoom           *data.RoomPreset
+	QuickMatch           *data.MatchmakingRequest
 	LocalRoom            *duel.HostedRoomOptions
 	PlayerName           string
 	PlayerDeck           *data.Deck
@@ -119,6 +120,16 @@ type App struct {
 	CustomRoomPass    *ui.Signal[string]
 	ShowStartedRoom   *ui.Signal[bool]
 	ShowLockedRoom    *ui.Signal[bool]
+
+	// Quick Matchmaking (Server selection + Ping range + Auto-Ready)
+	QuickMatchFormat    *ui.Signal[string]
+	QuickMatchMode      *ui.Signal[string]
+	QuickMatchServer    *ui.Signal[string]
+	QuickMatchMaxPing   *ui.Signal[int]
+	QuickMatchSearching *ui.Signal[bool]
+	QuickMatchStatus    *ui.Signal[string]
+	cancelQuickMatch    context.CancelFunc
+	quickMatchSeq       uint64
 	LockedRoomOpen    *ui.Signal[bool]
 	LockedRoomPass    *ui.Signal[string]
 	LockedRoomTarget  *ui.Signal[*data.RoomInfo]
@@ -854,6 +865,12 @@ func NewApp(root string, dispatch func(func())) *App {
 		HideSolvedPuzzles:   ui.NewSignal(false),
 
 		Replays:          newSliceSignal(duel.ListReplays(root)),
+		QuickMatchFormat:    ui.NewSignal(data.MatchFormatOCG),
+		QuickMatchMode:      ui.NewSignal(data.MatchModeBo3),
+		QuickMatchServer:    ui.NewSignal(data.MatchServerAny),
+		QuickMatchMaxPing:   ui.NewSignal(0),
+		QuickMatchSearching: ui.NewSignal(false),
+		QuickMatchStatus:    ui.NewSignal(""),
 		ReplaysSubTab:    ui.NewSignal("replays"),
 		SelectedReplay:   ui.NewSignal(""),
 		ReplayRenameOpen: ui.NewSignal(false),
@@ -2734,10 +2751,10 @@ func (a *App) renderDuelPlaceholder() {
 		s.Justify(s.Center),
 		s.Gap(12),
 	).Children(func() {
-		ui.Text("No active duel").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
+		ui.Text(a.T("duel.no_active")).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(theme.TextMuted))
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.PrimaryButton("Solo Duel").OnClick(func() { a.SwitchTab(TabSolo) })
-			ui.Button("Servers").OnClick(func() { a.SwitchTab(TabServers) })
+			ui.PrimaryButton(a.T("duel.solo_duel")).OnClick(func() { a.SwitchTab(TabSolo) })
+			ui.Button(a.T("nav.servers")).OnClick(func() { a.SwitchTab(TabServers) })
 		})
 	})
 }

@@ -31,7 +31,7 @@ func (a *App) applyFieldImage(path string, playmat bool) {
 		}
 		a.uiDo(func() {
 			if !ok {
-				a.ShowToast("Could not load " + filepath.Base(path) + ". Choose another image.")
+				a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(path)))
 				return
 			}
 			a.Config.DisableAutoPlaymat = path == "" && p2 == ""
@@ -43,7 +43,7 @@ func (a *App) applyFieldImage(path string, playmat bool) {
 	ok := a.Art.SetCustomBackground(path)
 	a.uiDo(func() {
 		if !ok {
-			a.ShowToast("Could not load " + filepath.Base(path) + ". Choose another image.")
+			a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(path)))
 			return
 		}
 		a.SetCustomBG.Set(path)
@@ -63,7 +63,7 @@ func (a *App) applySplitPlaymatP2(p2Path string) {
 	}
 	a.uiDo(func() {
 		if !ok {
-			a.ShowToast("Could not load " + filepath.Base(p2Path) + ". Choose another image.")
+			a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(p2Path)))
 			return
 		}
 		a.SetCustomPlaymatP2.Set(p2Path)
@@ -88,12 +88,12 @@ func (a *App) applyActiveAssetPack(packID string) {
 		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
 		a.SetActiveAssetPack.Set("")
 		a.saveSettings()
-		a.ShowToast("Switched to default asset pack")
+		a.ShowToast(a.T("settings.packs_toast_default"))
 		return
 	}
 	pack, ok := data.FindAssetPack(a.Root, packID)
 	if !ok {
-		a.ShowToast("Asset pack not found: " + packID)
+		a.ShowToast(a.Tf("settings.packs_toast_not_found", packID))
 		return
 	}
 	if a.Audio != nil {
@@ -120,7 +120,7 @@ func (a *App) applyActiveAssetPack(packID string) {
 	}
 	a.SetActiveAssetPack.Set(pack.ID)
 	a.saveSettings()
-	a.ShowToast(fmt.Sprintf("Loaded pack: %s (%s)", pack.Name, pack.SummaryLine()))
+	a.ShowToast(a.Tf("settings.packs_toast_loaded", pack.Name, pack.SummaryLine()))
 }
 
 func (a *App) renderSplitPlaymatP2Picker() {
@@ -131,7 +131,7 @@ func (a *App) renderSplitPlaymatP2Picker() {
 			if p2 != "" {
 				ui.Text(filepath.Base(p2)).Style(s.FontSize(11), s.TextColor(theme.ColorAccent))
 			} else {
-				ui.Text("Single Mat").Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+				ui.Text(a.T("settings.single_mat")).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 			}
 			ui.Button(a.T("common.browse")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
 				go func() {
@@ -177,44 +177,44 @@ func (a *App) renderAssetPacksSection() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text("Lightweight Asset Packs & Master Duel Importer").Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					ui.Text("Drop-in packs under packs/<name>/ (SFX, BGM, split playfields, sleeves, 2D Ace Cut-ins — ~50–180 MB instead of 30 GB).").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+					ui.Text(a.T("settings.packs_title")).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(a.T("settings.packs_desc")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 				})
 				ui.Row().Style(s.Gap(theme.Sp1)).Children(func() {
-					ui.Button("Rescan Packs").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("settings.packs_rescan")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
 					})
-					ui.Button("Detect Steam MD").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.Button(a.T("settings.packs_detect_md")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						go func() {
 							paths := data.DetectSteamMasterDuelPaths()
 							if len(paths) == 0 {
 								a.uiDo(func() {
-									a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter a local Master Duel install or custom pack folder path below.")
+									a.PackImportStatus.Set(a.T("settings.packs_status_not_found"))
 								})
 								return
 							}
 							info := data.InspectMasterDuelInstall(paths[0])
-							msg := fmt.Sprintf("Detected Steam MD: %s — ready for direct 1-click extraction (~55–75 MB, skipping 3D bloat).", info.Path)
+							msg := a.Tf("settings.packs_status_detected", info.Path)
 							a.uiDo(func() {
 								a.PackImportPath.Set(info.Path)
 								a.PackImportStatus.Set(msg)
 							})
 						}()
 					})
-					ui.PrimaryButton("1-Click Steam MD Extract").Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+					ui.PrimaryButton(a.T("settings.packs_extract_md")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 						opts := a.buildImportPackOptions()
 						if !opts.HasAnyCategory() {
-							a.PackImportStatus.Set("Select at least one category (SFX, BGM, Playfields, Sleeves, or Cut-Ins) first.")
+							a.PackImportStatus.Set(a.T("settings.packs_status_none_selected"))
 							return
 						}
-						a.PackImportStatus.Set("Locating Steam Master Duel & extracting selected categories...")
+						a.PackImportStatus.Set(a.T("settings.packs_status_extracting"))
 						go func() {
 							src := strings.TrimSpace(a.PackImportPath.Get())
 							if src == "" || !data.IsRawMasterDuelInstall(src) {
 								paths := data.DetectSteamMasterDuelPaths()
 								if len(paths) == 0 {
 									a.uiDo(func() {
-										a.PackImportStatus.Set("Steam Master Duel not found automatically. Enter your Master Duel folder path below and click Import.")
+										a.PackImportStatus.Set(a.T("settings.packs_status_not_found"))
 									})
 									return
 								}
@@ -224,10 +224,10 @@ func (a *App) renderAssetPacksSection() {
 							a.uiDo(func() {
 								a.PackImportPath.Set(src)
 								if err != nil {
-									a.PackImportStatus.Set("Extraction failed: " + err.Error())
+									a.PackImportStatus.Set(a.Tf("settings.packs_status_extract_failed", err.Error()))
 									return
 								}
-								a.PackImportStatus.Set(fmt.Sprintf("Extracted %q (%s): %d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins — ready!",
+								a.PackImportStatus.Set(a.Tf("settings.packs_status_extracted",
 									res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied))
 								a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
 								a.applyActiveAssetPack(res.PackID)
@@ -239,7 +239,7 @@ func (a *App) renderAssetPacksSection() {
 
 			// Selective category filter pills + quick presets (SFX / BGM / Playfields / Sleeves / Cut-Ins)
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
-				ui.Text("Import:").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+				ui.Text(a.T("settings.packs_import_label")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 				renderTogglePill := func(label string, sig *ui.Signal[bool]) {
 					if sig == nil {
 						return
@@ -261,11 +261,11 @@ func (a *App) renderAssetPacksSection() {
 						ui.Text(prefix+label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(fg))
 					})
 				}
-				renderTogglePill("SFX", a.PackImportSFX)
-				renderTogglePill("BGM", a.PackImportBGM)
-				renderTogglePill("Playfields", a.PackImportFields)
-				renderTogglePill("Sleeves", a.PackImportSleeves)
-				renderTogglePill("Cut-Ins", a.PackImportCutIns)
+				renderTogglePill(a.T("settings.packs_cat_sfx"), a.PackImportSFX)
+				renderTogglePill(a.T("settings.packs_cat_bgm"), a.PackImportBGM)
+				renderTogglePill(a.T("settings.packs_cat_fields"), a.PackImportFields)
+				renderTogglePill(a.T("settings.packs_cat_sleeves"), a.PackImportSleeves)
+				renderTogglePill(a.T("settings.packs_cat_cutins"), a.PackImportCutIns)
 
 				setCats := func(sfx, bgm, fields, sleeves, cutins bool) {
 					a.PackImportSFX.Set(sfx)
@@ -275,13 +275,13 @@ func (a *App) renderAssetPacksSection() {
 					a.PackImportCutIns.Set(cutins)
 				}
 				ui.Box().Style(s.Width(6))
-				ui.Button("SFX + BGM Only").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+				ui.Button(a.T("settings.packs_preset_audio")).Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
 					setCats(true, true, false, false, false)
 				})
-				ui.Button("SFX Only").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+				ui.Button(a.T("settings.packs_preset_sfx")).Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
 					setCats(true, false, false, false, false)
 				})
-				ui.Button("All").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+				ui.Button(a.T("common.all")).Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
 					setCats(true, true, true, true, true)
 				})
 			})
@@ -313,7 +313,7 @@ func (a *App) renderAssetPacksSection() {
 						})
 					})
 				}
-				renderPackChip("", "Default", "Built-in procedural FX + base audio")
+				renderPackChip("", a.T("common.default"), a.T("settings.packs_default_desc"))
 				for _, pk := range packs {
 					renderPackChip(pk.ID, pk.Name, pk.SummaryLine())
 				}
@@ -321,34 +321,34 @@ func (a *App) renderAssetPacksSection() {
 
 			// Selective zero-bloat folder importer bar
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-				ui.TextInput(a.PackImportPath).Placeholder("Path to extracted Master Duel / MDPro3-Lite / custom pack folder...").Style(
+				ui.TextInput(a.PackImportPath).Placeholder(a.T("settings.packs_path_hint")).Style(
 					s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeXS),
 				)
-				ui.PrimaryButton("Import Selective Pack").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+				ui.PrimaryButton(a.T("settings.packs_import_btn")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 					src := strings.TrimSpace(a.PackImportPath.Get())
 					if src == "" {
-						a.PackImportStatus.Set("Enter a folder path containing extracted audio/textures or click Detect Steam MD first.")
+						a.PackImportStatus.Set(a.T("settings.packs_status_enter_path"))
 						return
 					}
 					opts := a.buildImportPackOptions()
 					if !opts.HasAnyCategory() {
-						a.PackImportStatus.Set("Select at least one category (SFX, BGM, Playfields, Sleeves, or Cut-Ins) first.")
+						a.PackImportStatus.Set(a.T("settings.packs_status_none_selected"))
 						return
 					}
-					a.PackImportStatus.Set("Importing selected lightweight assets (skipping 3D bundles & bloat)...")
+					a.PackImportStatus.Set(a.T("settings.packs_status_importing"))
 					go func() {
 						res, err := data.ImportAssetPackFromDir(a.Root, src, "", opts)
 						a.uiDo(func() {
 							if err != nil {
-								a.PackImportStatus.Set("Import failed: " + err.Error())
+								a.PackImportStatus.Set(a.Tf("settings.packs_status_import_failed", err.Error()))
 								return
 							}
 							total := res.SFXImported + res.BGMImported + res.FieldsCopied + res.SleevesFound + res.CutInsCopied
 							if total == 0 {
-								a.PackImportStatus.Set(fmt.Sprintf("No matching assets found for selected categories (skipped %d bloat files).", res.SkippedBloat))
+								a.PackImportStatus.Set(a.Tf("settings.packs_status_no_match", res.SkippedBloat))
 								return
 							}
-							a.PackImportStatus.Set(fmt.Sprintf("Imported %q (%s): %d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins.",
+							a.PackImportStatus.Set(a.Tf("settings.packs_status_imported",
 								res.PackID, data.FormatByteSize(res.TotalBytes), res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied))
 							a.AssetPacksVersion.Set(a.AssetPacksVersion.Get() + 1)
 							a.applyActiveAssetPack(res.PackID)
@@ -374,7 +374,7 @@ func (a *App) renderFieldImagePicker(playmat bool) {
 			if bitmap != nil {
 				ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(44), s.Height(26), s.Radius(4), s.BorderWidth(1), s.BorderColor(theme.ColorBorder))
 			} else if path != "" {
-				ui.Text("Unavailable").Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))
+				ui.Text(a.T("common.unavailable")).Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))
 			} else {
 				ui.Text(a.T("common.default")).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 			}
@@ -564,24 +564,24 @@ func (a *App) renderSettings() {
 								})
 							})
 							a.renderDuelLayoutPicker()
-							formRow("Hand arrangement", a.renderHandArrangement)
-							formRow("3D Duel Field", func() {
+							formRow(a.T("duel.hand_arrangement"), a.renderHandArrangement)
+							formRow(a.T("settings.field_3d"), func() {
 								ui.Switch(a.SetField3D, "")
 							})
 							formRow(a.T("settings.field_spell_backdrop"), func() {
 								ui.Switch(a.SetFieldSpellBackdrop, "")
 							})
-							formRow("Duel Action Speed", func() {
+							formRow(a.T("settings.duel_action_speed"), func() {
 								ui.Dynamic(func() {
 									cur := a.SetDuelPace.Get()
 									ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
 										for _, opt := range []struct {
 											id, lbl string
 										}{
-											{duel.DuelPaceSlow, "Slow"},
-											{duel.DuelPaceNormal, "Normal"},
-											{duel.DuelPaceFast, "Fast"},
-											{duel.DuelPaceTurbo, "Turbo"},
+											{duel.DuelPaceSlow, a.T("duel.pace_slow")},
+											{duel.DuelPaceNormal, a.T("duel.pace_normal")},
+											{duel.DuelPaceFast, a.T("duel.pace_fast")},
+											{duel.DuelPaceTurbo, a.T("duel.pace_turbo")},
 										} {
 											o := opt
 											if cur == o.id {
@@ -596,8 +596,8 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
-							formRow("Custom Playmat", func() { a.renderFieldImagePicker(true) })
-							formRow("Opponent Half-Field (Split Board)", func() { a.renderSplitPlaymatP2Picker() })
+							formRow(a.T("settings.custom_playmat"), func() { a.renderFieldImagePicker(true) })
+							formRow(a.T("settings.split_playmat_p2"), func() { a.renderSplitPlaymatP2Picker() })
 							// 1-Click Quick Presets discovered from textures/
 							if bgPresets := discoverTexturePresets(a.Root, "bg"); len(bgPresets) > 0 {
 								formRow(a.T("settings.quick_presets")+" (BG)", func() {
@@ -733,7 +733,7 @@ func (a *App) renderSettings() {
 										}
 										ui.Text(fmt.Sprintf("%d%%", int(sv*100+0.5))).Style(s.Width(42), s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
 									})
-									ui.Button("Test").Style(s.Padding(3, 7), s.FontSize(theme.TypeXS)).OnClick(func() {
+									ui.Button(a.T("common.test")).Style(s.Padding(3, 7), s.FontSize(theme.TypeXS)).OnClick(func() {
 										if a.Audio != nil {
 											a.Audio.ApplySettings(a.SetEnableSound.Get(), a.SetEnableMusic.Get(), a.SetSoundVol.Get(), a.SetMusicVol.Get())
 											a.Audio.PlaySFX(audio.SFXSummonSynchro)
@@ -768,10 +768,10 @@ func (a *App) renderSettings() {
 							formRow(a.T("settings.auto_save_replay"), func() {
 								ui.Switch(a.SetAutoSaveReplay, "")
 							})
-							formRow("Auto-Save Retention", func() {
+							formRow(a.T("settings.auto_save_retention"), func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Select(a.SetAutoSaveReplayLimit, []string{"20", "50", "100", "200", "Unlimited"}).Style(s.Width(120))
-									ui.Text("Starred & renamed replays are kept").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(a.T("settings.auto_save_kept_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								})
 							})
 
@@ -793,43 +793,43 @@ func (a *App) renderSettings() {
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-									ui.Text("Client Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									ui.Text(a.T("settings.client_options")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
 							})
 
-							formRow("Show scope labels on card art", func() {
+							formRow(a.T("settings.opt_show_scope_labels"), func() {
 								ui.Switch(a.SetShowScopeLabels, "")
 							})
-							formRow("Hide archetypes in card display", func() {
+							formRow(a.T("settings.opt_hide_archetypes"), func() {
 								ui.Switch(a.SetHideArchetypes, "")
 							})
-							formRow("Hide passcodes and scopes in card display", func() {
+							formRow(a.T("settings.opt_hide_passcodes"), func() {
 								ui.Switch(a.SetHidePasscodes, "")
 							})
-							formRow("Filter available WindBots by Master Rule", func() {
+							formRow(a.T("settings.opt_filter_bots_mr"), func() {
 								ui.Switch(a.SetFilterBotsByMR, "")
 							})
-							formRow("UI Scale (%)", func() {
+							formRow(a.T("settings.opt_ui_scale"), func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.TextInput(a.SetUIScale).Placeholder("100").Style(s.Width(72))
 									ui.Text("%").Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted))
-									ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
+									ui.Button(a.T("common.apply")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
 								})
 							})
-							formRow("Hide hands in replays", func() {
+							formRow(a.T("settings.opt_hide_hands_replays"), func() {
 								ui.Switch(a.SetHideHandsInReplays, "")
 							})
-							formRow("Ignore Deck edit limitations", func() {
+							formRow(a.T("settings.opt_ignore_deck_limits"), func() {
 								ui.Switch(a.SetIgnoreDeckLimits, "")
 							})
-							formRow("Skip client and YGOPro update checks", func() {
+							formRow(a.T("settings.opt_skip_updates"), func() {
 								ui.Switch(a.SetNoCheckUpdates, "")
 							})
-							formRow("Ask for confirmation when clearing Deck", func() {
+							formRow(a.T("settings.opt_confirm_clear_deck"), func() {
 								ui.Switch(a.SetConfirmClearDeck, "")
 							})
-							formRow("Save card names in deck files", func() {
+							formRow(a.T("settings.opt_save_card_names"), func() {
 								ui.Switch(a.SetAddCardNames, "")
 							})
 						})
@@ -848,66 +848,66 @@ func (a *App) renderSettings() {
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-									ui.Text("Duel Options").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									ui.Text(a.T("settings.duel_options")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
 							})
 
-							formRow("Mute opponents", func() {
+							formRow(a.T("settings.opt_mute_opponents"), func() {
 								ui.Switch(a.SetMuteOpponents, "")
 							})
-							formRow("Mute spectators", func() {
+							formRow(a.T("settings.opt_mute_spectators"), func() {
 								ui.Switch(a.SetMuteSpectators, "")
 							})
-							formRow("Quick animations", func() {
+							formRow(a.T("settings.opt_quick_animations"), func() {
 								ui.Switch(a.SetQuickAnimations, "")
 							})
-							formRow("Topdown field view", func() {
+							formRow(a.T("settings.opt_topdown_field"), func() {
 								ui.Switch(a.SetTopdownField, "")
 							})
-							formRow("Keep game field aspect ratio", func() {
+							formRow(a.T("settings.opt_keep_field_aspect"), func() {
 								ui.Switch(a.SetKeepFieldAspect, "")
 							})
-							formRow("Keep card picture aspect ratio", func() {
+							formRow(a.T("settings.opt_keep_card_aspect"), func() {
 								ui.Switch(a.SetKeepCardAspect, "")
 							})
-							formRow("Align phase buttons to the right", func() {
+							formRow(a.T("settings.opt_align_phase_right"), func() {
 								ui.Switch(a.SetAlignPhaseRight, "")
 							})
-							formRow("Hide Chain buttons", func() {
+							formRow(a.T("settings.opt_hide_chain_buttons"), func() {
 								ui.Switch(a.SetHideChainButtons, "")
 							})
-							formRow("Automatic Chain Link order", func() {
+							formRow(a.T("settings.opt_auto_chain_order"), func() {
 								ui.Switch(a.SetAutoChainOrder, "")
 							})
-							formRow("Draw dotted lines", func() {
+							formRow(a.T("settings.opt_draw_dotted_lines"), func() {
 								ui.Switch(a.SetDrawDottedLines, "")
 							})
-							formRow("Automatic Monster Card placement", func() {
+							formRow(a.T("settings.opt_auto_monster_place"), func() {
 								ui.Switch(a.SetAutoMonsterPlace, "")
 							})
 							ui.Dynamic(func() {
 								if a.SetAutoMonsterPlace.Get() || a.SetAutoSTPlace.Get() {
-									formRow("  ↳ Randomize card placement", func() {
+									formRow(a.T("settings.opt_randomize_place"), func() {
 										ui.Switch(a.SetRandomizePlace, "")
 									})
 								}
 							})
-							formRow("Automatic Spell/Trap Card placement", func() {
+							formRow(a.T("settings.opt_auto_st_place"), func() {
 								ui.Switch(a.SetAutoSTPlace, "")
 							})
-							formRow("Random Delay Chain (0.5–2.5s anti-tell)", func() {
+							formRow(a.T("settings.opt_fake_delay"), func() {
 								ui.Switch(a.SetFakeDelay, "")
 							})
-							formRow("Start-of-duel Chain Mode", func() {
+							formRow(a.T("settings.opt_start_chain_mode"), func() {
 								ui.Dynamic(func() {
 									cur := a.SetStartDuelChainMode.Get()
 									ui.Row().Style(s.Gap(4)).Children(func() {
 										for _, opt := range []struct{ id, lbl string }{
-											{"auto", "Auto"},
-											{"off", "Off"},
-											{"on", "On"},
-											{"smart", "Smart"},
+											{"auto", a.T("duel.chain_short_auto")},
+											{"off", a.T("duel.chain_short_off")},
+											{"on", a.T("duel.chain_short_on")},
+											{"smart", a.T("duel.chain_short_smart")},
 										} {
 											o := opt
 											bg, fg, bc := theme.ColorCanvas, theme.InkMuted, theme.ColorBorder
@@ -923,25 +923,25 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
-							formRow("Auto-reset Chain ON after window/phase", func() {
+							formRow(a.T("settings.opt_auto_reset_chain_on"), func() {
 								ui.Switch(a.SetAutoResetChainOn, "")
 							})
-							formRow("Mouse-Hold Chain Override (RMB=Hide, MMB=Bluff)", func() {
+							formRow(a.T("settings.opt_mouse_hold_chain"), func() {
 								ui.Switch(a.SetMouseHoldChain, "")
 							})
-							formRow("Auto-pick blind random face-down cards", func() {
+							formRow(a.T("settings.opt_auto_pick_blind"), func() {
 								ui.Switch(a.SetAutoPickBlindFacedown, "")
 							})
-							formRow("1-Target Auto-Skip (auto-select sole legal target)", func() {
+							formRow(a.T("settings.opt_auto_skip_single"), func() {
 								ui.Switch(a.SetAutoSkipSingleTarget, "")
 							})
-							formRow("Per-Card Self-Chain Blacklist", func() {
+							formRow(a.T("settings.opt_self_chain_blacklist"), func() {
 								ui.Dynamic(func() {
 									codes := a.SetSelfChainBlacklist.Get()
 									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-										ui.Text(fmt.Sprintf("%d card(s) muted (toggle SC in Duel Tracker)", len(codes))).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+										ui.Text(a.Tf("settings.opt_self_chain_count", len(codes))).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 										if len(codes) > 0 {
-											ui.Button("Clear").Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+											ui.Button(a.T("common.clear")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
 												a.SetSelfChainBlacklist.Set(nil)
 												a.saveSettings()
 											})
@@ -949,10 +949,10 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
-							formRow("Automatically choose RPS at duel start", func() {
+							formRow(a.T("settings.opt_auto_rps"), func() {
 								ui.Switch(a.SetAutoRPS, "")
 							})
-							formRow("Show Chinese tri-standard search pills in English UI", func() {
+							formRow(a.T("settings.opt_cn_tools_en"), func() {
 								ui.Switch(a.SetShowCNToolsInEnglish, "")
 							})
 						})
@@ -972,15 +972,15 @@ func (a *App) renderSettings() {
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-									ui.Text("Voicepacks & Mod Overlays (mods/)").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									ui.Text(a.T("settings.voicepacks_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
-								ui.Button("Rescan").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+								ui.Button(a.T("common.rescan")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 									if a.Audio != nil {
 										a.Audio.Rescan()
 									}
 									a.Art.ClearCache()
 									a.ModOverlaysRev.Set(a.ModOverlaysRev.Get() + 1)
-									a.ShowToast("Rescanned mods/ and voicepacks")
+									a.ShowToast(a.T("settings.voicepacks_rescanned"))
 								})
 							})
 
@@ -993,20 +993,20 @@ func (a *App) renderSettings() {
 										vpNames = append(vpNames, vp.Name)
 									}
 								}
-								formRow("Active Voicepack (sound/voices/ or mods/)", func() {
+								formRow(a.T("settings.voicepacks_active"), func() {
 									ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
 										ui.Select(a.VoicePackSelected, vpNames).Style(s.Width(200))
-										ui.Button("Apply").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.apply")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 											v := a.VoicePackSelected.Get()
 											if v == "Off (None)" {
 												v = ""
 											}
 											if a.Audio != nil {
 												a.Audio.SetVoicePack(v)
-												a.ShowToast("Voicepack updated")
+												a.ShowToast(a.T("settings.voicepacks_updated"))
 											}
 										})
-										ui.Button("Test").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("common.test")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 											if a.Audio != nil {
 												a.Audio.PlayVoiceEvent(audio.VoiceSummon, 0)
 											}
@@ -1016,14 +1016,14 @@ func (a *App) renderSettings() {
 
 								packs := data.ListModOverlays(a.Root)
 								if len(packs) == 0 {
-									ui.Text("Drop custom art (pics/), textures/, or sound/ packs into mods/<pack-name>/ to override assets cleanly.").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									ui.Text(a.T("settings.voicepacks_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								} else {
 									for _, pk := range packs {
 										pack := pk
-										statusText := "Disabled"
+										statusText := a.T("common.disabled")
 										statusCol := theme.InkMuted
 										if pack.Enabled {
-											statusText = "Enabled"
+											statusText = a.T("common.enabled")
 											statusCol = theme.StatusEmerald
 										}
 										ui.Row().Style(
@@ -1210,30 +1210,30 @@ func (a *App) renderSettings() {
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-									ui.Text("OBS Stream Overlay & Session Stats").Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+									ui.Text(a.T("settings.obs_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
-								ui.Button("Reset Session").Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+								ui.Button(a.T("replays.reset_session")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
 									a.ResetSessionStats()
 								})
 							})
 
-							formRow("Streaming Mode (Playmaker / Challenger)", func() {
+							formRow(a.T("settings.obs_streaming_mode"), func() {
 								ui.Switch(a.SetStreamingMode, "")
 							})
 
-							formRow("Zero-Clutter Speed Mode (Skip Heavy FX)", func() {
+							formRow(a.T("settings.obs_speed_mode"), func() {
 								ui.Switch(a.SetSuppressHeavyFX, "")
 							})
 
-							formRow("Distinct Extra Deck Sleeve Accent", func() {
+							formRow(a.T("settings.obs_extra_sleeve"), func() {
 								ui.Switch(a.SetDistinctExtraSleeve, "")
 							})
 
-							formRow("Enable Local OBS Overlay (127.0.0.1)", func() {
+							formRow(a.T("settings.obs_enable"), func() {
 								ui.Switch(a.SetOBSOverlayEnabled, "")
 							})
 
-							formRow("Loopback Port (1024-65535)", func() {
+							formRow(a.T("settings.obs_port"), func() {
 								ui.TextInput(a.SetOBSOverlayPort).Placeholder("47321").Style(s.Width(110))
 							})
 
@@ -1248,31 +1248,31 @@ func (a *App) renderSettings() {
 									deckURL = a.OBSOverlay.DeckURL()
 								}
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
-									ui.Text("Status: "+status).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+									ui.Text(a.Tf("common.status_fmt", status)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 									if urlStr != "" {
 										ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
 											copyBtn := func(label, target, toast string) {
 												ui.Button(label).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 													if err := data.WriteClipboard(target); err != nil {
-														a.ShowToast("Clipboard error: " + err.Error())
+														a.ShowToast(a.Tf("common.clipboard_err", err.Error()))
 													} else {
 														a.ShowToast(toast)
 													}
 												})
 											}
-											copyBtn("Copy /overlay", urlStr, "Copied /overlay URL")
+											copyBtn(a.T("settings.obs_copy_overlay"), urlStr, a.T("settings.obs_copied_overlay"))
 											if liveURL != "" {
-												copyBtn("Copy /live", liveURL, "Copied /live Match URL")
+												copyBtn(a.T("settings.obs_copy_live"), liveURL, a.T("settings.obs_copied_live"))
 											}
 											if deckURL != "" {
-												copyBtn("Copy /deck", deckURL, "Copied /deck Decklist URL")
+												copyBtn(a.T("settings.obs_copy_deck"), deckURL, a.T("settings.obs_copied_deck"))
 											}
 										})
 									}
 								})
 							})
 
-							ui.Text("OBS Browser Sources (transparent background, 127.0.0.1 only): /overlay (stats, ?mode=overall&compact=1), /live (scoreboard, ?hide_idle=1), /deck (decklist, ?side=1&compact=1).").Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							ui.Text(a.T("settings.obs_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 						})
 
 						// Section 5: Repositories
