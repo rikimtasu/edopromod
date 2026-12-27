@@ -23,6 +23,7 @@ type SystemConfig struct {
 	LastServer         string
 	PreferOCGArt       bool
 	CardArtStyle       CardArtStyle
+	CardArtQuality     CardArtQuality
 	Language           string
 	UILanguage         string
 	EnableSound        bool
@@ -103,6 +104,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
 		PreferOCGArt:          true,
 		CardArtStyle:          ArtStyleAuto,
+		CardArtQuality:        ArtQualitySD,
 		Language:              "English",
 		UILanguage:            "en",
 		EnableSound:           true,
@@ -178,6 +180,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 		case "card_art_style":
 			cfg.CardArtStyle = ParseCardArtStyle(v)
 			artStyleExplicit = true
+		case "card_art_quality":
+			cfg.CardArtQuality = ParseCardArtQuality(v)
 		case "locale":
 			if v != "" {
 				cfg.Language = v
@@ -351,6 +355,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		}
 	}
 	cfg.CardArtStyle = ParseCardArtStyle(string(cfg.CardArtStyle))
+	cfg.CardArtQuality = ParseCardArtQuality(string(cfg.CardArtQuality))
 	cfg.PreferOCGArt = cfg.EffectiveArtStyle() == ArtStyleOCG
 	return cfg
 }
@@ -387,9 +392,11 @@ func (c *SystemConfig) Save() error {
 	set("lastdeck", c.LastDeck)
 	set("lastServer", c.LastServer)
 	c.CardArtStyle = ParseCardArtStyle(string(c.CardArtStyle))
+	c.CardArtQuality = ParseCardArtQuality(string(c.CardArtQuality))
 	c.PreferOCGArt = c.EffectiveArtStyle() == ArtStyleOCG
 	set("prefer_ocg_art", b2s(c.PreferOCGArt))
 	set("card_art_style", string(c.CardArtStyle))
+	set("card_art_quality", string(c.CardArtQuality))
 	set("locale", c.Language)
 	set("ui_language", c.UILanguage)
 	set("enable_sound", b2s(c.EnableSound))

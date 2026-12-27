@@ -381,6 +381,14 @@ type App struct {
 	Languages             *ui.Signal[[]string]
 	SetPreferOCG          *ui.Signal[bool]
 	SetCardArtStyle       *ui.Signal[string]
+	SetCardArtQuality     *ui.Signal[string]
+	ArtDownloadRunning    *ui.Signal[bool]
+	ArtDownloadStatus     *ui.Signal[string]
+	ArtDownloadScope      *ui.Signal[string]
+	ArtDownloadedCount    *ui.Signal[int]
+	artCountRequested     bool
+	artDownloadMu         sync.Mutex
+	artDownloadCancel     context.CancelFunc
 	SetEnableSound        *ui.Signal[bool]
 	SetEnableMusic        *ui.Signal[bool]
 	SetSoundVol           *ui.Signal[float64]
@@ -897,6 +905,11 @@ func NewApp(root string, dispatch func(func())) *App {
 		Languages:                newSliceSignal(data.ListLanguages(root)),
 		SetPreferOCG:             ui.NewSignal(cfg.PreferOCGArt),
 		SetCardArtStyle:          ui.NewSignal(data.CardArtStyleLabel(cfg.CardArtStyle)),
+		SetCardArtQuality:        ui.NewSignal(string(data.ParseCardArtQuality(string(cfg.CardArtQuality)))),
+		ArtDownloadRunning:       ui.NewSignal(false),
+		ArtDownloadStatus:        ui.NewSignal(""),
+		ArtDownloadScope:         ui.NewSignal("all"),
+		ArtDownloadedCount:       ui.NewSignal(0),
 		SetEnableSound:           ui.NewSignal(cfg.EnableSound),
 		SetEnableMusic:           ui.NewSignal(cfg.EnableMusic),
 		SetSoundVol:              ui.NewSignal(cfg.SoundVolume),
@@ -1034,6 +1047,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DuelActive:  ui.NewSignal(false),
 		DuelSummary: ui.NewSignal(""),
 	}
+	a.Art.SetArtQuality(cfg.CardArtQuality)
 	if cfg.CustomBG != "" {
 		a.Art.SetCustomBackground(cfg.CustomBG)
 	}

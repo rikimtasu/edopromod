@@ -1,6 +1,7 @@
 package views
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -525,6 +526,33 @@ func (a *App) renderSettings() {
 									})
 								})
 							})
+							formRow(a.T("settings.card_art_quality"), func() {
+								ui.Dynamic(func() {
+									curQ := data.ParseCardArtQuality(a.SetCardArtQuality.Get())
+									ui.Column().Style(s.Align(s.End), s.Gap(3)).Children(func() {
+										ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+											for _, opt := range []struct {
+												q   data.CardArtQuality
+												lbl string
+											}{
+												{data.ArtQualitySD, a.T("settings.card_art_quality_sd")},
+												{data.ArtQualityHD, a.T("settings.card_art_quality_hd")},
+											} {
+												o := opt
+												if curQ == o.q {
+													ui.PrimaryButton(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {})
+												} else {
+													ui.Button(o.lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+														a.applyCardArtQuality(o.q)
+													})
+												}
+											}
+										})
+										ui.Text(a.T("settings.card_art_quality_hint")).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+									})
+								})
+							})
+							a.renderCardArtDownloadControls()
 							formRow(a.T("settings.show_fps"), func() {
 								ui.Switch(a.SetShowFPS, "")
 							})
@@ -1413,9 +1441,11 @@ func (a *App) saveSettings() {
 	a.Config.UILanguage = i18n.NormalizeCode(a.SetUILang.Get())
 	a.Config.Language = a.SetLanguage.Get()
 	a.Config.CardArtStyle = data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	a.Config.CardArtQuality = data.ParseCardArtQuality(a.SetCardArtQuality.Get())
 	a.Config.PreferOCGArt = a.Config.EffectiveArtStyle() == data.ArtStyleOCG
 	a.SetPreferOCG.Set(a.Config.PreferOCGArt)
 	a.SetCardArtStyle.Set(data.CardArtStyleLabel(a.Config.CardArtStyle))
+	a.SetCardArtQuality.Set(string(a.Config.CardArtQuality))
 	a.Config.EnableSound = a.SetEnableSound.Get()
 	a.Config.EnableMusic = a.SetEnableMusic.Get()
 	a.Config.SoundVolume = a.SetSoundVol.Get()
@@ -1502,6 +1532,7 @@ func (a *App) saveSettings() {
 		a.OnSettingsSaved()
 	}
 	a.Art.SetArtStyle(a.Config.CardArtStyle, a.Config.Language)
+	a.Art.SetArtQuality(a.Config.CardArtQuality)
 	if a.Audio != nil {
 		a.Audio.ApplySettings(a.Config.EnableSound, a.Config.EnableMusic, a.Config.SoundVolume, a.Config.MusicVolume)
 	}
@@ -1545,5 +1576,238 @@ func (a *App) syncAllRepos() {
 	a.syncYGOPro()
 	go func() {
 		a.runAutoBootstrap(true)
+	}()
+}
+
+func (a *App) applyCardArtQuality(q data.CardArtQuality) {
+	q = data.ParseCardArtQuality(string(q))
+	a.SetCardArtQuality.Set(string(q))
+	a.Config.CardArtQuality = q
+	if a.Art != nil {
+		a.Art.SetArtQuality(q)
+	}
+	_ = a.Config.Save()
+}
+
+func (a *App) ensureDownloadedArtCount() {
+	a.artDownloadMu.Lock()
+	if a.artCountRequested {
+		a.artDownloadMu.Unlock()
+		return
+	}
+	a.artCountRequested = true
+	a.artDownloadMu.Unlock()
+	go func() {
+		n := data.CountDownloadedArt(a.Root)
+		a.uiDo(func() {
+			a.ArtDownloadedCount.Set(n)
+		})
+	}()
+}
+
+func (a *App) renderCardArtDownloadControls() {
+	a.ensureDownloadedArtCount()
+	ui.Dynamic(func() {
+		running := a.ArtDownloadRunning.Get()
+		status := a.ArtDownloadStatus.Get()
+		scope := a.ArtDownloadScope.Get()
+		localCount := a.ArtDownloadedCount.Get()
+
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Background(theme.ColorCanvas),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorBorder),
+			s.Radius(8),
+			s.Padding(theme.Sp2, theme.Sp3),
+			s.Gap(theme.Sp2),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(a.T("settings.card_art_downloads")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(a.Tf("settings.card_art_local_count", localCount)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
+					renderScopePill := func(id, label string) {
+						active := scope == id
+						bg, bd, fg := theme.ColorSurface, theme.ColorBorder, theme.InkMuted
+						if active {
+							bg, bd, fg = theme.AccentSubtle, theme.ColorAccent, theme.ColorAccent
+						}
+						ui.Box().Style(
+							s.Padding(3, 8), s.Radius(4),
+							s.Background(bg), s.BorderWidth(1), s.BorderColor(bd),
+							s.Cursor(s.CursorPointer),
+						).OnClick(func() {
+							if !running {
+								a.ArtDownloadScope.Set(id)
+							}
+						}).Children(func() {
+							ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					}
+					renderScopePill("all", a.T("settings.card_art_scope_all"))
+					renderScopePill("decks", a.T("settings.card_art_scope_decks"))
+				})
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+				if running {
+					ui.Button(a.T("common.cancel")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.cancelBulkCardArtDownload()
+					})
+				} else {
+					ui.PrimaryButton(a.T("settings.card_art_download_missing")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.startBulkCardArtDownload(false)
+					})
+					ui.Button(a.T("settings.card_art_replace_downloaded")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.startBulkCardArtDownload(true)
+					})
+				}
+			})
+
+			if status != "" {
+				ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+			}
+		})
+	})
+}
+
+func (a *App) cancelBulkCardArtDownload() {
+	a.artDownloadMu.Lock()
+	cancel := a.artDownloadCancel
+	a.artDownloadMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
+	seen := make(map[uint32]struct{}, 1024)
+	var ids []uint32
+	add := func(id uint32) {
+		if id == 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if scope == "decks" {
+		if cur := a.CurrentDeck.Peek(); cur != nil {
+			for _, id := range cur.Main {
+				add(id)
+			}
+			for _, id := range cur.Extra {
+				add(id)
+			}
+			for _, id := range cur.Side {
+				add(id)
+			}
+		}
+		for _, name := range data.ListDecks(a.Root) {
+			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), name+".ydk")); err == nil && d != nil {
+				for _, id := range d.Main {
+					add(id)
+				}
+				for _, id := range d.Extra {
+					add(id)
+				}
+				for _, id := range d.Side {
+					add(id)
+				}
+			}
+		}
+		return ids
+	}
+	if a.DB != nil {
+		for _, c := range a.DB.Sorted {
+			if c != nil {
+				add(c.ID)
+			}
+		}
+	}
+	return ids
+}
+
+func (a *App) startBulkCardArtDownload(replace bool) {
+	if a.ArtDownloadRunning.Get() || a.Art == nil {
+		return
+	}
+	// Apply currently selected style & quality immediately so downloads match on-screen settings.
+	style := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	lang := a.SetLanguage.Get()
+	quality := data.ParseCardArtQuality(a.SetCardArtQuality.Get())
+	a.Config.CardArtStyle = style
+	a.Config.CardArtQuality = quality
+	a.Config.PreferOCGArt = data.ResolveCardArtStyle(style, lang) == data.ArtStyleOCG
+	a.Art.SetArtStyle(style, lang)
+	a.Art.SetArtQuality(quality)
+	_ = a.Config.Save()
+
+	scope := a.ArtDownloadScope.Get()
+	a.ArtDownloadRunning.Set(true)
+	a.ArtDownloadStatus.Set(a.T("settings.card_art_scanning"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.artDownloadMu.Lock()
+	a.artDownloadCancel = cancel
+	a.artDownloadMu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			a.artDownloadMu.Lock()
+			a.artDownloadCancel = nil
+			a.artDownloadMu.Unlock()
+		}()
+
+		var ids []uint32
+		if replace {
+			ids = data.ListDownloadedArtIDs(a.Root)
+			if len(ids) == 0 {
+				a.uiDo(func() {
+					a.ArtDownloadRunning.Set(false)
+					a.ArtDownloadedCount.Set(0)
+					a.ArtDownloadStatus.Set(a.T("settings.card_art_none_downloaded"))
+				})
+				return
+			}
+		} else {
+			ids = a.collectCardArtIDsForScope(scope)
+			if len(ids) == 0 {
+				a.uiDo(func() {
+					a.ArtDownloadRunning.Set(false)
+					a.ArtDownloadStatus.Set(a.T("settings.card_art_none_in_scope"))
+				})
+				return
+			}
+		}
+
+		res := a.Art.BulkDownloadArt(ctx, ids, replace, 8, func(p data.ArtDownloadProgress) {
+			a.uiDo(func() {
+				if replace {
+					a.ArtDownloadStatus.Set(a.Tf("settings.card_art_progress_replace", p.Completed, p.Total, p.Downloaded, p.Failed))
+				} else {
+					a.ArtDownloadStatus.Set(a.Tf("settings.card_art_progress_missing", p.Completed, p.Total, p.Downloaded, p.Skipped, p.Failed))
+				}
+			})
+		})
+		newCount := data.CountDownloadedArt(a.Root)
+		a.uiDo(func() {
+			a.ArtDownloadRunning.Set(false)
+			a.ArtDownloadedCount.Set(newCount)
+			if res.Canceled {
+				a.ArtDownloadStatus.Set(a.Tf("settings.card_art_canceled", res.Downloaded, res.Failed))
+				return
+			}
+			if replace {
+				a.ArtDownloadStatus.Set(a.Tf("settings.card_art_done_replace", res.Downloaded, res.Failed))
+			} else {
+				a.ArtDownloadStatus.Set(a.Tf("settings.card_art_done_missing", res.Downloaded, res.Skipped, res.Failed))
+			}
+		})
 	}()
 }

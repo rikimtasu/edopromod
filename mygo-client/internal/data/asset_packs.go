@@ -803,7 +803,7 @@ func ImportAssetPackFromDir(root, srcDir, packID string, opts ImportPackOptions)
 	}
 	mf := packManifest{
 		Name:        displayName,
-		Description: fmt.Sprintf("Lightweight selective import (%d SFX, %d BGM, %d fields, %d cut-ins)", res.SFXImported, res.BGMImported, res.FieldsCopied, res.CutInsCopied),
+		Description: fmt.Sprintf("Imported pack (%d SFX, %d BGM, %d fields, %d cut-ins)", res.SFXImported, res.BGMImported, res.FieldsCopied, res.CutInsCopied),
 		Source:      srcDir,
 	}
 	if raw, mErr := json.MarshalIndent(mf, "", "  "); mErr == nil {

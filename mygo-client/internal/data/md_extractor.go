@@ -348,11 +348,11 @@ func ExtractMasterDuelLocalData(root, mdDir, packID string, opts ImportPackOptio
 
 	displayName := strings.TrimSpace(opts.DisplayName)
 	if displayName == "" {
-		displayName = "Master Duel (Local Steam)"
+		displayName = "Master Duel"
 	}
 	mf := packManifest{
 		Name:        displayName,
-		Description: fmt.Sprintf("Direct zero-bloat Steam Master Duel extraction (%d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins)", res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied),
+		Description: fmt.Sprintf("Extracted from Master Duel (%d SFX, %d BGM, %d fields, %d sleeves, %d cut-ins)", res.SFXImported, res.BGMImported, res.FieldsCopied, res.SleevesFound, res.CutInsCopied),
 		Source:      mdDir,
 		SFXGain:     1.25,
 		BGMGain:     1.35,

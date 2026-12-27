@@ -93,11 +93,18 @@ func TestSystemConfigCardArtStylePersistenceAndLegacyMigration(t *testing.T) {
 
 	// 2. Saving a unified CardArtStyle round-trips accurately.
 	migrated.CardArtStyle = ArtStyleArtwork
+	if migrated.CardArtQuality != ArtQualitySD {
+		t.Fatalf("default CardArtQuality = %q, want %q", migrated.CardArtQuality, ArtQualitySD)
+	}
+	migrated.CardArtQuality = ArtQualityHD
 	if err := migrated.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	reloaded := LoadSystemConfig(root)
 	if reloaded.CardArtStyle != ArtStyleArtwork {
 		t.Fatalf("reloaded CardArtStyle = %q, want %q", reloaded.CardArtStyle, ArtStyleArtwork)
+	}
+	if reloaded.CardArtQuality != ArtQualityHD {
+		t.Fatalf("reloaded CardArtQuality = %q, want %q", reloaded.CardArtQuality, ArtQualityHD)
 	}
 }

@@ -3,6 +3,7 @@ package data
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"fmt"
 	_ "golang.org/x/image/webp"
 	"image"
@@ -13,9 +14,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -110,6 +113,31 @@ func CardArtStyleLabels() []string {
 	return out
 }
 
+// CardArtQuality controls whether automatic and bulk card art downloads fetch
+// standard-definition (SD, default) or high-definition (HD, opt-in) images.
+type CardArtQuality string
+
+const (
+	ArtQualitySD CardArtQuality = "sd" // Standard-definition card art (default)
+	ArtQualityHD CardArtQuality = "hd" // High-definition card art (opt-in)
+)
+
+// ParseCardArtQuality normalizes a persisted or user-supplied card art quality string.
+func ParseCardArtQuality(raw string) CardArtQuality {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case string(ArtQualityHD), "high", "1", "true":
+		return ArtQualityHD
+	default:
+		return ArtQualitySD
+	}
+}
+
+// AllCardArtQualities returns the selectable card art download qualities in UI order.
+func AllCardArtQualities() []CardArtQuality {
+	return []CardArtQuality{ArtQualitySD, ArtQualityHD}
+}
+
 const (
 	defaultArtCacheCap = 512
 	artFailedRetryTTL  = 60 * time.Second
@@ -123,6 +151,7 @@ type ArtCache struct {
 	preferOCG      bool
 	artStyle       CardArtStyle
 	effectiveStyle CardArtStyle
+	artQuality     CardArtQuality
 	cardLang       string
 	allowNetwork   bool
 	client         *http.Client
@@ -173,6 +202,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		preferOCG:       eff == ArtStyleOCG,
 		artStyle:        normStyle,
 		effectiveStyle:  eff,
+		artQuality:      ArtQualitySD,
 		cardLang:        cardLang,
 		allowNetwork:    true,
 		client:          &http.Client{Timeout: 8 * time.Second},
@@ -304,6 +334,21 @@ func (ac *ArtCache) EffectiveStyle() CardArtStyle {
 		return ArtStyleTCG
 	}
 	return ac.effectiveStyle
+}
+
+// ArtQuality returns the active card art download quality (SD by default, HD when opted in).
+func (ac *ArtCache) ArtQuality() CardArtQuality {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return ParseCardArtQuality(string(ac.artQuality))
+}
+
+// SetArtQuality updates the download quality for future auto-downloads and bulk downloads.
+func (ac *ArtCache) SetArtQuality(q CardArtQuality) {
+	norm := ParseCardArtQuality(string(q))
+	ac.mu.Lock()
+	ac.artQuality = norm
+	ac.mu.Unlock()
 }
 
 // SetArtStyle updates the unified CardArtStyle (and card language for ArtStyleAuto),
@@ -473,13 +518,33 @@ func (ac *ArtCache) loadFullArtBitmap(id uint32, style CardArtStyle, allowNet bo
 		return bm
 	}
 	if allowNet {
-		if raw := ac.downloadRawAndSave(id, cropStyle); len(raw) >= 64 {
+		quality := ac.ArtQuality()
+		if quality == ArtQualityHD {
+			if raw, dest := ac.downloadRawAndSaveWithQuality(id, ArtStyleArtwork, quality); len(raw) >= 64 {
+				if isFullArtDest(dest) {
+					if bm, err := decodeBitmapBytes(raw); err == nil {
+						return bm
+					}
+				}
+				if bm := cropCardIllustrationBytes(raw); bm != nil {
+					return bm
+				}
+			}
+		} else if raw, _ := ac.downloadRawAndSaveWithQuality(id, cropStyle, quality); len(raw) >= 64 {
 			if bm := cropCardIllustrationBytes(raw); bm != nil {
 				return bm
 			}
 		}
 	}
 	return nil
+}
+
+func isFullArtDest(dest string) bool {
+	if dest == "" {
+		return false
+	}
+	clean := filepath.ToSlash(dest)
+	return strings.Contains(clean, "/pics/art/") || strings.Contains(clean, "/pics/cropped/")
 }
 
 func resolveFullArtPaths(root string, id uint32) []string {
@@ -1159,41 +1224,103 @@ type artDownloadTarget struct {
 }
 
 func (ac *ArtCache) downloadTargets(id uint32, style CardArtStyle) []artDownloadTarget {
-	ocgJpg := artDownloadTarget{
-		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygopro/pics/%d.jpg", id),
-		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
-	}
-	jpWebp := artDownloadTarget{
+	return ac.downloadTargetsFor(id, style, ac.ArtQuality())
+}
+
+func (ac *ArtCache) downloadTargetsFor(id uint32, style CardArtStyle, quality CardArtQuality) []artDownloadTarget {
+	quality = ParseCardArtQuality(string(quality))
+	normStyle := ParseCardArtStyle(string(style))
+
+	// Standard-definition (SD) targets — lightweight defaults.
+	jpWebpSD := artDownloadTarget{
 		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/jp/%d.webp!half", id),
 		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.webp", id)),
 	}
-	scWebp := artDownloadTarget{
+	ocgJpgSD := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygopro/pics/%d.jpg!half", id),
+		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
+	}
+	scWebpSD := artDownloadTarget{
 		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/sc/%d.webp!half", id),
 		dest: filepath.Join(ac.root, "pics", "sc", fmt.Sprintf("%d.webp", id)),
 	}
-	ygoproWebp := artDownloadTarget{
+	ygoproWebpSD := artDownloadTarget{
 		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/ygopro/%d.webp!half", id),
 		dest: filepath.Join(ac.root, "pics", "ygopro", fmt.Sprintf("%d.webp", id)),
 	}
-	tcgJpg := artDownloadTarget{
+	tcgJpgSD := artDownloadTarget{
 		url:  fmt.Sprintf("https://images.ygoprodeck.com/images/cards_small/%d.jpg", id),
 		dest: filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id)),
 	}
-	switch ParseCardArtStyle(string(style)) {
+
+	if quality != ArtQualityHD {
+		switch normStyle {
+		case ArtStyleSC:
+			return []artDownloadTarget{scWebpSD, ygoproWebpSD, jpWebpSD, ocgJpgSD, tcgJpgSD}
+		case ArtStyleYGOPro:
+			return []artDownloadTarget{ygoproWebpSD, jpWebpSD, ocgJpgSD, scWebpSD, tcgJpgSD}
+		case ArtStyleTCG:
+			return []artDownloadTarget{tcgJpgSD, jpWebpSD, ocgJpgSD, ygoproWebpSD}
+		default: // ArtStyleOCG / Auto / Artwork base
+			return []artDownloadTarget{jpWebpSD, ocgJpgSD, ygoproWebpSD, tcgJpgSD}
+		}
+	}
+
+	// High-definition (HD) targets — opt-in only, with SD fallbacks if an HD asset is absent.
+	jpWebpHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/jp/%d.webp", id),
+		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.webp", id)),
+	}
+	ocgJpgHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygopro/pics/%d.jpg", id),
+		dest: filepath.Join(ac.root, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
+	}
+	scWebpHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/sc/%d.webp", id),
+		dest: filepath.Join(ac.root, "pics", "sc", fmt.Sprintf("%d.webp", id)),
+	}
+	ygoproWebpHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://cdn.233.momobako.com/ygoimg/ygopro/%d.webp", id),
+		dest: filepath.Join(ac.root, "pics", "ygopro", fmt.Sprintf("%d.webp", id)),
+	}
+	tcgJpgHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://images.ygoprodeck.com/images/cards/%d.jpg", id),
+		dest: filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id)),
+	}
+	artworkHD := artDownloadTarget{
+		url:  fmt.Sprintf("https://images.ygoprodeck.com/images/cards_cropped/%d.jpg", id),
+		dest: filepath.Join(ac.root, "pics", "art", fmt.Sprintf("%d.jpg", id)),
+	}
+
+	switch normStyle {
+	case ArtStyleArtwork:
+		return []artDownloadTarget{artworkHD, jpWebpHD, ocgJpgHD, tcgJpgHD, jpWebpSD, tcgJpgSD}
 	case ArtStyleSC:
-		return []artDownloadTarget{scWebp, ygoproWebp, ocgJpg, jpWebp, tcgJpg}
+		return []artDownloadTarget{scWebpHD, ygoproWebpHD, jpWebpHD, ocgJpgHD, tcgJpgHD, scWebpSD, tcgJpgSD}
 	case ArtStyleYGOPro:
-		return []artDownloadTarget{ygoproWebp, ocgJpg, jpWebp, scWebp, tcgJpg}
+		return []artDownloadTarget{ygoproWebpHD, jpWebpHD, ocgJpgHD, scWebpHD, tcgJpgHD, ygoproWebpSD, tcgJpgSD}
 	case ArtStyleTCG:
-		return []artDownloadTarget{tcgJpg, ocgJpg, ygoproWebp, jpWebp}
-	default: // ArtStyleOCG / Auto / Artwork base
-		return []artDownloadTarget{ocgJpg, jpWebp, ygoproWebp, tcgJpg}
+		return []artDownloadTarget{tcgJpgHD, jpWebpHD, ocgJpgHD, ygoproWebpHD, tcgJpgSD}
+	default: // ArtStyleOCG / Auto
+		return []artDownloadTarget{jpWebpHD, ocgJpgHD, ygoproWebpHD, tcgJpgHD, jpWebpSD, ocgJpgSD, tcgJpgSD}
 	}
 }
 
 func (ac *ArtCache) downloadRawAndSave(id uint32, style CardArtStyle) []byte {
-	for _, t := range ac.downloadTargets(id, style) {
-		req, err := http.NewRequest(http.MethodGet, t.url, nil)
+	raw, _ := ac.downloadRawAndSaveWithQuality(id, style, ac.ArtQuality())
+	return raw
+}
+
+func (ac *ArtCache) downloadRawAndSaveWithQuality(id uint32, style CardArtStyle, quality CardArtQuality) ([]byte, string) {
+	return ac.downloadRawAndSaveCtx(context.Background(), id, style, quality)
+}
+
+func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style CardArtStyle, quality CardArtQuality) ([]byte, string) {
+	for _, t := range ac.downloadTargetsFor(id, style, quality) {
+		if ctx.Err() != nil {
+			return nil, ""
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.url, nil)
 		if err != nil {
 			continue
 		}
@@ -1202,7 +1329,7 @@ func (ac *ArtCache) downloadRawAndSave(id uint32, style CardArtStyle) []byte {
 		if err != nil {
 			continue
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if err != nil || resp.StatusCode != 200 || len(body) < 256 {
 			continue
@@ -1210,11 +1337,30 @@ func (ac *ArtCache) downloadRawAndSave(id uint32, style CardArtStyle) []byte {
 		if _, err := decodeBitmapBytes(body); err != nil {
 			continue
 		}
-		_ = os.MkdirAll(filepath.Dir(t.dest), 0o755)
-		_ = os.WriteFile(t.dest, body, 0o644)
-		return body
+		if err := os.MkdirAll(filepath.Dir(t.dest), 0o755); err != nil {
+			continue
+		}
+		if err := os.WriteFile(t.dest, body, 0o644); err != nil {
+			continue
+		}
+		removeSiblingArtExts(t.dest)
+		return body, t.dest
 	}
-	return nil
+	return nil, ""
+}
+
+// removeSiblingArtExts removes stale files for the same card ID with a different image extension
+// in the same directory so replacing SD<->HD or JPG<->WebP takes effect immediately.
+func removeSiblingArtExts(dest string) {
+	dir := filepath.Dir(dest)
+	ext := strings.ToLower(filepath.Ext(dest))
+	stem := strings.TrimSuffix(filepath.Base(dest), filepath.Ext(dest))
+	for _, other := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+		if other == ext {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, stem+other))
+	}
 }
 
 func (ac *ArtCache) downloadAndSave(id uint32, style CardArtStyle) *ui.Bitmap {
@@ -1227,6 +1373,289 @@ func (ac *ArtCache) downloadAndSave(id uint32, style CardArtStyle) *ui.Bitmap {
 		return nil
 	}
 	return bm
+}
+
+func primaryStyleArtPaths(base string, id uint32, style CardArtStyle) []string {
+	switch ParseCardArtStyle(string(style)) {
+	case ArtStyleOCG:
+		return []string{
+			filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "ocg", fmt.Sprintf("%d.png", id)),
+		}
+	case ArtStyleSC:
+		return []string{
+			filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "sc", fmt.Sprintf("%d.png", id)),
+		}
+	case ArtStyleYGOPro:
+		return []string{
+			filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "ygopro", fmt.Sprintf("%d.png", id)),
+		}
+	case ArtStyleArtwork:
+		return []string{
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", "art", fmt.Sprintf("%d.webp", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", "cropped", fmt.Sprintf("%d.webp", id)),
+		}
+	default: // ArtStyleTCG
+		return []string{
+			filepath.Join(base, "pics", fmt.Sprintf("%d.jpg", id)),
+			filepath.Join(base, "pics", fmt.Sprintf("%d.png", id)),
+			filepath.Join(base, "pics", fmt.Sprintf("%d.webp", id)),
+		}
+	}
+}
+
+// HasLocalArtForStyle reports whether card id already has a local image file for the given concrete style.
+func HasLocalArtForStyle(root string, id uint32, style CardArtStyle) bool {
+	if root == "" || id == 0 {
+		return false
+	}
+	checkBase := func(base string) bool {
+		for _, p := range primaryStyleArtPaths(base, id, style) {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() >= 128 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ov := range EnabledOverlayDirs(root) {
+		if checkBase(ov) {
+			return true
+		}
+	}
+	return checkBase(root)
+}
+
+// ListDownloadedArtIDs returns a sorted, deduplicated list of card passcodes that currently have
+// downloaded card art files under <root>/pics/ (including ocg/, sc/, ygopro/, and art/).
+func ListDownloadedArtIDs(root string) []uint32 {
+	if root == "" {
+		return nil
+	}
+	dirs := []string{
+		filepath.Join(root, "pics"),
+		filepath.Join(root, "pics", "ocg"),
+		filepath.Join(root, "pics", "sc"),
+		filepath.Join(root, "pics", "ygopro"),
+		filepath.Join(root, "pics", "art"),
+	}
+	seen := make(map[uint32]struct{}, 512)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+				continue
+			}
+			stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+			id64, err := strconv.ParseUint(stem, 10, 32)
+			if err != nil || id64 == 0 {
+				continue
+			}
+			if info, err := e.Info(); err == nil && info.Size() < 64 {
+				continue
+			}
+			seen[uint32(id64)] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]uint32, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// CountDownloadedArt returns the number of unique card passcodes with downloaded art under <root>/pics/.
+func CountDownloadedArt(root string) int {
+	return len(ListDownloadedArtIDs(root))
+}
+
+// ArtDownloadProgress reports live progress for a bulk card art download or replace job.
+type ArtDownloadProgress struct {
+	Total      int
+	Completed  int
+	Downloaded int
+	Skipped    int
+	Failed     int
+}
+
+// ArtDownloadResult summarizes the outcome of a bulk card art download or replace job.
+type ArtDownloadResult struct {
+	Total      int
+	Downloaded int
+	Skipped    int
+	Failed     int
+	Canceled   bool
+}
+
+// BulkDownloadArt downloads card art for ids using the active CardArtStyle and CardArtQuality.
+// When replace is false, cards that already have local art for the active style are skipped.
+// When replace is true, existing local art is re-downloaded and overwritten, and cached bitmaps are refreshed.
+func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace bool, workers int, onProgress func(ArtDownloadProgress)) ArtDownloadResult {
+	if ac == nil || len(ids) == 0 {
+		return ArtDownloadResult{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if workers <= 0 {
+		workers = 6
+	}
+	if workers > 16 {
+		workers = 16
+	}
+
+	// Deduplicate IDs while preserving order.
+	seen := make(map[uint32]struct{}, len(ids))
+	work := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		work = append(work, id)
+	}
+	if len(work) == 0 {
+		return ArtDownloadResult{}
+	}
+
+	effStyle := ac.EffectiveStyle()
+	quality := ac.ArtQuality()
+	total := len(work)
+
+	var completed atomic.Int64
+	var downloaded atomic.Int64
+	var skipped atomic.Int64
+	var failed atomic.Int64
+	var lastEmit atomic.Int64
+
+	emit := func(force bool) {
+		if onProgress == nil {
+			return
+		}
+		now := time.Now().UnixNano()
+		if !force {
+			prev := lastEmit.Load()
+			if now-prev < int64(120*time.Millisecond) {
+				return
+			}
+			if !lastEmit.CompareAndSwap(prev, now) {
+				return
+			}
+		} else {
+			lastEmit.Store(now)
+		}
+		onProgress(ArtDownloadProgress{
+			Total:      total,
+			Completed:  int(completed.Load()),
+			Downloaded: int(downloaded.Load()),
+			Skipped:    int(skipped.Load()),
+			Failed:     int(failed.Load()),
+		})
+	}
+	emit(true)
+
+	jobs := make(chan uint32, workers*2)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if !replace && HasLocalArtForStyle(ac.root, id, effStyle) {
+					skipped.Add(1)
+					completed.Add(1)
+					emit(false)
+					continue
+				}
+				raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality)
+				if ctx.Err() != nil {
+					return
+				}
+				if len(raw) == 0 {
+					failed.Add(1)
+					completed.Add(1)
+					emit(false)
+					continue
+				}
+				downloaded.Add(1)
+				completed.Add(1)
+
+				// Refresh cached bitmap if already in memory (or clear stale entry on replace).
+				var bm *ui.Bitmap
+				if effStyle == ArtStyleArtwork && !isFullArtDest(dest) {
+					bm = cropCardIllustrationBytes(raw)
+				} else {
+					bm, _ = decodeBitmapBytes(raw)
+				}
+				ac.mu.Lock()
+				delete(ac.failed, id)
+				if ac.effectiveStyle == effStyle {
+					if replace {
+						delete(ac.fullArt, id)
+						if bm != nil {
+							ac.putBitmapLocked(id, bm)
+						} else if el, ok := ac.lruNodes[id]; ok {
+							ac.lruOrder.Remove(el)
+							delete(ac.lruNodes, id)
+							delete(ac.bitmaps, id)
+						}
+					} else if _, cached := ac.bitmaps[id]; !cached && bm != nil && len(ac.bitmaps) < ac.maxEntries {
+						ac.putBitmapLocked(id, bm)
+					}
+				}
+				ac.mu.Unlock()
+				emit(false)
+			}
+		}()
+	}
+
+enqueueLoop:
+	for _, id := range work {
+		select {
+		case <-ctx.Done():
+			break enqueueLoop
+		case jobs <- id:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	emit(true)
+	if downloaded.Load() > 0 {
+		ac.bumpVersion()
+	}
+	return ArtDownloadResult{
+		Total:      total,
+		Downloaded: int(downloaded.Load()),
+		Skipped:    int(skipped.Load()),
+		Failed:     int(failed.Load()),
+		Canceled:   ctx.Err() != nil,
+	}
 }
 
 func decodeBitmapBytes(raw []byte) (*ui.Bitmap, error) {

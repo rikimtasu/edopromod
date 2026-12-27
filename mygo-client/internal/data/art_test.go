@@ -1,11 +1,17 @@
 package data
 
 import (
+	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -168,5 +174,144 @@ func TestUnifiedCardArtStyleResolutionAndCacheInvalidation(t *testing.T) {
 	}
 	if img := DecodeCardArtImage(root, 100, ArtStyleArtwork); img == nil || img.Bounds().Dx() >= 110 {
 		t.Fatalf("DecodeCardArtImage(Artwork) should crop illustration, got %v", img)
+	}
+}
+
+func makeTestPNGBytes(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8((int(c.R) + x*3) % 256),
+				G: uint8((int(c.G) + y*5) % 256),
+				B: uint8((int(c.B) + (x ^ y)) % 256),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestCardArtQualitySDDefaultAndHDOptIn(t *testing.T) {
+	root := t.TempDir()
+	ac := NewArtCacheWithStyle(root, ArtStyleTCG, "English", nil)
+	if got := ac.ArtQuality(); got != ArtQualitySD {
+		t.Fatalf("default ArtQuality = %q, want %q", got, ArtQualitySD)
+	}
+
+	// In SD mode, targets must never hit HD URLs.
+	for _, st := range []CardArtStyle{ArtStyleTCG, ArtStyleOCG, ArtStyleSC, ArtStyleYGOPro} {
+		targets := ac.downloadTargetsFor(89631139, st, ArtQualitySD)
+		if len(targets) == 0 {
+			t.Fatalf("SD targets empty for %q", st)
+		}
+		for _, tgt := range targets {
+			if strings.Contains(tgt.url, "/images/cards/") || strings.Contains(tgt.url, "/images/cards_cropped/") {
+				t.Fatalf("SD target for %q unexpectedly used HD ygoprodeck URL: %s", st, tgt.url)
+			}
+			if strings.Contains(tgt.url, "cdn.233.momobako.com") && !strings.HasSuffix(tgt.url, "!half") {
+				t.Fatalf("SD target for %q unexpectedly used non-half momobako URL: %s", st, tgt.url)
+			}
+		}
+	}
+
+	// In HD mode, primary target must be HD for every style.
+	if got := ac.downloadTargetsFor(89631139, ArtStyleTCG, ArtQualityHD)[0].url; !strings.Contains(got, "/images/cards/89631139.jpg") {
+		t.Fatalf("HD TCG primary URL = %q, want /images/cards/", got)
+	}
+	if got := ac.downloadTargetsFor(89631139, ArtStyleOCG, ArtQualityHD)[0].url; got != "https://cdn.233.momobako.com/ygoimg/jp/89631139.webp" {
+		t.Fatalf("HD OCG primary URL = %q", got)
+	}
+	if got := ac.downloadTargetsFor(89631139, ArtStyleArtwork, ArtQualityHD)[0].url; !strings.Contains(got, "/images/cards_cropped/89631139.jpg") {
+		t.Fatalf("HD Artwork primary URL = %q, want /images/cards_cropped/", got)
+	}
+}
+
+func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
+	root := t.TempDir()
+	sdImg := makeTestPNGBytes(t, 80, 116, color.RGBA{R: 30, G: 90, B: 200, A: 255})
+	hdImg := makeTestPNGBytes(t, 200, 290, color.RGBA{R: 220, G: 60, B: 40, A: 255})
+
+	var mu sync.Mutex
+	var requested []string
+
+	ac := NewArtCacheWithStyle(root, ArtStyleTCG, "English", nil)
+	ac.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			requested = append(requested, req.URL.String())
+			mu.Unlock()
+			payload := sdImg
+			if strings.Contains(req.URL.Path, "/images/cards/") || (strings.Contains(req.URL.Host, "momobako") && !strings.HasSuffix(req.URL.String(), "!half")) {
+				payload = hdImg
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	// Pre-seed card 100 locally (SD) so Download Missing skips it and only fetches card 200.
+	if err := os.MkdirAll(filepath.Join(root, "pics"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pics", "100.jpg"), sdImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := ac.BulkDownloadArt(context.Background(), []uint32{100, 200, 200}, false, 2, nil)
+	if res.Total != 2 || res.Skipped != 1 || res.Downloaded != 1 || res.Failed != 0 {
+		t.Fatalf("Download Missing result = %+v, want Total=2 Skipped=1 Downloaded=1 Failed=0", res)
+	}
+	if len(requested) != 1 || !strings.Contains(requested[0], "/images/cards_small/200.jpg") {
+		t.Fatalf("unexpected SD requests: %v", requested)
+	}
+
+	// ListDownloadedArtIDs should discover both 100 and 200.
+	ids := ListDownloadedArtIDs(root)
+	if len(ids) != 2 || ids[0] != 100 || ids[1] != 200 {
+		t.Fatalf("ListDownloadedArtIDs = %v, want [100 200]", ids)
+	}
+
+	// Switch to HD and run Replace Downloaded -> both 100 and 200 must be re-downloaded in HD and refreshed in cache.
+	requested = nil
+	ac.SetArtQuality(ArtQualityHD)
+	rep := ac.BulkDownloadArt(context.Background(), ids, true, 2, nil)
+	if rep.Total != 2 || rep.Downloaded != 2 || rep.Skipped != 0 || rep.Failed != 0 {
+		t.Fatalf("Replace Downloaded result = %+v, want Total=2 Downloaded=2", rep)
+	}
+	for _, u := range requested {
+		if !strings.Contains(u, "/images/cards/") {
+			t.Fatalf("Replace in HD requested non-HD URL: %s", u)
+		}
+	}
+	if bm := ac.GetSync(100); bm == nil {
+		t.Fatal("expected replaced HD bitmap for 100")
+	} else if w, h := bm.Size(); w != 200 || h != 290 {
+		t.Fatalf("card 100 bitmap after HD replace = %dx%d, want 200x290", w, h)
+	}
+
+	// Verify sibling extension cleanup when switching to OCG (.jpg -> .webp replacement).
+	if err := os.MkdirAll(filepath.Join(root, "pics", "ocg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleJpg := filepath.Join(root, "pics", "ocg", "100.jpg")
+	if err := os.WriteFile(staleJpg, sdImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ac.SetArtStyle(ArtStyleOCG, "Japanese")
+	_ = ac.BulkDownloadArt(context.Background(), []uint32{100}, true, 1, nil)
+	if _, err := os.Stat(staleJpg); !os.IsNotExist(err) {
+		t.Fatalf("expected stale sibling %s to be removed after writing .webp", staleJpg)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pics", "ocg", "100.webp")); err != nil {
+		t.Fatalf("expected new pics/ocg/100.webp to exist: %v", err)
 	}
 }
