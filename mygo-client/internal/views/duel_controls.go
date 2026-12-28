@@ -90,10 +90,13 @@ func styleDuelDialog(panel ui.Element, width float32) {
 	}
 	panel.Style(
 		s.Width(min32(width, sz.Width-24)), s.MaxWidth(width), s.MaxHeight(sz.Height-24),
-		s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+		s.Background(theme.NeosFieldGlass), s.BorderWidth(1), s.BorderColor(theme.NeosRim),
 		s.Radius(14), s.Padding(pad), s.Gap(14),
-		s.Shadow(s.BoxShadow{Y: 14, Blur: 42, Color: s.RGBA(0, 0, 0, 0.68)}),
-	)
+		s.Shadow(theme.ModalCardShadow),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(r, ui.LinearGradient{From: theme.NeosSignal.Alpha(0.08), To: s.Transparent, Angle: 135}, 14)
+		p.Line(r.X+16, r.Y+1, r.X+r.W-16, r.Y+1, 1.3, theme.NeosRimTop)
+	})
 }
 
 func duelDialogHeading(icon *ui.SVG, title string, accent s.Color) {

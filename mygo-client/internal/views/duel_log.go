@@ -27,22 +27,22 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 			} {
 				flt := f
 				active := curFilter == flt.id
-				bg := theme.ColorCanvas
-				border := theme.ColorBorder
+				bg := theme.NeosFieldGlass
+				border := theme.NeosRim.Alpha(0.5)
 				fg := theme.InkSecondary
 				if active {
-					bg = theme.AccentSubtle
-					border = theme.ColorAccent
-					fg = theme.ColorAccent
+					bg = theme.BlueSubtle
+					border = theme.NeosSignal
+					fg = theme.NeosSignal
 				}
 				ui.Box().Style(
 					s.Padding(5, 5), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(bg),
 					s.BorderWidth(1),
 					s.BorderColor(border),
-					s.Radius(4),
+					s.Radius(6),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.BorderColor(theme.ColorAccent.Alpha(0.7))),
+					s.Hover(s.BorderColor(theme.NeosSignal.Alpha(0.85))),
 				).OnClick(func() {
 					dc.LogFilter.Set(flt.id)
 				}).Children(func() {
@@ -89,8 +89,8 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 						if ev.Kind == duel.LogPhase {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 4)).Children(func() {
 								ui.Box().Style(
-									s.Padding(1, 5), s.Radius(3),
-									s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+									s.Padding(1, 5), s.Radius(4),
+									s.Background(theme.NeosFieldGlass), s.BorderWidth(1), s.BorderColor(theme.NeosRim.Alpha(0.6)),
 								).Children(func() {
 									ui.Text(ev.Phase).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 								})
@@ -114,19 +114,19 @@ func (dc *DuelController) renderLogEntry(ev duel.LogEntry) {
 	whoLbl := ""
 	switch ev.Player {
 	case 0:
-		sideCol = s.Hex("#64D7AF")
+		sideCol = theme.NeosSignal
 		whoLbl = "YOU"
 	case 1:
-		sideCol = s.Hex("#FF8D94")
+		sideCol = theme.NeosRose
 		whoLbl = "OPP"
 	}
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Radius(6),
-		s.Background(theme.ColorSurfaceRaised),
-		s.BorderWidth(0, 0, 0, 3),
-		s.BorderColor(sideCol.Alpha(0.85)),
+		s.Radius(8),
+		s.Background(theme.NeosFieldGlass),
+		s.BorderWidth(1, 1, 1, 3),
+		s.BorderColor(sideCol.Alpha(0.78)),
 	).Children(func() {
 		dc.logCardRow(ev.CardCode, ev.Player, 38, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -161,8 +161,8 @@ func (dc *DuelController) renderLogEntry(ev duel.LogEntry) {
 
 		if target := ev.Target; target != nil {
 			dc.logCardRow(target.Code, target.Player, 26, func() {
-				ui.Text(dc.App.T("duel.log_target")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(badgeCol))
-				ui.Text(target.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(theme.ColorInk))
+				ui.Text(dc.App.T("duel.log_target")).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.NeosGold))
+				ui.Text(target.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(theme.NeosGold))
 			})
 		}
 		if len(ev.Materials) > 0 {
@@ -212,10 +212,10 @@ func (dc *DuelController) logCardRow(code uint32, player int, height float32, co
 }
 
 func (dc *DuelController) renderLogTurnHeader(turn int, player int, st *duel.DuelState) {
-	whoCol := s.Hex("#3FA982")
+	whoCol := theme.NeosSignal
 	whoTag := "YOUR TURN"
 	if player == 1 {
-		whoCol = s.Hex("#E06666")
+		whoCol = theme.NeosRose
 		whoTag = "OPPONENT"
 		if st != nil && st.PlayerNames[1] != "" {
 			whoTag = strings.ToUpper(dc.App.DisplayPlayerName(st.PlayerNames[1], true))
@@ -223,15 +223,15 @@ func (dc *DuelController) renderLogTurnHeader(turn int, player int, st *duel.Due
 	}
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Padding(4, 8),
-		s.Radius(4),
-		s.Background(theme.AccentSubtle),
+		s.Padding(5, 9),
+		s.Radius(7),
+		s.Background(whoCol.Alpha(0.14)),
 		s.BorderWidth(1),
-		s.BorderColor(theme.ColorAccent.Alpha(0.55)),
+		s.BorderColor(whoCol.Alpha(0.45)),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 	).Children(func() {
-		ui.Text(dc.App.Tf("duel.turn_fmt", turn)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent), s.Shrink(0))
+		ui.Text(dc.App.Tf("duel.turn_fmt", turn)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.NeosGold), s.Shrink(0))
 		if player >= 0 {
 			ui.Text(whoTag).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(whoCol), s.SingleLine(true), s.MinWidth(0))
 		}
@@ -351,10 +351,10 @@ func (dc *DuelController) renderDuelLPGraph(st *duel.DuelState) {
 			s.Width(s.Fill),
 			s.Height(136),
 			s.Shrink(0),
-			s.Background(theme.ColorCanvas),
+			s.Background(theme.ColorCanvas.Alpha(0.75)),
 			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(6),
+			s.BorderColor(theme.NeosRim.Alpha(0.65)),
+			s.Radius(8),
 		).Draw(func(p *ui.Painter, r ui.Rect) {
 			padX := float32(10)
 			padY := float32(10)
@@ -425,11 +425,11 @@ func (dc *DuelController) renderDuelLPGraph(st *duel.DuelState) {
 					snap := st.LPHistory[i]
 					ui.Row().Style(
 						s.Width(s.Fill),
-						s.Padding(3, 5),
-						s.Background(theme.ColorCanvas),
+						s.Padding(4, 6),
+						s.Background(theme.ColorCanvas.Alpha(0.65)),
 						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(4),
+						s.BorderColor(theme.NeosRim.Alpha(0.45)),
+						s.Radius(6),
 						s.Align(s.Center),
 						s.Justify(s.SpaceBetween),
 						s.Gap(6),

@@ -198,6 +198,12 @@ func TestDuelLayoutShots(t *testing.T) {
 	dc.SettingsOpen.Set(false)
 	app.SetDuelLayout.Set(data.LayoutArena)
 	app.SetField3D.Set(true)
+	st.DeckShuffledAt[0], st.ExtraShuffledAt[1] = tr.Now(), tr.Now()
+	dc.Version.Set(dc.Version.Get() + 1)
+	tr.Frame()
+	tr.Advance(155 * time.Millisecond)
+	saveShot(t, tr, out, "arena-shuffle.png")
+	tr.Advance(500 * time.Millisecond)
 	tr.Advance(300 * time.Millisecond)
 	if err := tr.Click(app.T("duel.phase_main_1")); err != nil {
 		t.Fatal(err)

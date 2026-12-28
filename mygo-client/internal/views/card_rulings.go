@@ -304,7 +304,7 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
 			if state.data != nil && state.data.OfficialURL != "" {
 				offURL := state.data.OfficialURL
-				ui.Button(a.T("card.official_db") + " ↗").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
+				ui.Button(a.T("card.official_db")+" ↗").Style(s.Padding(3, 8), s.FontSize(10.5)).OnClick(func() {
 					if err := data.OpenExternalURL(offURL); err != nil {
 						_ = data.WriteClipboard(offURL)
 						a.ShowToast("Copied official DB URL")
@@ -479,7 +479,7 @@ func (a *App) renderCardRulingsPanel(card *data.Card, inDuel bool, boardCards []
 							if txt == "" {
 								continue
 							}
-							ui.Text("• " + txt).Style(s.FontSize(12), s.LineHeight(1.36), s.TextColor(theme.ColorInk))
+							ui.Text("• "+txt).Style(s.FontSize(12), s.LineHeight(1.36), s.TextColor(theme.ColorInk))
 						}
 					})
 				}
@@ -537,10 +537,10 @@ func (a *App) renderSingleRulingQACard(qa data.RulingQA, db *data.CardDB, inDuel
 		})
 
 		if qa.Question != "" {
-			ui.Text("Q: " + qa.Question).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
+			ui.Text("Q: "+qa.Question).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.LineHeight(1.34), s.TextColor(theme.ColorInk))
 		}
 		if qa.Answer != "" {
-			ui.Text("A: " + qa.Answer).Style(s.FontSize(11.5), s.LineHeight(1.36), s.TextColor(theme.InkSecondary))
+			ui.Text("A: "+qa.Answer).Style(s.FontSize(11.5), s.LineHeight(1.36), s.TextColor(theme.InkSecondary))
 		}
 
 		// Clickable mentioned cards (in Deck Studio, clicking jumps to that card!)

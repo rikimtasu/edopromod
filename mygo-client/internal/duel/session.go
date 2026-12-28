@@ -128,6 +128,7 @@ type Session struct {
 	ServerReplay        []byte
 	AutoSaveReplay      bool
 	AutoSaveReplayLimit int
+	ReplaySaveFormat    string // "yrpX" or "yrp3d"
 	LastSavedReplayPath string
 	autoSaved           bool
 	lastAutoSavePath    string
@@ -139,11 +140,12 @@ type Session struct {
 	dealtStartHand  int
 
 	// Replay playback state
-	ReplayFile   *ReplayFile
-	ReplayIdx    int
-	ReplayPaused bool
-	ReplaySpeed  int // 1, 2, 4
-	replayStop   chan struct{}
+	ReplayFile    *ReplayFile
+	ReplayIdx     int
+	ReplayPaused  bool
+	ReplaySpeed   int // 0=0.5x, 1=1x, 15=1.5x, 2=2x, 4=4x
+	ReplaySwapped bool
+	replayStop    chan struct{}
 
 	// Online Waiting Room & Side Decking state
 	Lobby         LobbyState
@@ -187,6 +189,7 @@ type SoloOptions struct {
 	Banlist              *data.Banlist // nil for unrestricted practice
 	DisableAutoSave      bool
 	AutoSaveReplayLimit  int
+	ReplaySaveFormat     string // "yrpX" or "yrp3d"
 	StartLP              int
 	StartHand            int
 	GoFirstMode          string // "first", "second", "rps"
@@ -788,6 +791,10 @@ func StartLocalSoloWithOptions(
 
 	nd.Start()
 
+	if !opts.NoShuffle {
+		now := time.Now()
+		st.DeckShuffledAt = [2]time.Time{now, now}
+	}
 	sess := &Session{
 		Root:                root,
 		Mode:                "solo",
@@ -807,6 +814,7 @@ func StartLocalSoloWithOptions(
 		ChainMode:           "auto",
 		AutoSaveReplay:      !opts.DisableAutoSave,
 		AutoSaveReplayLimit: opts.AutoSaveReplayLimit,
+		ReplaySaveFormat:    data.NormalizeReplaySaveFormat(opts.ReplaySaveFormat),
 		ActiveDeck:          playerDeck.Clone(),
 		dealtPlayer:         dealPlayer.Clone(),
 		dealtBot:            dealBot.Clone(),
@@ -976,6 +984,10 @@ func StartHandTestWithPracticeOptions(
 		},
 	}
 	st.AddLog(fmt.Sprintf("Test Hand · %s (%d cards)", deck.Name, startHand))
+	if !opts.NoShuffle {
+		now := time.Now()
+		st.DeckShuffledAt = [2]time.Time{now, now}
+	}
 	sess.pumpLocal()
 	return sess, nil
 }
@@ -1208,6 +1220,8 @@ func (s *Session) replayLoop(stop <-chan struct{}, dispatch func(func())) {
 		switch spd {
 		case 0:
 			delay = 1300 * time.Millisecond // 0.5x slow motion
+		case 15:
+			delay = 430 * time.Millisecond // 1.5x (neos-ts preset)
 		case 2:
 			delay = 325 * time.Millisecond
 		case 4:
@@ -1272,9 +1286,9 @@ func (s *Session) ReplayTogglePause() {
 	}
 }
 
-// ReplaySetSpeed sets replay speed (0 = 0.5x, 1 = 1x, 2 = 2x, 4 = 4x).
+// ReplaySetSpeed sets replay speed (0 = 0.5x, 1 = 1x, 15 = 1.5x, 2 = 2x, 4 = 4x).
 func (s *Session) ReplaySetSpeed(mult int) {
-	if mult != 0 && mult != 1 && mult != 2 && mult != 4 {
+	if mult != 0 && mult != 1 && mult != 15 && mult != 2 && mult != 4 {
 		mult = 1
 	}
 	s.mu.Lock()
@@ -1284,6 +1298,103 @@ func (s *Session) ReplaySetSpeed(mult int) {
 	if cb != nil {
 		cb()
 	}
+}
+
+// ReplayEnded reports whether replay playback has reached the final recorded packet.
+func (s *Session) ReplayEnded() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ReplayFile != nil && s.ReplayIdx >= len(s.ReplayFile.Packets)
+}
+
+func isReplayKeyframeMsg(kind uint8) bool {
+	switch kind {
+	case MsgMove, MsgDraw, MsgNewPhase, MsgNewTurn,
+		MsgSummoning, MsgSpSummoning, MsgFlipSummoning,
+		MsgAttack, MsgDamage, MsgChaining, MsgWin,
+		MsgRecover, MsgLPUpdate, MsgPayLPCost:
+		return true
+	default:
+		return false
+	}
+}
+
+// ReplayStepPrev rewinds replay playback by one meaningful event/keyframe (neos-ts style Step Backward).
+func (s *Session) ReplayStepPrev() {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil || s.ReplayIdx <= 1 {
+		s.mu.Unlock()
+		return
+	}
+	targetIdx := 0
+	foundCur := false
+	for i := s.ReplayIdx - 1; i >= 0; i-- {
+		if isReplayKeyframeMsg(s.ReplayFile.Packets[i].Type) {
+			if !foundCur {
+				foundCur = true
+				continue
+			}
+			targetIdx = i + 1
+			break
+		}
+	}
+	s.ReplayPaused = true
+	s.mu.Unlock()
+	s.ReplayJumpTo(targetIdx)
+}
+
+// ReplaySwapView flips the bottom/top player perspective live during replay playback (neos-ts style Swap View).
+func (s *Session) ReplaySwapView() bool {
+	s.mu.Lock()
+	if s.closed || s.ReplayFile == nil {
+		sw := s.ReplaySwapped
+		s.mu.Unlock()
+		return sw
+	}
+	s.ReplaySwapped = !s.ReplaySwapped
+	swapped := s.ReplaySwapped
+	targetIdx := s.ReplayIdx
+	origAudio := s.State.OnAudio
+	origVisual := s.State.OnVisual
+	origVis := s.State.ReplayVisibility
+	p0, p1 := s.ReplayFile.Players[0], s.ReplayFile.Players[1]
+	if p0 == "" {
+		p0 = "Player 1"
+	}
+	if p1 == "" {
+		p1 = "Player 2"
+	}
+	if swapped {
+		p0, p1 = p1, p0
+	}
+	st := s.ReplayFile.newState(s.State.DB, s.State.Title, p0, p1)
+	st.ReplayVisibility = origVis
+	st.ReplaySwapPerspective = swapped
+	if swapped {
+		st.LocalPlayer = 1
+	}
+	s.State = st
+	s.ReplayIdx = 0
+	total := len(s.ReplayFile.Packets)
+	if targetIdx == 0 {
+		s.stepReplaySetupLocked()
+	} else {
+		for s.ReplayIdx < targetIdx && s.ReplayIdx < total {
+			s.applyNextReplayPacket()
+		}
+	}
+	s.State.OnAudio = origAudio
+	s.State.OnVisual = origVisual
+	s.clearReplayNotices()
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return swapped
 }
 
 // ReplayStepTurn advances replay playback directly to the start of the next turn.
@@ -1330,9 +1441,16 @@ func (s *Session) ReplayTurnMarkers() []ReplayTurnMarker {
 	var out []ReplayTurnMarker
 	turn := 0
 	bottom := 0
+	if s.ReplaySwapped {
+		bottom = 1
+	}
 	for i, p := range s.ReplayFile.Packets {
 		if p.Type == MsgStart {
-			bottom, _, _ = replayStart(p.Data)
+			b, _, _ := replayStart(p.Data)
+			if s.ReplaySwapped {
+				b ^= 1
+			}
+			bottom = b
 		}
 		if p.Type == MsgNewTurn {
 			turn++
@@ -1367,9 +1485,16 @@ func (s *Session) ReplayJumpTo(targetIdx int) {
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
 	origVis := s.State.ReplayVisibility
+	swapped := s.ReplaySwapped
 	if targetIdx < s.ReplayIdx {
-		s.State = s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
-		s.State.ReplayVisibility = origVis
+		p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
+		st := s.ReplayFile.newState(s.State.DB, s.State.Title, p0, p1)
+		st.ReplayVisibility = origVis
+		st.ReplaySwapPerspective = swapped
+		if swapped {
+			st.LocalPlayer = 1
+		}
+		s.State = st
 		s.ReplayIdx = 0
 	} else {
 		s.State.OnAudio = nil
@@ -1459,8 +1584,13 @@ func (s *Session) ReplayRestart() {
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
 	origVis := s.State.ReplayVisibility
+	swapped := s.ReplaySwapped
 	st := s.ReplayFile.newState(s.State.DB, s.State.Title, s.State.PlayerNames[0], s.State.PlayerNames[1])
 	st.ReplayVisibility = origVis
+	st.ReplaySwapPerspective = swapped
+	if swapped {
+		st.LocalPlayer = 1
+	}
 	st.OnAudio = origAudio
 	st.OnVisual = origVisual
 	s.State = st
@@ -1479,8 +1609,16 @@ func (s *Session) HasReplay() bool {
 	return len(s.ServerReplay) > 0 || len(s.Recorded) > 4 || len(s.Recorded) > 0 && s.Recorded[len(s.Recorded)-1].Type == MsgWin
 }
 
-// SaveReplay writes the recorded duel packet stream as a vanilla-compatible .yrpX file.
+// SaveReplay writes the recorded duel packet stream using the session's configured format ("yrpX" or "yrp3d").
 func (s *Session) SaveReplay(name string) (string, error) {
+	s.mu.Lock()
+	format := s.ReplaySaveFormat
+	s.mu.Unlock()
+	return s.SaveReplayWithFormat(name, format)
+}
+
+// SaveReplayWithFormat writes the recorded duel packet stream in the requested format ("yrpX" or "yrp3d").
+func (s *Session) SaveReplayWithFormat(name, format string) (string, error) {
 	s.mu.Lock()
 	root := s.Root
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
@@ -1498,6 +1636,17 @@ func (s *Session) SaveReplay(name string) (string, error) {
 	clean := data.SanitizeDeckName(name)
 	if clean == "" {
 		clean = "Duel_" + time.Now().Format("20060102_150405")
+	}
+	normFmt := data.NormalizeReplaySaveFormat(format)
+	if normFmt == "yrp3d" && len(pkts) > 0 {
+		dest := filepath.Join(ReplayDir(root), clean+".yrp3d")
+		if err := saveYRP3D(dest, pkts, shuffle); err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		s.LastSavedReplayPath = dest
+		s.mu.Unlock()
+		return dest, nil
 	}
 	dest := filepath.Join(ReplayDir(root), clean+".yrpX")
 	if len(serverReplay) > 0 {
@@ -1904,6 +2053,7 @@ func StartOnlineWithDispatch(
 				pkts        []RawPacket
 				srvCopy     []byte
 				limit       int
+				saveFmt     string
 				existingOut string
 			)
 			runOnUI(func() {
@@ -1916,6 +2066,7 @@ func StartOnlineWithDispatch(
 					pkts = append([]RawPacket(nil), sess.Recorded...)
 					srvCopy = append([]byte(nil), sess.ServerReplay...)
 					limit = sess.AutoSaveReplayLimit
+					saveFmt = sess.ReplaySaveFormat
 					existingOut = sess.lastAutoSavePath
 					sess.autoSaved = true
 				}
@@ -1923,7 +2074,7 @@ func StartOnlineWithDispatch(
 			})
 			if doSave {
 				go func() {
-					if dest, err := AutoSaveDuelReplay(root, p0, p1, pkts, srvCopy, nil, "online", limit, existingOut); err == nil {
+					if dest, err := AutoSaveDuelReplayWithFormat(root, p0, p1, pkts, srvCopy, nil, "online", limit, existingOut, saveFmt); err == nil {
 						sess.mu.Lock()
 						sess.LastSavedReplayPath = dest
 						sess.lastAutoSavePath = dest
@@ -2086,8 +2237,9 @@ func (sess *Session) runOnlinePresentation(
 				savePkts := append([]RawPacket(nil), sess.Recorded...)
 				saveSrv := append([]byte(nil), sess.ServerReplay...)
 				saveLimit := sess.AutoSaveReplayLimit
+				saveFmt := sess.ReplaySaveFormat
 				go func() {
-					if dest, err := AutoSaveDuelReplay(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, ""); err == nil {
+					if dest, err := AutoSaveDuelReplayWithFormat(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, "", saveFmt); err == nil {
 						sess.mu.Lock()
 						sess.LastSavedReplayPath = dest
 						sess.lastAutoSavePath = dest
@@ -3152,6 +3304,11 @@ func (s *Session) SendTP(goFirst bool) {
 
 // SetOnlineConfig safely updates root and replay auto-save settings after online start.
 func (s *Session) SetOnlineConfig(root string, autoSave bool, autoSaveLimit int) {
+	s.SetOnlineConfigWithFormat(root, autoSave, autoSaveLimit, "yrpX")
+}
+
+// SetOnlineConfigWithFormat safely updates root, replay auto-save, and replay save format settings after online start.
+func (s *Session) SetOnlineConfigWithFormat(root string, autoSave bool, autoSaveLimit int, replayFormat string) {
 	if s == nil {
 		return
 	}
@@ -3159,6 +3316,7 @@ func (s *Session) SetOnlineConfig(root string, autoSave bool, autoSaveLimit int)
 	s.Root = root
 	s.AutoSaveReplay = autoSave
 	s.AutoSaveReplayLimit = autoSaveLimit
+	s.ReplaySaveFormat = data.NormalizeReplaySaveFormat(replayFormat)
 	s.mu.Unlock()
 }
 
@@ -3548,6 +3706,7 @@ func (s *Session) Close() {
 	root := s.Root
 	mode := s.Mode
 	autoLimit := s.AutoSaveReplayLimit
+	saveFmt := s.ReplaySaveFormat
 	p0, p1 := s.State.PlayerNames[0], s.State.PlayerNames[1]
 	pkts := append([]RawPacket(nil), s.Recorded...)
 	serverReplay := append([]byte(nil), s.ServerReplay...)
@@ -3581,7 +3740,7 @@ func (s *Session) Close() {
 				pBridge.Close()
 			}
 			if autoSave {
-				_, _ = AutoSaveDuelReplay(root, p0, p1, pkts, serverReplay, shuffle, mode, autoLimit, "")
+				_, _ = AutoSaveDuelReplayWithFormat(root, p0, p1, pkts, serverReplay, shuffle, mode, autoLimit, "", saveFmt)
 			}
 		}()
 	}
@@ -3972,7 +4131,7 @@ func (s *Session) pumpLocal() {
 			duelEnded = true
 			if s.AutoSaveReplay && s.Mode == "solo" && !s.autoSaved && s.Root != "" && s.HasReplay() {
 				s.autoSaved = true
-				if dest, err := AutoSaveDuelReplay(s.Root, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, nil, s.openingShuffle, "solo", s.AutoSaveReplayLimit, ""); err == nil {
+				if dest, err := AutoSaveDuelReplayWithFormat(s.Root, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, nil, s.openingShuffle, "solo", s.AutoSaveReplayLimit, "", s.ReplaySaveFormat); err == nil {
 					s.LastSavedReplayPath = dest
 					s.lastAutoSavePath = dest
 				}

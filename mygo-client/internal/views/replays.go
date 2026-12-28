@@ -46,26 +46,33 @@ func (a *App) renderReplays() {
 		}
 		tagEditorOpen := ui.NewSignal(false)
 
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
-			// Top toolbar with Replays | Match History switcher + contextual actions
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Shrink(0),
-				s.Background(theme.ColorSurface),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(theme.ColorBorder),
-				s.Padding(theme.Sp2, padH),
-				s.Wrap(true),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Gap(theme.Sp2),
-			).Children(func() {
+		shellAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)}
+		cardAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.WorkspaceGlass)}
+		if !compact {
+			shellAttrs = append(shellAttrs, s.Padding(0, 12, 12))
+			cardAttrs = append(cardAttrs, s.Radius(12), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.NeosRim))
+		}
+		ui.Box().Style(shellAttrs...).Children(func() {
+			ui.Column().Style(cardAttrs...).Children(func() {
+				// Top toolbar with Replays | Match History switcher + contextual actions
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Shrink(0),
+					s.Background(theme.NeosFieldGlass),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(theme.NeosRim.Alpha(0.7)),
+					s.Padding(theme.Sp2, padH),
+					s.Wrap(true),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(theme.Sp2),
+				).Children(func() {
 				// Left: Replays | Match History segmented switcher
 				ui.Row().Style(
-					s.Background(theme.ColorCanvas),
+					s.Background(theme.ColorCanvas.Alpha(0.85)),
 					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Radius(8),
+					s.BorderColor(theme.NeosRim),
+					s.Radius(10),
 					s.Padding(2),
 					s.Align(s.Center),
 					s.Gap(2),
@@ -314,6 +321,48 @@ func (a *App) renderReplays() {
 							}
 						}
 					}
+					ui.Box().Style(s.Grow(1))
+					curSaveFmt := data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+					ui.Row().Style(
+						s.Align(s.Center), s.Gap(4), s.Shrink(0),
+						s.Padding(2, 6), s.Radius(8),
+						s.Background(theme.ColorCanvas.Alpha(0.78)),
+						s.BorderWidth(1), s.BorderColor(theme.NeosRim.Alpha(0.65)),
+					).Children(func() {
+						ui.Text("Save as").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+						for _, fOpt := range []struct {
+							id, label string
+							accent    s.Color
+						}{
+							{"yrpX", ".yrpX", theme.ColorAccent},
+							{"yrp3d", ".yrp3d", theme.DuelCyan},
+						} {
+							fo := fOpt
+							sel := curSaveFmt == fo.id
+							bg := s.Transparent
+							fg := theme.InkMuted
+							bc := s.Transparent
+							if sel {
+								bg = fo.accent.Alpha(0.18)
+								fg = fo.accent
+								bc = fo.accent.Alpha(0.55)
+							}
+							ui.Box().Style(
+								s.Padding(2, 7), s.Radius(4),
+								s.Background(bg), s.BorderWidth(1), s.BorderColor(bc),
+								s.Cursor(s.CursorPointer),
+							).OnClick(func() {
+								a.SetReplaySaveFormat.Set(fo.id)
+								if a.Config != nil {
+									a.Config.ReplaySaveFormat = fo.id
+									_ = a.Config.Save()
+								}
+								a.ShowToast("Replay save format: " + data.ReplaySaveFormatLabel(fo.id))
+							}).Children(func() {
+								ui.Text(fo.label).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(fg))
+							})
+						}
+					})
 				})
 			})
 
@@ -450,11 +499,14 @@ func (a *App) renderReplays() {
 										})
 										fmtColor := theme.ColorAccent
 										fmtBg := theme.AccentSubtle
-										if rp.Format != "yrpX" {
+										if rp.Format == "yrp3d" {
+											fmtColor = theme.DuelCyan
+											fmtBg = theme.DuelCyan.Alpha(0.16)
+										} else if rp.Format != "yrpX" {
 											fmtColor = theme.InkMuted
 											fmtBg = theme.ColorSurface
 										}
-										ui.Box().Style(s.Width(52), s.Shrink(0), s.Align(s.Start)).Children(func() {
+										ui.Box().Style(s.Width(58), s.Shrink(0), s.Align(s.Start)).Children(func() {
 											ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(fmtBg)).Children(func() {
 												ui.Text("."+rp.Format).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fmtColor))
 											})
@@ -574,6 +626,7 @@ func (a *App) renderReplays() {
 						a.ReplayMeta.Set(rm)
 					})
 				})
+			})
 			})
 		})
 	})
@@ -915,13 +968,17 @@ func renderStatTile(label, value, sub string, accent s.Color) {
 	ui.Column().Style(
 		s.Grow(1),
 		s.MinWidth(150),
-		s.Background(theme.ColorSurface),
+		s.Background(theme.NeosGlass),
 		s.BorderWidth(1),
-		s.BorderColor(theme.ColorBorder),
-		s.Radius(8),
+		s.BorderColor(theme.NeosRim),
+		s.Radius(11),
 		s.Padding(theme.Sp3),
 		s.Gap(4),
-	).Children(func() {
+		s.Shadow(theme.SoftCardShadow),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(r, ui.LinearGradient{From: accent.Alpha(0.10), To: s.Transparent, Angle: 135}, 11)
+		p.Line(r.X+10, r.Y+1, r.X+r.W-10, r.Y+1, 1.2, theme.NeosRimTop.Alpha(0.6))
+	}).Children(func() {
 		ui.Text(label).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 		ui.Text(value).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(accent))
 		ui.Text(sub).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
@@ -944,13 +1001,16 @@ func (a *App) renderReplayRenameModal() {
 			ui.Column().Style(
 				s.Width(s.Fill),
 				s.MaxWidth(380),
-				s.Background(theme.ColorSurface),
+				s.Background(theme.NeosFieldGlass),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorBorder),
-				s.Radius(8),
+				s.BorderColor(theme.NeosRim),
+				s.Radius(12),
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
-			).Children(func() {
+				s.Shadow(theme.ModalCardShadow),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Line(r.X+14, r.Y+1, r.X+r.W-14, r.Y+1, 1.2, theme.NeosRimTop)
+			}).Children(func() {
 				ui.Text(a.T("replays.rename_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 				ui.TextInput(a.ReplayRenameName).Placeholder(a.T("replays.rename_hint")).Style(s.Width(s.Fill))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
@@ -1001,13 +1061,17 @@ func (a *App) renderVideoExportModal() {
 			ui.Column().Style(
 				s.Width(s.Fill),
 				s.MaxWidth(480),
-				s.Background(theme.ColorSurface),
+				s.Background(theme.NeosFieldGlass),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorAccent),
-				s.Radius(10),
+				s.BorderColor(theme.NeosRim),
+				s.Radius(14),
 				s.Padding(theme.Sp5),
 				s.Gap(theme.Sp3),
-			).Children(func() {
+				s.Shadow(theme.ModalCardShadow),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillGradient(r, ui.LinearGradient{From: theme.NeosSignal.Alpha(0.09), To: s.Transparent, Angle: 135}, 14)
+				p.Line(r.X+16, r.Y+1, r.X+r.W-16, r.Y+1, 1.3, theme.NeosRimTop)
+			}).Children(func() {
 				ui.Text(a.T("video.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 				ui.Text(filepath.Base(sel)).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkMuted), s.SingleLine(true))
 
@@ -1108,6 +1172,7 @@ func (a *App) renderVideoExportModal() {
 								Height:     h,
 								FPS:        fps,
 								Quality:    duel.VideoQuality(a.VideoQuality.Get()),
+								ArtStyle:   data.ParseCardArtStyle(a.SetCardArtStyle.Get()),
 								OnProgress: func(done, total int, stage string) {
 									pct := 0.0
 									if total > 0 {

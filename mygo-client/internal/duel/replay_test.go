@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -127,5 +128,116 @@ func TestLoadAndListYRP3DReplay(t *testing.T) {
 	}
 	if !rf.IsCompatStream || rf.TurnCount != 2 || len(rf.Packets) != 3 {
 		t.Fatalf("unexpected yrp3d parsed state: compat=%v turns=%d packets=%d", rf.IsCompatStream, rf.TurnCount, len(rf.Packets))
+	}
+}
+
+func TestSaveYRP3DRoundTripAndAutoSaveFormat(t *testing.T) {
+	root := t.TempDir()
+	packets := []RawPacket{
+		{Type: MsgStart, Data: []byte{0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 40, 0, 15, 0, 40, 0, 15, 0}},
+		{Type: MsgNewTurn, Data: []byte{0}},
+		{Type: MsgNewPhase, Data: []byte{0x04, 0x00}},
+		{Type: MsgNewTurn, Data: []byte{1}},
+	}
+	session := &Session{
+		Root:             root,
+		State:            NewDuelState(nil, "Neos Test", "Yugi", "Kaiba", 8000),
+		Recorded:         packets,
+		ReplaySaveFormat: "yrp3d",
+	}
+	dest, err := session.SaveReplay("neos_saved")
+	if err != nil {
+		t.Fatalf("SaveReplay(.yrp3d): %v", err)
+	}
+	if !strings.HasSuffix(dest, ".yrp3d") {
+		t.Fatalf("expected .yrp3d suffix, got %q", dest)
+	}
+	rf, err := LoadReplay(dest)
+	if err != nil {
+		t.Fatalf("LoadReplay saved .yrp3d: %v", err)
+	}
+	if !rf.IsCompatStream || rf.TurnCount != 2 || len(rf.Packets) != len(packets) {
+		t.Fatalf("unexpected round-trip: compat=%v turns=%d packets=%d", rf.IsCompatStream, rf.TurnCount, len(rf.Packets))
+	}
+
+	// Explicit override to .yrpX ignores session default.
+	destX, err := session.SaveReplayWithFormat("edopro_override", "yrpX")
+	if err != nil {
+		t.Fatalf("SaveReplayWithFormat(.yrpX): %v", err)
+	}
+	if !strings.HasSuffix(destX, ".yrpX") {
+		t.Fatalf("expected .yrpX suffix, got %q", destX)
+	}
+
+	// Auto-save honors .yrp3d format.
+	autoPath, err := AutoSaveDuelReplayWithFormat(root, "P1", "Bot", packets, nil, nil, "solo", 5, "", "yrp3d")
+	if err != nil {
+		t.Fatalf("AutoSaveDuelReplayWithFormat: %v", err)
+	}
+	if !strings.HasSuffix(autoPath, ".yrp3d") {
+		t.Fatalf("expected auto .yrp3d path, got %q", autoPath)
+	}
+}
+
+func TestNeosReplayControlsStepPrevSwapViewAndSpeed(t *testing.T) {
+	packets := []RawPacket{
+		// MsgStart: playerType=0, lp0=8000, lp1=8000, decks=40/15/40/15
+		{Type: MsgStart, Data: []byte{0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 40, 0, 15, 0, 40, 0, 15, 0}},
+		{Type: MsgNewTurn, Data: []byte{0}},
+		{Type: MsgNewPhase, Data: []byte{0x04, 0x00}},
+		{Type: MsgNewTurn, Data: []byte{1}},
+		{Type: MsgNewPhase, Data: []byte{0x04, 0x00}},
+	}
+	rf := &ReplayFile{
+		Name:      "ctrl_test",
+		Players:   []string{"Alice", "Bob"},
+		StartLP:   8000,
+		Packets:   packets,
+		TurnCount: 2,
+	}
+	s := &Session{
+		Mode:         "replay",
+		State:        NewDuelState(nil, "Replay", "Alice", "Bob", 8000),
+		ReplayFile:   rf,
+		ReplaySpeed:  10,
+		ReplayPaused: true,
+	}
+	// Step forward to Turn 2.
+	s.ReplayJumpTo(4)
+	if s.ReplayIdx != 4 {
+		t.Fatalf("ReplayIdx after JumpTo(4) = %d, want 4", s.ReplayIdx)
+	}
+	if s.State.LocalPlayer != 0 {
+		t.Fatalf("initial LocalPlayer = %d, want 0", s.State.LocalPlayer)
+	}
+
+	// Step backward 1 meaningful event (neos-ts StepBackward).
+	s.ReplayStepPrev()
+	if s.ReplayIdx >= 4 || s.ReplayIdx <= 0 {
+		t.Fatalf("ReplayIdx after ReplayStepPrev = %d, want between 1 and 3", s.ReplayIdx)
+	}
+	prevIdx := s.ReplayIdx
+
+	// Swap perspective (neos-ts SwapOutlined) preserves ReplayIdx and flips LocalPlayer.
+	if swapped := s.ReplaySwapView(); !swapped {
+		t.Fatal("expected ReplaySwapView to return true")
+	}
+	if s.ReplayIdx != prevIdx {
+		t.Fatalf("ReplayIdx after SwapView = %d, want %d", s.ReplayIdx, prevIdx)
+	}
+	if s.State.LocalPlayer != 1 {
+		t.Fatalf("LocalPlayer after SwapView = %d, want 1", s.State.LocalPlayer)
+	}
+
+	// 1.5x speed accepted cleanly.
+	s.ReplaySetSpeed(15)
+	if s.ReplaySpeed != 15 {
+		t.Fatalf("ReplaySpeed = %d, want 15", s.ReplaySpeed)
+	}
+
+	// Jumping to the end sets ReplayEnded().
+	s.ReplayJumpTo(len(packets))
+	if !s.ReplayEnded() {
+		t.Fatal("expected ReplayEnded() == true at end of packet stream")
 	}
 }

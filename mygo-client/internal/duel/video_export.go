@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
+	_ "golang.org/x/image/webp"
 )
 
 // VideoContainer selects the output container format.
@@ -56,6 +58,7 @@ type VideoExportOptions struct {
 	Height          int
 	FPS             int
 	Quality         VideoQuality
+	ArtStyle        data.CardArtStyle
 	SecondsPerEvent float64
 	OnProgress      func(doneFrames, totalFrames int, stage string)
 }
@@ -76,18 +79,64 @@ func isSVTAV1EssentialHelp(helpText string) bool {
 	return strings.Contains(helpText, "--speed") && strings.Contains(helpText, "--auto-tiling")
 }
 
+type svtProbeCacheEntry struct {
+	modUnix int64
+	size    int64
+	isEss   bool
+}
+
+type detectEncCacheEntry struct {
+	info      EncoderInfo
+	checkedAt time.Time
+}
+
+var (
+	videoEncCacheMu sync.Mutex
+	svtProbeCache   = map[string]svtProbeCacheEntry{}
+	detectEncCache  = map[string]detectEncCacheEntry{}
+)
+
 func probeSVTAV1Essential(binPath string) bool {
 	if binPath == "" {
 		return false
 	}
+	var modUnix, size int64
+	if st, err := os.Stat(binPath); err == nil {
+		modUnix = st.ModTime().UnixNano()
+		size = st.Size()
+		videoEncCacheMu.Lock()
+		if ce, ok := svtProbeCache[binPath]; ok && ce.modUnix == modUnix && ce.size == size {
+			videoEncCacheMu.Unlock()
+			return ce.isEss
+		}
+		videoEncCacheMu.Unlock()
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, binPath, "--help").CombinedOutput()
-	return isSVTAV1EssentialHelp(string(out))
+	cmd := exec.CommandContext(ctx, binPath, "--help")
+	configureHiddenCmd(cmd)
+	out, _ := cmd.CombinedOutput()
+	isEss := isSVTAV1EssentialHelp(string(out))
+
+	if size > 0 {
+		videoEncCacheMu.Lock()
+		svtProbeCache[binPath] = svtProbeCacheEntry{modUnix: modUnix, size: size, isEss: isEss}
+		videoEncCacheMu.Unlock()
+	}
+	return isEss
 }
 
 // DetectVideoEncoders searches <root>/tools/, <root>/, and system PATH for ffmpeg and SvtAv1EncApp (SVT-AV1 / SVT-AV1-Essential).
+// Results are cached per root for 15 seconds so UI re-renders never repeatedly spawn probe subprocesses.
 func DetectVideoEncoders(root string) EncoderInfo {
+	videoEncCacheMu.Lock()
+	if ce, ok := detectEncCache[root]; ok && time.Since(ce.checkedAt) < 15*time.Second {
+		videoEncCacheMu.Unlock()
+		return ce.info
+	}
+	videoEncCacheMu.Unlock()
+
 	var info EncoderInfo
 	ffmpegNames := []string{"ffmpeg"}
 	svtNames := []string{"svt-av1-essential", "SvtAv1EncApp"}
@@ -127,6 +176,10 @@ func DetectVideoEncoders(root string) EncoderInfo {
 	if info.HasSVTAV1Essential {
 		info.SVTAV1IsEssential = probeSVTAV1Essential(info.SVTAV1EssentialPath)
 	}
+
+	videoEncCacheMu.Lock()
+	detectEncCache[root] = detectEncCacheEntry{info: info, checkedAt: time.Now()}
+	videoEncCacheMu.Unlock()
 	return info
 }
 
@@ -427,6 +480,7 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	} else {
 		cmd = exec.CommandContext(ctx, enc.FFmpegPath, BuildFFmpegArgs(opts, opts.OutputPath)...)
 	}
+	configureHiddenCmd(cmd)
 	cmd.Stderr = &stderrBuf
 
 	stdin, err := cmd.StdinPipe()
@@ -435,6 +489,11 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	}
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("start encoder: %w", err)
+	}
+	if cmd.Process != nil {
+		if job := attachProcessToKillJob(cmd.Process.Pid); job != nil {
+			defer job.Close()
+		}
 	}
 
 	bw := bufio.NewWriterSize(stdin, 1<<20)
@@ -473,7 +532,7 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 			st.ApplyMessage(pkt.Type, pkt.Data, rf.IsCompatStream)
 			nextPkt++
 		}
-		frame := RenderDuelFrame(st, root, artCache, opts.Width, opts.Height)
+		frame := RenderDuelFrameWithStyle(st, root, db, opts.ArtStyle, artCache, opts.Width, opts.Height)
 		RGBAtoYUV420p(frame, yBuf, uBuf, vBuf)
 
 		for f := 0; f < step.hold; f++ {
@@ -507,6 +566,7 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 			opts.OnProgress(totalFrames, totalFrames, "Muxing "+strings.ToUpper(string(opts.Container)))
 		}
 		muxCmd := exec.CommandContext(ctx, enc.FFmpegPath, BuildFFmpegMuxArgs(tmpIVF, opts.Container, opts.OutputPath)...)
+		configureHiddenCmd(muxCmd)
 		var muxErr bytes.Buffer
 		muxCmd.Stderr = &muxErr
 		if err := muxCmd.Run(); err != nil {
@@ -540,6 +600,13 @@ var (
 
 // RenderDuelFrame renders the current DuelState onto an RGBA frame matching the flat Obsidian + Gold theme.
 func RenderDuelFrame(st *DuelState, root string, artCache map[uint32]*image.RGBA, w, h int) *image.RGBA {
+	return RenderDuelFrameWithStyle(st, root, nil, data.ArtStyleOCG, artCache, w, h)
+}
+
+// RenderDuelFrameWithStyle renders the current DuelState using the requested card art style (OCG/TCG)
+// and supports .webp, .png, and .jpg card artwork (including alias fallback via db).
+func RenderDuelFrameWithStyle(st *DuelState, root string, db *data.CardDB, style data.CardArtStyle, artCache map[uint32]*image.RGBA, w, h int) *image.RGBA {
+	style = data.ParseCardArtStyle(string(style))
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	fillRect(img, 0, 0, w, h, vidBgObsidian)
 
@@ -620,13 +687,24 @@ func RenderDuelFrame(st *DuelState, root string, artCache map[uint32]*image.RGBA
 	for col := 0; col < 5; col++ {
 		x := gridX + col*(cardW+gapX)
 		// Opp S&T (reversed right-to-left: 4-col)
-		drawCardSlot(img, x, rowY(0), cardW, cardH, st.SZone[1][4-col], root, artCache, vidBorder)
+		drawCardSlot(img, x, rowY(0), cardW, cardH, st.SZone[1][4-col], root, db, style, artCache, vidBorder)
 		// Opp MMZ (4-col)
-		drawCardSlot(img, x, rowY(1), cardW, cardH, st.MZone[1][4-col], root, artCache, vidBorder)
+		drawCardSlot(img, x, rowY(1), cardW, cardH, st.MZone[1][4-col], root, db, style, artCache, vidBorder)
 		// Player MMZ
-		drawCardSlot(img, x, rowY(3), cardW, cardH, st.MZone[0][col], root, artCache, vidBorder)
+		drawCardSlot(img, x, rowY(3), cardW, cardH, st.MZone[0][col], root, db, style, artCache, vidBorder)
 		// Player S&T
-		drawCardSlot(img, x, rowY(4), cardW, cardH, st.SZone[0][col], root, artCache, vidBorder)
+		drawCardSlot(img, x, rowY(4), cardW, cardH, st.SZone[0][col], root, db, style, artCache, vidBorder)
+	}
+
+	// Field Spell zones (Player left of MMZ, Opponent right of MMZ) when layout has room
+	sideLeftX := sc(16)
+	playerFieldX := gridX - cardW - gapX
+	if playerFieldX >= sideLeftX+sc(96) {
+		drawCardSlot(img, playerFieldX, rowY(3), cardW, cardH, st.SZone[0][5], root, db, style, artCache, vidGreen)
+	}
+	oppFieldX := gridX + 5*(cardW+gapX)
+	if oppFieldX+cardW <= matW-sc(8) {
+		drawCardSlot(img, oppFieldX, rowY(1), cardW, cardH, st.SZone[1][5], root, db, style, artCache, vidGreen)
 	}
 
 	// EMZ slots at row 2, cols 1 and 3
@@ -638,11 +716,10 @@ func RenderDuelFrame(st *DuelState, root string, artCache map[uint32]*image.RGBA
 	if emz1 == nil {
 		emz1 = st.MZone[1][5]
 	}
-	drawCardSlot(img, gridX+1*(cardW+gapX), rowY(2), cardW, cardH, emz0, root, artCache, vidGold)
-	drawCardSlot(img, gridX+3*(cardW+gapX), rowY(2), cardW, cardH, emz1, root, artCache, vidGold)
+	drawCardSlot(img, gridX+1*(cardW+gapX), rowY(2), cardW, cardH, emz0, root, db, style, artCache, vidGold)
+	drawCardSlot(img, gridX+3*(cardW+gapX), rowY(2), cardW, cardH, emz1, root, db, style, artCache, vidGold)
 
 	// Side pile counters (Deck / GY / Banished / Hand)
-	sideLeftX := sc(16)
 	drawText(img, sideLeftX, rowY(0)+sc(8), fmt.Sprintf("OPP H:%d", len(st.Hand[1])), vidMuted, txtScale-1)
 	drawText(img, sideLeftX, rowY(0)+sc(28), fmt.Sprintf("DECK:%d", st.DeckCount[1]), vidMuted, txtScale-1)
 	drawText(img, sideLeftX, rowY(1)+sc(8), fmt.Sprintf("GY:%d", len(st.Grave[1])), vidMuted, txtScale-1)
@@ -739,7 +816,7 @@ func drawLPBar(img *image.RGBA, x, y, w, h, lp, startLP int, fillCol color.RGBA)
 	}
 }
 
-func drawCardSlot(img *image.RGBA, x, y, w, h int, fc *FieldCard, root string, artCache map[uint32]*image.RGBA, borderCol color.RGBA) {
+func drawCardSlot(img *image.RGBA, x, y, w, h int, fc *FieldCard, root string, db *data.CardDB, style data.CardArtStyle, artCache map[uint32]*image.RGBA, borderCol color.RGBA) {
 	fillRect(img, x, y, x+w, y+h, vidBgSurface)
 	strokeRect(img, x, y, x+w, y+h, borderCol)
 	if fc == nil {
@@ -750,7 +827,7 @@ func drawCardSlot(img *image.RGBA, x, y, w, h int, fc *FieldCard, root string, a
 		strokeRect(img, x+3, y+3, x+w-3, y+h-3, vidCardBackRim)
 		return
 	}
-	art := loadCachedArt(root, fc.Code, artCache)
+	art := loadCachedArt(root, db, fc.Code, style, artCache)
 	if art != nil {
 		blitScaled(img, art, x+2, y+2, w-4, h-4)
 	} else {
@@ -766,18 +843,18 @@ func drawCardSlot(img *image.RGBA, x, y, w, h int, fc *FieldCard, root string, a
 	}
 }
 
-func loadCachedArt(root string, code uint32, cache map[uint32]*image.RGBA) *image.RGBA {
+func loadCachedArt(root string, db *data.CardDB, code uint32, style data.CardArtStyle, cache map[uint32]*image.RGBA) *image.RGBA {
 	if code == 0 || root == "" {
 		return nil
 	}
 	if cached, ok := cache[code]; ok {
 		return cached
 	}
-	candidates := []string{
-		filepath.Join(root, "pics", "ocg", fmt.Sprintf("%d.jpg", code)),
-		filepath.Join(root, "pics", "ocg", fmt.Sprintf("%d.png", code)),
-		filepath.Join(root, "pics", fmt.Sprintf("%d.jpg", code)),
-		filepath.Join(root, "pics", fmt.Sprintf("%d.png", code)),
+	candidates := data.ResolveLocalArtPaths(root, code, style)
+	if db != nil {
+		if card := db.Cards[code]; card != nil && card.Alias != 0 && card.Alias != code {
+			candidates = append(candidates, data.ResolveLocalArtPaths(root, card.Alias, style)...)
+		}
 	}
 	for _, p := range candidates {
 		f, err := os.Open(p)

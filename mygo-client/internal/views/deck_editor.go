@@ -78,8 +78,8 @@ func (a *App) renderDeckEditor() {
 	})
 
 	ui.Dynamic(func() {
-		// The inspector and card pool need 720 DIPs together. Keep enough room for the deck toolbar.
-		compact := ui.Current().Size().Get().Width < 1240
+		// Allow for the fixed side panels, gutters and the two-row toolbar.
+		compact := workspaceWidth() < 1200
 		if compact {
 			// Mobile 390px: Full-width segmented workspace (Deck | Search | Inspect)
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
@@ -140,8 +140,7 @@ func (a *App) renderDeckEditor() {
 			return
 		}
 
-		// Desktop 1440px: 3-column studio (270px Inspector + fluid Deck Canvas + 300px Card Pool)
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 12), s.Gap(8)).Children(func() {
 			a.renderCardInspector(false)
 			a.renderDeckCanvas(false)
 			a.renderCardPool(false)
@@ -158,22 +157,26 @@ func (a *App) renderDeckCanvas(compact bool) {
 	cols := 10
 	pad := theme.Sp3
 	if compact {
-		cols = min(10, max(4, int(ui.Current().Size().Get().Width/64)))
+		cols = min(10, max(4, int(workspaceWidth()/64)))
 		pad = theme.Sp2
 	}
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+	canvasAttrs := []s.Attr{s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.NeosGlass)}
+	if !compact {
+		canvasAttrs = append(canvasAttrs, s.BorderWidth(1), s.BorderColor(theme.NeosRim), s.Radius(12), s.Overflow(s.Clip))
+	}
+	ui.Column().Style(canvasAttrs...).Children(func() {
 		// Consolidated 2-Row Deck Studio Header + Progressive-Disclosure Tools Drawer
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorSurface),
+			s.Background(theme.WorkspaceGlass),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorder),
+			s.BorderColor(theme.NeosRim.Alpha(0.65)),
 			s.Padding(8, theme.Sp3),
 			s.Gap(6),
 			s.Shrink(0),
 		).Children(func() {
 			// Row 1: Pin + Deck Selector + Banlist Selector + Primary Save + Test Hand + Deck AI
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(compact), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Dynamic(func() {
 					org := a.DeckOrganizer.Get()
 					deckName := a.SelectedDeck.Get()
@@ -213,10 +216,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 					ui.Select(a.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(136))
 				})
 				ui.Dynamic(func() {
-					w := s.Width(158)
-					if compact {
-						w = s.Width(132)
-					}
+					w := s.Width(132)
 					ui.Select(a.SelectedBanlist, a.BanlistNames.Get()).Style(w)
 				})
 				ui.Dynamic(func() {
@@ -547,9 +547,9 @@ func (a *App) renderDeckSection(
 ) {
 	accent := theme.ColorAccent
 	if section == "extra" {
-		accent = theme.CatMauve
+		accent = theme.NeosSignal
 	} else if section == "side" {
-		accent = theme.CatBlue
+		accent = theme.CatMauve
 	}
 
 	ui.Column().Style(
@@ -563,7 +563,7 @@ func (a *App) renderDeckSection(
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-				ui.Box().Style(s.Width(3), s.Height(13), s.Radius(2), s.Background(accent))
+				ui.Box().Style(s.Width(4), s.Height(13), s.Rotate(14), s.Background(accent))
 				ui.Text(title).Style(
 					s.FontSize(11.5),
 					s.FontWeight(s.Bold),
@@ -726,20 +726,31 @@ func (a *App) applySearchPreset(p data.SearchPreset) {
 	a.SearchEffectMask.Set(p.EffectMask)
 }
 
+const poolColumns = 4
+
 func (a *App) renderCardPool(fullWidth bool) {
+	// Leave a gutter for the scrollbar and keep virtual rows in sync with the art.
+	tileWidth, nameHeight := float32(78), float32(0)
+	if fullWidth {
+		tileWidth = min(142, (workspaceWidth()-32)/poolColumns)
+		nameHeight = 17
+	}
+	artHeight := tileWidth * 86 / 59
 	colW := s.Width(344)
-	borderL := s.BorderWidth(0, 0, 0, 1)
+	borderL := s.BorderWidth(1)
+	radius := s.Radius(12)
 	if fullWidth {
 		colW = s.Width(s.Fill)
 		borderL = s.BorderWidth(0)
+		radius = s.Radius(0)
 	}
 	ui.Column().Style(
 		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.ColorSurface),
-		borderL,
-		s.BorderColor(theme.ColorBorder),
+		s.Background(theme.WorkspaceGlass),
+		borderL, radius, s.Overflow(s.Clip),
+		s.BorderColor(theme.NeosRim),
 		s.Gap(0),
 	).Children(func() {
 		// Compact search + filter header
@@ -1085,7 +1096,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 				}
 				return row[0].ID
 			}, func(row []*data.Card, _ ui.ListRow) {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Justify(s.Start), s.Gap(6), s.Padding(6, 5)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(4), s.Padding(4, 6)).Children(func() {
 					for _, result := range row {
 						if result == nil {
 							continue
@@ -1093,14 +1104,11 @@ func (a *App) renderCardPool(fullWidth bool) {
 						card := result
 						frameC := theme.CardFrameColor(card.Type)
 						ui.Column().Style(
-							s.Width(92), s.Shrink(0), s.Gap(3),
-							s.Padding(4), s.Radius(6),
-							s.Background(theme.ColorSurface),
-							s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
+							s.Width(tileWidth), s.Shrink(0), s.Gap(2),
 							s.Hover(s.Background(theme.ColorSurfaceHover)),
 						).Children(func() {
-							ui.Box().Style(
-								s.Width(s.Fill), s.Height(124), s.Radius(4), s.Overflow(s.Clip),
+							ui.Box().Label(card.Name).Tooltip(card.Name+"\n"+card.CompactRowStats()).Style(
+								s.Width(s.Fill), s.Height(artHeight), s.Radius(3), s.Overflow(s.Clip),
 								s.Background(theme.ColorCanvas),
 								s.BorderWidth(1), s.BorderColor(frameC),
 								s.Cursor(s.CursorPointer),
@@ -1138,12 +1146,9 @@ func (a *App) renderCardPool(fullWidth bool) {
 									}
 								})
 							})
-							ui.Text(card.Name).Style(
-								s.Width(s.Fill), s.Height(28), s.FontSize(10),
-								s.FontWeight(s.Medium), s.LineHeight(1.15),
-								s.TextColor(theme.TextPrimary), s.Overflow(s.Clip),
-							)
-							ui.Text(card.CompactRowStats()).Style(s.Width(s.Fill), s.FontSize(9), s.TextColor(theme.TextMuted), s.SingleLine(true))
+							if fullWidth {
+								ui.Text(card.Name).Style(s.Width(s.Fill), s.Height(nameHeight-2), s.FontSize(11), s.SingleLine(true), s.TextColor(theme.TextPrimary)).TooltipTruncated()
+							}
 							ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Justify(s.SpaceBetween)).Children(func() {
 								ui.Box().Style(
 									s.Grow(1), s.Height(23), s.Radius(4), s.Background(theme.ColorSurfaceRaised),
@@ -1169,7 +1174,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 						})
 					}
 				})
-			}).RowHeight(220).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}).RowHeight(artHeight+35+nameHeight).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	})
 }

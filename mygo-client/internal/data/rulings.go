@@ -128,9 +128,9 @@ type QASelectionResult struct {
 
 // SelectRelevantQAIDs selects the most relevant official Q&A IDs across one or more cards.
 // Adapted from Duel Compass's selectRelevantQaIds intersection ranking strategy:
-// - Single card: newest official Q&As (descending ID) up to maxCandidates.
-// - Multiple cards: exact intersection of all cards' qaIndex sets (descending ID),
-//   never fabricating unrelated rulings when no direct intersection exists.
+//   - Single card: newest official Q&As (descending ID) up to maxCandidates.
+//   - Multiple cards: exact intersection of all cards' qaIndex sets (descending ID),
+//     never fabricating unrelated rulings when no direct intersection exists.
 func SelectRelevantQAIDs(entries []CardQAIndexEntry, maxCandidates int) QASelectionResult {
 	if maxCandidates <= 0 {
 		maxCandidates = rulingDefaultMaxQAs
@@ -237,10 +237,10 @@ func NormalizeRulingName(raw string) string {
 }
 
 type ygoResourcesCardPayload struct {
-	CardID   int                                `json:"cardId"`
-	CardData map[string]ygoResourcesCardLocale  `json:"cardData"`
-	FAQData  *ygoResourcesFAQData               `json:"faqData"`
-	QAIndex  []int                              `json:"qaIndex"`
+	CardID   int                               `json:"cardId"`
+	CardData map[string]ygoResourcesCardLocale `json:"cardData"`
+	FAQData  *ygoResourcesFAQData              `json:"faqData"`
+	QAIndex  []int                             `json:"qaIndex"`
 }
 
 type ygoResourcesCardLocale struct {

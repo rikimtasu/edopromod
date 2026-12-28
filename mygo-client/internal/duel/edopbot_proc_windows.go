@@ -61,6 +61,7 @@ type sidecarJob struct {
 
 func configureHiddenCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
 		CreationFlags: winCreateNoWindow,
 	}
 }

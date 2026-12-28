@@ -15,10 +15,10 @@ import (
 
 func (a *App) renderServers() {
 	ui.Dynamic(func() {
-		compact := ui.Current().Size().Get().Width < 940
+		compact := workspaceWidth() < 980
 		if compact {
 			// Mobile 390px: Server selector strip on top + Quick Match + wrapped toolbar + clean 2-line room cards
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.NeosGlass), s.Gap(0)).Children(func() {
 				a.renderCompactServerBar()
 				a.renderQuickMatchBar(true)
 				a.renderRoomsToolbar(true)
@@ -28,14 +28,14 @@ func (a *App) renderServers() {
 		}
 
 		// Desktop 1440px: 274px Server Rail + Rooms Workspace
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 12), s.Gap(10)).Children(func() {
 			ui.Column().Style(
 				s.Width(274),
 				s.Shrink(0),
 				s.Height(s.Fill),
-				s.Background(theme.ColorSurface.Alpha(0.92)),
-				s.BorderWidth(0, 1, 0, 0),
-				s.BorderColor(theme.ColorBorder),
+				s.Background(theme.WorkspaceGlass),
+				s.Radius(12), s.Overflow(s.Clip),
+				s.BorderWidth(1), s.BorderColor(theme.NeosRim),
 				s.Gap(0),
 			).Children(func() {
 				ui.Box().Style(
@@ -135,10 +135,11 @@ func (a *App) renderServers() {
 				})
 			})
 
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0),
+				s.Background(theme.WorkspaceGlass), s.Radius(12), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.NeosRim)).Children(func() {
 				a.renderQuickMatchBar(false)
 				a.renderRoomsToolbar(false)
-				a.renderRoomsList(ui.Current().Size().Get().Width < 1190)
+				a.renderRoomsList(workspaceWidth() < 1224)
 			})
 		})
 	})

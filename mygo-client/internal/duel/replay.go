@@ -524,6 +524,34 @@ func replayPrompt(kind uint8) bool {
 	return false
 }
 
+// SaveYRP3D writes a Neos / MDPro3-compatible .yrp3d raw packet stream replay file
+// ([u8 msgType][u32 little-endian len][payload]...).
+func SaveYRP3D(path string, packets []RawPacket) error {
+	return saveYRP3D(path, packets, nil)
+}
+
+func saveYRP3D(path string, packets []RawPacket, shuffle *openingShuffle) error {
+	if len(packets) == 0 {
+		return fmt.Errorf("no duel packets to save")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	for _, p := range packets {
+		if replayPrompt(p.Type) {
+			continue
+		}
+		out.WriteByte(p.Type)
+		_ = binary.Write(&out, binary.LittleEndian, uint32(len(p.Data)))
+		out.Write(p.Data)
+	}
+	if out.Len() == 0 {
+		return fmt.Errorf("no non-prompt duel packets to save")
+	}
+	return writeReplay(path, out.Bytes(), shuffle)
+}
+
 // SaveYRPX writes a vanilla EDOPro-compatible .yrpX replay file (uncompressed stream format,
 // directly readable by both EDOPro C++ and EDOProMod MyGo).
 func SaveYRPX(path, p0Name, p1Name string, packets []RawPacket) error {
@@ -601,6 +629,21 @@ func AutoSaveDuelReplay(
 	maxAutoKeep int,
 	existingAutoPath string,
 ) (string, error) {
+	return AutoSaveDuelReplayWithFormat(root, p0, p1, pkts, serverReplay, shuffle, mode, maxAutoKeep, existingAutoPath, "yrpX")
+}
+
+// AutoSaveDuelReplayWithFormat saves both _LastReplay.<ext> and a rolling timestamped auto_* replay
+// in the requested format ("yrpX" or "yrp3d"), then prunes unstarred auto_* files past maxAutoKeep.
+func AutoSaveDuelReplayWithFormat(
+	root, p0, p1 string,
+	pkts []RawPacket,
+	serverReplay []byte,
+	shuffle *openingShuffle,
+	mode string,
+	maxAutoKeep int,
+	existingAutoPath string,
+	format string,
+) (string, error) {
 	if root == "" {
 		return "", fmt.Errorf("missing root directory")
 	}
@@ -612,15 +655,24 @@ func AutoSaveDuelReplay(
 		return "", err
 	}
 
+	normFmt := data.NormalizeReplaySaveFormat(format)
+	ext := ".yrpX"
+	if normFmt == "yrp3d" && len(pkts) > 0 {
+		ext = ".yrp3d"
+	}
+
 	writeTo := func(dest string) error {
+		if ext == ".yrp3d" {
+			return saveYRP3D(dest, pkts, shuffle)
+		}
 		if len(serverReplay) > 0 {
 			return writeReplay(dest, serverReplay, nil)
 		}
 		return saveYRPX(dest, p0, p1, pkts, shuffle)
 	}
 
-	// Always keep _LastReplay.yrpX fresh for instant "Watch Replay".
-	lastPath := filepath.Join(dir, "_LastReplay.yrpX")
+	// Always keep _LastReplay.<ext> fresh for instant "Watch Replay".
+	lastPath := filepath.Join(dir, "_LastReplay"+ext)
 	_ = writeTo(lastPath)
 
 	dest := existingAutoPath
@@ -644,12 +696,12 @@ func AutoSaveDuelReplay(
 			s1 = s1[:18]
 		}
 		base := fmt.Sprintf("%s%s_%s_%s_vs_%s", AutoSaveReplayPrefix, time.Now().Format("20060102_150405"), tag, s0, s1)
-		dest = filepath.Join(dir, base+".yrpX")
+		dest = filepath.Join(dir, base+ext)
 		for idx := 2; ; idx++ {
 			if _, err := os.Stat(dest); os.IsNotExist(err) {
 				break
 			}
-			dest = filepath.Join(dir, fmt.Sprintf("%s_%d.yrpX", base, idx))
+			dest = filepath.Join(dir, fmt.Sprintf("%s_%d%s", base, idx, ext))
 		}
 	}
 
@@ -689,7 +741,7 @@ func PruneAutoSavedReplays(root string, maxKeep int) int {
 		if !strings.HasPrefix(lower, AutoSaveReplayPrefix) {
 			continue
 		}
-		if !strings.HasSuffix(lower, ".yrpx") && !strings.HasSuffix(lower, ".yrp") {
+		if !strings.HasSuffix(lower, ".yrpx") && !strings.HasSuffix(lower, ".yrp") && !strings.HasSuffix(lower, ".yrp3d") {
 			continue
 		}
 		full := filepath.Join(dir, name)

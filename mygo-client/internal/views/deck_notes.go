@@ -111,7 +111,7 @@ func (a *App) renderDeckNotesModal() {
 											a.ShowToast("Copied deck fingerprint: " + fp)
 										}
 									}).Children(func() {
-										ui.Text("ID " + shortFP).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.TextColor(theme.InkMuted))
+										ui.Text("ID "+shortFP).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.TextColor(theme.InkMuted))
 									})
 								}
 							}

@@ -65,22 +65,22 @@ func (a *App) renderSolo() {
 		// Centered Segmented Mode Bar: Bot Duel | PvE Tower | Puzzles
 		ui.Box().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorSurface.Alpha(0.75)),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.BorderSubtle),
-			s.Padding(theme.Sp2, theme.Sp4),
+			s.Padding(theme.Sp1, theme.Sp3, theme.Sp2, theme.Sp3),
 			s.Align(s.Center),
 			s.Shrink(0),
 		).Children(func() {
 			ui.Row().Style(
-				s.Background(theme.ColorCanvas),
+				s.Background(theme.NeosGlass),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorBorder),
-				s.Radius(9),
+				s.BorderColor(theme.NeosRim),
+				s.Radius(11),
 				s.Padding(3),
 				s.Align(s.Center),
 				s.Gap(3),
-			).Children(func() {
+				s.Shadow(theme.SoftCardShadow),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Line(r.X+12, r.Y+1, r.X+r.W-12, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+			}).Children(func() {
 				for _, mode := range []struct {
 					id   string
 					icon *ui.SVG
@@ -197,14 +197,16 @@ func (a *App) renderSoloBotOptions() {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.MaxWidth(1120),
-					s.Background(theme.ColorSurface),
+					s.Background(theme.WorkspaceGlass),
 					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
+					s.BorderColor(theme.NeosRim),
 					s.Radius(12),
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
 					s.Shadow(theme.SoftCardShadow),
-				).Children(func() {
+				).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Line(r.X+14, r.Y+1, r.X+r.W-14, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+				}).Children(func() {
 					ui.Row().Style(
 						s.Width(s.Fill),
 						s.Wrap(true),
@@ -258,7 +260,7 @@ func (a *App) renderSoloBotOptions() {
 					})
 
 					cols := 2
-					if ui.Current().Size().Get().Width < 1110 {
+					if workspaceWidth() < 1110 {
 						cols = 1
 					}
 					ui.Box().Style(
@@ -472,19 +474,19 @@ func (a *App) renderPuzzleBrowser() {
 		}
 
 		// Desktop 1440px: 440px list + full-width briefing detail
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 12), s.Gap(10)).Children(func() {
 			a.renderPuzzleListColumn(false)
 			ui.Box().Style(
 				s.Grow(1),
 				s.Height(s.Fill),
 				s.Align(s.Start),
 				s.Justify(s.Start),
-				s.Padding(theme.Sp4),
 			).Children(func() {
 				ui.Dynamic(func() {
 					pz := a.SelectedPuzzle.Get()
 					if pz == nil {
-						ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Sp2)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Sp2),
+							s.Background(theme.WorkspaceGlass), s.BorderWidth(1), s.BorderColor(theme.NeosRim), s.Radius(12)).Children(func() {
 							ui.Icon(theme.IconSparkles).Style(s.Width(28), s.Height(28), s.TextColor(theme.InkMuted))
 							ui.Text(a.T("solo.select_puzzle")).Style(s.FontSize(theme.TypeMD), s.TextColor(theme.InkMuted))
 						})
@@ -494,13 +496,16 @@ func (a *App) renderPuzzleBrowser() {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.MaxWidth(860),
-						s.Background(theme.ColorSurface),
+						s.Background(theme.WorkspaceGlass),
 						s.BorderWidth(1),
-						s.BorderColor(theme.ColorBorder),
-						s.Radius(10),
+						s.BorderColor(theme.NeosRim),
+						s.Radius(12),
 						s.Padding(theme.Sp4),
 						s.Gap(theme.Sp3),
-					).Children(func() {
+						s.Shadow(theme.SoftCardShadow),
+					).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Line(r.X+14, r.Y+1, r.X+r.W-14, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+					}).Children(func() {
 						ui.Column().Style(s.Gap(theme.Sp1)).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 								ui.Box().Style(s.Padding(2, 8), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
@@ -544,9 +549,11 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 		s.Width(440),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.ColorCanvas),
-		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(theme.ColorBorder),
+		s.Background(theme.WorkspaceGlass),
+		s.BorderWidth(1),
+		s.BorderColor(theme.NeosRim),
+		s.Radius(12),
+		s.Overflow(s.Clip),
 		s.Gap(0),
 	}
 	if fullWidth {
@@ -554,7 +561,7 @@ func (a *App) renderPuzzleListColumn(fullWidth bool) {
 			s.Grow(1),
 			s.Width(s.Fill),
 			s.MinHeight(0),
-			s.Background(theme.ColorCanvas),
+			s.Background(theme.WorkspaceGlass),
 			s.Gap(0),
 		}
 	}

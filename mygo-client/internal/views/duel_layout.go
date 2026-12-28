@@ -65,6 +65,8 @@ type duelGrid struct {
 func gridForLayout(layout string, compact, field3D bool) duelGrid {
 	g := duelGrid{slot: 108, pile: 92, row: 94, gap: 6, height: 524, perspective: 860, tilt: 23, offset: -16}
 	switch layout {
+	case data.LayoutArena:
+		g.slot, g.pile, g.tilt, g.offset = 94, 76, 12, -8
 	case data.LayoutNexus:
 		g.slot, g.pile, g.phaseRail = 76, 76, true
 	case data.LayoutOmega:

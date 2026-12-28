@@ -379,38 +379,39 @@ const (
 
 // DuelState holds the complete, renderable state of an active Yu-Gi-Oh! duel.
 type DuelState struct {
-	DB               *data.CardDB
-	Title            string
-	PlayerNames      [2]string
-	LocalPlayer      int // which raw team (0 or 1) is the bottom player ("You")
-	IsOnline         bool
-	IsReplay         bool // Keep the full history for seekable replay statistics.
-	RevealAll        bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
-	ReplayVisibility int  // ReplayVisAll, ReplayVisP1, or ReplayVisP2 (effective when IsReplay is true)
-	PeekOpponentHand bool // Practice/Solo Millennium Eye: visually show opponent's hand & face-down cards without revealing to ocgcore
-	TakeOverOpponent bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
-	DualControl      bool // Practice mode: 左右互搏 (manual control of both P1 and P2)
-	PassOnlyWall     bool // Practice mode: 木桩 (opponent only passes/declines optional chains)
-	CPUvsCPU         bool // Solo mode: watch CPU vs CPU (EDOPBot vs EDOPBot / built-in AI)
-	AutoPilot        bool // Live CPU Take Over mode (online/solo): AI automatically plays local player's prompts
-	CompatMode       bool
-	IsSrvPro         bool
-	SrvProVersion    uint16
-	NetRTTMs         int    // latest smoothed online round-trip latency in ms (0 = unknown)
-	NetJitterMs      int    // latest RFC 3550 smoothed network jitter in ms
-	NetQuality       string // "good", "fair", "poor", "stalled", or ""
-	NetTransport     string // "TCP", "WS", or "WSS"
-	NetStalled       bool   // true when the online link stopped responding past stall threshold
-	NetStallSec      int    // seconds since last server packet while stalled
-	Disconnected     bool   // true when the online connection dropped or failed
-	DisconnectReason string // classified reason ("timeout", "heartbeat", "server_closed", "auth", "network", etc.)
-	CanAutoReconnect bool   // true when the disconnect is transient and safe for bounded auto-reconnect
-	Reconnecting     bool   // true while auto-reconnect backoff is in progress
-	ReconnectAttempt int    // 1-based current reconnect attempt
-	ReconnectMax     int    // max auto-reconnect attempts
-	BotThinking      bool   // true while local CPU/EDOPBot is actively computing a move
-	BotThinkLabel    string // human-readable CPU status label (e.g. "EDOPBot is thinking...")
-	BotLastMs        int    // most recent CPU sidecar response latency in ms
+	DB                    *data.CardDB
+	Title                 string
+	PlayerNames           [2]string
+	LocalPlayer           int // which raw team (0 or 1) is the bottom player ("You")
+	IsOnline              bool
+	IsReplay              bool // Keep the full history for seekable replay statistics.
+	RevealAll             bool // true only in Replay/Spectator modes; false in live duels to enforce hidden information
+	ReplaySwapPerspective bool // true when user clicked Swap View in replay playback (flips bottom/top player)
+	ReplayVisibility      int  // ReplayVisAll, ReplayVisP1, or ReplayVisP2 (effective when IsReplay is true)
+	PeekOpponentHand      bool // Practice/Solo Millennium Eye: visually show opponent's hand & face-down cards without revealing to ocgcore
+	TakeOverOpponent      bool // Practice mode: manually control opponent prompts (reveals opponent private hand/field/extra)
+	DualControl           bool // Practice mode: 左右互搏 (manual control of both P1 and P2)
+	PassOnlyWall          bool // Practice mode: 木桩 (opponent only passes/declines optional chains)
+	CPUvsCPU              bool // Solo mode: watch CPU vs CPU (EDOPBot vs EDOPBot / built-in AI)
+	AutoPilot             bool // Live CPU Take Over mode (online/solo): AI automatically plays local player's prompts
+	CompatMode            bool
+	IsSrvPro              bool
+	SrvProVersion         uint16
+	NetRTTMs              int    // latest smoothed online round-trip latency in ms (0 = unknown)
+	NetJitterMs           int    // latest RFC 3550 smoothed network jitter in ms
+	NetQuality            string // "good", "fair", "poor", "stalled", or ""
+	NetTransport          string // "TCP", "WS", or "WSS"
+	NetStalled            bool   // true when the online link stopped responding past stall threshold
+	NetStallSec           int    // seconds since last server packet while stalled
+	Disconnected          bool   // true when the online connection dropped or failed
+	DisconnectReason      string // classified reason ("timeout", "heartbeat", "server_closed", "auth", "network", etc.)
+	CanAutoReconnect      bool   // true when the disconnect is transient and safe for bounded auto-reconnect
+	Reconnecting          bool   // true while auto-reconnect backoff is in progress
+	ReconnectAttempt      int    // 1-based current reconnect attempt
+	ReconnectMax          int    // max auto-reconnect attempts
+	BotThinking           bool   // true while local CPU/EDOPBot is actively computing a move
+	BotThinkLabel         string // human-readable CPU status label (e.g. "EDOPBot is thinking...")
+	BotLastMs             int    // most recent CPU sidecar response latency in ms
 
 	LP            [2]int
 	StartLP       int
@@ -433,41 +434,45 @@ type DuelState struct {
 	ExtraCount         [2]int
 	ReplayMissingSetup bool // old recordings can omit the starting deck sizes
 
-	ActivePrompt       Prompt
-	LastPrompt         Prompt
-	SelectedIdxs       map[int]bool
-	ChainStack         []ChainLink
-	HintBanner         string
-	HintSelectMsg      string
-	selectHintID       uint64
-	NeedsSync          bool
-	Log                []string
-	LogEntries         []LogEntry
-	CurrentAction      LiveAction
-	LastVisual         VisualEventKind
-	LPHistory          []LPSnapshot
-	Chat               []ChatMessage
-	LastBanner         string
-	DisabledZones      uint32            // bitmask matching MsgFieldDisabled (local player mapped)
-	TargetedZones      map[string]bool   // active chain target highlights ("con:loc:seq")
-	ConfirmedZones     map[string]bool   // opponent zones explicitly revealed to local player via MSG_CONFIRM_CARDS
-	KnownZoneCards     map[string]uint32 // legally public card identities remembered on Set/Hand zones until shuffled
-	RevealedTitle      string            // non-blocking card confirm/reveal banner
-	RevealedCards      []uint32          // card codes shown by MSG_CONFIRM_*
-	OpponentSeen       map[uint32]int    // historical peak/seen opponent card codes for Deck Tracker
-	UsedThisTurn       map[uint32]int    // card activations fired this turn (HOPT aid; reset each turn)
-	ActiveTurnLocks    []TurnLock        // lingering turn restrictions & invisible turn effects reset each turn
-	ImpermColumns      [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
-	LastNegateBanner   string            // transient source-of-negation ping shown on duel field
-	LastNegateAt       time.Time         // timestamp for LastNegateBanner fadeout
-	LastDiceResults    []int             // transient dice roll results shown on duel field
-	PairedDiceResults  []int             // first player's roll when the core sends two consecutive rolls
-	previousWasDice    bool
-	LastDicePlayer     int             // 0=local, 1=opponent
-	LastDiceAt         time.Time       // timestamp for LastDiceResults display
-	LastCoinResults    []bool          // transient coin toss results (true=Heads, false=Tails)
-	LastCoinPlayer     int             // 0=local, 1=opponent
-	LastCoinAt         time.Time       // timestamp for LastCoinResults display
+	ActivePrompt      Prompt
+	LastPrompt        Prompt
+	SelectedIdxs      map[int]bool
+	ChainStack        []ChainLink
+	HintBanner        string
+	HintSelectMsg     string
+	selectHintID      uint64
+	NeedsSync         bool
+	Log               []string
+	LogEntries        []LogEntry
+	CurrentAction     LiveAction
+	LastVisual        VisualEventKind
+	LPHistory         []LPSnapshot
+	Chat              []ChatMessage
+	LastBanner        string
+	DisabledZones     uint32            // bitmask matching MsgFieldDisabled (local player mapped)
+	TargetedZones     map[string]bool   // active chain target highlights ("con:loc:seq")
+	ConfirmedZones    map[string]bool   // opponent zones explicitly revealed to local player via MSG_CONFIRM_CARDS
+	KnownZoneCards    map[string]uint32 // legally public card identities remembered on Set/Hand zones until shuffled
+	RevealedTitle     string            // non-blocking card confirm/reveal banner
+	RevealedCards     []uint32          // card codes shown by MSG_CONFIRM_*
+	OpponentSeen      map[uint32]int    // historical peak/seen opponent card codes for Deck Tracker
+	UsedThisTurn      map[uint32]int    // card activations fired this turn (HOPT aid; reset each turn)
+	ActiveTurnLocks   []TurnLock        // lingering turn restrictions & invisible turn effects reset each turn
+	ImpermColumns     [5]bool           // local visual columns 0..4 negated by Infinite Impermanence this turn
+	LastNegateBanner  string            // transient source-of-negation ping shown on duel field
+	LastNegateAt      time.Time         // timestamp for LastNegateBanner fadeout
+	LastDiceResults   []int             // transient dice roll results shown on duel field
+	PairedDiceResults []int             // first player's roll when the core sends two consecutive rolls
+	previousWasDice   bool
+	LastDicePlayer    int       // 0=local, 1=opponent
+	LastDiceAt        time.Time // timestamp for LastDiceResults display
+	LastCoinResults   []bool    // transient coin toss results (true=Heads, false=Tails)
+	LastCoinPlayer    int       // 0=local, 1=opponent
+	LastCoinAt        time.Time // timestamp for LastCoinResults display
+	// Separate clocks preserve simultaneous shuffles across coalesced updates.
+	DeckShuffledAt     [2]time.Time
+	ExtraShuffledAt    [2]time.Time
+	HandShuffledAt     [2]time.Time
 	MutedPromptCodes   map[uint32]bool // card codes auto-passed for optional chains this turn
 	SelfChainBlacklist map[uint32]bool // card codes auto-passed when chaining to own chain links
 	TurnTimer          [2]int          // seconds remaining per player from STOC_TIME_LIMIT
@@ -1508,6 +1513,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		} else {
 			s.LocalPlayer = 0
 		}
+		if s.ReplaySwapPerspective {
+			s.LocalPlayer ^= 1
+		}
 		lp0 := int(r.u32())
 		lp1 := int(r.u32())
 		s.LP[s.mapPlayer(0)] = lp0
@@ -1550,6 +1558,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.LastDiceAt = time.Time{}
 		s.LastCoinResults = nil
 		s.LastCoinAt = time.Time{}
+		s.DeckShuffledAt = [2]time.Time{}
+		s.ExtraShuffledAt = [2]time.Time{}
+		s.HandShuffledAt = [2]time.Time{}
 		s.LogEntries = nil
 		s.Turn = 0
 		s.Winner = -1
@@ -2115,10 +2126,14 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.pendingSummonMethod = ""
 
 	case MsgShuffleDeck:
+		if len(data) > 0 {
+			s.DeckShuffledAt[s.mapPlayer(r.u8())] = time.Now()
+		}
 		s.emitAudio("shuffle", "")
 
 	case MsgShuffleHand:
 		p := s.mapPlayer(r.u8())
+		s.HandShuffledAt[p] = time.Now()
 		cnt := r.count(compat)
 		s.clearConfirmedLoc(p, LocHand)
 		s.ClearKnownLocCards(p, LocHand)
@@ -2144,6 +2159,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 
 	case MsgShuffleExtra:
 		p := s.mapPlayer(r.u8())
+		s.ExtraShuffledAt[p] = time.Now()
 		cnt := r.count(compat)
 		s.clearConfirmedLoc(p, LocExtra)
 		readIdx := 0

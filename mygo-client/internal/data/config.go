@@ -39,6 +39,7 @@ type SystemConfig struct {
 	AddCardNames        bool
 	AutoSaveReplay      bool
 	AutoSaveReplayLimit int
+	ReplaySaveFormat    string // "yrpX" (EDOPro) or "yrp3d" (Neos / MDPro3)
 	AutoUpdateBot       bool
 	Field3D             bool
 	DuelLayout          string
@@ -98,6 +99,24 @@ type SystemConfig struct {
 	keyToLineIdx          map[string]int
 }
 
+// NormalizeReplaySaveFormat normalizes a replay save format string to "yrpX" or "yrp3d".
+func NormalizeReplaySaveFormat(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, ".")
+	if s == "yrp3d" || strings.Contains(s, "yrp3d") || strings.Contains(s, "neos") || strings.Contains(s, "mdpro3") {
+		return "yrp3d"
+	}
+	return "yrpX"
+}
+
+// ReplaySaveFormatLabel returns the human-readable UI label for a replay save format.
+func ReplaySaveFormatLabel(raw string) string {
+	if NormalizeReplaySaveFormat(raw) == "yrp3d" {
+		return ".yrp3d (Neos / MDPro3)"
+	}
+	return ".yrpX (EDOPro)"
+}
+
 func LoadSystemConfig(root string) *SystemConfig {
 	cfg := &SystemConfig{
 		Path:                  filepath.Join(root, "config", "system.conf"),
@@ -117,6 +136,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		ShowFPS:               true,
 		AutoSaveReplay:        true,
 		AutoSaveReplayLimit:   50,
+		ReplaySaveFormat:      "yrpX",
 		AutoUpdateBot:         true,
 		Field3D:               true,
 		DuelLayout:            LayoutArena,
@@ -235,6 +255,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 				cfg.AutoSaveReplayLimit = n
 			}
+		case "replay_save_format":
+			cfg.ReplaySaveFormat = NormalizeReplaySaveFormat(v)
 		case "auto_update_bot":
 			cfg.AutoUpdateBot = v != "0"
 		case "field_3d":
@@ -423,6 +445,7 @@ func (c *SystemConfig) Save() error {
 	set("add_card_names", b2s(c.AddCardNames))
 	set("auto_save_replay", b2s(c.AutoSaveReplay))
 	set("auto_save_replay_limit", strconv.Itoa(c.AutoSaveReplayLimit))
+	set("replay_save_format", NormalizeReplaySaveFormat(c.ReplaySaveFormat))
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("field_3d", b2s(c.Field3D))
 	set("duel_layout", c.DuelLayout)

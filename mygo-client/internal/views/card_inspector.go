@@ -182,19 +182,21 @@ func renderSmallPill(text string, fg s.Color, bg s.Color, _ s.Color) {
 
 // renderUpgradedCardInspector renders the full YGOCardCompiler-inspired Deck Studio card inspector.
 func (a *App) renderUpgradedCardInspector(fullWidth bool) {
-	colW := s.Width(376)
-	borderR := s.BorderWidth(0, 1, 0, 0)
+	colW := s.Width(304)
+	borderR := s.BorderWidth(1)
+	radius := s.Radius(12)
 	if fullWidth {
 		colW = s.Width(s.Fill)
 		borderR = s.BorderWidth(0)
+		radius = s.Radius(0)
 	}
 	ui.Column().Style(
 		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.ColorSurface),
-		borderR,
-		s.BorderColor(theme.ColorBorder),
+		s.Background(theme.WorkspaceGlass),
+		borderR, radius, s.Overflow(s.Clip),
+		s.BorderColor(theme.NeosRim),
 		s.Padding(0),
 		s.Gap(0),
 	).Children(func() {
@@ -231,8 +233,11 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 			// 2. Scrollable inspector body sized so even Endymion's full text fits on one screen
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp3), s.Gap(theme.Sp2)).Children(func() {
-					// Side-by-side Art + Title/Stats Header (reclaims vertical space for long card text)
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Sp3)).Children(func() {
+					header, align, artWidth := ui.Row, s.Start, float32(96)
+					if !fullWidth {
+						header, align, artWidth = ui.Column, s.Center, min32(144, ui.Current().Size().Get().Height*.16)
+					}
+					header().Style(s.Width(s.Fill), s.Align(align), s.Gap(theme.Sp2)).Children(func() {
 						ui.Box().Style(
 							s.Direction(s.Stacked),
 							s.Shrink(0),
@@ -248,7 +253,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 							).OnClick(func() {
 								a.OpenCardArtLightbox(card.ID)
 							}).Children(func() {
-								ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(96), s.Height(140), s.Radius(4))
+								ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(artWidth), s.Height(artWidth*86/59), s.Radius(4))
 							})
 							if lim < 3 {
 								ui.Box().Style(s.Position(s.Absolute), s.Left(5), s.Top(5)).Children(func() {
@@ -257,8 +262,11 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 							}
 						})
 
-						// Right column: Title, Badges, Stats, Actions
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+						details := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5))
+						if !fullWidth {
+							details = details.Style(s.Grow(0), s.Width(s.Fill))
+						}
+						details.Children(func() {
 							ui.Text(card.Name).Style(
 								s.FontSize(17.5),
 								s.FontWeight(s.Bold),

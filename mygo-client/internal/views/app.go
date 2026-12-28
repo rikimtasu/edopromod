@@ -403,6 +403,7 @@ type App struct {
 	SetAddCardNames        *ui.Signal[bool]
 	SetAutoSaveReplay      *ui.Signal[bool]
 	SetAutoSaveReplayLimit *ui.Signal[string]
+	SetReplaySaveFormat    *ui.Signal[string]
 	SetAutoUpdateBot       *ui.Signal[bool]
 	SetField3D             *ui.Signal[bool]
 	SetDuelLayout          *ui.Signal[string]
@@ -526,7 +527,7 @@ type App struct {
 	AudioRev      *ui.Signal[int]
 
 	// Live local clock & global Card Art Lightbox state
-	ClockText          *ui.Signal[string]
+	ClockText             *ui.Signal[string]
 	ArtLightboxOpen       *ui.Signal[bool]
 	ArtLightboxCode       *ui.Signal[uint32]
 	ArtLightboxFullArt    *ui.Signal[bool]
@@ -927,6 +928,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAddCardNames:          ui.NewSignal(cfg.AddCardNames),
 		SetAutoSaveReplay:        ui.NewSignal(cfg.AutoSaveReplay),
 		SetAutoSaveReplayLimit:   ui.NewSignal(formatAutoSaveReplayLimit(cfg.AutoSaveReplayLimit)),
+		SetReplaySaveFormat:      ui.NewSignal(data.ReplaySaveFormatLabel(cfg.ReplaySaveFormat)),
 		SetAutoUpdateBot:         ui.NewSignal(cfg.AutoUpdateBot),
 		SetField3D:               ui.NewSignal(cfg.Field3D),
 		SetDuelLayout:            ui.NewSignal(cfg.DuelLayout),
@@ -1035,18 +1037,18 @@ func NewApp(root string, dispatch func(func())) *App {
 		ReposStatus:             ui.NewSignal(""),
 		YGOProStatus:            ui.NewSignal(""),
 
-		JukeboxOpen:        ui.NewSignal(false),
-		JukeboxFilter:      ui.NewSignal(""),
-		JukeboxQuery:       ui.NewSignal(""),
-		AudioCustTab:       ui.NewSignal("bgm"),
-		AudioRev:           ui.NewSignal(0),
-		ClockText:          ui.NewSignal(time.Now().Format("15:04")),
+		JukeboxOpen:           ui.NewSignal(false),
+		JukeboxFilter:         ui.NewSignal(""),
+		JukeboxQuery:          ui.NewSignal(""),
+		AudioCustTab:          ui.NewSignal("bgm"),
+		AudioRev:              ui.NewSignal(0),
+		ClockText:             ui.NewSignal(time.Now().Format("15:04")),
 		ArtLightboxOpen:       ui.NewSignal(false),
 		ArtLightboxCode:       ui.NewSignal[uint32](0),
 		ArtLightboxFullArt:    ui.NewSignal(false),
 		ArtLightboxZoom:       ui.NewSignal(false),
 		ArtLightboxFullScreen: ui.NewSignal(false),
-		fpsLast:            time.Now(),
+		fpsLast:               time.Now(),
 
 		DeckMobilePane:  ui.NewSignal("deck"),
 		DuelMobileSheet: ui.NewSignal(false),
@@ -1831,12 +1833,9 @@ func (a *App) RunSearch() {
 		res = favRes
 	}
 	a.SearchResults.Set(res)
-	gridRows := make([][]*data.Card, 0, (len(res)+2)/3)
-	for i := 0; i < len(res); i += 3 {
-		end := i + 3
-		if end > len(res) {
-			end = len(res)
-		}
+	gridRows := make([][]*data.Card, 0, (len(res)+poolColumns-1)/poolColumns)
+	for i := 0; i < len(res); i += poolColumns {
+		end := min(i+poolColumns, len(res))
 		gridRows = append(gridRows, res[i:end])
 	}
 	a.SearchGridRows.Set(gridRows)
@@ -2329,82 +2328,64 @@ func (a *App) View() {
 		s.Direction(s.Stacked),
 		s.Background(theme.ColorCanvas),
 	).Children(func() {
-		// Global atmospheric dark-obsidian backdrop across non-duel screens so every view feels cohesive.
 		ui.Dynamic(func() {
 			tab := a.ActiveTab.Get()
 			if tab == TabDuel {
 				return
 			}
 			_ = a.Art.Version.Get()
-			texName := "bg_menu.png"
-			opacity := float32(0.14)
-			if tab == TabDeck {
-				texName = "bg_deck.png"
-				opacity = 0.11
+			if bm := a.Art.CustomBackground(); bm != nil {
+				ui.Image(bm).Fit(ui.Cover).IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.28))
 			}
-			bm := a.Art.Texture(texName)
-			if bm == nil {
-				bm = a.Art.Texture("bg.png")
-			}
-			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Stacked)).Children(func() {
-				if bm != nil {
-					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(opacity))
-				}
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.FillRadialGradient(r, ui.RadialGradient{
-						Center: ui.Point{X: 0.5, Y: 0.22},
-						Stops: []ui.GradientStop{
-							{Color: s.RGBA(230, 185, 92, 0.05), At: 0.0},
-							{Color: s.RGBA(11, 14, 22, 0.55), At: 0.58},
-							{Color: s.RGBA(8, 10, 16, 0.90), At: 1.0},
-						},
-					}, 0)
-				})
-			})
 		})
 
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Height(s.Fill),
-			s.Gap(0),
-		).Children(func() {
-			// Lock navigation during an active duel by hiding the top tab bar completely.
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 			ui.Dynamic(func() {
-				if a.ActiveTab.Get() == TabDuel && (a.DuelActive.Get() || a.DuelViewFunc != nil) {
-					return
+				if a.showNavigation() && useRail() {
+					a.renderRail()
 				}
-				a.renderTopBar()
 			})
-
-			// Full-width content viewport
-			ui.Box().Style(
-				s.Grow(1),
-				s.Width(s.Fill),
-				s.MinHeight(0),
-				s.Overflow(s.Clip),
-			).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0)).Children(func() {
 				ui.Dynamic(func() {
-					_ = a.SetUILang.Get()
-					switch a.ActiveTab.Get() {
-					case TabHome:
-						a.renderHome()
-					case TabServers:
-						a.renderServers()
-					case TabSolo:
-						a.renderSolo()
-					case TabDeck:
-						a.renderDeckEditor()
-					case TabReplays:
-						a.renderReplays()
-					case TabDuel:
-						if a.DuelViewFunc != nil {
-							a.DuelViewFunc(a)
-						} else {
-							a.renderDuelPlaceholder()
-						}
-					case TabSettings:
-						a.renderSettings()
+					if !a.showNavigation() {
+						return
 					}
+					if useRail() {
+						a.renderPageHeader()
+					} else {
+						a.renderTopBar()
+					}
+				})
+
+				ui.Box().Style(
+					s.Grow(1),
+					s.Width(s.Fill),
+					s.MinHeight(0),
+					s.Overflow(s.Clip),
+				).Children(func() {
+					ui.Dynamic(func() {
+						_ = a.SetUILang.Get()
+						switch a.ActiveTab.Get() {
+						case TabHome:
+							a.renderHome()
+						case TabServers:
+							a.renderServers()
+						case TabSolo:
+							a.renderSolo()
+						case TabDeck:
+							a.renderDeckEditor()
+						case TabReplays:
+							a.renderReplays()
+						case TabDuel:
+							if a.DuelViewFunc != nil {
+								a.DuelViewFunc(a)
+							} else {
+								a.renderDuelPlaceholder()
+							}
+						case TabSettings:
+							a.renderSettings()
+						}
+					})
 				})
 			})
 		})
@@ -2458,9 +2439,9 @@ func (a *App) renderTopBar() {
 			ui.Column().Style(
 				s.Width(s.Fill),
 				s.Shrink(0),
-				s.Background(theme.ColorSurface),
+				s.Background(theme.WorkspaceGlass),
 				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(theme.ColorBorder),
+				s.BorderColor(theme.NeosRim),
 				s.Gap(0),
 			).Children(func() {
 				ui.Row().Style(
@@ -2470,7 +2451,7 @@ func (a *App) renderTopBar() {
 					s.Align(s.Center),
 					s.Justify(s.SpaceBetween),
 					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.ColorBorder),
+					s.BorderColor(theme.BorderSubtle),
 				).Children(func() {
 					ui.ButtonBase().Label("EDOPROMOD").Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(theme.Sp2), s.Cursor(s.CursorPointer)).OnClick(func() {
 						a.SwitchTab(TabHome)
@@ -2497,7 +2478,7 @@ func (a *App) renderTopBar() {
 			s.Shrink(0),
 			ui.GradientFill(&theme.TopBarGradient),
 			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(theme.ColorBorder),
+			s.BorderColor(theme.NeosRim),
 			s.Padding(0, theme.Sp4),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
@@ -2543,19 +2524,21 @@ func (a *App) renderTopBar() {
 	})
 }
 
+var navItems = []struct {
+	tab  NavTab
+	icon *ui.SVG
+	key  string
+}{
+	{TabHome, theme.IconHome, "nav.home"},
+	{TabServers, theme.IconGlobe, "nav.servers"},
+	{TabSolo, theme.IconSwords, "nav.solo"},
+	{TabDeck, theme.IconCards, "nav.decks"},
+	{TabReplays, theme.IconPlay, "nav.replays"},
+	{TabDuel, theme.IconSparkles, "nav.duel"},
+}
+
 func (a *App) renderNavTabs(stacked bool) {
-	for _, item := range []struct {
-		tab  NavTab
-		icon *ui.SVG
-		key  string
-	}{
-		{TabHome, theme.IconHome, "nav.home"},
-		{TabServers, theme.IconGlobe, "nav.servers"},
-		{TabSolo, theme.IconSwords, "nav.solo"},
-		{TabDeck, theme.IconCards, "nav.decks"},
-		{TabReplays, theme.IconPlay, "nav.replays"},
-		{TabDuel, theme.IconSparkles, "nav.duel"},
-	} {
+	for _, item := range navItems {
 		if item.tab == TabDuel && !a.DuelActive.Get() && a.ActiveTab.Get() != TabDuel {
 			continue
 		}
@@ -2633,12 +2616,12 @@ func (a *App) compactNavTab(tab NavTab, icon *ui.SVG, label string) {
 	ui.Dynamic(func() {
 		active := a.ActiveTab.Get() == tab
 		fg := theme.InkSecondary
-		borderB := theme.ColorSurface
-		bg := theme.ColorSurface
+		borderB := s.Transparent
+		bg := s.Transparent
 		weight := s.Medium
 		if active {
-			fg = theme.ColorAccent
-			borderB = theme.ColorAccent
+			fg = theme.NeosGold
+			borderB = theme.NeosGold
 			bg = theme.AccentSubtle
 			weight = s.Semibold
 		}
@@ -2675,8 +2658,8 @@ func (a *App) topTab(tab NavTab, icon *ui.SVG, label string) {
 		hoverBg := theme.ColorSurfaceHover
 		weight := s.Medium
 		if active {
-			fg = theme.ColorInk
-			iconCol = theme.ColorAccentBright
+			fg = theme.NeosGold
+			iconCol = theme.NeosGold
 			bg = theme.AccentSubtle
 			borderCol = theme.AccentBorder
 			hoverBg = theme.AccentSubtle
@@ -2689,16 +2672,20 @@ func (a *App) topTab(tab NavTab, icon *ui.SVG, label string) {
 		ui.ButtonBase().Label(label).Style(
 			s.Height(34),
 			s.Padding(0, pad),
-			s.Radius(7),
+			s.Radius(9),
 			s.Background(bg),
 			s.BorderWidth(1),
 			s.BorderColor(borderCol),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(hoverBg)),
+			s.Hover(s.Background(hoverBg), s.BorderColor(theme.NeosSignal.Alpha(0.45))),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
-		).OnClick(func() {
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			if active {
+				p.Line(r.X+10, r.Y+1, r.X+r.W-10, r.Y+1, 1.2, theme.NeosGold.Alpha(0.75))
+			}
+		}).OnClick(func() {
 			a.SwitchTab(tab)
 		}).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -2725,13 +2712,15 @@ func (a *App) renderSyncBanner() {
 			s.Position(s.Absolute),
 			s.Left(theme.Sp4),
 			s.Bottom(theme.Sp4),
-			s.Background(theme.ColorSurface),
+			s.Background(theme.NeosFieldGlass),
 			s.BorderWidth(1),
 			s.BorderColor(theme.AccentBorder),
-			s.Radius(8),
+			s.Radius(10),
 			s.Padding(theme.Sp2, theme.Sp3),
-			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.50)}),
-		).Children(func() {
+			s.Shadow(theme.SoftCardShadow),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Line(r.X+10, r.Y+1, r.X+r.W-10, r.Y+1, 1, theme.NeosRimTop.Alpha(0.55))
+		}).Children(func() {
 			ui.Text("⟳ "+msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
 		})
 	})
@@ -2766,18 +2755,20 @@ func (a *App) renderToast() {
 			s.Right(theme.Sp4),
 		).Children(func() {
 			ui.Row().Style(
-				s.Background(theme.ColorSurface),
+				s.Background(theme.NeosFieldGlass),
 				s.BorderWidth(1),
-				s.BorderColor(col),
-				s.Radius(7),
+				s.BorderColor(col.Alpha(0.75)),
+				s.Radius(10),
 				s.Padding(theme.Sp2, theme.Sp3),
 				s.Align(s.Center),
 				s.Gap(8),
-				s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.58)}),
+				s.Shadow(theme.ModalCardShadow),
 				s.Enter(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
 				s.Exit(s.Opacity(0), s.Y(-6), s.Scale(0.96)),
 				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
-			).Children(func() {
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Line(r.X+10, r.Y+1, r.X+r.W-10, r.Y+1, 1, theme.NeosRimTop.Alpha(0.55))
+			}).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col), s.Shrink(0))
 				ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(col))
 			})
@@ -2812,7 +2803,7 @@ func (a *App) renderInlineTopFPS() {
 				lbl = fmt.Sprintf("%d FPS", a.fpsValue)
 			}
 			l := p.ShapeText(lbl, s.Of(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Medium)), 0)
-			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.TextDim)
+			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.InkMuted)
 		})
 	})
 }
@@ -2851,9 +2842,10 @@ func (a *App) renderFPSOverlay() {
 			if a.fpsValue > 0 {
 				lbl = fmt.Sprintf("%d FPS", a.fpsValue)
 			}
-			p.Fill(r, s.RGBA(11, 14, 22, 0.72), 4)
+			p.Fill(r, theme.NeosFieldGlass, 5)
+			p.Border(r, theme.NeosRim.Alpha(0.65), 1, 5)
 			l := p.ShapeText(lbl, s.Of(s.Font(theme.UIFontMono), s.FontSize(10.5), s.FontWeight(s.Semibold)), 0)
-			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.InkMuted)
+			p.Text(l, r.X+(r.W-l.Width)*0.5, r.Y+(r.H-l.Height)*0.5, theme.InkSecondary)
 		})
 	})
 }

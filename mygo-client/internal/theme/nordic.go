@@ -5,12 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// =============================================================================
-// OBSIDIAN & IMPERIAL GOLD DESIGN SYSTEM
-// 4-Tier Surface Elevation · Whisper-Quiet Hairlines · Cohesive Game Prestige
-// Harmonizes UI chrome with Yu-Gi-Oh! card art, amber vortex backdrops & 3D arena
-// =============================================================================
-
 // Spacing scale (strict 4px base grid)
 const (
 	Sp1 float32 = 4
@@ -30,65 +24,76 @@ const (
 	TypeXL float32 = 26   // hero headings, display LP counters, result banners
 )
 
-// 4-Tier Obsidian-Midnight Surface Ladder & Signature Imperial Gold Accent
+// 4-Tier Neos-Inspired Cosmic-Navy Surface Ladder & Dual Signal-Cyan / Imperial-Gold Accents
 var (
-	ColorCanvas        = s.Hex("#0B0E16")             // Tier 0: deep midnight obsidian ground
-	ColorTopBar        = s.Hex("#0E131D")             // Top navigation bar chrome
-	ColorSurface       = s.Hex("#131926")             // Tier 1: primary panels, sidebars, cards
-	ColorSurfaceRaised = s.Hex("#1A2233")             // Tier 2: controls, inputs, buttons, sub-cards
-	ColorSurfaceHover  = s.Hex("#232E44")             // Tier 3: interactive hover & active state
-	ColorBorder        = s.RGBA(255, 255, 255, 0.095) // Subtle structural hairline (no wireframe cages)
-	ColorInk           = s.Hex("#EDF1FA")             // Soft high-legibility primary off-white
-	ColorAccent        = s.Hex("#E6B95C")             // Imperial Millennium Gold primary CTA accent
-	ColorAccentBright  = s.Hex("#F4CD7A")             // Highlight / hover gold
-	ColorAccentDeep    = s.Hex("#C8983C")             // Pressed / deep bronze gold
-	ColorSecondary     = s.Hex("#58ACF4")             // Astral Blue secondary info/online accent
+	ColorCanvas        = s.Hex("#080F1C") // Tier 0: deep neos-ts cosmic navy ground (--void)
+	ColorTopBar        = s.Hex("#0B1629") // Top frosted navigation chrome
+	ColorSurface       = s.Hex("#11233D")
+	ColorSurfaceRaised = s.Hex("#1B3656")
+	ColorSurfaceHover  = s.Hex("#285173")
+	ColorBorder        = s.RGBA(165, 220, 255, 0.16) // Neos ice-cyan glass hairline (--rim subtle)
+	ColorInk           = s.Hex("#EDF6FF")            // Crisp ice-white primary text (--ink-light)
+	ColorAccent        = s.Hex("#FFDA82")
+	ColorAccentBright  = s.Hex("#FFE6A6")
+	ColorAccentDeep    = s.Hex("#D4A147") // Pressed deep Neos Gold
+	ColorSecondary     = s.Hex("#73E1FF") // Neos Signal Cyan interactive/online accent (--signal)
 )
 
-// Refined dark-mode semantic palette (desaturated ~12% for zero optical vibration)
+// Refined dark-mode semantic palette harmonized with cosmic navy glass
 var (
-	CatMauve    = s.Hex("#B088F2")
-	CatBlue     = s.Hex("#5CA2F2")
-	CatSapphire = s.Hex("#56B2E8")
-	CatSky      = s.Hex("#54C5E8")
-	CatTeal     = s.Hex("#4DC7B2")
-	CatGreen    = s.Hex("#52C98A")
-	CatYellow   = s.Hex("#F0C972")
-	CatPeach    = s.Hex("#EE9D64")
-	CatRed      = s.Hex("#EE6D7A")
-	CatPink     = s.Hex("#E598C8")
-	CatLavender = s.Hex("#93A8F8")
+	CatMauve    = s.Hex("#C6A5F5")
+	CatBlue     = s.Hex("#63B3FF")
+	CatSapphire = s.Hex("#58C4F6")
+	CatSky      = s.Hex("#73E1FF") // neos-ts --signal
+	CatTeal     = s.Hex("#4ED4BE")
+	CatGreen    = s.Hex("#54D292")
+	CatYellow   = s.Hex("#FFDA82") // neos-ts --gold
+	CatPeach    = s.Hex("#FFAB99") // neos-ts --warning
+	CatRed      = s.Hex("#ED7186") // neos-ts opponent rose
+	CatPink     = s.Hex("#EE9AC8")
+	CatLavender = s.Hex("#A5B6FF")
 )
 
-// Derived opacity, text contrast & elevation roles
+// Derived opacity, text contrast & neos-ts frosted-glass elevation roles
 var (
-	InkSecondary  = s.Hex("#AAB5CD")           // Crisp secondary copy
-	InkMuted      = s.Hex("#6E7B96")           // Truly muted labels & metadata so headings pop
-	AccentSubtle  = s.RGBA(230, 185, 92, 0.14) // Soft warm golden tint
-	AccentGlow    = s.RGBA(230, 185, 92, 0.07) // Ambient hero glow
-	AccentBorder  = s.RGBA(230, 185, 92, 0.42) // Refined gold border highlight
-	BlueSubtle    = s.RGBA(92, 162, 242, 0.14) // Soft astral blue tint
-	BlueBorder    = s.RGBA(92, 162, 242, 0.38) // Astral blue border
-	ScrimOverlay  = s.RGBA(5, 7, 12, 0.80)     // Deep cinematic modal backdrop scrim
-	StatusEmerald = CatGreen                   // Online / ready / solved / victory
-	StatusCrimson = CatRed                     // Offline / error / defeat
+	InkSecondary  = s.Hex("#B8D0EC") // Crisp cool-blue secondary copy (--muted)
+	InkMuted      = s.Hex("#98B5D2")
+	AccentSubtle  = s.RGBA(255, 218, 130, 0.15) // Soft warm Neos Gold tint
+	AccentGlow    = s.RGBA(255, 218, 130, 0.08) // Ambient hero glow
+	AccentBorder  = s.RGBA(255, 218, 130, 0.45) // Refined gold border highlight
+	BlueSubtle    = s.RGBA(115, 225, 255, 0.14) // Soft Neos signal-cyan tint
+	BlueBorder    = s.RGBA(115, 225, 255, 0.42) // Luminous cyan rim highlight
+	ScrimOverlay  = s.RGBA(5, 10, 22, 0.80)     // Deep cosmic modal backdrop scrim
+	StatusEmerald = CatGreen                    // Online / ready / solved / victory
+	StatusCrimson = CatRed                      // Offline / error / defeat
+
+	// Dedicated neos-ts frosted-glass tokens
+	NeosGlass      = s.RGBA(9, 22, 47, 0.84)
+	WorkspaceGlass = s.RGBA(13, 30, 54, 0.92)
+	NeosFieldGlass = s.RGBA(10, 23, 44, 0.86)    // --field-glass
+	NeosRim        = s.RGBA(165, 220, 255, 0.28) // --rim
+	NeosRimTop     = s.RGBA(219, 248, 255, 0.46) // top glass reflection edge (#dbf8ff80)
+	NeosBtnTint    = s.RGBA(169, 229, 255, 0.10) // icon-button glass pill tint (#a9e5ff12)
+	NeosSignal     = CatSky                      // #73E1FF
+	NeosGold       = CatYellow                   // #FFDA82
+	NeosRose       = CatRed                      // #ED7186
 )
 
 // Semantic aliases
 var (
 	BgCanvas     = ColorCanvas
-	BgInput      = s.Hex("#0E131E")
+	BgInput      = s.Hex("#0B1729")
 	BgPanel      = ColorSurface
 	BgSurface    = ColorSurface
 	BgElevated   = ColorSurfaceRaised
 	BgHover      = ColorSurfaceHover
-	BgGlass      = s.RGBA(15, 20, 31, 0.88)
-	BgGlassDeep  = s.RGBA(19, 25, 38, 0.94)
+	BgGlass      = NeosGlass
+	BgGlassDeep  = NeosFieldGlass
 	CardPendulum = CatTeal
 
-	BorderSubtle  = s.RGBA(255, 255, 255, 0.055) // Whisper-quiet row & inner dividers
+	BorderSubtle  = s.RGBA(165, 220, 255, 0.09) // Whisper-quiet ice-cyan inner dividers
 	BorderDefault = ColorBorder
-	BorderStrong  = s.RGBA(255, 255, 255, 0.18) // Focused controls & switches
+	BorderStrong  = s.RGBA(165, 220, 255, 0.30) // Focused controls & switches
 	BorderGold    = AccentBorder
 
 	AccentMint  = CatGreen
@@ -97,7 +102,7 @@ var (
 	TextPrimary   = ColorInk
 	TextSecondary = InkSecondary
 	TextMuted     = InkMuted
-	TextDim       = s.Hex("#56627A")
+	TextDim       = s.Hex("#5B7494")
 
 	MillenniumGold       = ColorAccent
 	MillenniumGoldBright = ColorAccentBright
@@ -123,25 +128,25 @@ var (
 // Reusable package-level Oklab gradients (allocated once so mygo compares by pointer identity).
 var (
 	TopBarGradient = ui.LinearGradient{
-		From:  s.Hex("#141B2A"),
-		To:    s.Hex("#0D121C"),
+		From:  s.Hex("#11243E"),
+		To:    s.Hex("#0A1629"),
 		Angle: 180,
 		Oklab: true,
 	}
 	HeroCardGradient = ui.LinearGradient{
-		From:  s.Hex("#1A2336"),
-		To:    s.Hex("#121826"),
-		Angle: 135,
+		From:  s.Hex("#162E4D"),
+		To:    s.Hex("#0C1A30"),
+		Angle: 128,
 		Oklab: true,
 	}
 	ElevatedCardGradient = ui.LinearGradient{
-		From:  s.Hex("#171F30"),
-		To:    s.Hex("#121724"),
+		From:  s.Hex("#152A44"),
+		To:    s.Hex("#0E1D33"),
 		Angle: 180,
 		Oklab: true,
 	}
-	ModalCardShadow = s.BoxShadow{Y: 14, Blur: 36, Spread: 2, Color: s.RGBA(0, 0, 0, 0.68)}
-	SoftCardShadow  = s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.36)}
+	ModalCardShadow = s.BoxShadow{Y: 16, Blur: 38, Spread: 2, Color: s.RGBA(2, 6, 18, 0.74)}
+	SoftCardShadow  = s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(2, 8, 22, 0.44)}
 )
 
 // NordicTheme returns the active mygo UI theme using the default English Inter font.
@@ -159,23 +164,23 @@ func NordicThemeForLanguage(lang string) *ui.Theme {
 	// Controls (Button, Select, TextInput) sit one luminance tier above ColorSurface panels!
 	t.Surface = ColorSurfaceRaised
 	t.SurfaceHover = ColorSurfaceHover
-	t.SurfacePressed = s.Hex("#2C3852")
-	t.Border = s.RGBA(255, 255, 255, 0.11)
-	t.BorderStrong = s.RGBA(255, 255, 255, 0.22)
+	t.SurfacePressed = s.Hex("#1A3550")
+	t.Border = s.RGBA(165, 220, 255, 0.22)
+	t.BorderStrong = s.RGBA(165, 220, 255, 0.40)
 	t.Text = ColorInk
 	t.TextMuted = InkMuted
 	t.Accent = ColorAccent
 	t.AccentHover = ColorAccentBright
 	t.AccentPressed = ColorAccentDeep
-	t.AccentText = s.Hex("#120E06")
-	t.InactiveAccent = s.Hex("#5E6880")
+	t.AccentText = s.Hex("#0B111A")
+	t.InactiveAccent = s.Hex("#6C88A8")
 	t.Danger = StatusCrimson
 	t.Warning = CatPeach
 	t.Success = StatusEmerald
-	t.Selection = s.RGBA(230, 185, 92, 0.26)
-	t.Focus = ColorAccentBright.Alpha(0.60)
-	t.Scrollbar = s.RGBA(255, 255, 255, 0.20)
-	t.Radius = 7
+	t.Selection = s.RGBA(115, 225, 255, 0.24)
+	t.Focus = NeosSignal.Alpha(0.75)
+	t.Scrollbar = s.RGBA(157, 212, 237, 0.36)
+	t.Radius = 8
 	t.FontSize = 14
 	t.Font = FontForLanguage(lang)
 	t.Spacing = Sp1
@@ -271,6 +276,8 @@ func PaintMillenniumEmblem(p *ui.Painter, r ui.Rect) {
 func makeIcon(shapes string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
 }
+
+var IconLaunch = makeIcon(`<path d="M5 19 19 5M5 5h14v14"/>`)
 
 var (
 	IconHome         = makeIcon(`<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/>`)

@@ -410,7 +410,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 			ctrlW := s.Width(244)
 			sliderW := s.Width(244)
 			cols := 2
-			if ui.Current().Size().Get().Width < 960 {
+			if workspaceWidth() < 960 {
 				cols = 1
 			}
 			if compact {
@@ -431,9 +431,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 1: Profile & Display
 						profile := ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
+							s.Background(theme.WorkspaceGlass),
 							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
+							s.BorderColor(theme.NeosRim),
 							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
@@ -761,10 +761,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 2: Audio Levels & Duel Rules
 						audioOptions := ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
+							s.Background(theme.WorkspaceGlass),
 							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
-							s.Radius(10),
+							s.BorderColor(theme.NeosRim),
+							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						)
@@ -834,14 +834,41 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 									ui.Text(a.T("settings.auto_save_kept_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 								})
 							})
+							formRow("Replay Save Format", func() {
+								ui.Dynamic(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+										curFmt := data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+										for _, opt := range []struct {
+											id  string
+											lbl string
+										}{
+											{"yrpX", ".yrpX (EDOPro)"},
+											{"yrp3d", ".yrp3d (Neos / MDPro3)"},
+										} {
+											o := opt
+											if curFmt == o.id {
+												ui.PrimaryButton(o.lbl).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+													a.SetReplaySaveFormat.Set(o.id)
+													a.saveSettings()
+												})
+											} else {
+												ui.Button(o.lbl).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+													a.SetReplaySaveFormat.Set(o.id)
+													a.saveSettings()
+												})
+											}
+										}
+									})
+								})
+							})
 
 							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 						})
 
 						// Section 2B: EDOPro Client Quick Settings
 						ui.Column().Style(
-							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
+							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
 						).Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
@@ -895,8 +922,8 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
 						// Section 2C: EDOPro Duel Quick Settings
 						duelOptions := ui.Column().Style(
-							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
+							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
 						)
 						anchors[settingsDuel] = duelOptions
 						duelOptions.Children(func() {
@@ -1023,8 +1050,8 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 
 						// Section 3B: Modular Voicepacks & Mod Overlay Dir (mods/)
 						ui.Column().Style(
-							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
+							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
 						).Children(func() {
 							ui.Row().Style(
 								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween),
@@ -1142,8 +1169,8 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 
 						// Section 4: Client Updater
 						updates := ui.Column().Style(
-							s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder), s.Radius(10), s.Padding(cardPad), s.Gap(theme.Sp3),
+							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
+							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
 						)
 						anchors[settingsUpdates] = updates
 						updates.Children(func() {
@@ -1187,10 +1214,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
+							s.Background(theme.WorkspaceGlass),
 							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
-							s.Radius(10),
+							s.BorderColor(theme.NeosRim),
+							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1259,10 +1286,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 4b: Local OBS Browser-Source Overlay & Session Stats
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
+							s.Background(theme.WorkspaceGlass),
 							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
-							s.Radius(10),
+							s.BorderColor(theme.NeosRim),
+							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1341,10 +1368,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 5: Repositories
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.ColorSurface),
+							s.Background(theme.WorkspaceGlass),
 							s.BorderWidth(1),
-							s.BorderColor(theme.ColorBorder),
-							s.Radius(10),
+							s.BorderColor(theme.NeosRim),
+							s.Radius(12),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1502,6 +1529,7 @@ func (a *App) saveSettings() {
 	a.Config.AddCardNames = a.SetAddCardNames.Get()
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
 	a.Config.AutoSaveReplayLimit = a.autoSaveReplayLimit()
+	a.Config.ReplaySaveFormat = data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	// Sync Topdown field view <-> Field3D
@@ -1662,10 +1690,10 @@ func (a *App) renderCardArtDownloadControls() {
 
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorCanvas),
+			s.Background(theme.ColorCanvas.Alpha(0.55)),
 			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(8),
+			s.BorderColor(theme.NeosRim.Alpha(0.55)),
+			s.Radius(10),
 			s.Padding(theme.Sp2, theme.Sp3),
 			s.Gap(theme.Sp2),
 		).Children(func() {

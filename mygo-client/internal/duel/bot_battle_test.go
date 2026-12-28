@@ -123,7 +123,7 @@ func TestBotBattleReviewMultiAttackerLethalAndSingleBlockerSuicide(t *testing.T)
 	var b botAttack
 	passM2 := binary.LittleEndian.AppendUint32(nil, 2)
 	got := b.review(st, passM2, true)
-	if binary.LittleEndian.Uint32(got) != (1<<16|1) {
+	if binary.LittleEndian.Uint32(got) != (1<<16 | 1) {
 		t.Fatalf("expected multi-attacker lethal to attack with highest-ATK direct attacker (index 1), got 0x%x", binary.LittleEndian.Uint32(got))
 	}
 
@@ -135,7 +135,7 @@ func TestBotBattleReviewMultiAttackerLethalAndSingleBlockerSuicide(t *testing.T)
 	st.ActivePrompt.Actions[1].Direct = false
 	suicideCmd := binary.LittleEndian.AppendUint32(nil, 0<<16|1)
 	got = b.review(st, suicideCmd, true)
-	if binary.LittleEndian.Uint32(got) != (1<<16|1) {
+	if binary.LittleEndian.Uint32(got) != (1<<16 | 1) {
 		t.Fatalf("expected suicide guard to switch to 3500 ATK attacker (index 1), got 0x%x", binary.LittleEndian.Uint32(got))
 	}
 

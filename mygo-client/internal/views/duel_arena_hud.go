@@ -117,8 +117,11 @@ func (dc *DuelController) renderArenaPhase(st *duel.DuelState, grid duelGrid, sc
 		open := len(commands) > 0 && dc.PhaseBarOpen.Get()
 		label := dc.App.T(arenaPhaseKey(st.Phase))
 		accent := arenaTurnAccent(st.TurnPlayer)
-		width := min32(122, grid.slot*scale-6)
-		height := clampFloat(grid.row*scale*0.65, 40, 62)
+		width := min32(102, min32(grid.slot, grid.row)*scale-4)
+		height := width
+		if grid.compact {
+			height = min32(46, width)
+		}
 		offset := (grid.offset - 2) * scale
 		if grid.compact {
 			offset = grid.offset * scale
@@ -127,7 +130,7 @@ func (dc *DuelController) renderArenaPhase(st *duel.DuelState, grid duelGrid, sc
 		menuOffset := height/2 + 28
 		if alignRight {
 			align, justify, top = s.Start, s.End, 12
-			width, offset, menuOffset = 106, 0, height+6
+			width, height, offset, menuOffset = 90, 90, 0, 96
 		}
 		ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(top), s.Bottom(0),
 			s.Direction(s.Stacked), s.Align(align), s.Justify(justify), s.Padding(0, 14), s.Y(offset)).Children(func() {
@@ -138,27 +141,37 @@ func (dc *DuelController) renderArenaPhase(st *duel.DuelState, grid duelGrid, sc
 					dc.PhaseBarOpen.Set(!open)
 				})
 			}
+			interactive := len(commands) > 0
+			ringBorder := theme.NeosRimTop
+			shadowBlur := float32(12)
+			shadowAlpha := float32(0.18)
+			if interactive {
+				ringBorder = accent.Mix(theme.NeosRimTop, 0.45)
+				shadowBlur = 16
+				shadowAlpha = 0.28
+			}
 			marker.Style(s.Width(width), s.Height(height), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
-				s.Radius(6), s.Background(s.Hex("#0B1624")), s.BorderWidth(2, 1, 1, 1), s.BorderColor(accent.Alpha(0.70)),
-				s.Shadow(s.BoxShadow{Y: 3, Blur: 12, Color: accent.Alpha(0.22)})).Children(func() {
+				s.Radius(height/2), s.Background(theme.NeosFieldGlass), s.BorderWidth(1.5), s.BorderColor(ringBorder),
+				s.Shadow(s.BoxShadow{Y: 3, Blur: shadowBlur, Color: accent.Alpha(shadowAlpha)})).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.FillGradient(r, ui.LinearGradient{From: accent.Alpha(0.16), To: s.Transparent, Angle: 155}, r.H/2)
+				inner := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}
+				innerAlpha := float32(0.62)
+				if interactive {
+					innerAlpha = 0.85
+				}
+				p.Border(inner, accent.Alpha(innerAlpha), 1.5, inner.H/2)
+			}).Children(func() {
 				if !grid.compact {
 					turnTxt := dc.App.Tf("duel.turn_fmt", max(1, st.Turn))
-					if width >= 104 {
-						if st.TurnPlayer == 0 {
-							turnTxt = "YOU · " + turnTxt
-						} else {
-							turnTxt = "OPP · " + turnTxt
-						}
-					}
 					ui.Text(turnTxt).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent), s.SingleLine(true))
 				}
 				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 					display := label
-					if grid.compact || width < 92 {
+					if grid.compact || width < 82 {
 						display = st.PhaseLabel()
 					}
-					ui.Text(display).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-					if len(commands) > 0 {
+					ui.Text(display).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+					if interactive {
 						icon := theme.IconChevronDown
 						if open {
 							icon = theme.IconChevronUp
@@ -167,19 +180,22 @@ func (dc *DuelController) renderArenaPhase(st *duel.DuelState, grid duelGrid, sc
 					}
 				})
 				if sub, _ := st.BattleSubPhaseLabel(); sub != "" && !grid.compact {
-					ui.Text(sub).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent))
+					ui.Text(sub).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.NeosGold))
 				}
 			})
 			if open {
 				ui.Row().Style(s.MaxWidth(s.Fill), s.Y(menuOffset), s.Align(s.Center), s.Justify(s.Center), s.Wrap(true),
-					s.Padding(6), s.Gap(4), s.Radius(8), s.Background(s.Hex("#0B1624")), s.BorderWidth(1), s.BorderColor(accent.Alpha(0.65)),
-					s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.7)})).Children(func() {
+					s.Padding(7, 9), s.Gap(5), s.Radius(12), s.Background(theme.NeosFieldGlass), s.BorderWidth(1.2), s.BorderColor(accent.Alpha(0.68)),
+					s.Shadow(theme.ModalCardShadow)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.FillGradient(r, ui.LinearGradient{From: theme.NeosSignal.Alpha(0.10), To: s.Transparent, Angle: 145}, 12)
+					p.Line(r.X+12, r.Y+1, r.X+r.W-12, r.Y+1, 1.2, theme.NeosRimTop)
+				}).Children(func() {
 					for _, cmd := range commands {
 						button := ui.Button[string]
 						if cmd == phaseEnd {
 							button = ui.PrimaryButton[string]
 						}
-						button(dc.App.T(string(cmd))).Style(s.MinHeight(34), s.Padding(5, 10), s.FontSize(12)).OnClick(func() {
+						button(dc.App.T(string(cmd))).Style(s.MinHeight(34), s.Padding(5, 11), s.FontSize(12)).OnClick(func() {
 							dc.sendPhaseCommand(st, cmd)
 						})
 					}

@@ -423,10 +423,10 @@ func (a *App) renderAudioCustomizerPanel() {
 
 		ui.Column().Style(
 			s.Width(s.Fill),
-			s.Background(theme.ColorSurface),
+			s.Background(theme.WorkspaceGlass),
 			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(8),
+			s.BorderColor(theme.NeosRim),
+			s.Radius(12),
 			s.Padding(theme.Sp4),
 			s.Gap(theme.Sp3),
 		).Children(func() {

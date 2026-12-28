@@ -310,7 +310,10 @@ func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint3
 	default:
 		return
 	}
-	if (icon == monsterGlyph || icon == spellTrapGlyph) && layout != data.LayoutArena {
+	if layout == data.LayoutArena && !linked {
+		scale *= .72
+		tint = tint.Alpha(.3)
+	} else if (icon == monsterGlyph || icon == spellTrapGlyph) && layout != data.LayoutArena {
 		tint = fieldAccent(layout, con).Alpha(0.25)
 	}
 	d := size * scale
@@ -350,18 +353,17 @@ func paintCardLinkArrows(p *ui.Painter, r ui.Rect, markers uint32) {
 }
 
 func paintZoneCorners(p *ui.Painter, r ui.Rect, loc uint32, field3D, linked bool) {
-	inset := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}
+	inset := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
 	if inset.W <= 12 || inset.H <= 12 {
 		return
 	}
 	cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5
 
-	// Short metallic corner marks leave the long edges quiet around card art.
-	frameCol := s.RGBA(153, 201, 238, 0.52)
-	if field3D && loc == duel.LocMZone {
-		frameCol = s.RGBA(244, 206, 136, 0.62)
+	frameCol := s.RGBA(153, 201, 238, 0.45)
+	if loc == duel.LocMZone {
+		frameCol = s.RGBA(153, 232, 255, 0.72)
 	}
-	bLen, weight := min32(inset.W, inset.H)*0.12, float32(1.2)
+	bLen, weight := min32(inset.W, inset.H)*0.2, float32(1.4)
 	if linked {
 		frameCol = s.Hex("#54DFFF")
 		bLen, weight = bLen*2, 2.5
@@ -369,6 +371,9 @@ func paintZoneCorners(p *ui.Painter, r ui.Rect, loc uint32, field3D, linked bool
 	}
 	for _, dx := range []float32{-1, 1} {
 		for _, dy := range []float32{-1, 1} {
+			if !linked && dx == dy {
+				continue
+			}
 			x, y := cx+dx*inset.W/2, cy+dy*inset.H/2
 			var corner ui.Path
 			corner.MoveTo(x-dx*bLen, y).LineTo(x, y).LineTo(x, y-dy*bLen)

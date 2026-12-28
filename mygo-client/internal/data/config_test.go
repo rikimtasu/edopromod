@@ -131,3 +131,25 @@ func TestSystemConfigNoAnimationsPersistence(t *testing.T) {
 		t.Fatal("expected NoAnimations persisted false")
 	}
 }
+
+func TestSystemConfigReplaySaveFormatPersistence(t *testing.T) {
+	root := t.TempDir()
+	cfg := LoadSystemConfig(root)
+	if cfg.ReplaySaveFormat != "yrpX" {
+		t.Fatalf("default ReplaySaveFormat = %q, want yrpX", cfg.ReplaySaveFormat)
+	}
+	if got := NormalizeReplaySaveFormat(".YRP3D"); got != "yrp3d" {
+		t.Fatalf("NormalizeReplaySaveFormat(.YRP3D) = %q, want yrp3d", got)
+	}
+	if got := NormalizeReplaySaveFormat("unknown"); got != "yrpX" {
+		t.Fatalf("NormalizeReplaySaveFormat(unknown) = %q, want yrpX", got)
+	}
+	cfg.ReplaySaveFormat = "yrp3d"
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded := LoadSystemConfig(root)
+	if reloaded.ReplaySaveFormat != "yrp3d" {
+		t.Fatalf("reloaded ReplaySaveFormat = %q, want yrp3d", reloaded.ReplaySaveFormat)
+	}
+}
