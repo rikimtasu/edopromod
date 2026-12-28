@@ -96,17 +96,19 @@ func TestCustomPlayerAvatarLoadsResetsAndKeepsLastValidImage(t *testing.T) {
 }
 
 func TestUnifiedCardArtStyleResolutionAndCacheInvalidation(t *testing.T) {
-	if got := ResolveCardArtStyle(ArtStyleAuto, "Japanese"); got != ArtStyleOCG {
-		t.Fatalf("Auto + Japanese = %q, want %q", got, ArtStyleOCG)
+	styles := AllCardArtStyles()
+	if len(styles) != 2 || styles[0] != ArtStyleOCG || styles[1] != ArtStyleTCG {
+		t.Fatalf("AllCardArtStyles() = %v, want [ocg tcg]", styles)
 	}
-	if got := ResolveCardArtStyle(ArtStyleAuto, "Chinese (Simplified)"); got != ArtStyleSC {
-		t.Fatalf("Auto + Chinese = %q, want %q", got, ArtStyleSC)
+	if got := ParseCardArtStyle("OCG (Japanese)"); got != ArtStyleOCG {
+		t.Fatalf("ParseCardArtStyle(OCG) = %q, want %q", got, ArtStyleOCG)
 	}
-	if got := ResolveCardArtStyle(ArtStyleAuto, "English"); got != ArtStyleTCG {
-		t.Fatalf("Auto + English = %q, want %q", got, ArtStyleTCG)
+	if got := ParseCardArtStyle("TCG (English)"); got != ArtStyleTCG {
+		t.Fatalf("ParseCardArtStyle(TCG) = %q, want %q", got, ArtStyleTCG)
 	}
-	if got := ParseCardArtStyle(CardArtStyleLabel(ArtStyleArtwork)); got != ArtStyleArtwork {
-		t.Fatalf("ParseCardArtStyle(Artwork label) = %q, want %q", got, ArtStyleArtwork)
+	// Legacy/removed styles normalize cleanly to OCG instead of unknown modes.
+	if got := ParseCardArtStyle("Full Artwork (Cropped)"); got != ArtStyleOCG {
+		t.Fatalf("ParseCardArtStyle(legacy Artwork) = %q, want %q", got, ArtStyleOCG)
 	}
 
 	root := t.TempDir()
@@ -136,83 +138,50 @@ func TestUnifiedCardArtStyleResolutionAndCacheInvalidation(t *testing.T) {
 	// Distinct dimensions let us verify which unified art style loaded cleanly.
 	writePNG(filepath.Join("pics", "100.png"), 100, 145, color.RGBA{R: 20, G: 80, B: 200, A: 255})
 	writePNG(filepath.Join("pics", "ocg", "100.png"), 110, 160, color.RGBA{R: 200, G: 40, B: 40, A: 255})
-	writePNG(filepath.Join("pics", "sc", "100.png"), 120, 175, color.RGBA{R: 40, G: 180, B: 60, A: 255})
-	writePNG(filepath.Join("pics", "ygopro", "100.png"), 130, 190, color.RGBA{R: 180, G: 160, B: 40, A: 255})
 
-	ac := NewArtCacheWithStyle(root, ArtStyleAuto, "English", nil)
+	ac := NewArtCacheWithStyle(root, ArtStyleTCG, "English", nil)
 	if bm := ac.GetSync(100); bm == nil {
-		t.Fatal("expected TCG art in Auto+English")
+		t.Fatal("expected TCG art")
 	} else if w, h := bm.Size(); w != 100 || h != 145 {
-		t.Fatalf("Auto+English size = %dx%d, want 100x145 (TCG)", w, h)
+		t.Fatalf("TCG size = %dx%d, want 100x145", w, h)
 	}
 
-	// Switching to SC invalidates cache and picks pics/sc/100.png!
-	ac.SetArtStyle(ArtStyleSC, "English")
+	// Switching to OCG invalidates cache and picks pics/ocg/100.png!
+	ac.SetArtStyle(ArtStyleOCG, "English")
 	if bm := ac.GetSync(100); bm == nil {
-		t.Fatal("expected SC art")
-	} else if w, h := bm.Size(); w != 120 || h != 175 {
-		t.Fatalf("SC size = %dx%d, want 120x175", w, h)
+		t.Fatal("expected OCG art")
+	} else if w, h := bm.Size(); w != 110 || h != 160 {
+		t.Fatalf("OCG size = %dx%d, want 110x160", w, h)
 	}
 
-	// Switching to YGOPro picks pics/ygopro/100.png!
-	ac.SetArtStyle(ArtStyleYGOPro, "English")
-	if bm := ac.GetSync(100); bm == nil {
-		t.Fatal("expected YGOPro art")
-	} else if w, h := bm.Size(); w != 130 || h != 190 {
-		t.Fatalf("YGOPro size = %dx%d, want 130x190", w, h)
-	}
-
-	// Switching to Full Artwork crops the illustration cleanly (and clears fullArt cache too)!
-	ac.SetArtStyle(ArtStyleArtwork, "English")
-	if bm := ac.GetSync(100); bm == nil {
-		t.Fatal("expected cropped artwork in ArtStyleArtwork")
-	} else if w, h := bm.Size(); w >= 110 || h >= 160 {
-		t.Fatalf("ArtStyleArtwork should return cropped illustration smaller than full card, got %dx%d", w, h)
-	}
-	thumb := ac.Get(100)
-	if w, h := ac.GetFullCard(100).Size(); w != 100 || h != 145 {
-		t.Fatalf("English full-card preview = %dx%d, want 100x145", w, h)
-	}
-	if ac.Get(100) != thumb || ac.EffectiveStyle() != ArtStyleArtwork {
-		t.Fatal("preview replaced the cached illustration or changed the global art style")
-	}
-	ac.SetArtStyle(ArtStyleArtwork, "Japanese (ja)")
-	if w, h := ac.GetFullCard(100).Size(); w != 110 || h != 160 {
-		t.Fatalf("Japanese full-card preview = %dx%d, want 110x160", w, h)
-	}
 	// DecodeCardArtImage (used by ExportDeckPNGWithStyle) matches the exact same unified pipeline!
-	if img := DecodeCardArtImage(root, 100, ArtStyleSC); img == nil || img.Bounds().Dx() != 120 {
-		t.Fatalf("DecodeCardArtImage(SC) unexpected: %v", img)
+	if img := DecodeCardArtImage(root, 100, ArtStyleOCG); img == nil || img.Bounds().Dx() != 110 {
+		t.Fatalf("DecodeCardArtImage(OCG) unexpected: %v", img)
 	}
-	if img := DecodeCardArtImage(root, 100, ArtStyleArtwork); img == nil || img.Bounds().Dx() >= 110 {
-		t.Fatalf("DecodeCardArtImage(Artwork) should crop illustration, got %v", img)
+	if img := DecodeCardArtImage(root, 100, ArtStyleTCG); img == nil || img.Bounds().Dx() != 100 {
+		t.Fatalf("DecodeCardArtImage(TCG) unexpected: %v", img)
 	}
 }
 
-func TestFullCardLoadsAlongsideCachedIllustration(t *testing.T) {
+func TestFullCardLoadsCrispHDAlongsideCompactThumbnail(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "pics"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "pics", "ocg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	print := makeTestPNGBytes(t, 120, 175, color.RGBA{B: 200, A: 255})
-	if err := os.WriteFile(filepath.Join(root, "pics", "100.png"), print, 0o644); err != nil {
+	hdCard := makeTestPNGBytes(t, 680, 986, color.RGBA{R: 180, G: 50, B: 50, A: 255})
+	if err := os.WriteFile(filepath.Join(root, "pics", "ocg", "100.png"), hdCard, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	updates := make(chan func(), 1)
-	ac := NewArtCacheWithStyle(root, ArtStyleArtwork, "English", func(fn func()) { updates <- fn })
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
 	ac.SetAllowNetwork(false)
+
 	thumb := ac.GetSync(100)
-	if thumb == ac.CardBack() || ac.GetFullCard(100) != ac.CardBack() {
-		t.Fatal("the preview should load independently of the cached thumbnail")
+	if tw, th := thumb.Size(); tw > maxCardBitmapSide || th > maxCardBitmapSide {
+		t.Fatalf("thumbnail should be downscaled <= %dpx, got %dx%d", maxCardBitmapSide, tw, th)
 	}
-	select {
-	case redraw := <-updates:
-		redraw()
-	case <-time.After(3 * time.Second):
-		t.Fatal("full-card image did not trigger a redraw")
-	}
-	if w, h := ac.GetFullCard(100).Size(); w != 120 || h != 175 || ac.Get(100) != thumb {
-		t.Fatalf("expected separate cached print and illustration; print is %dx%d", w, h)
+	full := ac.GetFullCard(100)
+	if fw, fh := full.Size(); fw != 680 || fh != 986 {
+		t.Fatalf("GetFullCard should preserve native 680x986 HD resolution, got %dx%d", fw, fh)
 	}
 }
 
@@ -244,7 +213,7 @@ func TestCardArtQualitySDDefaultAndHDOptIn(t *testing.T) {
 	}
 
 	// In SD mode, targets must never hit HD URLs.
-	for _, st := range []CardArtStyle{ArtStyleTCG, ArtStyleOCG, ArtStyleSC, ArtStyleYGOPro} {
+	for _, st := range []CardArtStyle{ArtStyleTCG, ArtStyleOCG} {
 		targets := ac.downloadTargetsFor(89631139, st, ArtQualitySD)
 		if len(targets) == 0 {
 			t.Fatalf("SD targets empty for %q", st)
@@ -265,9 +234,6 @@ func TestCardArtQualitySDDefaultAndHDOptIn(t *testing.T) {
 	}
 	if got := ac.downloadTargetsFor(89631139, ArtStyleOCG, ArtQualityHD)[0].url; got != "https://cdn.233.momobako.com/ygoimg/jp/89631139.webp" {
 		t.Fatalf("HD OCG primary URL = %q", got)
-	}
-	if got := ac.downloadTargetsFor(89631139, ArtStyleArtwork, ArtQualityHD)[0].url; !strings.Contains(got, "/images/cards_cropped/89631139.jpg") {
-		t.Fatalf("HD Artwork primary URL = %q, want /images/cards_cropped/", got)
 	}
 }
 
@@ -337,9 +303,9 @@ func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
 		t.Fatalf("card 100 bitmap after HD replace = %dx%d, want 200x290", w, h)
 	}
 
-	// Verify cross-style Download Missing skips cards already present locally in another style dir
-	// (so "X cards downloaded locally" and "Download Missing Art" stay consistent), while
-	// Replace Downloaded overwrites in the new style and cleans up stale copies in other style dirs.
+	// Verify style-specific Download Missing skips cards already present in the active style
+	// (pics/ocg/100.jpg) while downloading cards that only exist in the other style (pics/200.jpg)
+	// or are missing altogether (300), and evicts any stale cached fallback bitmap immediately.
 	if err := os.MkdirAll(filepath.Join(root, "pics", "ocg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -348,15 +314,18 @@ func TestBulkDownloadArtMissingAndReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Card 200 currently exists only in pics/200.jpg (TCG). Switching to OCG and running
-	// Download Missing must skip BOTH 100 and 200 and only download missing card 300.
+	// Download Missing must skip 100 (already in pics/ocg/) and download BOTH 200 and 300 into pics/ocg/.
 	requested = nil
 	ac.SetArtStyle(ArtStyleOCG, "Japanese")
 	crossMissing := ac.BulkDownloadArt(context.Background(), []uint32{100, 200, 300}, false, 2, nil)
-	if crossMissing.Total != 3 || crossMissing.Skipped != 2 || crossMissing.Downloaded != 1 || crossMissing.Failed != 0 {
-		t.Fatalf("Cross-style Download Missing = %+v, want Total=3 Skipped=2 Downloaded=1 Failed=0", crossMissing)
+	if crossMissing.Total != 3 || crossMissing.Skipped != 1 || crossMissing.Downloaded != 2 || crossMissing.Failed != 0 {
+		t.Fatalf("OCG Download Missing = %+v, want Total=3 Skipped=1 Downloaded=2 Failed=0", crossMissing)
 	}
-	if len(requested) != 1 || !strings.Contains(requested[0], "300") {
-		t.Fatalf("expected only missing card 300 to be requested, got %v", requested)
+	if len(requested) != 2 {
+		t.Fatalf("expected 200 and 300 to be requested for OCG, got %v", requested)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pics", "ocg", "200.webp")); err != nil {
+		t.Fatalf("expected pics/ocg/200.webp to be downloaded: %v", err)
 	}
 
 	// Replace Downloaded in OCG writes pics/ocg/100.webp and removes stale pics/ocg/100.jpg and pics/100.jpg.
@@ -526,5 +495,154 @@ func TestArtCacheDownscalesOversizedCardsAndBoundsBytes(t *testing.T) {
 	}
 	if got := ac.Len(); got >= 40 {
 		t.Fatalf("expected byte-budget eviction to trim cache below 40 entries, got %d", got)
+	}
+}
+
+func TestOCGArtNeverDownloadsChineseCDNsAndPrefersJapaneseWebP(t *testing.T) {
+	root := t.TempDir()
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
+
+	// Neither OCG nor TCG download chains may ever hit Chinese YGOPro/SC CDNs,
+	// and /ygopro/pics/ must never appear in any target.
+	for _, q := range []CardArtQuality{ArtQualitySD, ArtQualityHD} {
+		for _, st := range AllCardArtStyles() {
+			for _, tgt := range ac.downloadTargetsFor(89631139, st, q) {
+				if strings.Contains(tgt.url, "/ygopro/pics/") ||
+					strings.Contains(tgt.url, "/ygoimg/ygopro/") ||
+					strings.Contains(tgt.url, "/ygoimg/sc/") {
+					t.Fatalf("style=%q quality=%q unexpectedly included Chinese CDN URL %s", st, q, tgt.url)
+				}
+			}
+		}
+	}
+
+	// HD OCG must try Japanese HD then Japanese SD before falling back to TCG English.
+	hdOCG := ac.downloadTargetsFor(89631139, ArtStyleOCG, ArtQualityHD)
+	if len(hdOCG) < 3 ||
+		hdOCG[0].url != "https://cdn.233.momobako.com/ygoimg/jp/89631139.webp" ||
+		hdOCG[1].url != "https://cdn.233.momobako.com/ygoimg/jp/89631139.webp!half" ||
+		!strings.Contains(hdOCG[2].url, "images.ygoprodeck.com") {
+		t.Fatalf("unexpected HD OCG fallback order: %+v", hdOCG)
+	}
+
+	// ResolveLocalArtPaths for OCG must prioritize pics/ocg/<id>.webp over legacy pics/ocg/<id>.jpg,
+	// and only fall back to TCG (never Chinese pics/ygopro/ or pics/sc/).
+	paths := ResolveLocalArtPaths(root, 89631139, ArtStyleOCG)
+	if len(paths) < 4 || !strings.HasSuffix(filepath.ToSlash(paths[0]), "/pics/ocg/89631139.webp") {
+		t.Fatalf("OCG local paths should check .webp first, got %v", paths[:min(4, len(paths))])
+	}
+	for _, p := range paths {
+		slash := filepath.ToSlash(p)
+		if strings.Contains(slash, "/pics/ygopro/") || strings.Contains(slash, "/pics/sc/") {
+			t.Fatalf("OCG local paths should not include Chinese folders: %s", p)
+		}
+	}
+
+	// Transient 503 on ygoimg/jp should retry Japanese once instead of immediately downgrading to TCG.
+	jpImg := makeTestPNGBytes(t, 90, 130, color.RGBA{R: 200, G: 40, B: 40, A: 255})
+	tcgImg := makeTestPNGBytes(t, 80, 116, color.RGBA{R: 40, G: 80, B: 200, A: 255})
+	var mu sync.Mutex
+	jpCalls := 0
+	tcgCalls := 0
+	ac.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(req.URL.Path, "/ygoimg/jp/") {
+				jpCalls++
+				if jpCalls == 1 {
+					return &http.Response{
+						StatusCode: http.StatusServiceUnavailable,
+						Body:       io.NopCloser(strings.NewReader("busy")),
+						Header:     make(http.Header),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: 200,
+					Body:       io.NopCloser(bytes.NewReader(jpImg)),
+					Header:     make(http.Header),
+				}, nil
+			}
+			tcgCalls++
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewReader(tcgImg)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	raw, dest := ac.downloadRawAndSaveWithQuality(14558127, ArtStyleOCG, ArtQualitySD)
+	if len(raw) == 0 || !strings.HasSuffix(filepath.ToSlash(dest), "/pics/ocg/14558127.webp") {
+		t.Fatalf("expected retry to save Japanese OCG webp, got len=%d dest=%q", len(raw), dest)
+	}
+	if jpCalls != 2 || tcgCalls != 0 {
+		t.Fatalf("expected 2 jp attempts and 0 tcg fallback attempts, got jp=%d tcg=%d", jpCalls, tcgCalls)
+	}
+
+	// Alt-art fallback in OCG mode must NOT copy a Chinese pics/ygopro/ image into pics/ocg/.
+	if err := os.MkdirAll(filepath.Join(root, "pics", "ygopro"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pics", "ygopro", "46986414.webp"), tcgImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rawCopy, copyDest := ac.copyLocalFallbackArt(46986409, 46986414, ArtStyleOCG); len(rawCopy) != 0 || copyDest != "" {
+		t.Fatalf("copyLocalFallbackArt(OCG) copied cross-style Chinese art: dest=%q", copyDest)
+	}
+}
+
+func TestBulkDownloadOptimizationSyntheticIDsAndHD404ShortCircuit(t *testing.T) {
+	root := t.TempDir()
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
+
+	// Synthetic beta IDs (>= 100_000_000) must skip Momobako directly to avoid 12s timeouts.
+	for _, q := range []CardArtQuality{ArtQualitySD, ArtQualityHD} {
+		for _, tgt := range ac.downloadTargetsFor(100465001, ArtStyleOCG, q) {
+			if strings.Contains(tgt.url, "momobako") {
+				t.Fatalf("synthetic beta ID in OCG %q should skip momobako, got %s", q, tgt.url)
+			}
+		}
+	}
+
+	// Default bulk client pool shards across multiple HTTP/2 transports.
+	shardsOCG, cleanOCG := ac.bulkHTTPClients(ArtStyleOCG, ArtQualitySD, 96)
+	defer cleanOCG()
+	if len(shardsOCG) != 16 {
+		t.Fatalf("expected 16 OCG H2 shards, got %d", len(shardsOCG))
+	}
+	shardsTCG, cleanTCG := ac.bulkHTTPClients(ArtStyleTCG, ArtQualitySD, 64)
+	defer cleanTCG()
+	if len(shardsTCG) != 8 {
+		t.Fatalf("expected 8 TCG H2 shards, got %d", len(shardsTCG))
+	}
+
+	// In HD mode, a definite 404 on jpWebpHD must skip jpWebpSD (!half) and move directly to TCG.
+	tcgImg := makeTestPNGBytes(t, 80, 116, color.RGBA{R: 40, G: 80, B: 200, A: 255})
+	var requested []string
+	ac.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requested = append(requested, req.URL.String())
+			if strings.Contains(req.URL.Host, "momobako") {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Body:       io.NopCloser(strings.NewReader("not found")),
+					Header:     make(http.Header),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewReader(tcgImg)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	raw, _ := ac.downloadRawAndSaveWithQuality(12345678, ArtStyleOCG, ArtQualityHD)
+	if len(raw) == 0 {
+		t.Fatal("expected TCG fallback after jp 404")
+	}
+	for _, u := range requested {
+		if strings.HasSuffix(u, "!half") {
+			t.Fatalf("HD 404 on jpWebpHD should short-circuit jpWebpSD, but requested %s", u)
+		}
 	}
 }

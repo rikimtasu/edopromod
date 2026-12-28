@@ -2271,6 +2271,25 @@ func (a *App) View() {
 		a.ShowToast(a.Tf("settings.reloading_cards", lang))
 	})
 
+	// Apply Card Art Style immediately if changed via signal anywhere in the UI.
+	lastArtStyle := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	ui.Effect(func() {
+		st := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+		if st == lastArtStyle {
+			return
+		}
+		lastArtStyle = st
+		lang := a.SetLanguage.Get()
+		if a.Config != nil && a.Config.CardArtStyle != st {
+			a.Config.CardArtStyle = st
+			a.Config.PreferOCGArt = st == data.ArtStyleOCG
+			_ = a.Config.Save()
+		}
+		if a.Art != nil && a.Art.EffectiveStyle() != st {
+			a.Art.SetArtStyle(st, lang)
+		}
+	})
+
 	// Persist built-in bot auto-update toggle immediately when switched.
 	ui.Effect(func() {
 		autoBot := a.SetAutoUpdateBot.Get()

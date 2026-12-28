@@ -91,8 +91,8 @@ func TestSystemConfigCardArtStylePersistenceAndLegacyMigration(t *testing.T) {
 		t.Fatalf("legacy prefer_ocg_art=0 migrated to %q, want %q", migrated.CardArtStyle, ArtStyleTCG)
 	}
 
-	// 2. Saving a unified CardArtStyle round-trips accurately.
-	migrated.CardArtStyle = ArtStyleArtwork
+	// 2. Saving a unified CardArtStyle (OCG/TCG) round-trips accurately.
+	migrated.CardArtStyle = ArtStyleOCG
 	if migrated.CardArtQuality != ArtQualitySD {
 		t.Fatalf("default CardArtQuality = %q, want %q", migrated.CardArtQuality, ArtQualitySD)
 	}
@@ -101,8 +101,8 @@ func TestSystemConfigCardArtStylePersistenceAndLegacyMigration(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 	reloaded := LoadSystemConfig(root)
-	if reloaded.CardArtStyle != ArtStyleArtwork {
-		t.Fatalf("reloaded CardArtStyle = %q, want %q", reloaded.CardArtStyle, ArtStyleArtwork)
+	if reloaded.CardArtStyle != ArtStyleOCG {
+		t.Fatalf("reloaded CardArtStyle = %q, want %q", reloaded.CardArtStyle, ArtStyleOCG)
 	}
 	if reloaded.CardArtQuality != ArtQualityHD {
 		t.Fatalf("reloaded CardArtQuality = %q, want %q", reloaded.CardArtQuality, ArtQualityHD)

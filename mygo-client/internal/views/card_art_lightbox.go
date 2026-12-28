@@ -36,18 +36,13 @@ func (a *App) CloseCardArtLightbox() {
 	a.ArtLightboxCode.Set(0)
 }
 
-// cardArtFit returns the unified Fit for card hero/inspector boxes:
-// borderless Full Artwork mode uses Cover to fill the card slot cleanly,
-// while framed card styles use Contain so borders and ATK/DEF are never cropped.
+// cardArtFit returns ui.Contain so card frames and ATK/DEF are never cropped.
 func (a *App) cardArtFit() ui.Fit {
-	if a != nil && a.Art != nil && a.Art.EffectiveStyle() == data.ArtStyleArtwork {
-		return ui.Cover
-	}
 	return ui.Contain
 }
 
-// applyCardArtStyle updates the global unified CardArtStyle, refreshes all card caches,
-// and persists the choice to system.conf.
+// applyCardArtStyle updates the global unified CardArtStyle (OCG or TCG), refreshes all card caches,
+// updates the Settings downloaded-art count, and persists the choice to system.conf.
 func (a *App) applyCardArtStyle(style data.CardArtStyle) {
 	if a == nil {
 		return
@@ -60,7 +55,7 @@ func (a *App) applyCardArtStyle(style data.CardArtStyle) {
 		}
 	}
 	a.Config.CardArtStyle = style
-	a.Config.PreferOCGArt = data.ResolveCardArtStyle(style, lang) == data.ArtStyleOCG
+	a.Config.PreferOCGArt = style == data.ArtStyleOCG
 	if a.SetCardArtStyle != nil {
 		a.SetCardArtStyle.Set(data.CardArtStyleLabel(style))
 	}
@@ -71,11 +66,13 @@ func (a *App) applyCardArtStyle(style data.CardArtStyle) {
 		a.Art.SetArtStyle(style, lang)
 	}
 	_ = a.Config.Save()
-	lbl := data.CardArtStyleLabel(style)
-	if style == data.ArtStyleAuto {
-		lbl = fmt.Sprintf("%s → %s", lbl, data.CardArtStyleLabel(data.ResolveCardArtStyle(style, lang)))
-	}
-	a.ShowToast("Card Art: " + lbl)
+	go func() {
+		n := data.CountDownloadedArtForStyle(a.Root, style)
+		a.uiDo(func() {
+			a.ArtDownloadedCount.Set(n)
+		})
+	}()
+	a.ShowToast("Card Art: " + data.CardArtStyleLabel(style))
 }
 
 func (a *App) cycleCardArtStyle() {
@@ -267,7 +264,7 @@ func (a *App) renderCardArtLightbox() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 						if !compact {
 							ui.Dynamic(func() {
-								ui.Button(a.T("settings.card_art_style")).Tooltip(a.SetCardArtStyle.Get()).Style(s.FontSize(theme.TypeXS)).OnClick(a.cycleCardArtStyle)
+								ui.Button(a.SetCardArtStyle.Get()).Tooltip(a.T("settings.card_art_style")).Style(s.FontSize(theme.TypeXS)).OnClick(a.cycleCardArtStyle)
 							})
 						} else if width >= 284 {
 							a.renderUtilityIcon(theme.IconSliders, a.T("settings.card_art_style"), theme.InkSecondary, a.cycleCardArtStyle)

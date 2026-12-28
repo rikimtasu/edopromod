@@ -8,10 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestFullCardPreviewWithArtworkThumbnails(t *testing.T) {
+func TestFullCardPreviewWithOCGStyle(t *testing.T) {
 	app := NewApp(t.TempDir(), nil)
 	app.Art.SetAllowNetwork(false)
-	app.Art.SetArtStyle(data.ArtStyleArtwork, "English")
+	app.Art.SetArtStyle(data.ArtStyleOCG, "English")
 	card := &data.Card{ID: 101, Name: "Preview fixture", Desc: "Draw one card.", Type: data.TypeSpell}
 	app.DB = &data.CardDB{Cards: map[uint32]*data.Card{card.ID: card}}
 	app.DBReady.Set(true)
@@ -45,7 +45,7 @@ func TestFullCardPreviewWithArtworkThumbnails(t *testing.T) {
 	}
 	click("common.close")
 	click("home.key_card")
-	if !app.ArtLightboxOpen.Get() || app.ArtLightboxFullArt.Get() || app.Art.EffectiveStyle() != data.ArtStyleArtwork {
+	if !app.ArtLightboxOpen.Get() || app.ArtLightboxFullArt.Get() || app.Art.EffectiveStyle() != data.ArtStyleOCG {
 		t.Fatal("reopening should restore Full Card without changing the global style")
 	}
 }

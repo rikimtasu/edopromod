@@ -17,44 +17,44 @@ const (
 
 // SystemConfig reads and updates config/system.conf while preserving unknown keys and comments.
 type SystemConfig struct {
-	Path               string
-	Nickname           string
-	LastDeck           string
-	LastServer         string
-	PreferOCGArt       bool
-	CardArtStyle       CardArtStyle
-	CardArtQuality     CardArtQuality
-	Language           string
-	UILanguage         string
-	EnableSound        bool
-	EnableMusic        bool
-	SoundVolume        float64
-	MusicVolume        float64
-	VSync              bool
-	ShowFPS            bool
-	AutoChain          bool
-	NoCheckDeck        bool
-	NoShuffleDeck      bool
-	HidePasscodes      bool
-	AddCardNames       bool
+	Path                string
+	Nickname            string
+	LastDeck            string
+	LastServer          string
+	PreferOCGArt        bool
+	CardArtStyle        CardArtStyle
+	CardArtQuality      CardArtQuality
+	Language            string
+	UILanguage          string
+	EnableSound         bool
+	EnableMusic         bool
+	SoundVolume         float64
+	MusicVolume         float64
+	VSync               bool
+	ShowFPS             bool
+	AutoChain           bool
+	NoCheckDeck         bool
+	NoShuffleDeck       bool
+	HidePasscodes       bool
+	AddCardNames        bool
 	AutoSaveReplay      bool
 	AutoSaveReplayLimit int
 	AutoUpdateBot       bool
-	Field3D            bool
-	DuelLayout         string
-	FanHands           bool
+	Field3D             bool
+	DuelLayout          string
+	FanHands            bool
 	ShowFieldIcons      bool
-	FieldSpellBackdrop bool
-	DuelPace           string // "slow", "normal", "fast", "turbo"
-	DisplayFullscreen  bool
-	DisplayResolution  string
-	CustomBG           string
-	CustomCover        string
-	CustomPlaymat      string
-	CustomPlaymatP2    string
-	DisableAutoPlaymat bool
-	ActiveAssetPack    string
-	PlayerAvatar       string
+	FieldSpellBackdrop  bool
+	DuelPace            string // "slow", "normal", "fast", "turbo"
+	DisplayFullscreen   bool
+	DisplayResolution   string
+	CustomBG            string
+	CustomCover         string
+	CustomPlaymat       string
+	CustomPlaymatP2     string
+	DisableAutoPlaymat  bool
+	ActiveAssetPack     string
+	PlayerAvatar        string
 	// EDOPro Client Quick Settings
 	ShowScopeLabels    bool
 	HideArchetypes     bool
@@ -105,7 +105,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		LastDeck:              "",
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
 		PreferOCGArt:          true,
-		CardArtStyle:          ArtStyleAuto,
+		CardArtStyle:          ArtStyleOCG,
 		CardArtQuality:        ArtQualitySD,
 		Language:              "English",
 		UILanguage:            "en",
@@ -181,8 +181,12 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.PreferOCGArt = v == "1" || strings.EqualFold(v, "true")
 			preferOCGExplicit = true
 		case "card_art_style":
-			cfg.CardArtStyle = ParseCardArtStyle(v)
-			artStyleExplicit = true
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "auto") {
+				artStyleExplicit = false
+			} else {
+				cfg.CardArtStyle = ParseCardArtStyle(v)
+				artStyleExplicit = true
+			}
 		case "card_art_quality":
 			cfg.CardArtQuality = ParseCardArtQuality(v)
 		case "locale":

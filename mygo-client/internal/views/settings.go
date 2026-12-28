@@ -528,14 +528,18 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 							})
 							formRow(a.T("settings.card_art_style"), func() {
 								ui.Dynamic(func() {
-									curLabel := a.SetCardArtStyle.Get()
-									curLang := a.SetLanguage.Get()
-									style := data.ParseCardArtStyle(curLabel)
-									eff := data.ResolveCardArtStyle(style, curLang)
-									ui.Column().Style(s.Align(s.End), s.Gap(3)).Children(func() {
-										ui.Select(a.SetCardArtStyle, data.CardArtStyleLabels()).Style(ctrlW)
-										if style == data.ArtStyleAuto {
-											ui.Text("→ "+data.CardArtStyleLabel(eff)).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+									curStyle := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+									ui.Row().Style(s.Gap(theme.Sp1), s.Align(s.Center)).Children(func() {
+										for _, st := range data.AllCardArtStyles() {
+											opt := st
+											lbl := data.CardArtStyleLabel(opt)
+											if curStyle == opt {
+												ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {})
+											} else {
+												ui.Button(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+													a.applyCardArtStyle(opt)
+												})
+											}
 										}
 									})
 								})
@@ -1639,8 +1643,9 @@ func (a *App) ensureDownloadedArtCount() {
 	}
 	a.artCountRequested = true
 	a.artDownloadMu.Unlock()
+	style := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
 	go func() {
-		n := data.CountDownloadedArt(a.Root)
+		n := data.CountDownloadedArtForStyle(a.Root, style)
 		a.uiDo(func() {
 			a.ArtDownloadedCount.Set(n)
 		})
@@ -1830,7 +1835,7 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 			}
 		}
 
-		res := a.Art.BulkDownloadArt(ctx, ids, replace, 48, func(p data.ArtDownloadProgress) {
+		res := a.Art.BulkDownloadArt(ctx, ids, replace, 0, func(p data.ArtDownloadProgress) {
 			a.uiDo(func() {
 				if replace {
 					a.ArtDownloadStatus.Set(a.Tf("settings.card_art_progress_replace", p.Completed, p.Total, p.Downloaded, p.Failed))
@@ -1839,7 +1844,7 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 				}
 			})
 		})
-		newCount := data.CountDownloadedArt(a.Root)
+		newCount := data.CountDownloadedArtForStyle(a.Root, style)
 		a.uiDo(func() {
 			a.ArtDownloadRunning.Set(false)
 			a.ArtDownloadedCount.Set(newCount)
