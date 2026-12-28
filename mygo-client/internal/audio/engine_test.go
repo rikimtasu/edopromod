@@ -186,6 +186,47 @@ func TestLowLatencyBufferConfigAndPreloadSFX(t *testing.T) {
 	}
 }
 
+func TestWinAndLoseBGMDoesNotLoopInAutoMode(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	eng := NewHeadlessEngine(root, Config{
+		EnableSound: true,
+		EnableMusic: true,
+		SoundVolume: 0.8,
+		MusicVolume: 0.7,
+	})
+	defer eng.Close()
+
+	tracks := eng.ListAllBGMTracks()
+	if len(tracks) == 0 {
+		t.Fatal("expected at least 1 BGM track")
+	}
+	sample := tracks[0].Path
+
+	eng.PlayTrack(sample, BGMDuel)
+	eng.mu.Lock()
+	duelLoop := eng.bgmLoop
+	eng.mu.Unlock()
+	if !duelLoop {
+		t.Fatal("expected BGMDuel to loop in Auto mode")
+	}
+
+	eng.PlayTrack(sample, BGMWin)
+	eng.mu.Lock()
+	winLoop := eng.bgmLoop
+	eng.mu.Unlock()
+	if winLoop {
+		t.Fatal("expected BGMWin fanfare NOT to loop in Auto mode")
+	}
+
+	eng.PlayTrack(sample, BGMLose)
+	eng.mu.Lock()
+	loseLoop := eng.bgmLoop
+	eng.mu.Unlock()
+	if loseLoop {
+		t.Fatal("expected BGMLose fanfare NOT to loop in Auto mode")
+	}
+}
+
 func peakPCM(buf []byte) int {
 	peak := 0
 	for i := 0; i+1 < len(buf); i += 2 {

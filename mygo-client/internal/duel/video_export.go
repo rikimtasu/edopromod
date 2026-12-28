@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -65,16 +66,34 @@ type EncoderInfo struct {
 	SVTAV1EssentialPath string
 	HasFFmpeg           bool
 	HasSVTAV1Essential  bool
+	SVTAV1IsEssential   bool // true when SvtAv1EncApp supports SVT-AV1-Essential flags (--speed, --auto-tiling)
 }
 
-// DetectVideoEncoders searches <root>/tools/, <root>/, and system PATH for ffmpeg and SvtAv1EncApp (SVT-AV1-Essential).
+// isSVTAV1EssentialHelp reports whether `SvtAv1EncApp --help` output belongs to the
+// SVT-AV1-Essential fork (which uses --speed, --quality, --auto-tiling, --enable-dlf 2)
+// rather than stock SVT-AV1 (which uses --preset, --crf, --enable-dlf 0|1).
+func isSVTAV1EssentialHelp(helpText string) bool {
+	return strings.Contains(helpText, "--speed") && strings.Contains(helpText, "--auto-tiling")
+}
+
+func probeSVTAV1Essential(binPath string) bool {
+	if binPath == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, binPath, "--help").CombinedOutput()
+	return isSVTAV1EssentialHelp(string(out))
+}
+
+// DetectVideoEncoders searches <root>/tools/, <root>/, and system PATH for ffmpeg and SvtAv1EncApp (SVT-AV1 / SVT-AV1-Essential).
 func DetectVideoEncoders(root string) EncoderInfo {
 	var info EncoderInfo
 	ffmpegNames := []string{"ffmpeg"}
-	svtNames := []string{"SvtAv1EncApp", "svt-av1-essential"}
+	svtNames := []string{"svt-av1-essential", "SvtAv1EncApp"}
 	if runtime.GOOS == "windows" {
 		ffmpegNames = []string{"ffmpeg.exe", "ffmpeg"}
-		svtNames = []string{"SvtAv1EncApp.exe", "svt-av1-essential.exe", "SvtAv1EncApp"}
+		svtNames = []string{"svt-av1-essential.exe", "SvtAv1EncApp.exe", "SvtAv1EncApp"}
 	}
 
 	findBin := func(names []string) string {
@@ -105,6 +124,9 @@ func DetectVideoEncoders(root string) EncoderInfo {
 	info.HasFFmpeg = info.FFmpegPath != ""
 	info.SVTAV1EssentialPath = findBin(svtNames)
 	info.HasSVTAV1Essential = info.SVTAV1EssentialPath != ""
+	if info.HasSVTAV1Essential {
+		info.SVTAV1IsEssential = probeSVTAV1Essential(info.SVTAV1EssentialPath)
+	}
 	return info
 }
 
@@ -170,6 +192,29 @@ func BuildSVTAV1EssentialArgs(opts VideoExportOptions, ivfPath string) []string 
 		"--quality", quality,
 		"--auto-tiling", "1",
 		"--enable-dlf", "2",
+		"--enable-qm", "1",
+		"--enable-variance-boost", "1",
+	}
+}
+
+// BuildSVTAV1StockArgs returns CLI arguments for stock upstream SVT-AV1 (SvtAv1EncApp v2.x/v3.x)
+// reading Y4M from stdin (without SVT-AV1-Essential-only flags like --speed, --quality, --auto-tiling, --enable-dlf 2).
+func BuildSVTAV1StockArgs(opts VideoExportOptions, ivfPath string) []string {
+	preset := "6"
+	crf := "32"
+	switch opts.Quality {
+	case QualityFast:
+		preset = "8"
+		crf = "36"
+	case QualityHigh:
+		preset = "4"
+		crf = "26"
+	}
+	return []string{
+		"-i", "stdin",
+		"-b", ivfPath,
+		"--preset", preset,
+		"--crf", crf,
 		"--enable-qm", "1",
 		"--enable-variance-boost", "1",
 	}
@@ -372,7 +417,13 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	if useNativeSVT {
 		tmpIVF = opts.OutputPath + ".tmp.ivf"
 		defer os.Remove(tmpIVF)
-		cmd = exec.CommandContext(ctx, enc.SVTAV1EssentialPath, BuildSVTAV1EssentialArgs(opts, tmpIVF)...)
+		var svtArgs []string
+		if enc.SVTAV1IsEssential {
+			svtArgs = BuildSVTAV1EssentialArgs(opts, tmpIVF)
+		} else {
+			svtArgs = BuildSVTAV1StockArgs(opts, tmpIVF)
+		}
+		cmd = exec.CommandContext(ctx, enc.SVTAV1EssentialPath, svtArgs...)
 	} else {
 		cmd = exec.CommandContext(ctx, enc.FFmpegPath, BuildFFmpegArgs(opts, opts.OutputPath)...)
 	}
@@ -404,7 +455,11 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	doneFrames := 0
 	stageName := "Encoding (" + string(opts.Codec) + ")"
 	if useNativeSVT {
-		stageName = "Encoding (SVT-AV1-Essential)"
+		if enc.SVTAV1IsEssential {
+			stageName = "Encoding (SVT-AV1-Essential)"
+		} else {
+			stageName = "Encoding (SVT-AV1)"
+		}
 	}
 
 	for _, step := range steps {

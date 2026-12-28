@@ -2060,6 +2060,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 		}
 		s.AddLogEvent(LogChainDetail, clPlayer, clCode, fmt.Sprintf("Resolving CL%d", cl))
+		s.emitAudio("chain_resolve", "")
 
 	case MsgChainSolved:
 		cl := int(r.u8())
@@ -2102,6 +2103,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.LastNegateAt = time.Now()
 		}
 		s.AddLogEvent(LogNegate, clPlayer, clCode, fmt.Sprintf("CL%d negated!", cl))
+		s.emitAudio("negate", "")
 
 	case MsgChainEnd:
 		s.ChainStack = nil

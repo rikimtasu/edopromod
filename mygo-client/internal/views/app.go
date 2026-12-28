@@ -527,10 +527,11 @@ type App struct {
 
 	// Live local clock & global Card Art Lightbox state
 	ClockText          *ui.Signal[string]
-	ArtLightboxOpen    *ui.Signal[bool]
-	ArtLightboxCode    *ui.Signal[uint32]
-	ArtLightboxFullArt *ui.Signal[bool]
-	ArtLightboxZoom    *ui.Signal[bool]
+	ArtLightboxOpen       *ui.Signal[bool]
+	ArtLightboxCode       *ui.Signal[uint32]
+	ArtLightboxFullArt    *ui.Signal[bool]
+	ArtLightboxZoom       *ui.Signal[bool]
+	ArtLightboxFullScreen *ui.Signal[bool]
 
 	// Live FPS tracker (for ShowFPS overlay)
 	fpsFrames int
@@ -1040,10 +1041,11 @@ func NewApp(root string, dispatch func(func())) *App {
 		AudioCustTab:       ui.NewSignal("bgm"),
 		AudioRev:           ui.NewSignal(0),
 		ClockText:          ui.NewSignal(time.Now().Format("15:04")),
-		ArtLightboxOpen:    ui.NewSignal(false),
-		ArtLightboxCode:    ui.NewSignal[uint32](0),
-		ArtLightboxFullArt: ui.NewSignal(false),
-		ArtLightboxZoom:    ui.NewSignal(false),
+		ArtLightboxOpen:       ui.NewSignal(false),
+		ArtLightboxCode:       ui.NewSignal[uint32](0),
+		ArtLightboxFullArt:    ui.NewSignal(false),
+		ArtLightboxZoom:       ui.NewSignal(false),
+		ArtLightboxFullScreen: ui.NewSignal(false),
 		fpsLast:            time.Now(),
 
 		DeckMobilePane:  ui.NewSignal("deck"),

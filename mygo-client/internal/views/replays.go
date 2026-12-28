@@ -1048,7 +1048,11 @@ func (a *App) renderVideoExportModal() {
 					ui.Text(a.T("video.missing_ffmpeg")).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#E06666")))
 				} else if codec == "svt-av1-essential" {
 					if enc.HasSVTAV1Essential {
-						ui.Text(a.T("video.svt_native")).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+						if enc.SVTAV1IsEssential {
+							ui.Text(a.T("video.svt_native")).Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+						} else {
+							ui.Text("SVT-AV1 detected").Style(s.FontSize(theme.TypeXS), s.TextColor(s.Hex("#3FA982")))
+						}
 					} else {
 						ui.Text(a.T("video.svt_fallback")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
 					}

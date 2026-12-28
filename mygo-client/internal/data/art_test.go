@@ -646,3 +646,27 @@ func TestBulkDownloadOptimizationSyntheticIDsAndHD404ShortCircuit(t *testing.T) 
 		}
 	}
 }
+
+func TestArtCacheHoldsFullDeckAndSearchViewportInHDWithoutThrashing(t *testing.T) {
+	root := t.TempDir()
+	ocgDir := filepath.Join(root, "pics", "ocg")
+	if err := os.MkdirAll(ocgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hdImg := makeTestPNGBytes(t, 680, 986, color.RGBA{R: 160, G: 60, B: 80, A: 255})
+	const visibleCards = 100 // Main + Extra + Side + Search Grid unique cards simultaneously
+	for i := 0; i < visibleCards; i++ {
+		if err := os.WriteFile(filepath.Join(ocgDir, fmt.Sprintf("%d.png", 70000+i)), hdImg, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
+	for i := 0; i < visibleCards; i++ {
+		if bm := ac.GetSync(uint32(70000 + i)); bm == nil || bm == ac.CardBack() {
+			t.Fatalf("card %d failed to load", 70000+i)
+		}
+	}
+	if got := ac.Len(); got != visibleCards {
+		t.Fatalf("expected all %d visible HD cards to stay cached without LRU thrashing, got %d", visibleCards, got)
+	}
+}

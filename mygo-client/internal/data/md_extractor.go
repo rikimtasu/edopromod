@@ -48,6 +48,7 @@ var curatedMasterDuelCoreSFX = []struct {
 	{"activate", "SE_DUELCHAIN_01"},
 	{"chain", "SE_DUELCHAIN_STACK01_2nd"},
 	{"chain_high", "SE_DUELCHAIN_STACK01_4th"},
+	{"chain_resolve", "SE_DUELCHAIN_RESOLVE01"},
 	{"negate", "SE_EFFECT_INVALID"},
 	{"attack", "SE_ATTACK_A_LIGHT_DEFAULT_01"},
 	{"directattack", "SE_DIRECT_ATTACK_PLAYER"},
@@ -66,7 +67,7 @@ var curatedMasterDuelCoreSFX = []struct {
 	{"coinflip", "SE_COIN_DECIDE"},
 	{"diceroll", "SE_DICE_ROLL"},
 	{"addcounter", "SE_CARD_COUNTER"},
-	{"removecounter", "SE_CARD_EXCLUSION"},
+	{"removecounter", "SE_CARD_COUNTER"},
 	{"playerenter", "SE_DUEL_ENTRY_VS"},
 	{"chatmessage", "SE_POPUP"},
 }

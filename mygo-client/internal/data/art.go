@@ -105,8 +105,8 @@ func AllCardArtQualities() []CardArtQuality {
 }
 
 const (
-	defaultArtCacheCap      = 96       // hard entry cap (>1.5 full duels)
-	defaultArtCacheMaxBytes = 16 << 20 // 16 MB RGBA byte budget (~58 crisp 220x320 card bitmaps)
+	defaultArtCacheCap      = 160      // hard entry cap (full 60+15+15 deck + search viewport + duel board)
+	defaultArtCacheMaxBytes = 48 << 20 // 48 MB RGBA budget (~170 crisp 220x320 HD bitmaps; CPU pixels released after GPU upload)
 	maxFullCardCap          = 6        // crisp HD previews in lightbox / card inspector / showcase
 	maxFullArtCap           = 6
 	maxFieldArtCap          = 4

@@ -43,6 +43,30 @@ func TestBuildEncoderCommands(t *testing.T) {
 		}
 	}
 
+	// Stock SVT-AV1 v3.x CLI args must NOT include Essential-only flags.
+	stockArgs := BuildSVTAV1StockArgs(VideoExportOptions{
+		Container: ContainerMP4,
+		Codec:     CodecSVTAV1Essential,
+		Quality:   QualityBalanced,
+	}, "tmp.ivf")
+	joinedStock := strings.Join(stockArgs, " ")
+	for _, want := range []string{"-i stdin", "-b tmp.ivf", "--preset 6", "--crf 32", "--enable-qm 1", "--enable-variance-boost 1"} {
+		if !strings.Contains(joinedStock, want) {
+			t.Fatalf("missing %q in stock SVT-AV1 args: %s", want, joinedStock)
+		}
+	}
+	for _, forbidden := range []string{"--speed", "--quality", "--auto-tiling", "--enable-dlf"} {
+		if strings.Contains(joinedStock, forbidden) {
+			t.Fatalf("unexpected Essential-only flag %q in stock SVT-AV1 args: %s", forbidden, joinedStock)
+		}
+	}
+	if !isSVTAV1EssentialHelp("  --speed   Encoder speed\n  --auto-tiling  Auto tiling") {
+		t.Fatal("expected Essential help output to be detected")
+	}
+	if isSVTAV1EssentialHelp("  --preset  Encoder preset\n  --crf  Constant Rate Factor\n  --enable-dlf [0-1]") {
+		t.Fatal("expected stock SVT-AV1 help output NOT to be misclassified as Essential")
+	}
+
 	// Mux MKV
 	muxArgs := BuildFFmpegMuxArgs("tmp.ivf", ContainerMKV, "out.mkv")
 	joinedMux := strings.Join(muxArgs, " ")

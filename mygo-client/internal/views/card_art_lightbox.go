@@ -19,16 +19,22 @@ func (a *App) OpenCardArtLightbox(code uint32) {
 	// The viewer always opens on the printed card, independent of thumbnail settings.
 	a.ArtLightboxFullArt.Set(false)
 	a.ArtLightboxZoom.Set(false)
+	if a.ArtLightboxFullScreen != nil {
+		a.ArtLightboxFullScreen.Set(false)
+	}
 	a.ArtLightboxCode.Set(code)
 	if a.ArtLightboxOpen != nil {
 		a.ArtLightboxOpen.Set(true)
 	}
 }
 
-// CloseCardArtLightbox dismisses the card art viewer modal.
+// CloseCardArtLightbox dismisses the card art viewer modal (and any full-screen overlay).
 func (a *App) CloseCardArtLightbox() {
 	if a == nil {
 		return
+	}
+	if a.ArtLightboxFullScreen != nil {
+		a.ArtLightboxFullScreen.Set(false)
 	}
 	if a.ArtLightboxOpen != nil {
 		a.ArtLightboxOpen.Set(false)
@@ -260,6 +266,11 @@ func (a *App) renderCardArtLightbox() {
 							}
 							renderLightboxTab(zoomLbl, zoomed, func() { a.ArtLightboxZoom.Set(!zoomed) })
 						}
+						renderLightboxTab(a.T("card.fullscreen"), false, func() {
+							if a.ArtLightboxFullScreen != nil {
+								a.ArtLightboxFullScreen.Set(true)
+							}
+						})
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 						if !compact {
@@ -276,7 +287,11 @@ func (a *App) renderCardArtLightbox() {
 				ui.Box().Style(s.Direction(direction), s.Width(s.Fill), s.Height(bodyH), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
 					ui.Box().Style(s.Width(imageW), s.Height(imageH), s.Shrink(0), s.Background(theme.ColorCanvas),
 						s.BorderWidth(1), s.BorderColor(frameCol.Alpha(0.55)), s.Radius(8), s.Padding(4), s.Cursor(s.CursorPointer),
-					).OnClick(func() { a.ArtLightboxFullArt.Set(!fullArt) }).Children(func() {
+					).OnClick(func() {
+						if a.ArtLightboxFullScreen != nil {
+							a.ArtLightboxFullScreen.Set(true)
+						}
+					}).Children(func() {
 						ui.Dynamic(func() {
 							_ = a.Art.Version.Get()
 							var bm *ui.Bitmap
@@ -296,4 +311,89 @@ func (a *App) renderCardArtLightbox() {
 			})
 		})
 	})
+
+	// Edge-to-edge full-screen card art overlay opened when clicking the card artwork in the lightbox.
+	if a.ArtLightboxFullScreen != nil {
+		ui.DialogBase(a.ArtLightboxFullScreen, func(backdrop, panel ui.Element) {
+			backdrop.Style(
+				s.Background(s.RGBA(5, 7, 12, 0.94)),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			)
+			panel.Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Direction(s.Stacked),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Overflow(s.Clip),
+			)
+			ui.Dynamic(func() {
+				code := a.ArtLightboxCode.Get()
+				if code == 0 {
+					return
+				}
+				fullArt := a.ArtLightboxFullArt.Get()
+				exitFS := func() { a.ArtLightboxFullScreen.Set(false) }
+
+				// Full-viewport clickable art stage: click anywhere on the card or scrim to exit.
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Height(s.Fill),
+					s.Padding(20, 24),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+				).OnClick(exitFS).Children(func() {
+					ui.Dynamic(func() {
+						_ = a.Art.Version.Get()
+						var bm *ui.Bitmap
+						if fullArt {
+							bm = a.Art.GetFullArt(code)
+						} else {
+							bm = a.Art.GetFullCard(code)
+						}
+						ui.Image(bm).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				})
+
+				// Floating top-right controls (style toggle, full-art toggle, exit).
+				ui.Row().Style(
+					s.Position(s.Absolute),
+					s.Top(16),
+					s.Right(20),
+					s.Align(s.Center),
+					s.Gap(theme.Sp1),
+					s.Padding(6, 8),
+					s.Radius(8),
+					s.Background(theme.ColorSurface.Alpha(0.88)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorBorder),
+				).Children(func() {
+					toggleLbl := a.T("card.full_art")
+					if fullArt {
+						toggleLbl = a.T("card.full_card")
+					}
+					ui.Button(toggleLbl).Style(s.Padding(6, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
+						a.ArtLightboxFullArt.Set(!fullArt)
+					})
+					ui.Dynamic(func() {
+						ui.Button(a.SetCardArtStyle.Get()).Style(s.Padding(6, 10), s.FontSize(theme.TypeXS)).OnClick(a.cycleCardArtStyle)
+					})
+					ui.Button(a.T("common.close")).Style(s.Padding(6, 10), s.FontSize(theme.TypeXS)).OnClick(exitFS).KeyShortcuts(0, ui.KeyEscape)
+				})
+
+				// Subtle bottom hint pill.
+				ui.Box().Style(
+					s.Position(s.Absolute),
+					s.Bottom(14),
+					s.Padding(4, 12),
+					s.Radius(999),
+					s.Background(theme.ColorSurface.Alpha(0.75)),
+				).Children(func() {
+					ui.Text(a.T("card.fullscreen_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+				})
+			})
+		})
+	}
 }

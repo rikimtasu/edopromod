@@ -508,7 +508,6 @@ func (a *App) renderDeckCanvas(compact bool) {
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				_ = a.DeckVersion.Get()
-				_ = a.Art.Version.Get()
 				db := a.GetDB()
 				d := a.CurrentDeck.Get()
 				if d == nil {
@@ -613,7 +612,6 @@ func (a *App) renderDeckSection(
 			for i, cid := range cards {
 				idx := i
 				cardID := cid
-				bm := a.Art.Get(cardID)
 				lim := 3
 				var cardObj *data.Card
 				if db != nil {
@@ -676,7 +674,10 @@ func (a *App) renderDeckSection(
 						}
 					}
 				}).Children(func() {
-					ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Image(func() ui.ImageSource {
+						_ = a.Art.Version.Get()
+						return a.Art.Get(cardID)
+					}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					if lim < 3 {
 						ui.Box().Style(s.Position(s.Absolute), s.Left(2), s.Top(2)).Children(func() {
 							renderBanBadge(lim, 17)

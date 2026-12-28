@@ -43,9 +43,17 @@ func TestFullCardPreviewWithOCGStyle(t *testing.T) {
 	if !app.ArtLightboxFullArt.Get() || !tr.HasExactText(card.Desc) {
 		t.Fatal("the optional illustration view should retain the card text")
 	}
+	click("card.fullscreen")
+	if !app.ArtLightboxFullScreen.Get() {
+		t.Fatal("clicking Full Screen did not open full-screen card art display")
+	}
+	click("common.close")
+	if app.ArtLightboxFullScreen.Get() {
+		t.Fatal("clicking Close in full-screen did not exit full-screen overlay")
+	}
 	click("common.close")
 	click("home.key_card")
-	if !app.ArtLightboxOpen.Get() || app.ArtLightboxFullArt.Get() || app.Art.EffectiveStyle() != data.ArtStyleOCG {
+	if !app.ArtLightboxOpen.Get() || app.ArtLightboxFullArt.Get() || app.ArtLightboxFullScreen.Get() || app.Art.EffectiveStyle() != data.ArtStyleOCG {
 		t.Fatal("reopening should restore Full Card without changing the global style")
 	}
 }

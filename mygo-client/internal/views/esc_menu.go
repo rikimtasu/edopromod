@@ -38,6 +38,10 @@ func (a *App) closeAnyOverlayModal() bool {
 		a.FullSettingsOpen,
 	}
 	closed := false
+	if a.ArtLightboxFullScreen != nil && a.ArtLightboxFullScreen.Get() {
+		a.ArtLightboxFullScreen.Set(false)
+		return true
+	}
 	if (a.ArtLightboxOpen != nil && a.ArtLightboxOpen.Get()) || (a.ArtLightboxCode != nil && a.ArtLightboxCode.Get() != 0) {
 		a.CloseCardArtLightbox()
 		closed = true

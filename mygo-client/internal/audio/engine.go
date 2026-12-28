@@ -48,6 +48,7 @@ const (
 	SFXSummonBoss     = "summon_boss"
 	SFXChain          = "chain"
 	SFXChainHigh      = "chain_high"
+	SFXChainResolve   = "chain_resolve"
 	SFXNegate         = "negate"
 	SFXLethal         = "lethal"
 	SFXBanished       = "banished"
@@ -65,6 +66,7 @@ var sfxFallbackChain = map[string]string{
 	SFXSummonPendulum: SFXSpecialSummon,
 	SFXSummonBoss:     SFXSpecialSummon,
 	SFXChainHigh:      SFXChain,
+	SFXChainResolve:   SFXChain,
 	SFXChain:          SFXActivate,
 	SFXNegate:         SFXActivate,
 	SFXLethal:         SFXDamage,
@@ -79,7 +81,7 @@ func sfxRelativeGain(key string) float64 {
 	switch key {
 	case SFXDraw, SFXSet, SFXFlip, SFXShuffle, SFXPhase, SFXAddCounter, SFXRemoveCounter, SFXChat:
 		return 0.68
-	case SFXSummon, SFXActivate, SFXChain, SFXGainLP, SFXEquip, SFXNextTurn, SFXCoinFlip, SFXDiceRoll, SFXPlayerEnter:
+	case SFXSummon, SFXActivate, SFXChain, SFXChainResolve, SFXGainLP, SFXEquip, SFXNextTurn, SFXCoinFlip, SFXDiceRoll, SFXPlayerEnter:
 		return 0.85
 	default:
 		return 1.0
@@ -1036,7 +1038,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 		return
 	}
 	loop := e.custom.JukeboxMode != JukeboxShuffle
-	if cat == BGMLose && e.custom.JukeboxMode == JukeboxAuto {
+	if (cat == BGMWin || cat == BGMLose) && e.custom.JukeboxMode == JukeboxAuto {
 		loop = false
 	}
 	e.currentCat = cat

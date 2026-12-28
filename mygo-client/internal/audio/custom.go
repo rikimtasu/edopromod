@@ -81,6 +81,7 @@ var AllSFXCatalog = []struct {
 	{SFXActivate, "Activate Effect"},
 	{SFXChain, "Chain Link"},
 	{SFXChainHigh, "High Chain Link (CL3+)"},
+	{SFXChainResolve, "Chain Resolve"},
 	{SFXNegate, "Effect Negated"},
 	{SFXAttack, "Attack Declaration"},
 	{SFXDirectAttack, "Direct Attack"},
