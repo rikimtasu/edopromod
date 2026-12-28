@@ -312,7 +312,7 @@ func BuildQuickMatchHostPreset(req MatchmakingRequest, db *CardDB) RoomPreset {
 	blName, blHash := PickBanlistForMatchFormat(db, req.Format)
 
 	allowed := "OCG/TCG"
-	rule := "Master Rule 5"
+	rule := "MR5"
 	tcgSegoc := false
 	switch req.Format {
 	case MatchFormatOCG:
@@ -324,10 +324,10 @@ func BuildQuickMatchHostPreset(req MatchmakingRequest, db *CardDB) RoomPreset {
 		allowed = "OCG/TCG"
 	case MatchFormatGOAT:
 		allowed = "TCG"
-		rule = "Master Rule 1"
+		rule = "GOAT"
 	case MatchFormatEdison:
 		allowed = "TCG"
-		rule = "Master Rule 1"
+		rule = "Edison"
 		tcgSegoc = true
 	}
 

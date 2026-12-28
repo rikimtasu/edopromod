@@ -1039,7 +1039,15 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 				info = info.Style(s.Grow(0), s.Width(s.Fill), s.Align(s.Center))
 			}
 			info.Children(func() {
-				ui.Text(card.Name).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.15))
+				lang := ""
+				if a != nil && a.SetLanguage != nil {
+					lang = a.SetLanguage.Get()
+				}
+				dispName := card.DisplayName(lang)
+				if dispName == "" {
+					dispName = card.Name
+				}
+				ui.Text(dispName).Style(s.FontSize(16.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(2), s.LineHeight(1.15))
 
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 					if card.IsMonster() {
@@ -1060,11 +1068,25 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 
 				if card.IsMonster() {
 					statText := card.StatSummary()
+					statCol := theme.ColorAccent
 					if fc != nil && fc.Code == card.ID && fc.Loc == duel.LocMZone && fc.IsFaceUp() {
+						atkStr := fmt.Sprintf("%d", fc.ATK)
+						if delta := fc.ATK - card.ATK; delta != 0 && card.ATK >= 0 {
+							atkStr = fmt.Sprintf("%d (%+d)", fc.ATK, delta)
+							if delta > 0 {
+								statCol = theme.StatusEmerald
+							} else {
+								statCol = theme.DuelCrimson
+							}
+						}
 						if card.IsLink() {
-							statText = fmt.Sprintf("LINK-%d · ATK %d", card.Level(), fc.ATK)
+							statText = fmt.Sprintf("LINK-%d · ATK %s", card.Level(), atkStr)
 						} else {
-							statText = fmt.Sprintf("Lv %d · ATK %d / DEF %d", maxU32(fc.Level, card.Level()), fc.ATK, fc.DEF)
+							defStr := fmt.Sprintf("%d", fc.DEF)
+							if delta := fc.DEF - card.DEF; delta != 0 && card.DEF >= 0 {
+								defStr = fmt.Sprintf("%d (%+d)", fc.DEF, delta)
+							}
+							statText = fmt.Sprintf("Lv %d · ATK %s / DEF %s", maxU32(fc.Level, card.Level()), atkStr, defStr)
 						}
 					}
 					ui.Box().Style(
@@ -1072,10 +1094,23 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 						s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 						s.Radius(4), s.Padding(4, 7),
 					).Children(func() {
-						ui.Text(statText).Style(s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(statText).Style(s.FontSize(12), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(statCol), s.SingleLine(true))
 					})
 				} else if !a.SetHidePasscodes.Get() {
 					ui.Text(fmt.Sprintf("[%08d] · %s", card.ID, card.ScopeLabel())).Style(s.FontSize(11.5), s.TextColor(theme.TextDim))
+				}
+				if fc != nil && (fc.Disabled || fc.Counters > 0 || len(fc.Overlays) > 0) {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
+						if fc.Disabled {
+							renderSmallPill("NEGATED", theme.DuelCrimson, theme.DuelCrimson.Alpha(0.18), theme.DuelCrimson.Alpha(0.75))
+						}
+						if len(fc.Overlays) > 0 {
+							renderSmallPill(fmt.Sprintf("Xyz Mat ×%d", len(fc.Overlays)), theme.DuelViolet, theme.DuelViolet.Alpha(0.16), theme.DuelViolet.Alpha(0.65))
+						}
+						if fc.Counters > 0 {
+							renderSmallPill(fmt.Sprintf("Counters ×%d", fc.Counters), theme.MillenniumGoldBright, theme.AccentSubtle, theme.AccentBorder)
+						}
+					})
 				}
 			})
 		})
@@ -1255,8 +1290,22 @@ func (dc *DuelController) renderDuelCardInspector(card *data.Card, fc *duel.Fiel
 				})
 
 				if card.IsMonster() {
+					statText := card.StatSummary()
+					statCol := theme.ColorAccent
+					if fc != nil && fc.Code == card.ID && fc.Loc == duel.LocMZone && fc.IsFaceUp() {
+						if card.IsLink() {
+							statText = fmt.Sprintf("LINK-%d · ATK %d", card.Level(), fc.ATK)
+						} else {
+							statText = fmt.Sprintf("Lv %d · ATK %d / DEF %d", maxU32(fc.Level, card.Level()), fc.ATK, fc.DEF)
+						}
+						if fc.ATK > card.ATK && card.ATK >= 0 {
+							statCol = theme.StatusEmerald
+						} else if fc.ATK < card.ATK && card.ATK >= 0 {
+							statCol = theme.DuelCrimson
+						}
+					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(card.StatSummary()).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(statText).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(statCol))
 					})
 				}
 

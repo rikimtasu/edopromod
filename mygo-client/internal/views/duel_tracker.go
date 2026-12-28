@@ -248,9 +248,9 @@ func (dc *DuelController) renderTrackerCardRow(st *duel.DuelState, item duel.Tra
 		// Self-Chain Blacklist toggle ("SC")
 		scCol := theme.TextDim
 		if selfChainBlocked {
-			scCol = s.Hex("#D08770")
+			scCol = theme.CatPeach
 		}
-		ui.Box().Style(
+		ui.Box().Tooltip("Self-Chain Blacklist: auto-pass chaining this card to your own effects").Style(
 			s.Padding(1, 3),
 			s.BorderWidth(1),
 			s.BorderColor(scCol.Alpha(0.6)),
@@ -265,9 +265,9 @@ func (dc *DuelController) renderTrackerCardRow(st *duel.DuelState, item duel.Tra
 		// Per-turn prompt mute toggle ("M")
 		muteCol := theme.TextDim
 		if muted {
-			muteCol = s.Hex("#E06666")
+			muteCol = theme.DuelCrimson
 		}
-		ui.Box().Style(
+		ui.Box().Tooltip("Mute Card: auto-decline optional prompts for this card for the rest of this turn").Style(
 			s.Padding(1, 3),
 			s.BorderWidth(1),
 			s.BorderColor(muteCol.Alpha(0.6)),
@@ -289,9 +289,9 @@ func (dc *DuelController) renderTrackerCardRow(st *duel.DuelState, item duel.Tra
 		})
 		if showProb {
 			if !item.Depleted {
-				ui.Text(fmt.Sprintf("%4.1f%%", item.DrawProb*100)).Style(s.Width(34), s.FontSize(9.5), s.FontWeight(s.Semibold), s.TextColor(psctEffColor), s.Shrink(0))
+				ui.Text(fmt.Sprintf("%4.1f%%", item.DrawProb*100)).Style(s.Width(36), s.FontSize(9.5), s.FontWeight(s.Semibold), s.Font(theme.UIFontMono), s.TextColor(psctEffColor), s.Shrink(0))
 			} else {
-				ui.Text("—").Style(s.Width(34), s.FontSize(9.5), s.TextColor(theme.TextDim), s.Shrink(0))
+				ui.Text("—").Style(s.Width(36), s.FontSize(9.5), s.TextColor(theme.TextDim), s.Shrink(0))
 			}
 		}
 	})

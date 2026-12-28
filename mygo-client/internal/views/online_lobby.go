@@ -148,7 +148,9 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								}
 								ui.Text(heading).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 								if lb.IsMatch {
-									ui.Text(dc.App.Tf("lobby.match_score_fmt", st.PlayerNames[0], lb.MatchScore[0], lb.MatchScore[1], st.PlayerNames[1])).Style(
+									p0 := dc.App.DisplayPlayerName(st.PlayerNames[0], false)
+									p1 := dc.App.DisplayPlayerName(st.PlayerNames[1], true)
+									ui.Text(dc.App.Tf("lobby.match_score_fmt", p0, lb.MatchScore[0], lb.MatchScore[1], p1)).Style(
 										s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk),
 									)
 								}
@@ -559,7 +561,7 @@ func (dc *DuelController) renderSideDeckOverlay() {
 				})
 			}
 
-			ui.ScrollView().Style(s.Width(s.Fill), s.Height(500)).Children(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(520)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 					dc.renderSideSection(dc.App.T("deck.main_deck"), deck.Main, func(idx int, code uint32) {
 						deck.RemoveAt("main", idx)
@@ -590,17 +592,31 @@ func (dc *DuelController) renderSideDeckOverlay() {
 }
 
 func (dc *DuelController) renderSideSection(title string, ids []uint32, onSwap func(idx int, code uint32)) {
+	db := dc.App.GetDB()
+	lang := dc.App.SetLanguage.Get()
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 		ui.Text(fmt.Sprintf("%s (%d)", title, len(ids))).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
 			for i, id := range ids {
 				idx := i
 				code := id
-				ui.Box().Style(
+				tip := fmt.Sprintf("Card #%d — click to swap", code)
+				if db != nil {
+					if c := db.Cards[code]; c != nil {
+						if dn := c.DisplayName(lang); dn != "" {
+							tip = dn + " — click to swap"
+						}
+					}
+				}
+				ui.Box().Tooltip(tip).Style(
 					s.Width(54), s.Height(78), s.Radius(4), s.Overflow(s.Clip),
 					s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 					s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(theme.ColorAccent)),
-				).OnClick(func() {
+				).OnHover(func(in bool) {
+					if in {
+						dc.SelectedCard.Set(&duel.FieldCard{Code: code})
+					}
+				}).OnClick(func() {
 					dc.SelectedCard.Set(&duel.FieldCard{Code: code})
 					onSwap(idx, code)
 				}).Children(func() {
@@ -793,13 +809,13 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 
 				// Right: Live Card Search to add legal replacements
 				searchW := s.Width(320)
-				searchH := s.Height(520)
+				searchH := s.MaxHeight(520)
 				if compact {
 					searchW = s.Width(s.Fill)
 					searchH = s.Height(220)
 				}
 				ui.Column().Style(
-					searchW, searchH, s.Shrink(0),
+					searchW, searchH, s.Grow(1), s.MinHeight(0), s.Shrink(0),
 					s.Background(theme.ColorCanvas),
 					s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 					s.Radius(6), s.Padding(theme.Sp2), s.Gap(theme.Sp2),

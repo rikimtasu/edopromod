@@ -142,7 +142,15 @@ func (dc *DuelController) renderArenaPhase(st *duel.DuelState, grid duelGrid, sc
 				s.Radius(6), s.Background(s.Hex("#0B1624")), s.BorderWidth(2, 1, 1, 1), s.BorderColor(accent.Alpha(0.70)),
 				s.Shadow(s.BoxShadow{Y: 3, Blur: 12, Color: accent.Alpha(0.22)})).Children(func() {
 				if !grid.compact {
-					ui.Text(dc.App.Tf("duel.turn_fmt", max(1, st.Turn))).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(accent))
+					turnTxt := dc.App.Tf("duel.turn_fmt", max(1, st.Turn))
+					if width >= 104 {
+						if st.TurnPlayer == 0 {
+							turnTxt = "YOU · " + turnTxt
+						} else {
+							turnTxt = "OPP · " + turnTxt
+						}
+					}
+					ui.Text(turnTxt).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(accent), s.SingleLine(true))
 				}
 				ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 					display := label

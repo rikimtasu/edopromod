@@ -323,8 +323,8 @@ func logKindBadge(kind duel.LogKind, text string, summonMethod string) (string, 
 
 // renderDuelLPGraph renders a live & post-duel GPU line chart of both players' LP plus a turn-by-turn delta timeline.
 func (dc *DuelController) renderDuelLPGraph(st *duel.DuelState) {
-	colP0 := s.Hex("#3FA982")
-	colP1 := s.Hex("#E06666")
+	colP0 := theme.StatusEmerald
+	colP1 := theme.DuelCrimson
 	history := st.LPHistory
 	if len(history) == 0 {
 		history = []duel.LPSnapshot{{Turn: st.Turn, Phase: st.PhaseLabel(), LP0: st.LP[0], LP1: st.LP[1], Note: "Start"}}
@@ -340,8 +340,10 @@ func (dc *DuelController) renderDuelLPGraph(st *duel.DuelState) {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Shrink(0)).Children(func() {
 			d0 := st.LP[0] - startLP
 			d1 := st.LP[1] - startLP
-			ui.Text(fmt.Sprintf("%s: %d (%+d)", st.PlayerNames[0], st.LP[0], d0)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(colP0), s.SingleLine(true))
-			ui.Text(fmt.Sprintf("%s: %d (%+d)", st.PlayerNames[1], st.LP[1], d1)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(colP1), s.SingleLine(true))
+			p0Name := dc.App.DisplayPlayerName(st.PlayerNames[0], false)
+			p1Name := dc.App.DisplayPlayerName(st.PlayerNames[1], true)
+			ui.Text(fmt.Sprintf("%s: %d (%+d)", p0Name, st.LP[0], d0)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(colP0), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("%s: %d (%+d)", p1Name, st.LP[1], d1)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(colP1), s.SingleLine(true))
 		})
 
 		// GPU Line Chart

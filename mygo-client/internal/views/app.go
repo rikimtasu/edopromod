@@ -117,6 +117,7 @@ type App struct {
 	RoomFiltersOpen   *ui.Signal[bool]
 	roomRequest       uint64
 	cancelRooms       context.CancelFunc
+	roomCache         map[string]cachedRoomList
 	CustomRoomPass    *ui.Signal[string]
 	ShowStartedRoom   *ui.Signal[bool]
 	ShowLockedRoom    *ui.Signal[bool]
@@ -1267,7 +1268,19 @@ func (a *App) StartAsync() {
 		defer cancel()
 		probed := data.ProbeServers(ctx, a.Servers.Get())
 		a.uiDo(func() {
-			a.Servers.Set(probed)
+			// Merge probed ping/status by server key so concurrent edits or per-server refreshes aren't clobbered.
+			cur := append([]data.ServerConfig(nil), a.Servers.Get()...)
+			byKey := make(map[string]data.ServerConfig, len(probed))
+			for _, p := range probed {
+				byKey[p.ProbeAddress()+"|"+p.Name] = p
+			}
+			for i := range cur {
+				if p, ok := byKey[cur[i].ProbeAddress()+"|"+cur[i].Name]; ok {
+					cur[i].Online = p.Online
+					cur[i].PingMs = p.PingMs
+				}
+			}
+			a.Servers.Set(cur)
 		})
 	}()
 }
@@ -1857,6 +1870,12 @@ func (a *App) refreshSelectedServer() {
 	}()
 }
 
+type cachedRoomList struct {
+	rooms     []data.RoomInfo
+	source    string
+	fetchedAt time.Time
+}
+
 func (a *App) RefreshRooms() {
 	// Only the newest request owns the displayed rooms, including when the
 	// user switches back to the original server before a response arrives.
@@ -1865,13 +1884,28 @@ func (a *App) RefreshRooms() {
 	if a.cancelRooms != nil {
 		a.cancelRooms()
 	}
-	a.Rooms.Set(nil)
 	a.RoomError.Set("")
-	a.RoomSource.Set("")
 	srv, ok := a.selectedServerConfig()
 	if !ok {
+		a.Rooms.Set(nil)
+		a.RoomSource.Set("")
 		a.RoomsLoading.Set(false)
 		return
+	}
+	// Stale-while-revalidate: immediately display cached rooms (up to 15s old) when switching
+	// servers while refreshing in the background, eliminating blank-list flicker.
+	cacheKey := fmt.Sprintf("%s|%s:%d", srv.Name, srv.RoomAddress, srv.RoomListPort)
+	if a.roomCache != nil {
+		if entry, hit := a.roomCache[cacheKey]; hit && time.Since(entry.fetchedAt) < 15*time.Second {
+			a.Rooms.Set(entry.rooms)
+			a.RoomSource.Set(entry.source)
+		} else {
+			a.Rooms.Set(nil)
+			a.RoomSource.Set("")
+		}
+	} else {
+		a.Rooms.Set(nil)
+		a.RoomSource.Set("")
 	}
 	a.RoomsLoading.Set(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -1889,6 +1923,14 @@ func (a *App) RefreshRooms() {
 			if err != nil {
 				a.RoomError.Set(err.Error())
 				return
+			}
+			if a.roomCache == nil {
+				a.roomCache = make(map[string]cachedRoomList, 8)
+			}
+			a.roomCache[cacheKey] = cachedRoomList{
+				rooms:     rooms,
+				source:    source,
+				fetchedAt: time.Now(),
 			}
 			a.RoomSource.Set(source)
 			a.Rooms.Set(rooms)
@@ -2675,29 +2717,49 @@ func (a *App) renderSyncBanner() {
 	})
 }
 
+func toastSemanticColor(msg string) s.Color {
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "fail") || strings.Contains(low, "error") || strings.Contains(low, "disconnect") ||
+		strings.Contains(low, "invalid") || strings.Contains(low, "reject") || strings.Contains(low, "offline") ||
+		strings.Contains(low, "cannot") || strings.Contains(low, "unable"):
+		return theme.DuelCrimson
+	case strings.Contains(low, "saved") || strings.Contains(low, "copied") || strings.Contains(low, "updated") ||
+		strings.Contains(low, "installed") || strings.Contains(low, "restored") || strings.Contains(low, "complete") ||
+		strings.Contains(low, "exported") || strings.Contains(low, "ready"):
+		return theme.StatusEmerald
+	default:
+		return theme.ColorAccent
+	}
+}
+
 func (a *App) renderToast() {
 	ui.Dynamic(func() {
 		msg := a.ToastMsg.Get()
 		if msg == "" {
 			return
 		}
+		col := toastSemanticColor(msg)
 		ui.Box().PassThrough(true).Style(
 			s.Position(s.Absolute),
 			s.Top(64),
 			s.Right(theme.Sp4),
 		).Children(func() {
-			ui.Box().Style(
+			ui.Row().Style(
 				s.Background(theme.ColorSurface),
 				s.BorderWidth(1),
-				s.BorderColor(theme.ColorAccent),
-				s.Radius(6),
+				s.BorderColor(col),
+				s.Radius(7),
 				s.Padding(theme.Sp2, theme.Sp3),
-				s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.55)}),
+				s.Align(s.Center),
+				s.Gap(8),
+				s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.58)}),
 				s.Enter(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
 				s.Exit(s.Opacity(0), s.Y(-6), s.Scale(0.96)),
 				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
 			).Children(func() {
-				ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent))
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(col), s.Shrink(0))
+				ui.Text(msg).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(col))
 			})
 		})
 	})

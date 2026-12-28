@@ -73,14 +73,16 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(12), s.MaxWidth(s.Fill), s.Shrink(0)).Children(func() {
+				p0Name := dc.App.DisplayPlayerName(sum.Players[0].Name, false)
+				p1Name := dc.App.DisplayPlayerName(sum.Players[1].Name, true)
 				ui.Column().Style(s.Align(s.End), s.Gap(2)).Children(func() {
-					ui.Text(sum.Players[0].Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
-					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#3FA982")))
+					ui.Text(p0Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[0].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(theme.StatusEmerald))
 				})
 				ui.Text("vs").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
 				ui.Column().Style(s.Align(s.Start), s.Gap(2)).Children(func() {
-					ui.Text(sum.Players[1].Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
-					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(s.Hex("#E06666")))
+					ui.Text(p1Name).Style(s.MaxWidth(112), s.SingleLine(true), s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.InkSecondary))
+					ui.Text(fmt.Sprintf("%d LP", sum.Players[1].FinalLP)).Style(s.FontSize(24), s.FontWeight(s.Bold), s.Font(theme.UIFontMono), s.TextColor(theme.DuelCrimson))
 				})
 			})
 		})

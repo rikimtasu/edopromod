@@ -397,8 +397,20 @@ type DuelState struct {
 	IsSrvPro         bool
 	SrvProVersion    uint16
 	NetRTTMs         int    // latest smoothed online round-trip latency in ms (0 = unknown)
+	NetJitterMs      int    // latest RFC 3550 smoothed network jitter in ms
+	NetQuality       string // "good", "fair", "poor", "stalled", or ""
 	NetTransport     string // "TCP", "WS", or "WSS"
+	NetStalled       bool   // true when the online link stopped responding past stall threshold
+	NetStallSec      int    // seconds since last server packet while stalled
 	Disconnected     bool   // true when the online connection dropped or failed
+	DisconnectReason string // classified reason ("timeout", "heartbeat", "server_closed", "auth", "network", etc.)
+	CanAutoReconnect bool   // true when the disconnect is transient and safe for bounded auto-reconnect
+	Reconnecting     bool   // true while auto-reconnect backoff is in progress
+	ReconnectAttempt int    // 1-based current reconnect attempt
+	ReconnectMax     int    // max auto-reconnect attempts
+	BotThinking      bool   // true while local CPU/EDOPBot is actively computing a move
+	BotThinkLabel    string // human-readable CPU status label (e.g. "EDOPBot is thinking...")
+	BotLastMs        int    // most recent CPU sidecar response latency in ms
 
 	LP            [2]int
 	StartLP       int

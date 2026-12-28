@@ -1171,12 +1171,24 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 		if a.HandTestStartFilter != nil {
 			filterQ = strings.ToLower(strings.TrimSpace(a.HandTestStartFilter.Get()))
 		}
+		db := a.GetDB()
+		lang := a.SetLanguage.Get()
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(gridMaxH)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4)).Children(func() {
 				for _, g := range groups {
 					item := g
-					if filterQ != "" && a.DB != nil {
-						if c := a.DB.Cards[item.code]; c == nil || !strings.Contains(strings.ToLower(c.Name), filterQ) {
+					cardTip := fmt.Sprintf("Card #%d", item.code)
+					if db != nil {
+						if c := db.Cards[item.code]; c != nil {
+							dn := c.DisplayName(lang)
+							if dn == "" {
+								dn = c.Name
+							}
+							cardTip = dn
+							if filterQ != "" && !strings.Contains(strings.ToLower(c.Name), filterQ) && !strings.Contains(strings.ToLower(dn), filterQ) {
+								continue
+							}
+						} else if filterQ != "" {
 							continue
 						}
 					}
@@ -1186,7 +1198,7 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 					if picked > 0 {
 						borderCol = theme.ColorAccent
 					}
-					ui.Box().Style(
+					ui.Box().Tooltip(cardTip).Style(
 						s.Width(36), s.Height(52), s.Radius(3), s.Overflow(s.Clip),
 						s.BorderWidth(1.2), s.BorderColor(borderCol),
 						s.Direction(s.Stacked),

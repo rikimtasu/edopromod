@@ -378,24 +378,26 @@ func HostMasterRuleFlags(rule string) (uint64, uint32) {
 		compatMR4 uint64 = 0x26800
 		compatMR3 uint64 = 0x20800
 	)
-	switch strings.TrimSpace(rule) {
-	case "TCG MR5":
+	switch strings.ToLower(strings.TrimSpace(rule)) {
+	case "tcg mr5":
 		return compatMR5 | duelTCGSegocNonPublic, 0
-	case "MR4":
+	case "mr5", "master rule 5":
+		return compatMR5, 0
+	case "mr4", "master rule 4":
 		return compatMR4, 0
-	case "MR3":
+	case "mr3", "master rule 3":
 		return compatMR3, duelModeMR3Forb
-	case "MR2":
+	case "mr2", "master rule 2":
 		return duelModeMR2, duelModeMR2Forb
-	case "MR1":
+	case "mr1", "master rule 1":
 		return duelModeMR1, duelModeMR1Forb
-	case "Edison":
+	case "edison":
 		return duelModeMR1 | duelTCGSegocNonPublic, duelModeMR1Forb
-	case "GOAT":
+	case "goat":
 		return duelModeGOAT, duelModeMR1Forb
-	case "Speed":
+	case "speed":
 		return duelModeSpeed, 0
-	case "Rush":
+	case "rush":
 		return duelModeRush, 0
 	default:
 		return compatMR5, 0
@@ -691,7 +693,25 @@ func defaultServers() []ServerConfig {
 	}
 }
 
-// ProbeServers concurrently checks TCP latency to all servers with a 2.5s timeout.
+// sharedRoomHTTPClient reuses pooled TCP/TLS/HTTP2 connections across room refreshes and matchmaking.
+var sharedRoomHTTPClient = &http.Client{
+	Timeout: 5 * time.Second,
+	Transport: &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   3 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   3 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+	},
+}
+
+// ProbeServers concurrently checks TCP latency to all servers with a 2.5s timeout,
+// pre-resolving DNS separately so PingMs reflects true network RTT rather than cold DNS lookup.
 func ProbeServers(ctx context.Context, servers []ServerConfig) []ServerConfig {
 	out := make([]ServerConfig, len(servers))
 	copy(out, servers)
@@ -701,9 +721,26 @@ func ProbeServers(ctx context.Context, servers []ServerConfig) []ServerConfig {
 		go func(idx int) {
 			defer wg.Done()
 			addr := out[idx].ProbeAddress()
+			dialTarget := addr
+			if host, port, err := net.SplitHostPort(addr); err == nil && net.ParseIP(host) == nil {
+				resolveCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+				ips, rerr := net.DefaultResolver.LookupIPAddr(resolveCtx, host)
+				cancel()
+				if rerr == nil && len(ips) > 0 {
+					// Prefer IPv4 when available to match typical YGOPro server bindings.
+					picked := ips[0].IP
+					for _, ip := range ips {
+						if ip.IP.To4() != nil {
+							picked = ip.IP
+							break
+						}
+					}
+					dialTarget = net.JoinHostPort(picked.String(), port)
+				}
+			}
 			start := time.Now()
 			d := net.Dialer{Timeout: 2500 * time.Millisecond}
-			conn, err := d.DialContext(ctx, "tcp", addr)
+			conn, err := d.DialContext(ctx, "tcp", dialTarget)
 			if err != nil {
 				out[idx].Online = false
 				out[idx].PingMs = -1
@@ -711,7 +748,11 @@ func ProbeServers(ctx context.Context, servers []ServerConfig) []ServerConfig {
 			}
 			conn.Close()
 			out[idx].Online = true
-			out[idx].PingMs = int(time.Since(start).Milliseconds())
+			ms := int(time.Since(start).Milliseconds())
+			if ms < 1 {
+				ms = 1
+			}
+			out[idx].PingMs = ms
 		}(i)
 	}
 	wg.Wait()
@@ -971,8 +1012,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err == nil {
 			req.Header.Set("User-Agent", "EDOProMod-MyGo/1.0")
-			client := &http.Client{Timeout: 5 * time.Second}
-			if resp, rerr := client.Do(req); rerr == nil {
+			if resp, rerr := sharedRoomHTTPClient.Do(req); rerr == nil {
 				defer resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					if body, berr := io.ReadAll(io.LimitReader(resp.Body, 4<<20)); berr == nil {
@@ -1015,8 +1055,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	}
 	req.Header.Set("User-Agent", "EDOProMod-MyGo/1.0")
 
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := sharedRoomHTTPClient.Do(req)
 	if err != nil {
 		if srv.IsSrvPro() {
 			return PresetsForServer(srv), "Quick-Join Fallback (HTTP unreachable)", nil

@@ -2,7 +2,9 @@ package duel
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -128,9 +130,15 @@ type NetClient struct {
 	closed         bool
 	errOnce        sync.Once
 	lobbyDirty     atomic.Bool
+	isSpectator    atomic.Bool
+	inDuel         atomic.Bool
+	startTime      time.Time
 	rttMs          atomic.Int64
-	lastRecvAt     atomic.Int64
+	jitterMs       atomic.Int64
+	lastRecvMono   atomic.Int64
 	pendingProbeAt atomic.Int64
+	stalled        atomic.Bool
+	stallTimeout   time.Duration // optional override for tests (defaults to 12s pending / 45s idle)
 
 	OnStatus       func(status string)
 	OnChat         func(sender, text string)
@@ -144,6 +152,8 @@ type NetClient struct {
 	OnPlayerJoin   func()
 	OnServerReplay func(payload []byte)
 	OnRTT          func(rttMs int, transport string)
+	OnNetHealth    func(rttMs, jitterMs int, quality, transport string)
+	OnStall        func(stalled bool, stallSec int)
 }
 
 // RTTMs returns the latest smoothed round-trip latency estimate in milliseconds (0 if unknown).
@@ -154,12 +164,81 @@ func (c *NetClient) RTTMs() int {
 	return int(c.rttMs.Load())
 }
 
+// JitterMs returns the latest RFC 3550 smoothed jitter estimate in milliseconds.
+func (c *NetClient) JitterMs() int {
+	if c == nil {
+		return 0
+	}
+	return int(c.jitterMs.Load())
+}
+
+// NetQuality classifies connection quality from RTT (ms) and stall state.
+func NetQuality(rttMs int, stalled bool) string {
+	if stalled {
+		return "stalled"
+	}
+	if rttMs <= 0 {
+		return ""
+	}
+	switch {
+	case rttMs < 80:
+		return "good"
+	case rttMs < 170:
+		return "fair"
+	default:
+		return "poor"
+	}
+}
+
+// ClassifyNetError categorizes a network error into a machine reason, clean human message,
+// and whether automatic bounded reconnect is appropriate.
+func ClassifyNetError(err error) (reason, human string, canAutoReconnect bool) {
+	if err == nil {
+		return "", "", false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "server_closed", "Server closed the connection", true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout", "Connection timed out", true
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "password") || strings.Contains(low, "version") || strings.Contains(low, "rejected") || strings.Contains(low, "upgrade rejected"):
+		return "auth", err.Error(), false
+	case strings.Contains(low, "outbound network queue full"):
+		return "queue_overflow", "Outbound network queue saturated", true
+	case strings.Contains(low, "protocol desync") || strings.Contains(low, "text frame"):
+		return "protocol", err.Error(), false
+	case strings.Contains(low, "reset") || strings.Contains(low, "broken pipe") || strings.Contains(low, "aborted") || strings.Contains(low, "forcibly closed"):
+		return "network_reset", "Connection reset by network", true
+	case strings.Contains(low, "timeout") || strings.Contains(low, "deadline"):
+		return "timeout", "Connection timed out", true
+	case strings.Contains(low, "closed"):
+		return "server_closed", "Connection closed", true
+	default:
+		return "network", err.Error(), true
+	}
+}
+
 // Transport returns "TCP", "WS", or "WSS".
 func (c *NetClient) Transport() string {
 	if c == nil || c.transport == "" {
 		return "TCP"
 	}
 	return c.transport
+}
+
+func (c *NetClient) monoNow() int64 {
+	if c.startTime.IsZero() {
+		return time.Now().UnixNano()
+	}
+	d := time.Since(c.startTime).Nanoseconds()
+	if d <= 0 {
+		return 1
+	}
+	return d
 }
 
 func (c *NetClient) recordRTT(d time.Duration) {
@@ -172,13 +251,27 @@ func (c *NetClient) recordRTT(d time.Duration) {
 	}
 	prev := c.rttMs.Load()
 	next := sample
+	prevJitter := c.jitterMs.Load()
+	nextJitter := prevJitter
 	if prev > 0 {
-		// Smooth jitter with a 75/25 EWMA while reacting quickly to spikes.
+		// Smooth RTT with 75/25 EWMA and RFC 3550 jitter: J += (|D| - J) / 16.
+		delta := absInt64(sample - prev)
 		next = (prev*3 + sample + 2) / 4
+		nextJitter = prevJitter + (delta-prevJitter)/4
+		if nextJitter < 0 {
+			nextJitter = 0
+		}
 	}
 	c.rttMs.Store(next)
-	if c.OnRTT != nil && (prev == 0 || absInt64(next-prev) >= 2) {
-		c.OnRTT(int(next), c.Transport())
+	c.jitterMs.Store(nextJitter)
+	changed := prev == 0 || absInt64(next-prev) >= 2 || absInt64(nextJitter-prevJitter) >= 2
+	if changed {
+		if c.OnRTT != nil {
+			c.OnRTT(int(next), c.Transport())
+		}
+		if c.OnNetHealth != nil {
+			c.OnNetHealth(int(next), int(nextJitter), NetQuality(int(next), c.stalled.Load()), c.Transport())
+		}
 	}
 }
 
@@ -201,10 +294,17 @@ func (c *NetClient) reportConnError(err error) {
 }
 
 func (c *NetClient) Connect() error {
+	return c.ConnectContext(context.Background())
+}
+
+func (c *NetClient) ConnectContext(ctx context.Context) error {
 	var (
 		conn net.Conn
 		err  error
 	)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	dialStart := time.Now()
 	if wsTarget := resolveWebSocketTarget(c.WSURL, c.Host, c.Port); wsTarget != "" {
 		if strings.HasPrefix(strings.ToLower(wsTarget), "wss://") {
@@ -212,12 +312,12 @@ func (c *NetClient) Connect() error {
 		} else {
 			c.transport = "WS"
 		}
-		conn, err = dialWebSocket(wsTarget, 8*time.Second)
+		conn, err = dialWebSocketContext(ctx, wsTarget, 8*time.Second)
 	} else {
 		c.transport = "TCP"
 		addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 		dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
-		conn, err = dialer.Dial("tcp", addr)
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 		if err == nil {
 			configureTCPConn(conn)
 		}
@@ -232,56 +332,83 @@ func (c *NetClient) Connect() error {
 	if ws, ok := conn.(*wsConn); ok {
 		ws.SetOnRTT(c.recordRTT)
 	}
+	c.startTime = time.Now()
 	c.lobbyDirty.Store(true)
-	c.lastRecvAt.Store(time.Now().UnixNano())
+	c.lastRecvMono.Store(c.monoNow())
 	c.sendMu.Lock()
+	if c.closed {
+		c.sendMu.Unlock()
+		_ = conn.Close()
+		return fmt.Errorf("connection closed")
+	}
 	c.conn = conn
 	c.sendMu.Unlock()
 	c.recordRTT(dialRTT)
 
-	// 1. Send CTOS_PLAYER_INFO (40 bytes UTF-16LE nickname)
-	nameBuf := encodeUTF16Fixed(c.Name, 20)
-	if err := c.sendPacket(CTOSPlayerInfo, nameBuf); err != nil {
+	failHandshake := func(herr error) error {
+		c.sendMu.Lock()
+		c.conn = nil
+		c.closed = true
+		c.sendMu.Unlock()
 		_ = conn.Close()
-		return err
+		return herr
 	}
 
+	// Build PlayerInfo + CreateGame/JoinGame frames and coalesce them into a single write on TCP
+	// so the initial handshake completes in 1 TCP segment instead of 2.
+	nameBuf := encodeUTF16Fixed(c.Name, 20)
+	infoFrame, err := buildPacketFrame(CTOSPlayerInfo, nameBuf)
+	if err != nil {
+		return failHandshake(err)
+	}
+
+	var secondFrame []byte
 	if c.CreateRoom != nil && !c.IsSrvPro {
 		payload := encodeCreateGamePayload(c.Name, c.Pass, *c.CreateRoom)
-		if err := c.sendPacket(CTOSCreateGame, payload); err != nil {
-			_ = conn.Close()
-			return err
+		secondFrame, err = buildPacketFrame(CTOSCreateGame, payload)
+	} else {
+		// On SrvPro servers, room creation is encoded into the CTOS_JOIN_GAME password string (e.g. M,OO#pass).
+		joinPass := c.Pass
+		if c.CreateRoom != nil && c.IsSrvPro {
+			joinPass = encodeSrvProCreateRoomPass(c.Pass, *c.CreateRoom)
 		}
-		c.startLoops()
-		return nil
+		passBuf := encodeUTF16Fixed(joinPass, 20)
+		var join []byte
+		if c.IsSrvPro {
+			if c.SrvProVersion == 0 {
+				c.SrvProVersion = SrvProClientVersion
+			}
+			join = make([]byte, 48)
+			binary.LittleEndian.PutUint16(join[0:2], c.SrvProVersion)
+			binary.LittleEndian.PutUint32(join[4:8], c.GameID)
+			copy(join[8:48], passBuf)
+		} else {
+			join = make([]byte, 52)
+			binary.LittleEndian.PutUint16(join[0:2], EDOProProVersion)
+			binary.LittleEndian.PutUint32(join[4:8], c.GameID)
+			copy(join[8:48], passBuf)
+			binary.LittleEndian.PutUint32(join[48:52], EDOProClientVersion)
+		}
+		secondFrame, err = buildPacketFrame(CTOSJoinGame, join)
+	}
+	if err != nil {
+		return failHandshake(err)
 	}
 
-	// 2. Send CTOS_JOIN_GAME (48 bytes for SrvPro, 52 bytes with gameid + ClientVersion for EDOPro).
-	// On SrvPro servers, room creation is encoded into the CTOS_JOIN_GAME password string (e.g. M,OO#pass).
-	joinPass := c.Pass
-	if c.CreateRoom != nil && c.IsSrvPro {
-		joinPass = encodeSrvProCreateRoomPass(c.Pass, *c.CreateRoom)
-	}
-	passBuf := encodeUTF16Fixed(joinPass, 20)
-	var join []byte
-	if c.IsSrvPro {
-		if c.SrvProVersion == 0 {
-			c.SrvProVersion = SrvProClientVersion
+	if c.transport == "TCP" {
+		combined := make([]byte, 0, len(infoFrame)+len(secondFrame))
+		combined = append(combined, infoFrame...)
+		combined = append(combined, secondFrame...)
+		if err := c.writeRawFrame(conn, combined, false); err != nil {
+			return failHandshake(err)
 		}
-		join = make([]byte, 48)
-		binary.LittleEndian.PutUint16(join[0:2], c.SrvProVersion)
-		binary.LittleEndian.PutUint32(join[4:8], c.GameID)
-		copy(join[8:48], passBuf)
 	} else {
-		join = make([]byte, 52)
-		binary.LittleEndian.PutUint16(join[0:2], EDOProProVersion)
-		binary.LittleEndian.PutUint32(join[4:8], c.GameID)
-		copy(join[8:48], passBuf)
-		binary.LittleEndian.PutUint32(join[48:52], EDOProClientVersion)
-	}
-	if err := c.sendPacket(CTOSJoinGame, join); err != nil {
-		_ = conn.Close()
-		return err
+		if err := c.writeRawFrame(conn, infoFrame, false); err != nil {
+			return failHandshake(err)
+		}
+		if err := c.writeRawFrame(conn, secondFrame, false); err != nil {
+			return failHandshake(err)
+		}
 	}
 
 	c.startLoops()
@@ -298,6 +425,7 @@ func (c *NetClient) startLoops() {
 		c.sendCh = make(chan queuedPacket, 128)
 		c.writeStop = make(chan struct{})
 		go c.writeLoop(c.sendCh, c.writeStop)
+		go c.healthLoop(c.writeStop)
 	}
 	c.sendMu.Unlock()
 	go c.readLoop()
@@ -448,9 +576,9 @@ func parseRoomInt(value string, fallback, max int) int {
 	return parsed
 }
 
-func (c *NetClient) SendDeck(d *data.Deck) error {
+func (c *NetClient) buildDeckPayload(d *data.Deck) ([]byte, error) {
 	if d == nil {
-		return nil
+		return nil, nil
 	}
 	if c.IsSrvPro && c.DB != nil {
 		const cardTypeSkill uint32 = 0x8000000
@@ -460,7 +588,7 @@ func (c *NetClient) SendDeck(d *data.Deck) error {
 				if c.OnStatus != nil {
 					c.OnStatus(msg)
 				}
-				return fmt.Errorf("%s", msg)
+				return nil, fmt.Errorf("%s", msg)
 			}
 		}
 	}
@@ -483,28 +611,52 @@ func (c *NetClient) SendDeck(d *data.Deck) error {
 		binary.LittleEndian.PutUint32(buf[off:off+4], id)
 		off += 4
 	}
+	return buf, nil
+}
+
+func (c *NetClient) SendDeck(d *data.Deck) error {
+	buf, err := c.buildDeckPayload(d)
+	if err != nil || buf == nil {
+		return err
+	}
 	return c.sendPacket(CTOSUpdateDeck, buf)
 }
 
+func (c *NetClient) SendDeckAsync(d *data.Deck) error {
+	buf, err := c.buildDeckPayload(d)
+	if err != nil || buf == nil {
+		return err
+	}
+	return c.enqueuePacket(CTOSUpdateDeck, buf, true)
+}
+
 func (c *NetClient) SendReady() error            { return c.sendPacket(CTOSHSReady, nil) }
+func (c *NetClient) SendReadyAsync() error       { return c.enqueuePacket(CTOSHSReady, nil, false) }
 func (c *NetClient) SendNotReady() error         { return c.sendPacket(CTOSHSNotReady, nil) }
+func (c *NetClient) SendNotReadyAsync() error    { return c.enqueuePacket(CTOSHSNotReady, nil, false) }
 func (c *NetClient) SendStart() error            { return c.sendPacket(CTOSHSStart, nil) }
+func (c *NetClient) SendStartAsync() error       { return c.enqueuePacket(CTOSHSStart, nil, false) }
 func (c *NetClient) SendToDuelist() error        { return c.sendPacket(CTOSHSToDuelist, nil) }
+func (c *NetClient) SendToDuelistAsync() error   { return c.enqueuePacket(CTOSHSToDuelist, nil, false) }
 func (c *NetClient) SendToObserver() error       { return c.sendPacket(CTOSHSToObserver, nil) }
+func (c *NetClient) SendToObserverAsync() error  { return c.enqueuePacket(CTOSHSToObserver, nil, false) }
 func (c *NetClient) SendKick(slot uint8) error   { return c.sendPacket(CTOSHSKick, []byte{slot}) }
+func (c *NetClient) SendKickAsync(slot uint8) error {
+	return c.enqueuePacket(CTOSHSKick, []byte{slot}, false)
+}
 func (c *NetClient) SendTimeConfirm() error      { return c.sendPacket(CTOSTimeConfirm, nil) }
 func (c *NetClient) SendSurrender() error        { return c.sendPacket(CTOSSurrender, nil) }
 func (c *NetClient) SendTimeConfirmAsync() error { return c.enqueuePacket(CTOSTimeConfirm, nil, false) }
 func (c *NetClient) SendSurrenderAsync() error   { return c.enqueuePacket(CTOSSurrender, nil, false) }
 func (c *NetClient) SendHandResultAsync(hand uint8) error {
-	return c.enqueuePacket(CTOSHandResult, []byte{hand}, true)
+	return c.enqueuePacket(CTOSHandResult, []byte{hand}, false)
 }
 func (c *NetClient) SendTPResultAsync(goFirst bool) error {
 	v := uint8(0)
 	if goFirst {
 		v = 1
 	}
-	return c.enqueuePacket(CTOSTPResult, []byte{v}, true)
+	return c.enqueuePacket(CTOSTPResult, []byte{v}, false)
 }
 func (c *NetClient) SendResponseAsync(resp []byte) error {
 	return c.enqueuePacket(CTOSResponse, resp, true)
@@ -583,6 +735,15 @@ func (c *NetClient) Close() {
 		close(stop)
 	}
 	if conn != nil {
+		// Best-effort CTOS_LEAVE_GAME if no writer is currently stalled so servers free the room seat immediately.
+		if c.writeMu.TryLock() {
+			if leaveFrame, err := buildPacketFrame(CTOSLeaveGame, nil); err == nil {
+				_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+				_, _ = conn.Write(leaveFrame)
+				_ = conn.SetWriteDeadline(time.Time{})
+			}
+			c.writeMu.Unlock()
+		}
 		_ = conn.Close()
 	}
 }
@@ -610,7 +771,7 @@ func (c *NetClient) writeRawFrame(conn net.Conn, frame []byte, probeRTT bool) er
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if probeRTT && c.transport == "TCP" {
-		c.pendingProbeAt.Store(time.Now().UnixNano())
+		c.pendingProbeAt.Store(c.monoNow())
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err := conn.Write(frame)
@@ -618,31 +779,163 @@ func (c *NetClient) writeRawFrame(conn net.Conn, frame []byte, probeRTT bool) er
 	return err
 }
 
+func (c *NetClient) failWriterAndDrain(ch <-chan queuedPacket, err error, conn net.Conn) {
+	c.sendMu.Lock()
+	wasClosed := c.closed
+	c.closed = true
+	stop := c.writeStop
+	c.writeStop = nil
+	c.sendMu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+	// Drain any packets already queued in sendCh so synchronous sendPacket callers never deadlock.
+	for {
+		select {
+		case rem := <-ch:
+			if rem.done != nil {
+				rem.done <- err
+			}
+		default:
+			if !wasClosed {
+				c.reportConnError(fmt.Errorf("send failed: %w", err))
+			}
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return
+		}
+	}
+}
+
 func (c *NetClient) writeLoop(ch <-chan queuedPacket, stop <-chan struct{}) {
+	const maxBatch = 16
+	batch := make([]queuedPacket, 0, maxBatch)
+	var coalesceBuf []byte
 	for {
 		select {
 		case <-stop:
 			return
-		case pkt := <-ch:
+		case first := <-ch:
+			batch = append(batch[:0], first)
+			// Coalesce any immediately ready queued frames into a single write syscall on TCP
+			// (e.g., SendDeck + SendReady go out in one TCP segment instead of two).
+			if c.transport == "TCP" {
+				for len(batch) < maxBatch {
+					select {
+					case next := <-ch:
+						batch = append(batch, next)
+					default:
+						goto flushBatch
+					}
+				}
+			}
+		flushBatch:
 			c.sendMu.Lock()
 			closed := c.closed
 			conn := c.conn
 			c.sendMu.Unlock()
+
 			var err error
 			if closed || conn == nil {
 				err = fmt.Errorf("connection closed")
+			} else if len(batch) == 1 {
+				err = c.writeRawFrame(conn, batch[0].frame, batch[0].probeRTT)
 			} else {
-				err = c.writeRawFrame(conn, pkt.frame, pkt.probeRTT)
-			}
-			if pkt.done != nil {
-				pkt.done <- err
-			}
-			if err != nil && !c.isClosed() {
-				c.reportConnError(fmt.Errorf("send failed: %w", err))
-				if conn != nil {
-					_ = conn.Close()
+				totalLen := 0
+				probeAny := false
+				for _, p := range batch {
+					totalLen += len(p.frame)
+					if p.probeRTT {
+						probeAny = true
+					}
 				}
+				if cap(coalesceBuf) < totalLen {
+					coalesceBuf = make([]byte, 0, totalLen)
+				}
+				coalesceBuf = coalesceBuf[:0]
+				for _, p := range batch {
+					coalesceBuf = append(coalesceBuf, p.frame...)
+				}
+				err = c.writeRawFrame(conn, coalesceBuf, probeAny)
+			}
+			for _, p := range batch {
+				if p.done != nil {
+					p.done <- err
+				}
+			}
+			if err != nil {
+				c.failWriterAndDrain(ch, err, conn)
 				return
+			}
+		}
+	}
+}
+
+// healthLoop monitors monotonic receive activity and detects stalled responses (>12s pending ack)
+// or dead silent active-duel links (>45s silence) so the UI can warn the user promptly.
+func (c *NetClient) healthLoop(stop <-chan struct{}) {
+	pendingLimit := 12 * time.Second
+	idleDuelLimit := 45 * time.Second
+	tickPeriod := time.Second
+	if c.stallTimeout > 0 {
+		pendingLimit = c.stallTimeout
+		idleDuelLimit = c.stallTimeout
+		if c.stallTimeout < tickPeriod {
+			tickPeriod = c.stallTimeout / 3
+			if tickPeriod < 20*time.Millisecond {
+				tickPeriod = 20 * time.Millisecond
+			}
+		}
+	}
+	ticker := time.NewTicker(tickPeriod)
+	defer ticker.Stop()
+	lastReportedSec := -1
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			if c.isClosed() {
+				return
+			}
+			nowMono := c.monoNow()
+			lastRecv := c.lastRecvMono.Load()
+			sinceRecv := time.Duration(nowMono - lastRecv)
+			probeAt := c.pendingProbeAt.Load()
+
+			isStalled := false
+			stallDur := time.Duration(0)
+			if probeAt > 0 && time.Duration(nowMono-probeAt) >= pendingLimit && sinceRecv >= pendingLimit {
+				isStalled = true
+				stallDur = time.Duration(nowMono - probeAt)
+			} else if c.inDuel.Load() && sinceRecv >= idleDuelLimit {
+				isStalled = true
+				stallDur = sinceRecv
+			}
+			if isStalled {
+				sec := int(stallDur.Seconds())
+				if sec < 1 {
+					sec = 1
+				}
+				wasStalled := c.stalled.Swap(true)
+				if !wasStalled || sec != lastReportedSec {
+					lastReportedSec = sec
+					if c.OnStall != nil {
+						c.OnStall(true, sec)
+					}
+					if c.OnNetHealth != nil {
+						c.OnNetHealth(c.RTTMs(), c.JitterMs(), "stalled", c.Transport())
+					}
+				}
+			} else if c.stalled.Swap(false) {
+				lastReportedSec = -1
+				if c.OnStall != nil {
+					c.OnStall(false, 0)
+				}
+				if c.OnNetHealth != nil {
+					c.OnNetHealth(c.RTTMs(), c.JitterMs(), NetQuality(c.RTTMs(), false), c.Transport())
+				}
 			}
 		}
 	}
@@ -650,7 +943,7 @@ func (c *NetClient) writeLoop(ch <-chan queuedPacket, stop <-chan struct{}) {
 
 func shouldProbeRTT(proto uint8) bool {
 	switch proto {
-	case CTOSResponse, CTOSUpdateDeck, CTOSHSReady, CTOSHandResult, CTOSTPResult:
+	case CTOSResponse, CTOSUpdateDeck:
 		return true
 	default:
 		return false
@@ -745,6 +1038,7 @@ func (c *NetClient) readLoop() {
 		reader = bufio.NewReaderSize(conn, 16*1024)
 	}
 	var hdr [2]byte
+	zeroFrames := 0
 	for {
 		if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 			c.reportConnError(err)
@@ -752,17 +1046,31 @@ func (c *NetClient) readLoop() {
 		}
 		sz := int(binary.LittleEndian.Uint16(hdr[:]))
 		if sz <= 0 || sz > 65535 {
+			zeroFrames++
+			if zeroFrames > 16 {
+				c.reportConnError(fmt.Errorf("protocol desync: received %d consecutive empty frames", zeroFrames))
+				return
+			}
 			continue
 		}
+		zeroFrames = 0
 		body := make([]byte, sz)
 		if _, err := io.ReadFull(reader, body); err != nil {
 			c.reportConnError(err)
 			return
 		}
-		nowNs := time.Now().UnixNano()
-		c.lastRecvAt.Store(nowNs)
-		if probeNs := c.pendingProbeAt.Swap(0); probeNs > 0 {
-			if rtt := time.Duration(nowNs - probeNs); rtt > 0 && rtt < 2*time.Second {
+		nowMono := c.monoNow()
+		c.lastRecvMono.Store(nowMono)
+		if c.stalled.Swap(false) {
+			if c.OnStall != nil {
+				c.OnStall(false, 0)
+			}
+			if c.OnNetHealth != nil {
+				c.OnNetHealth(c.RTTMs(), c.JitterMs(), NetQuality(c.RTTMs(), false), c.Transport())
+			}
+		}
+		if probeMono := c.pendingProbeAt.Swap(0); probeMono > 0 {
+			if rtt := time.Duration(nowMono - probeMono); rtt > 0 && rtt < 1500*time.Millisecond {
 				c.recordRTT(rtt)
 			}
 		}
@@ -826,16 +1134,21 @@ func (c *NetClient) readLoop() {
 			if c.OnStatus != nil {
 				c.OnStatus("Joined room — waiting in lobby")
 			}
-			c.sendMu.Lock()
-			deck := c.Deck
-			c.sendMu.Unlock()
-			_ = c.SendDeck(deck)
+			if !c.isSpectator.Load() {
+				c.sendMu.Lock()
+				deck := c.Deck
+				c.sendMu.Unlock()
+				if deck != nil {
+					_ = c.SendDeckAsync(deck)
+				}
+			}
 
 		case STOCTypeChange:
 			if len(payload) >= 1 {
 				t := payload[0]
 				slot := int(t & 0x0f)
 				isHost := (t>>4)&0x0f != 0
+				c.isSpectator.Store(slot == 7)
 				c.updateLobby(func(ls *LobbyState) {
 					ls.SelfSlot = slot
 					ls.IsHost = isHost
@@ -961,7 +1274,7 @@ func (c *NetClient) readLoop() {
 			if c.OnSelectHand != nil {
 				c.OnSelectHand()
 			} else {
-				_ = c.SendHandResult(RandomRPS())
+				_ = c.SendHandResultAsync(RandomRPS())
 			}
 			if c.OnStatus != nil {
 				c.OnStatus("Rock-Paper-Scissors...")
@@ -982,7 +1295,7 @@ func (c *NetClient) readLoop() {
 			if c.OnSelectTP != nil {
 				c.OnSelectTP()
 			} else {
-				_ = c.SendTPResult(true)
+				_ = c.SendTPResultAsync(true)
 			}
 			if c.OnStatus != nil {
 				c.OnStatus("Choose turn order...")
@@ -1003,9 +1316,14 @@ func (c *NetClient) readLoop() {
 				player := binary.LittleEndian.Uint16(payload[0:2])
 				txt := decodeUTF16Z(payload[2:])
 				if txt != "" {
-					sender := fmt.Sprintf("P%d", player)
-					if player >= 0x10 {
+					var sender string
+					switch {
+					case player == 7:
+						sender = "Observer"
+					case player >= 8:
 						sender = "System"
+					default:
+						sender = fmt.Sprintf("P%d", player)
 					}
 					c.emitChat(sender, txt)
 				}
@@ -1022,6 +1340,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCDuelStart:
+			c.inDuel.Store(true)
 			c.lobbyDirty.Store(false)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
@@ -1075,6 +1394,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCDuelEnd:
+			c.inDuel.Store(false)
 			c.updateLobby(func(ls *LobbyState) {
 				ls.InLobby = false
 				ls.SideDecking = false
@@ -1088,7 +1408,7 @@ func (c *NetClient) readLoop() {
 				c.OnStatus("Match finished.")
 			}
 
-		case STOCNewReplay:
+		case STOCReplay, STOCNewReplay:
 			if c.OnServerReplay != nil {
 				c.OnServerReplay(append([]byte(nil), payload...))
 			}

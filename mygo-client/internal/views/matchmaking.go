@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
@@ -289,6 +290,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 
 		var fallbackEDO *data.ServerConfig
 		var fallbackSrvPro *data.ServerConfig
+		var edoCandidates []data.ServerConfig
 		reqCopy := req
 
 		for i := range candidates {
@@ -298,8 +300,8 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 			srv := candidates[i]
 			if srv.IsSrvPro() {
 				// If user explicitly chose this SrvPro server, or if it's 233 (native random queue)
-				// and ranks first, join its queue directly; otherwise keep as fallback while checking EDOPro rooms.
-				if req.ServerName != data.MatchServerAny || (srv.RoomCodeProfile() == "ygo233" && fallbackEDO == nil) {
+				// and ranks first with no EDOPro ahead, join its queue directly; otherwise keep as fallback.
+				if req.ServerName != data.MatchServerAny || (srv.RoomCodeProfile() == "ygo233" && fallbackEDO == nil && len(edoCandidates) == 0) {
 					pw := data.BuildSrvProQueuePassword(srv, req)
 					setStatus(a.Tf("qm.status_joining_queue", srv.Name, srv.PingMs))
 					a.uiDo(func() {
@@ -330,21 +332,51 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 				continue
 			}
 
-			// EDOPro server: scan open waiting rooms first for an instant match.
 			if fallbackEDO == nil {
 				cp := srv
 				fallbackEDO = &cp
 			}
-			setStatus(a.Tf("qm.status_scanning", srv.Name, srv.PingMs))
+			edoCandidates = append(edoCandidates, srv)
+		}
+
+		// Scan all eligible EDOPro servers in parallel (bounded 3.5s cap) instead of serially,
+		// cutting multi-server Quick Match scan latency from up to 13s down to ~1 RTT.
+		if len(edoCandidates) > 0 && stillActive() {
+			setStatus(a.Tf("qm.status_scanning", edoCandidates[0].Name, edoCandidates[0].PingMs))
 			db := a.GetDBForProfile(duel.ServerCore(false).DBProfile())
-			fetchCtx, fetchCancel := context.WithTimeout(ctx, 4500*time.Millisecond)
-			rooms, _, err := data.FetchRooms(fetchCtx, srv, db)
-			fetchCancel()
-			if err != nil || !stillActive() {
-				continue
+			scanCtx, scanCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			type scanResult struct {
+				idx  int
+				srv  data.ServerConfig
+				room data.RoomInfo
+				ok   bool
 			}
-			if bestRoom, ok := data.PickBestWaitingRoom(rooms, req); ok {
-				setStatus(a.Tf("qm.status_found_room", srv.Name, srv.PingMs))
+			results := make([]scanResult, len(edoCandidates))
+			var wg sync.WaitGroup
+			for i, srv := range edoCandidates {
+				wg.Add(1)
+				go func(idx int, s data.ServerConfig) {
+					defer wg.Done()
+					rooms, _, err := data.FetchRooms(scanCtx, s, db)
+					if err != nil {
+						return
+					}
+					if bestRoom, ok := data.PickBestWaitingRoom(rooms, req); ok {
+						results[idx] = scanResult{idx: idx, srv: s, room: bestRoom, ok: true}
+					}
+				}(i, srv)
+			}
+			wg.Wait()
+			scanCancel()
+			if !stillActive() {
+				return
+			}
+			// candidates are already sorted by lowest ping / priority; pick the best matching room.
+			for _, res := range results {
+				if !res.ok {
+					continue
+				}
+				setStatus(a.Tf("qm.status_found_room", res.srv.Name, res.srv.PingMs))
 				a.uiDo(func() {
 					if a.quickMatchSeq != seq {
 						return
@@ -353,10 +385,10 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 					a.QuickMatchStatus.Set("")
 					a.LaunchDuel(DuelLaunchConfig{
 						Mode:       "online",
-						Title:      fmt.Sprintf("%s · %s", srv.Name, bestRoom.Mode),
-						Host:       srv.ConnectHost(),
-						Port:       srv.DuelPort,
-						GameID:     bestRoom.NumericID,
+						Title:      fmt.Sprintf("%s · %s", res.srv.Name, res.room.Mode),
+						Host:       res.srv.ConnectHost(),
+						Port:       res.srv.DuelPort,
+						GameID:     res.room.NumericID,
 						Pass:       "",
 						IsSrvPro:   false,
 						QuickMatch: &reqCopy,

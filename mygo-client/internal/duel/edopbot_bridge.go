@@ -469,6 +469,7 @@ type BotBridge struct {
 	mu        sync.Mutex
 	listener  net.Listener
 	conn      net.Conn
+	br        *bufio.Reader
 	cmd       *exec.Cmd
 	job       *sidecarJob
 	closed    bool
@@ -476,6 +477,7 @@ type BotBridge struct {
 	respCh    chan []byte
 	onLog     func(string)
 	responses atomic.Uint64
+	zoneCache map[uint16][]byte
 
 	BotName    string
 	BotDeck    *data.Deck
@@ -578,13 +580,14 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 	job := attachProcessToKillJob(cmd.Process.Pid)
 
 	b := &BotBridge{
-		listener: ln,
-		cmd:      cmd,
-		job:      job,
-		doneCh:   make(chan struct{}),
-		respCh:   make(chan []byte, 8),
-		onLog:    cfg.OnLog,
-		BotName:  "EDOPBot",
+		listener:  ln,
+		cmd:       cmd,
+		job:       job,
+		doneCh:    make(chan struct{}),
+		respCh:    make(chan []byte, 8),
+		onLog:     cfg.OnLog,
+		zoneCache: make(map[uint16][]byte, 12),
+		BotName:   "EDOPBot",
 	}
 
 	go func() {
@@ -622,31 +625,37 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		}
 		return nil, fmt.Errorf("edopbot did not connect: %w", err)
 	}
+	configureTCPConn(conn)
 	b.conn = conn
+	b.br = bufio.NewReaderSize(conn, 16*1024)
 
 	if err := b.performHandshake(ctx, cfg, pass); err != nil {
 		b.Close()
 		return nil, err
 	}
 
-	go b.readLoop(conn)
+	go b.readLoop(b.br)
 	return b, nil
 }
 
 // NewBotBridgeFromConn attaches a BotBridge to an existing net.Conn and runs the handshake (used by tests).
 func NewBotBridgeFromConn(ctx context.Context, conn net.Conn, cfg BotBridgeConfig, expectedPass string) (*BotBridge, error) {
+	configureTCPConn(conn)
+	br := bufio.NewReaderSize(conn, 16*1024)
 	b := &BotBridge{
-		conn:    conn,
-		doneCh:  make(chan struct{}),
-		respCh:  make(chan []byte, 8),
-		onLog:   cfg.OnLog,
-		BotName: "EDOPBot",
+		conn:      conn,
+		br:        br,
+		doneCh:    make(chan struct{}),
+		respCh:    make(chan []byte, 8),
+		onLog:     cfg.OnLog,
+		zoneCache: make(map[uint16][]byte, 12),
+		BotName:   "EDOPBot",
 	}
 	if err := b.performHandshake(ctx, cfg, expectedPass); err != nil {
 		b.Close()
 		return nil, err
 	}
-	go b.readLoop(conn)
+	go b.readLoop(br)
 	return b, nil
 }
 
@@ -686,10 +695,11 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 	}
 	defer b.conn.SetDeadline(time.Time{})
 
+	reader := b.reader()
 	joined := false
 	ready := false
 	for !ready {
-		proto, payload, err := readFrame(b.conn)
+		proto, payload, err := readFrame(reader)
 		if err != nil {
 			return fmt.Errorf("edopbot handshake read failed: %w", err)
 		}
@@ -767,7 +777,7 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 
 	botHand := uint8(1)
 	for {
-		proto, payload, err := readFrame(b.conn)
+		proto, payload, err := readFrame(reader)
 		if err != nil {
 			return fmt.Errorf("edopbot RPS read failed: %w", err)
 		}
@@ -813,7 +823,7 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 		}
 		botChoseFirst := true
 		for {
-			proto, payload, err := readFrame(b.conn)
+			proto, payload, err := readFrame(reader)
 			if err != nil {
 				return fmt.Errorf("edopbot TP read failed: %w", err)
 			}
@@ -844,10 +854,17 @@ func (b *BotBridge) sendPlayerEnter(name string, pos uint8) error {
 	return b.sendFrame(STOCHSPlayerEnter, buf)
 }
 
-func (b *BotBridge) readLoop(conn net.Conn) {
+func (b *BotBridge) reader() io.Reader {
+	if b.br != nil {
+		return b.br
+	}
+	return b.conn
+}
+
+func (b *BotBridge) readLoop(r io.Reader) {
 	defer close(b.doneCh)
 	for {
-		proto, payload, err := readFrame(conn)
+		proto, payload, err := readFrame(r)
 		if err != nil {
 			return
 		}
@@ -873,6 +890,11 @@ func (b *BotBridge) readLoop(conn net.Conn) {
 
 // SendStartMsg sends the 18-byte MSG_START packet to edopbot with its assigned team perspective.
 func (b *BotBridge) SendStartMsg(startLP uint32, deck0, extra0, deck1, extra1 uint16) error {
+	b.mu.Lock()
+	if b.zoneCache != nil {
+		clear(b.zoneCache)
+	}
+	b.mu.Unlock()
 	return b.SendGameMsg(MsgStart, startPayload(b.BotTeam, false, 0, startLP, deck0, extra0, deck1, extra1))
 }
 
@@ -884,11 +906,24 @@ func (b *BotBridge) SendGameMsg(msgType uint8, payload []byte) error {
 	return b.sendFrame(STOCGameMsg, body)
 }
 
-// SendUpdateData sends MSG_UPDATE_DATA with raw OCG_DuelQueryLocation bytes.
+// SendUpdateData sends MSG_UPDATE_DATA with raw OCG_DuelQueryLocation bytes,
+// skipping redundant loopback writes when the exact zone payload is unchanged.
 func (b *BotBridge) SendUpdateData(player, loc uint8, rawQuery []byte) error {
 	if len(rawQuery) == 0 {
 		return nil
 	}
+	key := (uint16(player) << 8) | uint16(loc)
+	b.mu.Lock()
+	if b.zoneCache == nil {
+		b.zoneCache = make(map[uint16][]byte, 12)
+	}
+	if prev, ok := b.zoneCache[key]; ok && bytes.Equal(prev, rawQuery) {
+		b.mu.Unlock()
+		return nil
+	}
+	b.zoneCache[key] = append(b.zoneCache[key][:0], rawQuery...)
+	b.mu.Unlock()
+
 	body := make([]byte, 3+len(rawQuery))
 	body[0] = MsgUpdateData
 	body[1] = player
@@ -916,6 +951,12 @@ func (b *BotBridge) DrainResponses() {
 
 // WaitResponse waits for edopbot's next CTOS_RESPONSE packet up to timeout.
 func (b *BotBridge) WaitResponse(timeout time.Duration) ([]byte, error) {
+	return b.WaitResponseWithStop(timeout, nil)
+}
+
+// WaitResponseWithStop waits for edopbot's next CTOS_RESPONSE packet up to timeout,
+// returning immediately if stopCh is closed (e.g. when the user exits Solo mid-think).
+func (b *BotBridge) WaitResponseWithStop(timeout time.Duration, stopCh <-chan struct{}) ([]byte, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
@@ -926,6 +967,8 @@ func (b *BotBridge) WaitResponse(timeout time.Duration) ([]byte, error) {
 		return resp, nil
 	case <-b.doneCh:
 		return nil, fmt.Errorf("edopbot disconnected")
+	case <-stopCh:
+		return nil, fmt.Errorf("session stopped")
 	case <-timer.C:
 		return nil, fmt.Errorf("edopbot response timed out after %v", timeout)
 	}

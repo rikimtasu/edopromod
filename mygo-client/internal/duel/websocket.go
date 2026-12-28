@@ -2,6 +2,7 @@ package duel
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/tls"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	randv2 "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -47,6 +49,7 @@ type wsConn struct {
 	raw     net.Conn
 	br      *bufio.Reader
 	writeMu sync.Mutex
+	maskRNG *randv2.ChaCha8 // fast CSPRNG-seeded per-conn mask generator (avoids per-packet crypto/rand syscall)
 
 	readMu  sync.Mutex
 	pending []byte
@@ -54,6 +57,8 @@ type wsConn struct {
 	closeOnce    sync.Once
 	closed       atomic.Bool
 	stopPing     chan struct{}
+	pongCh       chan struct{}
+	startTime    time.Time // monotonic anchor for immune-to-NTP RTT & heartbeat timeouts
 	lastActivity atomic.Int64
 	rttNs        atomic.Int64
 	onRTTMu      sync.RWMutex
@@ -61,6 +66,10 @@ type wsConn struct {
 }
 
 func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
+	return dialWebSocketContext(context.Background(), rawURL, timeout)
+}
+
+func dialWebSocketContext(ctx context.Context, rawURL string, timeout time.Duration) (net.Conn, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return nil, fmt.Errorf("invalid websocket url %q: %w", rawURL, err)
@@ -82,16 +91,27 @@ func dialWebSocket(rawURL string, timeout time.Duration) (net.Conn, error) {
 		}
 	}
 
+	dialCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		dialCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 15 * time.Second}
 	var raw net.Conn
 	if scheme == "wss" {
 		serverName, _, _ := net.SplitHostPort(dialAddr)
-		raw, err = tls.DialWithDialer(dialer, "tcp", dialAddr, &tls.Config{
-			ServerName: serverName,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: serverName,
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		raw, err = tlsDialer.DialContext(dialCtx, "tcp", dialAddr)
 	} else {
-		raw, err = dialer.Dial("tcp", dialAddr)
+		raw, err = dialer.DialContext(dialCtx, "tcp", dialAddr)
 	}
 	if err != nil {
 		return nil, err
@@ -112,13 +132,27 @@ func newWSConn(raw net.Conn, br *bufio.Reader) *wsConn {
 	if br == nil {
 		br = bufio.NewReaderSize(raw, 16*1024)
 	}
+	var seed [32]byte
+	_, _ = rand.Read(seed[:])
+	now := time.Now()
 	ws := &wsConn{
-		raw:      raw,
-		br:       br,
-		stopPing: make(chan struct{}),
+		raw:       raw,
+		br:        br,
+		maskRNG:   randv2.NewChaCha8(seed),
+		stopPing:  make(chan struct{}),
+		pongCh:    make(chan struct{}, 1),
+		startTime: now,
 	}
-	ws.lastActivity.Store(time.Now().UnixNano())
+	ws.lastActivity.Store(1)
 	return ws
+}
+
+func (c *wsConn) monoNow() int64 {
+	d := time.Since(c.startTime).Nanoseconds()
+	if d <= 0 {
+		return 1
+	}
+	return d
 }
 
 func (c *wsConn) SetOnRTT(fn func(time.Duration)) {
@@ -138,7 +172,7 @@ func (c *wsConn) RTT() time.Duration {
 }
 
 // startHeartbeat periodically sends RFC 6455 Ping frames carrying an 8-byte
-// timestamp so we measure live RTT and detect silent NAT/Wi-Fi drops promptly.
+// monotonic timestamp so we measure live RTT and detect silent NAT/Wi-Fi drops promptly.
 func (c *wsConn) startHeartbeat(interval, pongTimeout time.Duration) {
 	if c == nil || c.raw == nil || interval <= 0 || pongTimeout <= 0 {
 		return
@@ -154,7 +188,12 @@ func (c *wsConn) startHeartbeat(interval, pongTimeout time.Duration) {
 				if c.closed.Load() {
 					return
 				}
-				sentAt := time.Now().UnixNano()
+				// Drain stale pong notification before sending a fresh Ping.
+				select {
+				case <-c.pongCh:
+				default:
+				}
+				sentAt := c.monoNow()
 				var payload [8]byte
 				binary.BigEndian.PutUint64(payload[:], uint64(sentAt))
 				if err := c.writeFrame(0x9, payload[:]); err != nil {
@@ -166,6 +205,8 @@ func (c *wsConn) startHeartbeat(interval, pongTimeout time.Duration) {
 				case <-c.stopPing:
 					timer.Stop()
 					return
+				case <-c.pongCh:
+					timer.Stop()
 				case <-timer.C:
 					if c.closed.Load() {
 						return
@@ -208,7 +249,8 @@ func performWSClientHandshake(raw net.Conn, u *url.URL, timeout time.Duration) (
 		return nil, fmt.Errorf("websocket handshake write failed: %w", err)
 	}
 
-	br := bufio.NewReader(raw)
+	// Use 16 KiB read buffer so combo bursts avoid tiny kernel recv syscalls.
+	br := bufio.NewReaderSize(raw, 16*1024)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
 	if err != nil {
 		return nil, fmt.Errorf("websocket handshake response failed: %w", err)
@@ -239,6 +281,9 @@ func (c *wsConn) Read(p []byte) (int, error) {
 	}
 	n := copy(p, c.pending)
 	c.pending = c.pending[n:]
+	if len(c.pending) == 0 {
+		c.pending = nil // Release backing slice once drained.
+	}
 	return n, nil
 }
 
@@ -287,21 +332,31 @@ func (c *wsConn) readNextDataFrame() ([]byte, error) {
 			}
 		}
 
-		c.lastActivity.Store(time.Now().UnixNano())
+		nowMono := c.monoNow()
+		c.lastActivity.Store(nowMono)
 
 		switch opcode {
-		case 0x0, 0x1, 0x2: // Continuation, Text, or Binary data frame
+		case 0x0, 0x2: // Continuation or Binary data frame
 			return payload, nil
+		case 0x1: // Unexpected text frame — fail cleanly rather than corrupting binary framing
+			return nil, fmt.Errorf("websocket received unexpected text frame: %s", strings.TrimSpace(string(payload)))
 		case 0x8: // Close
-			_ = c.writeFrame(0x8, nil)
+			go func() { _ = c.writeFrame(0x8, nil) }()
 			return nil, io.EOF
-		case 0x9: // Ping -> reply Pong
-			_ = c.writeFrame(0xA, payload)
-		case 0xA: // Pong -> measure RTT if timestamp echoed
+		case 0x9: // Ping -> reply Pong off reader path so stalled writes never freeze reads
+			cp := append([]byte(nil), payload...)
+			go func() { _ = c.writeFrame(0xA, cp) }()
+		case 0xA: // Pong -> measure monotonic RTT and wake heartbeat watcher immediately
+			select {
+			case c.pongCh <- struct{}{}:
+			default:
+			}
 			if len(payload) == 8 {
 				sentAt := int64(binary.BigEndian.Uint64(payload))
-				now := time.Now().UnixNano()
-				if rtt := time.Duration(now - sentAt); rtt >= 0 && rtt < 30*time.Second {
+				if rtt := time.Duration(nowMono - sentAt); rtt >= 0 && rtt < 30*time.Second {
+					if rtt == 0 {
+						rtt = time.Millisecond
+					}
 					c.rttNs.Store(int64(rtt))
 					c.onRTTMu.RLock()
 					cb := c.onRTT
@@ -328,34 +383,44 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	if c.raw == nil {
+	if c.raw == nil || c.closed.Load() {
 		return errors.New("websocket connection closed")
 	}
 
 	var maskKey [4]byte
-	if _, err := rand.Read(maskKey[:]); err != nil {
-		return err
+	if c.maskRNG != nil {
+		binary.LittleEndian.PutUint32(maskKey[:], uint32(c.maskRNG.Uint64()))
+	} else {
+		_, _ = rand.Read(maskKey[:])
 	}
 
 	plen := len(payload)
-	hdr := make([]byte, 0, 14)
-	hdr = append(hdr, 0x80|(opcode&0x0F)) // FIN + opcode
+	hdrLen := 2 + 4
+	if plen > 65535 {
+		hdrLen += 8
+	} else if plen > 125 {
+		hdrLen += 2
+	}
+
+	frame := make([]byte, hdrLen+plen)
+	frame[0] = 0x80 | (opcode & 0x0F) // FIN + opcode
+	off := 2
 	switch {
 	case plen <= 125:
-		hdr = append(hdr, 0x80|byte(plen))
+		frame[1] = 0x80 | byte(plen)
 	case plen <= 65535:
-		hdr = append(hdr, 0x80|126)
-		hdr = binary.BigEndian.AppendUint16(hdr, uint16(plen))
+		frame[1] = 0x80 | 126
+		binary.BigEndian.PutUint16(frame[2:4], uint16(plen))
+		off = 4
 	default:
-		hdr = append(hdr, 0x80|127)
-		hdr = binary.BigEndian.AppendUint64(hdr, uint64(plen))
+		frame[1] = 0x80 | 127
+		binary.BigEndian.PutUint64(frame[2:10], uint64(plen))
+		off = 10
 	}
-	hdr = append(hdr, maskKey[:]...)
-
-	frame := make([]byte, len(hdr)+plen)
-	copy(frame, hdr)
+	copy(frame[off:off+4], maskKey[:])
+	off += 4
 	for i := 0; i < plen; i++ {
-		frame[len(hdr)+i] = payload[i] ^ maskKey[i&3]
+		frame[off+i] = payload[i] ^ maskKey[i&3]
 	}
 
 	deadline := 5 * time.Second

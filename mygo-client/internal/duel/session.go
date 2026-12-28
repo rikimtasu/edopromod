@@ -1651,7 +1651,7 @@ func StartOnlineWithDispatch(
 	// Opening RPS precedes MSG_START. Consume the result once, so later
 	// games in a match don't inherit a win from the turn-order prompt.
 	var playedRPS, wonRPS bool
-	gameMsgCh := make(chan queuedGameMsg, 256)
+	gameMsgCh := make(chan queuedGameMsg, 1024)
 	cli := &NetClient{
 		Root:          sess.Root,
 		Host:          host,
@@ -1665,14 +1665,40 @@ func StartOnlineWithDispatch(
 		DB:            db,
 		CreateRoom:    createRoom,
 		OnRTT: func(rttMs int, transport string) {
-			runOnUI(func() {
-				sess.mu.Lock()
+			sess.mu.Lock()
+			st.NetRTTMs = rttMs
+			if transport != "" {
+				st.NetTransport = transport
+			}
+			st.NetQuality = NetQuality(rttMs, st.NetStalled)
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnNetHealth: func(rttMs, jitterMs int, quality, transport string) {
+			sess.mu.Lock()
+			if rttMs > 0 {
 				st.NetRTTMs = rttMs
-				if transport != "" {
-					st.NetTransport = transport
-				}
-				sess.mu.Unlock()
-			})
+			}
+			st.NetJitterMs = jitterMs
+			if quality != "" {
+				st.NetQuality = quality
+			}
+			if transport != "" {
+				st.NetTransport = transport
+			}
+			sess.mu.Unlock()
+			if onChange != nil {
+				onChange()
+			}
+		},
+		OnStall: func(stalled bool, stallSec int) {
+			sess.mu.Lock()
+			st.NetStalled = stalled
+			st.NetStallSec = stallSec
+			st.NetQuality = NetQuality(st.NetRTTMs, stalled)
+			sess.mu.Unlock()
 			if onChange != nil {
 				onChange()
 			}
@@ -1753,15 +1779,13 @@ func StartOnlineWithDispatch(
 			})
 		},
 		OnTimeLimit: func(player uint8, leftSec int) bool {
-			var p int
-			var isObserver bool
-			runOnUI(func() {
-				sess.mu.Lock()
-				p = st.mapPlayer(player)
-				st.TurnTimer[p] = leftSec
-				isObserver = sess.Lobby.SelfSlot == 7
-				sess.mu.Unlock()
-			})
+			// Update timer directly under sess.mu without blocking readLoop on UI dispatch
+			// so CTOSTimeConfirmAsync fires immediately even during heavy UI rendering.
+			sess.mu.Lock()
+			p := st.mapPlayer(player)
+			st.TurnTimer[p] = leftSec
+			isObserver := sess.Lobby.SelfSlot == 7
+			sess.mu.Unlock()
 			if onChange != nil {
 				onChange()
 			}
@@ -1854,13 +1878,18 @@ func StartOnlineWithDispatch(
 			}
 		},
 		OnError: func(err error) {
+			reason, human, canAuto := ClassifyNetError(err)
 			runOnUI(func() {
 				sess.mu.Lock()
-				st.LastBanner = "Disconnected: " + err.Error()
+				st.LastBanner = "Disconnected: " + human
 				sess.disconnected = true
 				st.Disconnected = true
+				st.NetStalled = false
+				st.NetStallSec = 0
+				st.DisconnectReason = reason
+				st.CanAutoReconnect = canAuto
 				sess.Lobby.StatusText = st.LastBanner
-				st.AddLog("Network: " + err.Error())
+				st.AddLog("Network (" + reason + "): " + err.Error())
 				sess.mu.Unlock()
 			})
 			if onChange != nil {
@@ -1919,14 +1948,19 @@ func StartOnlineWithDispatch(
 	}
 	sess.netCli = cli
 	if err := cli.Connect(); err != nil {
-		st.LastBanner = "Connection failed: " + err.Error()
+		reason, human, canAuto := ClassifyNetError(err)
+		st.LastBanner = "Connection failed: " + human
 		sess.disconnected = true
 		st.Disconnected = true
+		st.DisconnectReason = reason
+		st.CanAutoReconnect = canAuto
 		st.AddLog(st.LastBanner)
 		return sess, err
 	}
 	sess.mu.Lock()
 	st.NetRTTMs = cli.RTTMs()
+	st.NetJitterMs = cli.JitterMs()
+	st.NetQuality = NetQuality(st.NetRTTMs, false)
 	st.NetTransport = cli.Transport()
 	sess.mu.Unlock()
 	go sess.runOnlinePresentation(gameMsgCh, runOnUI, &playedRPS, &wonRPS)
@@ -2813,6 +2847,11 @@ func (s *Session) sendBytesLocked(resp []byte) {
 		return
 	}
 	prevKind := s.State.ActivePrompt.Kind
+	if s.native == nil && prevKind == PromptNone {
+		// Prevent duplicate CTOS_RESPONSE packets from rapid double-clicks / hotkeys.
+		s.mu.Unlock()
+		return
+	}
 	if prevKind != PromptNone {
 		s.State.LastPrompt = s.State.ActivePrompt
 	}
@@ -3069,10 +3108,17 @@ func (s *Session) SendRPS(choice uint8) {
 		return
 	}
 	cli := s.netCli
+	prevPrompt := s.State.ActivePrompt
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendHandResultAsync(choice)
+		if err := cli.SendHandResultAsync(choice); err != nil {
+			s.mu.Lock()
+			if !s.closed && s.State.ActivePrompt.Kind == PromptNone {
+				s.State.ActivePrompt = prevPrompt
+			}
+			s.mu.Unlock()
+		}
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -3082,15 +3128,62 @@ func (s *Session) SendRPS(choice uint8) {
 // SendTP sends Go First (true) or Go Second (false) for online STOC_SELECT_TP.
 func (s *Session) SendTP(goFirst bool) {
 	s.mu.Lock()
+	if s.closed || s.State == nil || s.State.ActivePrompt.Kind != PromptSelectTP {
+		s.mu.Unlock()
+		return
+	}
 	cli := s.netCli
+	prevPrompt := s.State.ActivePrompt
 	s.State.ActivePrompt = Prompt{Kind: PromptNone}
 	s.mu.Unlock()
 	if cli != nil {
-		_ = cli.SendTPResultAsync(goFirst)
+		if err := cli.SendTPResultAsync(goFirst); err != nil {
+			s.mu.Lock()
+			if !s.closed && s.State.ActivePrompt.Kind == PromptNone {
+				s.State.ActivePrompt = prevPrompt
+			}
+			s.mu.Unlock()
+		}
 	}
 	if s.onChange != nil {
 		s.onChange()
 	}
+}
+
+// SetOnlineConfig safely updates root and replay auto-save settings after online start.
+func (s *Session) SetOnlineConfig(root string, autoSave bool, autoSaveLimit int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Root = root
+	s.AutoSaveReplay = autoSave
+	s.AutoSaveReplayLimit = autoSaveLimit
+	s.mu.Unlock()
+}
+
+// LobbySnapshot returns a thread-safe value copy of the current LobbyState for UI rendering.
+func (s *Session) LobbySnapshot() LobbyState {
+	if s == nil {
+		return LobbyState{}
+	}
+	s.mu.Lock()
+	ls := s.Lobby
+	s.mu.Unlock()
+	return ls
+}
+
+// ActiveDeckClone returns a thread-safe clone of the session's active deck.
+func (s *Session) ActiveDeckClone() *data.Deck {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ActiveDeck == nil {
+		return nil
+	}
+	return s.ActiveDeck.Clone()
 }
 
 // Lobby helpers for Online Waiting Room & Side Decking.
@@ -3099,7 +3192,7 @@ func (s *Session) SetAutoReady(on bool) {
 	if s == nil {
 		return
 	}
-	var triggerReady bool
+	var triggerReady, triggerStart bool
 	s.mu.Lock()
 	s.AutoReady = on
 	if on && s.Lobby.InLobby && !s.Lobby.WaitingSide && !s.Lobby.SideDecking && s.Lobby.DeckError == "" {
@@ -3108,10 +3201,32 @@ func (s *Session) SetAutoReady(on bool) {
 			s.autoReadySent = true
 			triggerReady = true
 		}
+		if s.Lobby.IsHost && !s.autoStartSent {
+			seated, readyCnt := 0, 0
+			limit := s.Lobby.PlayerCount
+			if limit <= 0 || limit > len(s.Lobby.Players) {
+				limit = 2
+			}
+			for i := 0; i < limit; i++ {
+				if s.Lobby.Players[i] != "" {
+					seated++
+					if s.Lobby.Ready[i] {
+						readyCnt++
+					}
+				}
+			}
+			if seated >= 2 && readyCnt == seated {
+				s.autoStartSent = true
+				triggerStart = true
+			}
+		}
 	}
 	s.mu.Unlock()
 	if triggerReady {
-		go s.LobbySetReady(true)
+		s.LobbySetReady(true)
+	}
+	if triggerStart {
+		s.LobbyStartDuel()
 	}
 }
 
@@ -3130,17 +3245,18 @@ func (s *Session) LobbySetReady(ready bool) {
 	if cli == nil {
 		return
 	}
-	// Must run off the UI thread: SendDeck may invoke OnStatus -> runOnUI and performs network I/O.
-	go func() {
-		if ready {
-			if deck != nil {
-				_ = cli.SendDeck(deck)
+	// Enqueue in strict FIFO order on NetClient's async write queue so rapid Ready/NotReady
+	// clicks never reorder on the wire and never block the UI thread.
+	if ready {
+		if deck != nil {
+			if err := cli.SendDeckAsync(deck); err != nil {
+				return
 			}
-			_ = cli.SendReady()
-		} else {
-			_ = cli.SendNotReady()
 		}
-	}()
+		_ = cli.SendReadyAsync()
+	} else {
+		_ = cli.SendNotReadyAsync()
+	}
 }
 
 func (s *Session) LobbyUpdateDeck(d *data.Deck) {
@@ -3160,8 +3276,16 @@ func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	}
 	s.mu.Unlock()
 	if cli != nil {
-		// Must run off the UI thread: SendDeck may invoke OnStatus -> runOnUI and performs network I/O.
-		go func() { _ = cli.SendDeck(cloned) }()
+		if err := cli.SendDeckAsync(cloned); err != nil && wasSide {
+			// Restore SideDecking state if deck validation or enqueue failed so player isn't stuck on WaitingSide.
+			s.mu.Lock()
+			if !s.closed {
+				s.Lobby.WaitingSide = false
+				s.Lobby.SideDecking = true
+				s.Lobby.DeckError = err.Error()
+			}
+			s.mu.Unlock()
+		}
 	}
 	if s.onChange != nil {
 		s.onChange()
@@ -3232,7 +3356,7 @@ func (s *Session) LobbyStartDuel() {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		go func() { _ = cli.SendStart() }()
+		_ = cli.SendStartAsync()
 	}
 }
 
@@ -3251,7 +3375,7 @@ func (s *Session) LobbyToDuelist() {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		go func() { _ = cli.SendToDuelist() }()
+		_ = cli.SendToDuelistAsync()
 	}
 }
 
@@ -3260,7 +3384,7 @@ func (s *Session) LobbyToObserver() {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		go func() { _ = cli.SendToObserver() }()
+		_ = cli.SendToObserverAsync()
 	}
 }
 
@@ -3269,7 +3393,7 @@ func (s *Session) LobbyKick(slot uint8) {
 	cli := s.netCli
 	s.mu.Unlock()
 	if cli != nil {
-		go func() { _ = cli.SendKick(slot) }()
+		_ = cli.SendKickAsync(slot)
 	}
 }
 
@@ -3442,7 +3566,7 @@ func (s *Session) Close() {
 	s.hostedRoom = nil
 	s.mu.Unlock()
 	if room != nil {
-		room.close()
+		go room.close()
 	}
 	if netCli != nil {
 		go netCli.Close()
@@ -3938,6 +4062,8 @@ func (s *Session) pumpLocal() {
 				stopCh := s.stopCh
 				cb := s.onChange
 				s.native.SyncFromCore(s.State)
+				s.State.BotThinking = true
+				s.State.BotThinkLabel = "EDOPBot is connecting..."
 				s.State.LastBanner = "EDOPBot is connecting..."
 				s.mu.Unlock()
 				if cb != nil {
@@ -3949,6 +4075,8 @@ func (s *Session) pumpLocal() {
 				case <-time.After(15 * time.Second):
 				}
 				s.mu.Lock()
+				s.State.BotThinking = false
+				s.State.BotThinkLabel = ""
 				if s.closed || s.native == nil {
 					s.pumping = false
 					s.mu.Unlock()
@@ -3987,6 +4115,7 @@ func (s *Session) pumpLocal() {
 			} else if activeBridge != nil && !activeBridge.IsClosed() {
 				bridge := activeBridge
 				cb := s.onChange
+				stopCh := s.stopCh
 				waitTimeout := 15 * time.Second
 				if scaled := time.Duration(s.botThinkMs) * 8 * time.Millisecond; scaled > waitTimeout {
 					waitTimeout = scaled
@@ -3995,12 +4124,14 @@ func (s *Session) pumpLocal() {
 					waitTimeout = 35 * time.Second
 				}
 				s.native.SyncFromCore(s.State)
+				s.State.BotThinking = true
+				s.State.BotThinkLabel = thinkLabel
 				s.State.LastBanner = thinkLabel
 				s.mu.Unlock()
 				if cb != nil {
 					cb()
 				}
-				botResp, err := bridge.WaitResponse(waitTimeout)
+				botResp, err := bridge.WaitResponseWithStop(waitTimeout, stopCh)
 				elapsedMs := float64(time.Since(thinkStart).Microseconds()) / 1000.0
 				if err != nil {
 					// Replies have no prompt ID. A late reply after timeout would
@@ -4008,6 +4139,8 @@ func (s *Session) pumpLocal() {
 					bridge.Close()
 				}
 				s.mu.Lock()
+				s.State.BotThinking = false
+				s.State.BotThinkLabel = ""
 				if s.closed || s.native == nil {
 					s.pumping = false
 					s.mu.Unlock()
@@ -4020,6 +4153,7 @@ func (s *Session) pumpLocal() {
 				} else {
 					s.botSidecarResponses++
 					s.botLatenciesMs = append(s.botLatenciesMs, elapsedMs)
+					s.State.BotLastMs = int(elapsedMs + 0.5)
 					resp = botResp
 					fromSidecar = true
 				}
@@ -4128,14 +4262,24 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 			return intResp(7)
 		}
 		myMonsterCount, maxMyATK := botFieldMonsterSummary(st, me)
-		// Priority: Special Summon (non-downgrade) > Activate (starters/extenders) > Normal Summon > Set S/T > Set Monster > Battle Phase (if profitable) > End Phase
+		opp := 1 - (me & 0x1)
+		oppMonsterCount, _ := botFieldMonsterSummary(st, opp)
+		oppSTCount := 0
+		for _, sc := range st.SZone[opp] {
+			if sc != nil {
+				oppSTCount++
+			}
+		}
+		// Priority: Starters/Searchers & strong Special Summons > Activate > Normal Summon > Reposition > Set S/T > Set Monster > Battle Phase > End Phase
 		bestIdx := -1
 		bestCat := -1
 		bestScore := int32(-1)
 		for _, a := range pr.Actions {
 			atk := int32(1000)
+			var card *data.Card
 			if st.DB != nil {
 				if c := st.DB.Cards[a.Code]; c != nil {
+					card = c
 					atk = c.ATK
 				}
 			}
@@ -4148,10 +4292,32 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 					continue
 				}
 				score += 5000
+				if botCardHasSummonValue(st, a.Code) {
+					score += 450
+				}
+				if card != nil && card.IsExtra() && botCardDescHas(card, "negate") {
+					score += 600
+				}
 			case 5: // Activate
 				score += 4800
 				if a.Loc == LocHand || a.Loc == LocGrave {
 					score += 400
+				}
+				if card != nil {
+					// Prioritize starters/searchers/draw spells before committing summons.
+					if botCardDescHas(card, "add 1 ") || botCardDescHas(card, "draw 2") || botCardDescHas(card, "draw 1") {
+						score += 900
+					}
+					if botCardDescHas(card, "special summon") {
+						score += 450
+					}
+					// Don't waste pure backrow removal on empty opponent S/T or pure monster wipes on empty opponent field.
+					if botCardIsBackrowWipe(a.Code) && oppSTCount == 0 {
+						continue
+					}
+					if botCardIsMonsterWipe(a.Code) && oppMonsterCount == 0 {
+						continue
+					}
 				}
 			case 0: // Normal Summon
 				if isKeepInHandHandtrap(a.Code) {
@@ -4271,29 +4437,13 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return intResp(1)
 
 	case PromptSelectPlace:
-		// Pick pr.Min distinct available bits in PlaceMask
+		// Pick pr.Min distinct available bits in PlaceMask using tactical zone priority:
+		// center monster columns / non-Pendulum S/T columns, avoiding known Imperm columns.
 		need := pr.Min
 		if need < 1 {
 			need = 1
 		}
-		mask := pr.PlaceMask
-		var choices []PlaceChoice
-		for len(choices) < need && mask != 0 {
-			bit := bits.TrailingZeros32(mask)
-			mask &^= 1 << uint(bit)
-			con := 0
-			if bit >= 16 {
-				con = 1
-				bit -= 16
-			}
-			loc := LocMZone
-			seq := bit
-			if bit >= 8 {
-				loc = LocSZone
-				seq = bit - 8
-			}
-			choices = append(choices, PlaceChoice{Con: con, Loc: loc, Seq: seq})
-		}
+		choices := pickSmartBotPlaces(st, pr.PlaceMask, need)
 		if len(choices) > 0 {
 			return encodePlaceResponse(st.LocalPlayer, choices)
 		}
@@ -4329,7 +4479,7 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		return encodeUnselectResponse(0, true, st.CompatMode)
 
 	case PromptSelectSum:
-		if optIdxs := solveBotSelectSum(pr); len(optIdxs) > 0 || pr.MustCount > 0 {
+		if optIdxs := solveBotSelectSumSmart(st, pr); len(optIdxs) > 0 || pr.MustCount > 0 {
 			return encodeSumResponse(pr.MustCount, optIdxs, st.CompatMode)
 		}
 		return intResp(0)
@@ -4515,12 +4665,16 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	isOppTurn := st.TurnPlayer == opp
 	topIsOpp := false
 	topLoc := uint32(0)
+	topSeq := 0
+	topNegated := false
 	topMentionsSS := false
 	if n := len(st.ChainStack); n > 0 {
 		top := st.ChainStack[n-1]
 		if top.Con == opp {
 			topIsOpp = true
 			topLoc = top.Loc
+			topSeq = top.Seq
+			topNegated = top.Negated
 			if st.DB != nil {
 				if c := st.DB.Cards[top.Code]; c != nil {
 					low := strings.ToLower(c.DescEN)
@@ -4557,22 +4711,31 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 		}
 	}
 
-	// 2. Reactive negates & disruptions when opponent has a chain link on the stack.
-	if topIsOpp {
+	// 2. Reactive negates & disruptions when opponent has a live (non-negated) chain link on the stack.
+	if topIsOpp && !topNegated {
+		topFieldDisabled := false
+		if topLoc == LocMZone {
+			if fc := st.getCard(opp, LocMZone, topSeq); fc != nil && fc.Disabled {
+				topFieldDisabled = true
+			}
+		}
 		for i, ch := range pr.Cards {
 			switch ch.Code {
 			case 10045474, // Infinite Impermanence
 				97268402: // Effect Veiler
-				// On-field monster negates only stop an opponent's monster activating on the field
-				// (never waste them in response to a GY/Hand/Spell activation onto an idle body).
-				if topLoc == LocMZone && !alreadyChained(ch.Code) {
+				// On-field monster negates only stop an active (non-disabled) opponent monster on the field.
+				if topLoc == LocMZone && !topFieldDisabled && !alreadyChained(ch.Code) {
+					return i
+				}
+			case 24224830: // Called by the Grave
+				// Prioritize banishing opponent's handtrap/GY monster activations.
+				if (topLoc == LocGrave || topLoc == LocHand) && !alreadyChained(ch.Code) {
 					return i
 				}
 			case 14558127, // Ash Blossom & Joyous Spring
 				94145021, // Droll & Lock Bird
 				59438930, // Ghost Ogre & Snow Rabbit
 				73642296, // Ghost Belle & Haunted Mansion
-				24224830, // Called by the Grave
 				65681983, // Crossout Designator
 				40366667, // Dominus Impulse
 				97045737, // Dominus Purge
@@ -4586,7 +4749,7 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 		}
 		// Generic archetype endboard negates & quick disruptions (Baronne, Savage, Apollousa, archetype traps/quick-plays).
 		for i, ch := range pr.Cards {
-			if alreadyChained(ch.Code) || ch.Code == 10045474 || ch.Code == 97268402 {
+			if alreadyChained(ch.Code) || ch.Code == 10045474 || ch.Code == 97268402 || ch.Code == 24224830 {
 				continue
 			}
 			if botCardIsReactiveDisruption(st, ch) {
@@ -4597,12 +4760,24 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 
 	// 3. Proactive turn-wide floodgates / board wipes on opponent's turn (Dimension Shifter, Nibiru).
 	if isOppTurn && st.Phase != PhaseEnd {
+		oppMonCount, oppMaxATK := botFieldMonsterSummary(st, opp)
+		oppTotalATK := int32(0)
+		for _, fc := range st.MZone[opp] {
+			if fc != nil && fc.IsFaceUp() && fc.ATK > 0 {
+				oppTotalATK += fc.ATK
+			}
+		}
 		for i, ch := range pr.Cards {
 			if ch.Code == 91800273 && (st.Phase == PhaseStandby || st.Phase == PhaseMain1) && !alreadyChained(ch.Code) {
 				return i
 			}
-			if ch.Code == 27204311 && !alreadyChained(ch.Code) && (st.Phase == PhaseMain1 || st.Phase == PhaseBattleSt || st.Phase == PhaseBattle) {
-				return i
+			// Nibiru: wait for meaningful board presence (>=2 monsters, >=3000 combined ATK, or Battle transition)
+			// instead of firing prematurely into a single weak body.
+			if ch.Code == 27204311 && !alreadyChained(ch.Code) {
+				if st.Phase == PhaseBattleSt || st.Phase == PhaseBattle ||
+					(st.Phase == PhaseMain1 && (oppMonCount >= 2 || oppTotalATK >= 3000 || oppMaxATK >= 2500)) {
+					return i
+				}
 			}
 		}
 	}
@@ -4726,6 +4901,12 @@ func scoreBotCardChoice(st *DuelState, pr Prompt, ch CardChoice) int {
 		return 15000 - val
 	case selectIntentNegative:
 		if isOpp {
+			// Deprioritize already-negated opponent cards so removal/negates hit live threats.
+			if ch.Loc == LocMZone || ch.Loc == LocSZone {
+				if fc := st.getCard(opp, ch.Loc, ch.Seq); fc != nil && fc.Disabled {
+					val -= 1400
+				}
+			}
 			return 20000 + val
 		}
 		// Forced to affect own card: sacrifice lowest-value card.
@@ -4735,8 +4916,28 @@ func scoreBotCardChoice(st *DuelState, pr Prompt, ch CardChoice) int {
 			// Kaiju / Super Poly / Unchained tribute opponent's threat!
 			return 20000 + val
 		}
-		// Paying own cost: prefer GY/fodder/weakest cards over Extra Deck bosses & handtraps.
-		return 10000 - val
+		// Paying own cost: prefer GY-floating cards and duplicate hand copies over bosses & handtraps.
+		costAdj := 0
+		code := ch.effectiveCode()
+		if st != nil && st.DB != nil && code != 0 {
+			if c := st.DB.Cards[code]; c != nil {
+				if botCardDescHas(c, "if this card is sent to the gy") || botCardDescHas(c, "you can banish this card from your gy") {
+					costAdj += 900
+				}
+			}
+		}
+		if ch.Loc == LocHand && st != nil && code != 0 {
+			dupes := 0
+			for _, hc := range st.Hand[me] {
+				if hc != nil && hc.Code == code {
+					dupes++
+				}
+			}
+			if dupes >= 2 {
+				costAdj += 450
+			}
+		}
+		return 10000 - val + costAdj
 	case selectIntentPositive:
 		if !isOpp {
 			return 20000 + val
@@ -4916,6 +5117,180 @@ func pickLowestBits(avail uint64, count int) uint64 {
 			out |= 1 << bit
 			picked++
 		}
+	}
+	return out
+}
+
+// solveBotSelectSumSmart picks the lowest-cost valid subset of optional cards for MSG_SELECT_SUM
+// (e.g. preferring weak fodder/GY-floaters over Extra Deck bosses when Synchro/Ritual summoning).
+func solveBotSelectSumSmart(st *DuelState, pr Prompt) []int {
+	var optCards []CardChoice
+	for _, ch := range pr.Cards {
+		if !ch.Selected {
+			optCards = append(optCards, ch)
+		}
+	}
+	maxOpt := len(optCards)
+	if maxOpt > 16 {
+		maxOpt = 16
+	}
+	sel := make(map[int]bool, len(optCards))
+	if IsValidSumSelection(pr, sel) {
+		return nil
+	}
+	costPr := pr
+	costPr.Kind = PromptSelectTribute
+	cardCost := make([]int, maxOpt)
+	for i := 0; i < maxOpt; i++ {
+		// Higher scoreBotCardChoice under selectIntentCost = better sacrifice.
+		cardCost[i] = scoreBotCardChoice(st, costPr, optCards[i])
+	}
+
+	var best []int
+	bestScore := -1 << 30
+	bestLen := 1 << 30
+	found := false
+	nodes := 0
+	const maxNodes = 4096
+
+	var chosenOpt []int
+	var dfs func(pos int, curScore int)
+	dfs = func(pos int, curScore int) {
+		nodes++
+		if nodes > maxNodes {
+			return
+		}
+		if pr.SumMode == 0 && pr.Max > 0 && len(chosenOpt) > pr.Max {
+			return
+		}
+		if (pr.SumMode == 1 || len(chosenOpt) >= pr.Min) && len(chosenOpt) > 0 && IsValidSumSelection(pr, sel) {
+			// Prefer fewer materials first, then higher sacrifice score (cheaper fodder).
+			if !found || len(chosenOpt) < bestLen || (len(chosenOpt) == bestLen && curScore > bestScore) {
+				found = true
+				bestLen = len(chosenOpt)
+				bestScore = curScore
+				best = append(best[:0], chosenOpt...)
+			}
+			return
+		}
+		if pos >= maxOpt {
+			return
+		}
+		idx := optCards[pos].Index
+		sel[idx] = true
+		chosenOpt = append(chosenOpt, idx)
+		dfs(pos+1, curScore+cardCost[pos])
+		chosenOpt = chosenOpt[:len(chosenOpt)-1]
+		delete(sel, idx)
+		dfs(pos+1, curScore)
+	}
+	dfs(0, 0)
+	if found {
+		return best
+	}
+	return solveBotSelectSum(pr)
+}
+
+func botCardDescHas(c *data.Card, substr string) bool {
+	if c == nil {
+		return false
+	}
+	low := strings.ToLower(c.DescEN)
+	if low == "" {
+		low = strings.ToLower(c.Desc)
+	}
+	return strings.Contains(low, substr)
+}
+
+func botCardIsBackrowWipe(code uint32) bool {
+	switch code {
+	case 18144506, // Harpie's Feather Duster
+		5318639,  // Mystical Space Typhoon
+		8267140,  // Cosmic Cyclone
+		43898403, // Twin Twisters
+		19613556: // Heavy Storm
+		return true
+	}
+	return false
+}
+
+func botCardIsMonsterWipe(code uint32) bool {
+	switch code {
+	case 12580477, // Raigeki
+		53129443: // Dark Hole
+		return true
+	}
+	return false
+}
+
+// pickSmartBotPlaces selects tactical monster / S&T zones avoiding known Infinite Impermanence
+// columns and preserving Pendulum scale columns (SZone seq 0 and 4) when center columns are free.
+func pickSmartBotPlaces(st *DuelState, placeMask uint32, need int) []PlaceChoice {
+	type cand struct {
+		choice PlaceChoice
+		score  int
+	}
+	var cands []cand
+	mask := placeMask
+	for mask != 0 {
+		bit := bits.TrailingZeros32(mask)
+		mask &^= 1 << uint(bit)
+		con := 0
+		rel := bit
+		if rel >= 16 {
+			con = 1
+			rel -= 16
+		}
+		loc := LocMZone
+		seq := rel
+		if rel >= 8 {
+			loc = LocSZone
+			seq = rel - 8
+		}
+		sc := 100
+		if loc == LocSZone && seq >= 0 && seq < 5 {
+			// Keep Pendulum scale zones (0 and 4) open when middle S/T zones (1, 2, 3) are free.
+			switch seq {
+			case 2:
+				sc += 40
+			case 1, 3:
+				sc += 30
+			default:
+				sc += 5
+			}
+			// Avoid placing Spells/Traps in an Infinite Impermanence negated column.
+			if st != nil {
+				col := seq
+				if con == 1 {
+					col = 4 - seq
+				}
+				if col >= 0 && col < 5 && st.ImpermColumns[col] {
+					sc -= 80
+				}
+			}
+		} else if loc == LocMZone {
+			switch seq {
+			case 2:
+				sc += 35
+			case 1, 3:
+				sc += 25
+			case 5, 6: // EMZ
+				sc += 20
+			default:
+				sc += 10
+			}
+		}
+		cands = append(cands, cand{
+			choice: PlaceChoice{Con: con, Loc: loc, Seq: seq},
+			score:  sc,
+		})
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		return cands[i].score > cands[j].score
+	})
+	out := make([]PlaceChoice, 0, need)
+	for i := 0; i < len(cands) && len(out) < need; i++ {
+		out = append(out, cands[i].choice)
 	}
 	return out
 }
