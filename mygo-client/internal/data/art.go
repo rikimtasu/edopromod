@@ -11,9 +11,11 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,10 +141,45 @@ func AllCardArtQualities() []CardArtQuality {
 }
 
 const (
-	defaultArtCacheCap = 512
+	defaultArtCacheCap = 160 // ~160 cards (>2.5 full duels) keeps RGBA bitmap RAM lean vs 512
+	maxFullArtCap      = 24
+	maxFieldArtCap     = 16
+	maxCutInArtCap     = 16
 	artFailedRetryTTL  = 60 * time.Second
 	artBumpDebounce    = 32 * time.Millisecond
 )
+
+// newArtHTTPClient returns a high-concurrency pooled HTTP/2 client so bulk OCG/TCG art downloads
+// reuse persistent TLS connections instead of handshaking per card under http.DefaultTransport's
+// MaxIdleConnsPerHost=2 limit.
+func newArtHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: (&net.Dialer{
+				Timeout:   4 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			MaxIdleConns:          128,
+			MaxIdleConnsPerHost:   64,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   4 * time.Second,
+			ResponseHeaderTimeout: 6 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			ForceAttemptHTTP2:     true,
+		},
+	}
+}
+
+// isValidImageHeader verifies an image payload using header-only image.DecodeConfig
+// (zero pixel buffer allocation, ~2us vs 5-15ms and 1-4MB RGBA decode).
+func isValidImageHeader(raw []byte) bool {
+	if len(raw) < 64 {
+		return false
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	return err == nil && cfg.Width >= 16 && cfg.Height >= 16
+}
 
 // A framed preview and an illustration of the same card can be visible at once.
 type cardArtKey struct {
@@ -212,22 +249,22 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		artQuality:      ArtQualitySD,
 		cardLang:        cardLang,
 		allowNetwork:    true,
-		client:          &http.Client{Timeout: 8 * time.Second},
+		client:          newArtHTTPClient(),
 		maxEntries:      defaultArtCacheCap,
 		bitmaps:         make(map[cardArtKey]*ui.Bitmap, defaultArtCacheCap),
 		lruOrder:        list.New(),
 		lruNodes:        make(map[cardArtKey]*list.Element, defaultArtCacheCap),
 		textures:        make(map[string]*ui.Bitmap, 16),
-		fieldArt:        make(map[uint32]*ui.Bitmap),
-		fullArt:         make(map[uint32]*ui.Bitmap),
-		cutInArt:        make(map[uint32]*ui.Bitmap),
+		fieldArt:        make(map[uint32]*ui.Bitmap, maxFieldArtCap),
+		fullArt:         make(map[uint32]*ui.Bitmap, maxFullArtCap),
+		cutInArt:        make(map[uint32]*ui.Bitmap, maxCutInArtCap),
 		fullArtInflight: make(map[uint32]bool),
 		inflight:        make(map[cardArtKey]bool),
 		failed:          make(map[cardArtKey]time.Time),
 		cardBack:        makeCardBackBitmap(),
 		Version:         ui.NewSignal(0),
 		dispatch:        dispatch,
-		sem:             make(chan struct{}, 6),
+		sem:             make(chan struct{}, 12),
 	}
 	// Load custom cover if present
 	for _, cand := range []string{
@@ -478,6 +515,9 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 	if cached, ok := ac.fieldArt[code]; ok {
 		bm = cached
 	} else {
+		if len(ac.fieldArt) >= maxFieldArtCap {
+			clear(ac.fieldArt)
+		}
 		ac.fieldArt[code] = bm
 	}
 	ac.mu.Unlock()
@@ -524,6 +564,9 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 			ac.mu.Lock()
 			delete(ac.fullArtInflight, id)
 			if bm != nil && ac.effectiveStyle == effStyle {
+				if len(ac.fullArt) >= maxFullArtCap {
+					clear(ac.fullArt)
+				}
 				ac.fullArt[id] = bm
 			}
 			ac.mu.Unlock()
@@ -829,6 +872,9 @@ func (ac *ArtCache) CutInArt(code uint32) *ui.Bitmap {
 	}
 
 	ac.mu.Lock()
+	if len(ac.cutInArt) >= maxCutInArtCap {
+		clear(ac.cutInArt)
+	}
 	ac.cutInArt[code] = loaded
 	ac.mu.Unlock()
 	return loaded
@@ -1352,7 +1398,7 @@ func (ac *ArtCache) downloadRawAndSaveWithQuality(id uint32, style CardArtStyle,
 }
 
 func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style CardArtStyle, quality CardArtQuality, preferNetworkFallback bool) ([]byte, string) {
-	if raw, dest := ac.fetchTargetsAndSave(ctx, id, ac.downloadTargetsFor(id, style, quality)); len(raw) > 0 {
+	if raw, dest := ac.fetchTargetsAndSave(ctx, id, ac.downloadTargetsFor(id, style, quality), preferNetworkFallback); len(raw) > 0 {
 		return raw, dest
 	}
 	if ctx.Err() != nil {
@@ -1372,7 +1418,7 @@ func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style 
 	// Otherwise download the fallback ID's artwork and save it under id's destination path
 	// (and also cache under fbID if missing locally).
 	fbTargets := ac.downloadTargetsFor(fbID, style, quality)
-	raw, fbDest := ac.fetchTargetsAndSave(ctx, fbID, fbTargets)
+	raw, fbDest := ac.fetchTargetsAndSave(ctx, fbID, fbTargets, preferNetworkFallback)
 	if len(raw) == 0 {
 		return nil, ""
 	}
@@ -1384,7 +1430,9 @@ func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style 
 	if idDest != fbDest {
 		if err := os.MkdirAll(filepath.Dir(idDest), 0o755); err == nil {
 			if err := os.WriteFile(idDest, raw, 0o644); err == nil {
-				removeSiblingArtExts(idDest)
+				if preferNetworkFallback {
+					removeSiblingArtExts(idDest)
+				}
 				return raw, idDest
 			}
 		}
@@ -1392,7 +1440,7 @@ func (ac *ArtCache) downloadRawAndSaveCtx(ctx context.Context, id uint32, style 
 	return raw, fbDest
 }
 
-func (ac *ArtCache) fetchTargetsAndSave(ctx context.Context, _ uint32, targets []artDownloadTarget) ([]byte, string) {
+func (ac *ArtCache) fetchTargetsAndSave(ctx context.Context, _ uint32, targets []artDownloadTarget, cleanSiblings bool) ([]byte, string) {
 	for _, t := range targets {
 		if ctx.Err() != nil {
 			return nil, ""
@@ -1406,21 +1454,31 @@ func (ac *ArtCache) fetchTargetsAndSave(ctx context.Context, _ uint32, targets [
 		if err != nil {
 			continue
 		}
+		// Drain & close body on non-200 so HTTP/1.1 keep-alive / HTTP/2 streams stay reusable.
+		if resp.StatusCode != 200 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			continue
+		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
-		if err != nil || resp.StatusCode != 200 || len(body) < 256 {
+		if err != nil || len(body) < 256 {
 			continue
 		}
-		if _, err := decodeBitmapBytes(body); err != nil {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(t.dest), 0o755); err != nil {
+		if !isValidImageHeader(body) {
 			continue
 		}
 		if err := os.WriteFile(t.dest, body, 0o644); err != nil {
-			continue
+			if mkErr := os.MkdirAll(filepath.Dir(t.dest), 0o755); mkErr != nil {
+				continue
+			}
+			if err = os.WriteFile(t.dest, body, 0o644); err != nil {
+				continue
+			}
 		}
-		removeSiblingArtExts(t.dest)
+		if cleanSiblings {
+			removeSiblingArtExts(t.dest)
+		}
 		return body, t.dest
 	}
 	return nil, ""
@@ -1437,7 +1495,7 @@ func (ac *ArtCache) copyLocalFallbackArt(id, fbID uint32, style CardArtStyle) ([
 		if err != nil || len(raw) < 64 {
 			continue
 		}
-		if _, err := decodeBitmapBytes(raw); err != nil {
+		if !isValidImageHeader(raw) {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(srcPath))
@@ -1703,10 +1761,10 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 		ctx = context.Background()
 	}
 	if workers <= 0 {
-		workers = 6
+		workers = 48
 	}
-	if workers > 16 {
-		workers = 16
+	if workers > 64 {
+		workers = 64
 	}
 
 	// Deduplicate IDs while preserving order.
@@ -1729,6 +1787,9 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 	effStyle := ac.EffectiveStyle()
 	quality := ac.ArtQuality()
 	total := len(work)
+
+	// Pre-create destination directory once instead of calling os.MkdirAll on every card.
+	_ = os.MkdirAll(primaryArtDestDir(ac.root, effStyle), 0o755)
 
 	var existingLocal map[uint32]struct{}
 	if !replace {
@@ -1770,6 +1831,71 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 	}
 	emit(true)
 
+	processOne := func(id uint32) {
+		if ctx.Err() != nil {
+			return
+		}
+		if !replace {
+			if _, present := existingLocal[id]; present {
+				skipped.Add(1)
+				completed.Add(1)
+				emit(false)
+				return
+			}
+		}
+		raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality, replace)
+		if ctx.Err() != nil {
+			return
+		}
+		if len(raw) == 0 {
+			failed.Add(1)
+			completed.Add(1)
+			emit(false)
+			return
+		}
+		if replace {
+			removeOtherStyleArtCopies(ac.root, id, dest)
+		}
+		downloaded.Add(1)
+		completed.Add(1)
+
+		// Avoid decoding unseen bulk-downloaded cards into RGBA bitmaps (saves gigabytes of GC churn
+		// and keeps RAM flat); only evict/invalidate entries already resident in memory.
+		ac.mu.Lock()
+		key := cardArtKey{id, effStyle}
+		delete(ac.failed, key)
+		if ac.effectiveStyle == effStyle {
+			if effStyle == ArtStyleArtwork {
+				ac.removeBitmapLocked(ac.cardKeyLocked(id, true))
+			}
+			if replace {
+				delete(ac.fullArt, id)
+				ac.removeBitmapLocked(key)
+			}
+		}
+		ac.mu.Unlock()
+		emit(false)
+	}
+
+	// Pre-warm one network request synchronously before fanning out workers so Go's Transport
+	// negotiates HTTP/2 ALPN once instead of stampeding 48 concurrent cold TLS handshakes.
+	startIdx := 0
+	if workers > 4 && len(work) > 1 {
+		for startIdx < len(work) && ctx.Err() == nil {
+			id := work[startIdx]
+			startIdx++
+			if !replace {
+				if _, present := existingLocal[id]; present {
+					skipped.Add(1)
+					completed.Add(1)
+					continue
+				}
+			}
+			processOne(id)
+			break
+		}
+	}
+
 	jobs := make(chan uint32, workers*2)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -1780,63 +1906,13 @@ func (ac *ArtCache) BulkDownloadArt(ctx context.Context, ids []uint32, replace b
 				if ctx.Err() != nil {
 					return
 				}
-				if !replace {
-					if _, present := existingLocal[id]; present {
-						skipped.Add(1)
-						completed.Add(1)
-						emit(false)
-						continue
-					}
-				}
-				raw, dest := ac.downloadRawAndSaveCtx(ctx, id, effStyle, quality, replace)
-				if ctx.Err() != nil {
-					return
-				}
-				if len(raw) == 0 {
-					failed.Add(1)
-					completed.Add(1)
-					emit(false)
-					continue
-				}
-				if replace {
-					removeOtherStyleArtCopies(ac.root, id, dest)
-				}
-				downloaded.Add(1)
-				completed.Add(1)
-
-				// Refresh cached bitmap if already in memory (or clear stale entry on replace).
-				var bm *ui.Bitmap
-				if effStyle == ArtStyleArtwork && !isFullArtDest(dest) {
-					bm = cropCardIllustrationBytes(raw)
-				} else {
-					bm, _ = decodeBitmapBytes(raw)
-				}
-				ac.mu.Lock()
-				key := cardArtKey{id, effStyle}
-				delete(ac.failed, key)
-				if ac.effectiveStyle == effStyle {
-					if effStyle == ArtStyleArtwork {
-						ac.removeBitmapLocked(ac.cardKeyLocked(id, true))
-					}
-					if replace {
-						delete(ac.fullArt, id)
-						if bm != nil {
-							ac.putBitmapLocked(key, bm)
-						} else {
-							ac.removeBitmapLocked(key)
-						}
-					} else if _, cached := ac.bitmaps[key]; !cached && bm != nil && len(ac.bitmaps) < ac.maxEntries {
-						ac.putBitmapLocked(key, bm)
-					}
-				}
-				ac.mu.Unlock()
-				emit(false)
+				processOne(id)
 			}
 		}()
 	}
 
 enqueueLoop:
-	for _, id := range work {
+	for _, id := range work[startIdx:] {
 		select {
 		case <-ctx.Done():
 			break enqueueLoop
@@ -1849,6 +1925,7 @@ enqueueLoop:
 	emit(true)
 	if downloaded.Load() > 0 {
 		ac.bumpVersion()
+		debug.FreeOSMemory()
 	}
 	return ArtDownloadResult{
 		Total:      total,

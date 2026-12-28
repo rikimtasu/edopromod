@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -1291,14 +1292,13 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 	if err != nil || db == nil {
 		return
 	}
-	var ydb *data.CardDB
-	if data.HasYGOProProfileDB(a.Root) {
-		ydb, _ = data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
-	}
+	// Keep YGOProDB lazy (loaded on demand by GetDBForProfile when entering a YGOPro/SrvPro duel)
+	// so startup doesn't hold two full 15,000-card databases in RAM simultaneously.
 	a.mu.Lock()
 	a.DB = db
-	a.YGOProDB = ydb
+	a.YGOProDB = nil
 	a.mu.Unlock()
+	debug.FreeOSMemory()
 
 	arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
 	puzzles := data.ListPuzzles(a.Root)
@@ -1599,14 +1599,11 @@ func (a *App) ReloadDBAsync(lang string) {
 		if err != nil || db == nil {
 			return
 		}
-		var ydb *data.CardDB
-		if data.HasYGOProProfileDB(a.Root) {
-			ydb, _ = data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
-		}
 		a.mu.Lock()
 		a.DB = db
-		a.YGOProDB = ydb
+		a.YGOProDB = nil
 		a.mu.Unlock()
+		debug.FreeOSMemory()
 		puzzles := data.ListPuzzles(a.Root)
 		a.uiDo(func() {
 			a.applyLoadedDB(db)

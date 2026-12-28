@@ -18,6 +18,14 @@ import (
 )
 
 func main() {
+	// Keep Go heap and Windows working set lean (comparable to native C++ EDOPro)
+	// unless the user explicitly overrides GOGC / GOMEMLIMIT.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(256 << 20)
+	}
 	root := data.ResolveRuntimeRoot()
 	crashLogPath := filepath.Join(root, "client-crash.log")
 	if info, err := os.Stat(crashLogPath); err == nil && info.Size() > 0 {

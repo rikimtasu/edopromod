@@ -1830,7 +1830,7 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 			}
 		}
 
-		res := a.Art.BulkDownloadArt(ctx, ids, replace, 8, func(p data.ArtDownloadProgress) {
+		res := a.Art.BulkDownloadArt(ctx, ids, replace, 48, func(p data.ArtDownloadProgress) {
 			a.uiDo(func() {
 				if replace {
 					a.ArtDownloadStatus.Set(a.Tf("settings.card_art_progress_replace", p.Completed, p.Total, p.Downloaded, p.Failed))

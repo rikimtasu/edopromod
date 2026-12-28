@@ -685,7 +685,7 @@ func (e *Engine) SFXCount() int {
 	return len(e.sfxFiles)
 }
 
-const maxBGMCacheTracks = 6
+const maxBGMCacheTracks = 2
 
 func (e *Engine) touchBGMCacheLocked(path string) {
 	for i, p := range e.bgmOrder {

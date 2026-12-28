@@ -579,7 +579,9 @@ type CardDB struct {
 	BanlistNames   []string
 	BanlistsByHash map[uint32]*Banlist
 
-	trigramIndex   map[uint32][]uint32 // 3-byte SearchFold trigram -> sorted indices into Sorted
+	searchMu       sync.Mutex
+	trigramOff     map[uint32]uint64   // 3-byte SearchFold trigram -> (offset<<32 | length) into trigramData
+	trigramData    []uint32            // flat pointer-free CSR postings arena (zero per-trigram slice overhead)
 	nameWordIndex  map[string][]uint32 // unique lowercase name word -> sorted indices into Sorted
 	nameWordsByLen map[int][]string    // word length -> deduplicated words across all cards
 	setcodeCards   map[uint16][]*Card  // setcode -> cards in Sorted having that setcode
@@ -1002,22 +1004,16 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		if c.DescEN != "" && c.DescEN != c.Desc {
 			parts = append(parts, c.DescEN)
 		}
-		if c.DescJA != "" && c.DescJA != c.Desc {
-			parts = append(parts, c.DescJA)
-		}
-		if c.DescZH != "" && c.DescZH != c.Desc {
-			parts = append(parts, c.DescZH)
-		}
 		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
 		parts = append(parts, db.ArchetypesOf(c)...)
 		c.SearchFold = FoldChineseQuery(strings.Join(parts, " "))
-		c.initSearchMeta()
 		db.Sorted = append(db.Sorted, c)
 	}
 	sort.Slice(db.Sorted, func(i, j int) bool {
 		return db.Sorted[i].Name < db.Sorted[j].Name
 	})
-	db.BuildSearchIndex()
+	// Defer BuildSearchIndex() until the first Filter() / search call so startup and
+	// duel-only YGOProDB instances do not allocate search indexes unnecessarily.
 
 	// 5. Sorted unique archetype names
 	seenArch := make(map[string]struct{}, len(db.Setnames))
@@ -1443,12 +1439,20 @@ func (db *CardDB) BuildSearchIndex() {
 	if db == nil {
 		return
 	}
+	db.searchMu.Lock()
+	defer db.searchMu.Unlock()
+	db.buildSearchIndexLocked()
+}
+
+func (db *CardDB) buildSearchIndexLocked() {
 	n := len(db.Sorted)
-	trigrams := make(map[uint32][]uint32, 16384)
+	counts := make(map[uint32]uint32, 32768)
+	lastSeenTri := make(map[uint32]uint32, 32768)
 	nameWords := make(map[string][]uint32, 8192)
 	setcodeCards := make(map[uint16][]*Card, 1024)
-	lastSeenTri := make(map[uint32]uint32, 16384)
 
+	// Pass 1: count unique postings per trigram + build nameWord & setcode indexes.
+	var totalPostings uint64
 	for idx, c := range db.Sorted {
 		if c == nil {
 			continue
@@ -1474,7 +1478,8 @@ func (db *CardDB) BuildSearchIndex() {
 				key := uint32(s[i])<<16 | uint32(s[i+1])<<8 | uint32(s[i+2])
 				if lastSeenTri[key] != stamp {
 					lastSeenTri[key] = stamp
-					trigrams[key] = append(trigrams[key], pos)
+					counts[key]++
+					totalPostings++
 				}
 			}
 		}
@@ -1486,22 +1491,71 @@ func (db *CardDB) BuildSearchIndex() {
 		}
 	}
 
+	// Pack all trigram postings into a single flat pointer-free uint32 CSR arena
+	// (eliminates hundreds of thousands of heap slice allocations and 2x append slack).
+	trigramData := make([]uint32, totalPostings)
+	trigramOff := make(map[uint32]uint64, len(counts))
+	cursor := make(map[uint32]uint32, len(counts))
+	var curOff uint32
+	for key, cnt := range counts {
+		trigramOff[key] = (uint64(curOff) << 32) | uint64(cnt)
+		cursor[key] = curOff
+		curOff += cnt
+	}
+	clear(counts)
+	clear(lastSeenTri)
+
+	// Pass 2: populate flat trigramData in sorted card-index order.
+	for idx, c := range db.Sorted {
+		if c == nil {
+			continue
+		}
+		s := c.SearchFold
+		if len(s) < 3 {
+			continue
+		}
+		stamp := uint32(idx + 1)
+		pos := uint32(idx)
+		for i := 0; i <= len(s)-3; i++ {
+			key := uint32(s[i])<<16 | uint32(s[i+1])<<8 | uint32(s[i+2])
+			if lastSeenTri[key] != stamp {
+				lastSeenTri[key] = stamp
+				w := cursor[key]
+				trigramData[w] = pos
+				cursor[key] = w + 1
+			}
+		}
+	}
+
 	wordsByLen := make(map[int][]string, 32)
 	for w := range nameWords {
 		wordsByLen[len(w)] = append(wordsByLen[len(w)], w)
 	}
 
-	db.trigramIndex = trigrams
+	db.trigramOff = trigramOff
+	db.trigramData = trigramData
 	db.nameWordIndex = nameWords
 	db.nameWordsByLen = wordsByLen
 	db.setcodeCards = setcodeCards
 	db.indexBuiltLen = n
 }
 
-func (db *CardDB) ensureSearchIndex() {
-	if db.trigramIndex == nil || db.indexBuiltLen != len(db.Sorted) {
-		db.BuildSearchIndex()
+func (db *CardDB) trigramPosting(key uint32) []uint32 {
+	packed, ok := db.trigramOff[key]
+	if !ok {
+		return nil
 	}
+	off := uint32(packed >> 32)
+	cnt := uint32(packed)
+	return db.trigramData[off : off+cnt : off+cnt]
+}
+
+func (db *CardDB) ensureSearchIndex() {
+	db.searchMu.Lock()
+	if db.trigramOff == nil || db.indexBuiltLen != len(db.Sorted) {
+		db.buildSearchIndexLocked()
+	}
+	db.searchMu.Unlock()
 }
 
 func intersectPostingLists(a, b []uint32) []uint32 {
@@ -1563,7 +1617,7 @@ func (db *CardDB) trigramCandidates(tokens []string) ([]uint32, bool) {
 		best1Key := uint32(0xffffffff)
 		for i := 0; i <= len(tok)-3; i++ {
 			key := uint32(tok[i])<<16 | uint32(tok[i+1])<<8 | uint32(tok[i+2])
-			pl := db.trigramIndex[key]
+			pl := db.trigramPosting(key)
 			if len(pl) == 0 {
 				return nil, true
 			}

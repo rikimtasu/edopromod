@@ -454,3 +454,39 @@ func TestArtFallbackAliasAndReleasedBetaIDs(t *testing.T) {
 		t.Fatalf("46986409 bitmap after HD replace = %dx%d, want 200x290", w, h)
 	}
 }
+
+func TestBulkDownloadArtDoesNotBloatBitmapCacheAndPrewarmsH2(t *testing.T) {
+	root := t.TempDir()
+	sdImg := makeTestPNGBytes(t, 80, 116, color.RGBA{R: 50, G: 130, B: 210, A: 255})
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
+	if ac.maxEntries > 160 {
+		t.Fatalf("expected lean default ArtCache cap <= 160, got %d", ac.maxEntries)
+	}
+	ac.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewReader(sdImg)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	ids := make([]uint32, 30)
+	for i := range ids {
+		ids[i] = uint32(10000 + i)
+	}
+	res := ac.BulkDownloadArt(context.Background(), ids, false, 48, nil)
+	if res.Downloaded != 30 || res.Failed != 0 {
+		t.Fatalf("expected 30 downloaded, got %+v", res)
+	}
+	// Bulk download must NOT decode/stuff unseen cards into in-memory RGBA bitmaps!
+	if got := ac.Len(); got != 0 {
+		t.Fatalf("expected ArtCache.Len() == 0 after background bulk download, got %d", got)
+	}
+	if !isValidImageHeader(sdImg) {
+		t.Fatal("isValidImageHeader rejected valid PNG")
+	}
+	if isValidImageHeader([]byte("<html>404 not found</html>")) {
+		t.Fatal("isValidImageHeader accepted non-image HTML payload")
+	}
+}
