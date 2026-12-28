@@ -55,6 +55,12 @@ const (
 	AttrDivine uint32 = 0x40
 )
 
+type cardDNACache struct {
+	vec      [dnaDimCount]float64
+	lockAttr uint32
+	lockRace uint32
+}
+
 // Card holds merged datas + texts row from cards.cdb.
 type Card struct {
 	ID              uint32
@@ -81,16 +87,13 @@ type Card struct {
 	DescEN          string
 	DescJA          string
 	DescZH          string
-	Strings         [16]string
+	Strings         []string // compact slice trimmed to last non-empty str1..str16 (nil if none)
 	SearchFold      string
 	foldedNames     []string
 	foldedAliases   []string
 	nameWords       []string
 	searchMetaInit  bool
-	dnaVec          [dnaDimCount]float64
-	dnaLockAttr     uint32
-	dnaLockRace     uint32
-	dnaInit         bool
+	dna             *cardDNACache
 	defaultRole     CardRole
 	defaultRoleInit bool
 }
@@ -580,9 +583,10 @@ type CardDB struct {
 	BanlistsByHash map[uint32]*Banlist
 
 	searchMu       sync.Mutex
+	searchFoldLen  int
 	trigramOff     map[uint32]uint64   // 3-byte SearchFold trigram -> (offset<<32 | length) into trigramData
-	trigramData    []uint32            // flat pointer-free CSR postings arena (zero per-trigram slice overhead)
-	nameWordIndex  map[string][]uint32 // unique lowercase name word -> sorted indices into Sorted
+	trigramData    []uint16            // compact flat pointer-free uint16 CSR postings arena (half RAM of uint32)
+	nameWordIndex  map[string][]uint16 // unique lowercase name word -> sorted indices into Sorted
 	nameWordsByLen map[int][]string    // word length -> deduplicated words across all cards
 	setcodeCards   map[uint16][]*Card  // setcode -> cards in Sorted having that setcode
 	indexBuiltLen  int
@@ -705,7 +709,7 @@ func (db *CardDB) ResolveDesc(desc uint64) string {
 	code := uint32(desc >> 4)
 	strIdx := int(desc & 0xf)
 	if c := db.Cards[code]; c != nil {
-		if strIdx >= 0 && strIdx < 16 {
+		if strIdx >= 0 && strIdx < len(c.Strings) {
 			if s := strings.TrimSpace(c.Strings[strIdx]); s != "" {
 				return s
 			}
@@ -915,7 +919,11 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		c.DescEN = c.Desc
 	}
 
-	// 3. Overlay optional Japanese and Chinese names & text for bidirectional EN/JP/CN search (and display if selected)
+	// 3. Overlay optional Japanese and Chinese names for bidirectional EN/JP/CN search.
+	// Load localized card descriptions only for the active display language so inactive
+	// language texts (~11.5 MB across 15k cards) do not sit unused in RAM.
+	wantJA := IsJapaneseLang(lang)
+	wantZH := IsChineseLang(lang)
 	var jaFiles []string
 	jaCDB := filepath.Join(root, "config", "languages", "ja", "cards.cdb")
 	if fileExists(jaCDB) {
@@ -926,7 +934,7 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		jaFiles = append(jaFiles, matches...)
 	}
 	for _, jf := range jaFiles {
-		_ = db.loadCDBOverlay(jf, "ja")
+		_ = db.loadCDBOverlay(jf, "ja", wantJA)
 	}
 
 	var zhFiles []string
@@ -943,15 +951,15 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		zhFiles = append(zhFiles, matches...)
 	}
 	for _, zf := range zhFiles {
-		_ = db.loadCDBOverlay(zf, "zh")
+		_ = db.loadCDBOverlay(zf, "zh", wantZH)
 	}
 
-	if IsJapaneseLang(lang) {
+	if wantJA {
 		db.loadStrings(filepath.Join(root, "config", "languages", "ja", "strings.conf"))
 		for _, jf := range jaFiles {
 			_ = db.loadCDB(jf, false)
 		}
-	} else if IsChineseLang(lang) {
+	} else if wantZH {
 		db.loadStrings(filepath.Join(root, "config", "languages", "zh-CN", "strings.conf"))
 		for _, zf := range zhFiles {
 			_ = db.loadCDB(zf, false)
@@ -962,7 +970,8 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	db.loadTriStandardCNNames(root)
 	db.loadEnglishAliases()
 
-	// 4. Build sorted slice & cross-language search fold strings (active display + EN + JA + Tri-Standard CN)
+	// 4. Build sorted slice (defer SearchFold string concatenation and BuildSearchIndex()
+	// until first text search so startup & duel-only sessions stay ultra-lean in RAM).
 	db.Sorted = make([]*Card, 0, len(db.Cards))
 	for _, c := range db.Cards {
 		if c.Type&TypeToken != 0 {
@@ -971,49 +980,11 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		if c.Name == "" {
 			continue
 		}
-		var parts []string
-		parts = append(parts, c.Name)
-		if c.NameEN != "" && c.NameEN != c.Name {
-			parts = append(parts, c.NameEN)
-		}
-		if c.NameJA != "" && c.NameJA != c.Name {
-			parts = append(parts, c.NameJA)
-		}
-		if c.NameZH != "" && c.NameZH != c.Name {
-			parts = append(parts, c.NameZH)
-		}
-		for _, cn := range []string{c.NameCNNw, c.NameCNOfficial, c.NameCNMD} {
-			if cn != "" {
-				parts = append(parts, cn)
-				if folded := FoldChineseQuery(cn); folded != strings.ToLower(cn) {
-					parts = append(parts, folded)
-				}
-			}
-		}
-		for _, al := range c.CNAliases {
-			if al != "" {
-				parts = append(parts, FoldChineseQuery(al))
-			}
-		}
-		for _, al := range c.ENAliases {
-			if al != "" {
-				parts = append(parts, strings.ToLower(al))
-			}
-		}
-		parts = append(parts, c.Desc)
-		if c.DescEN != "" && c.DescEN != c.Desc {
-			parts = append(parts, c.DescEN)
-		}
-		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
-		parts = append(parts, db.ArchetypesOf(c)...)
-		c.SearchFold = FoldChineseQuery(strings.Join(parts, " "))
 		db.Sorted = append(db.Sorted, c)
 	}
 	sort.Slice(db.Sorted, func(i, j int) bool {
 		return db.Sorted[i].Name < db.Sorted[j].Name
 	})
-	// Defer BuildSearchIndex() until the first Filter() / search call so startup and
-	// duel-only YGOProDB instances do not allocate search indexes unnecessarily.
 
 	// 5. Sorted unique archetype names
 	seenArch := make(map[string]struct{}, len(db.Setnames))
@@ -1061,12 +1032,35 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	return db, nil
 }
 
-func (db *CardDB) loadCDBOverlay(path, targetLang string) error {
+func (db *CardDB) loadCDBOverlay(path, targetLang string, loadDesc bool) error {
 	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+
+	if !loadDesc {
+		rows, err := conn.Query(`SELECT id, COALESCE(name, '') FROM texts`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uint32
+			var name string
+			if err := rows.Scan(&id, &name); err == nil && name != "" {
+				if c, ok := db.Cards[id]; ok {
+					switch targetLang {
+					case "ja":
+						c.NameJA = name
+					case "zh":
+						c.NameZH = name
+					}
+				}
+			}
+		}
+		return nil
+	}
 
 	rows, err := conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
 	if err != nil {
@@ -1102,7 +1096,7 @@ func (db *CardDB) loadCDBOverlay(path, targetLang string) error {
 
 func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 	if jaOnly {
-		return db.loadCDBOverlay(path, "ja")
+		return db.loadCDBOverlay(path, "ja", true)
 	}
 	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
@@ -1136,18 +1130,20 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 	}
 	defer rows.Close()
 
+	var slab []Card
 	for rows.Next() {
 		var c Card
 		var setcode int64
+		var strs [16]string
 		var scanErr error
 		if hasStrCols {
 			scanErr = rows.Scan(
 				&c.ID, &c.OT, &c.Alias, &setcode, &c.Type, &c.ATK, &c.DEF,
 				&c.LevelRaw, &c.Race, &c.Attribute, &c.Category, &c.Name, &c.Desc,
-				&c.Strings[0], &c.Strings[1], &c.Strings[2], &c.Strings[3],
-				&c.Strings[4], &c.Strings[5], &c.Strings[6], &c.Strings[7],
-				&c.Strings[8], &c.Strings[9], &c.Strings[10], &c.Strings[11],
-				&c.Strings[12], &c.Strings[13], &c.Strings[14], &c.Strings[15],
+				&strs[0], &strs[1], &strs[2], &strs[3],
+				&strs[4], &strs[5], &strs[6], &strs[7],
+				&strs[8], &strs[9], &strs[10], &strs[11],
+				&strs[12], &strs[13], &strs[14], &strs[15],
 			)
 		} else {
 			scanErr = rows.Scan(
@@ -1158,6 +1154,15 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 		if scanErr != nil {
 			continue
 		}
+		lastNonEmpty := -1
+		if hasStrCols {
+			for i := 15; i >= 0; i-- {
+				if strs[i] != "" {
+					lastNonEmpty = i
+					break
+				}
+			}
+		}
 		c.Setcode = uint64(setcode)
 		if existing, ok := db.Cards[c.ID]; ok {
 			if c.Name != "" {
@@ -1166,9 +1171,16 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 			if c.Desc != "" {
 				existing.Desc = c.Desc
 			}
-			for i := 0; i < 16; i++ {
-				if c.Strings[i] != "" {
-					existing.Strings[i] = c.Strings[i]
+			if lastNonEmpty >= 0 {
+				if len(existing.Strings) <= lastNonEmpty {
+					grown := make([]string, lastNonEmpty+1)
+					copy(grown, existing.Strings)
+					existing.Strings = grown
+				}
+				for i := 0; i <= lastNonEmpty; i++ {
+					if strs[i] != "" {
+						existing.Strings[i] = strs[i]
+					}
 				}
 			}
 			existing.OT = c.OT
@@ -1182,8 +1194,17 @@ func (db *CardDB) loadCDB(path string, jaOnly bool) error {
 			existing.Attribute = c.Attribute
 			existing.Category = c.Category
 		} else {
-			cp := c
-			db.Cards[c.ID] = &cp
+			if lastNonEmpty >= 0 {
+				c.Strings = make([]string, lastNonEmpty+1)
+				copy(c.Strings, strs[:lastNonEmpty+1])
+			}
+			if len(slab) == 0 {
+				slab = make([]Card, 512)
+			}
+			slot := &slab[0]
+			slab = slab[1:]
+			*slot = c
+			db.Cards[c.ID] = slot
 		}
 	}
 	return nil
@@ -1328,7 +1349,7 @@ func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 				cur = &Banlist{
 					Name:   name,
 					Hash:   0x7dfcee6a,
-					Limits: make(map[uint32]int, 256),
+					Limits: make(map[uint32]int, 32),
 				}
 			} else {
 				cur = nil
@@ -1433,6 +1454,66 @@ func (db *CardDB) ArchetypesOf(c *Card) []string {
 	return out
 }
 
+// EnsureSearchFold lazily populates c.SearchFold across db.Sorted on first text search.
+func (db *CardDB) EnsureSearchFold() {
+	if db == nil {
+		return
+	}
+	db.searchMu.Lock()
+	db.ensureSearchFoldLocked()
+	db.searchMu.Unlock()
+}
+
+func (db *CardDB) ensureSearchFoldLocked() {
+	n := len(db.Sorted)
+	if db.searchFoldLen == n && n > 0 {
+		return
+	}
+	parts := make([]string, 0, 12)
+	for _, c := range db.Sorted {
+		if c == nil || c.SearchFold != "" {
+			continue
+		}
+		parts = parts[:0]
+		parts = append(parts, c.Name)
+		if c.NameEN != "" && c.NameEN != c.Name {
+			parts = append(parts, c.NameEN)
+		}
+		if c.NameJA != "" && c.NameJA != c.Name {
+			parts = append(parts, c.NameJA)
+		}
+		if c.NameZH != "" && c.NameZH != c.Name {
+			parts = append(parts, c.NameZH)
+		}
+		for _, cn := range []string{c.NameCNNw, c.NameCNOfficial, c.NameCNMD} {
+			if cn != "" {
+				parts = append(parts, cn)
+				if folded := FoldChineseQuery(cn); folded != strings.ToLower(cn) {
+					parts = append(parts, folded)
+				}
+			}
+		}
+		for _, al := range c.CNAliases {
+			if al != "" {
+				parts = append(parts, FoldChineseQuery(al))
+			}
+		}
+		for _, al := range c.ENAliases {
+			if al != "" {
+				parts = append(parts, strings.ToLower(al))
+			}
+		}
+		parts = append(parts, c.Desc)
+		if c.DescEN != "" && c.DescEN != c.Desc {
+			parts = append(parts, c.DescEN)
+		}
+		parts = append(parts, strconv.FormatUint(uint64(c.ID), 10))
+		parts = append(parts, db.ArchetypesOf(c)...)
+		c.SearchFold = FoldChineseQuery(strings.Join(parts, " "))
+	}
+	db.searchFoldLen = n
+}
+
 // BuildSearchIndex builds the trigram and unique-word inverted indexes over db.Sorted
 // for sub-millisecond substring and typo-tolerant fuzzy searches.
 func (db *CardDB) BuildSearchIndex() {
@@ -1445,10 +1526,20 @@ func (db *CardDB) BuildSearchIndex() {
 }
 
 func (db *CardDB) buildSearchIndexLocked() {
+	db.ensureSearchFoldLocked()
 	n := len(db.Sorted)
+	if n > 0xffff {
+		// Safety guard for hypothetical >65535-card custom databases: fall back to linear scan.
+		db.trigramOff = map[uint32]uint64{}
+		db.trigramData = nil
+		db.nameWordIndex = map[string][]uint16{}
+		db.nameWordsByLen = map[int][]string{}
+		db.indexBuiltLen = n
+		return
+	}
 	counts := make(map[uint32]uint32, 32768)
 	lastSeenTri := make(map[uint32]uint32, 32768)
-	nameWords := make(map[string][]uint32, 8192)
+	nameWords := make(map[string][]uint16, 8192)
 	setcodeCards := make(map[uint16][]*Card, 1024)
 
 	// Pass 1: count unique postings per trigram + build nameWord & setcode indexes.
@@ -1471,7 +1562,7 @@ func (db *CardDB) buildSearchIndexLocked() {
 			}
 		}
 		stamp := uint32(idx + 1)
-		pos := uint32(idx)
+		pos := uint16(idx)
 		s := c.SearchFold
 		if len(s) >= 3 {
 			for i := 0; i <= len(s)-3; i++ {
@@ -1491,18 +1582,17 @@ func (db *CardDB) buildSearchIndexLocked() {
 		}
 	}
 
-	// Pack all trigram postings into a single flat pointer-free uint32 CSR arena
-	// (eliminates hundreds of thousands of heap slice allocations and 2x append slack).
-	trigramData := make([]uint32, totalPostings)
+	// Pack all trigram postings into a single flat pointer-free uint16 CSR arena
+	// (half the memory of uint32 and zero per-trigram slice overhead).
+	// Reuse `counts` in-place as the write cursor to avoid allocating a second 32k-entry map.
+	trigramData := make([]uint16, totalPostings)
 	trigramOff := make(map[uint32]uint64, len(counts))
-	cursor := make(map[uint32]uint32, len(counts))
 	var curOff uint32
 	for key, cnt := range counts {
 		trigramOff[key] = (uint64(curOff) << 32) | uint64(cnt)
-		cursor[key] = curOff
+		counts[key] = curOff
 		curOff += cnt
 	}
-	clear(counts)
 	clear(lastSeenTri)
 
 	// Pass 2: populate flat trigramData in sorted card-index order.
@@ -1515,14 +1605,14 @@ func (db *CardDB) buildSearchIndexLocked() {
 			continue
 		}
 		stamp := uint32(idx + 1)
-		pos := uint32(idx)
+		pos := uint16(idx)
 		for i := 0; i <= len(s)-3; i++ {
 			key := uint32(s[i])<<16 | uint32(s[i+1])<<8 | uint32(s[i+2])
 			if lastSeenTri[key] != stamp {
 				lastSeenTri[key] = stamp
-				w := cursor[key]
+				w := counts[key]
 				trigramData[w] = pos
-				cursor[key] = w + 1
+				counts[key] = w + 1
 			}
 		}
 	}
@@ -1540,7 +1630,7 @@ func (db *CardDB) buildSearchIndexLocked() {
 	db.indexBuiltLen = n
 }
 
-func (db *CardDB) trigramPosting(key uint32) []uint32 {
+func (db *CardDB) trigramPosting(key uint32) []uint16 {
 	packed, ok := db.trigramOff[key]
 	if !ok {
 		return nil
@@ -1558,14 +1648,14 @@ func (db *CardDB) ensureSearchIndex() {
 	db.searchMu.Unlock()
 }
 
-func intersectPostingLists(a, b []uint32) []uint32 {
+func intersectPostingLists(a, b []uint16) []uint16 {
 	if len(a) == 0 || len(b) == 0 {
 		return nil
 	}
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	out := make([]uint32, 0, len(a))
+	out := make([]uint16, 0, len(a))
 	if len(a)*8 < len(b) {
 		lo := 0
 		for _, v := range a {
@@ -1607,13 +1697,16 @@ func intersectPostingLists(a, b []uint32) []uint32 {
 
 // trigramCandidates returns sorted indices into db.Sorted that contain the rarest 3-byte
 // trigrams of every token with len >= 3. The second return value is false if no token has len >= 3.
-func (db *CardDB) trigramCandidates(tokens []string) ([]uint32, bool) {
-	var lists [][]uint32
+func (db *CardDB) trigramCandidates(tokens []string) ([]uint16, bool) {
+	if len(db.trigramData) == 0 {
+		return nil, false
+	}
+	var lists [][]uint16
 	for _, tok := range tokens {
 		if len(tok) < 3 {
 			continue
 		}
-		var best1, best2 []uint32
+		var best1, best2 []uint16
 		best1Key := uint32(0xffffffff)
 		for i := 0; i <= len(tok)-3; i++ {
 			key := uint32(tok[i])<<16 | uint32(tok[i+1])<<8 | uint32(tok[i+2])
@@ -1653,7 +1746,7 @@ func (db *CardDB) trigramCandidates(tokens []string) ([]uint32, bool) {
 
 // fuzzyCandidates gathers sorted indices into db.Sorted whose name words or SearchFold
 // could fuzzy-match the longest query token, using the deduplicated nameWordsByLen index.
-func (db *CardDB) fuzzyCandidates(tokens []string) []uint32 {
+func (db *CardDB) fuzzyCandidates(tokens []string) []uint16 {
 	if len(tokens) == 0 {
 		return nil
 	}
@@ -1673,7 +1766,7 @@ func (db *CardDB) fuzzyCandidates(tokens []string) []uint32 {
 	}
 	maxL := len(pivot) + maxDist
 
-	var matchedLists [][]uint32
+	var matchedLists [][]uint16
 	if exact, ok := db.trigramCandidates([]string{pivot}); ok && len(exact) > 0 {
 		matchedLists = append(matchedLists, exact)
 	}
@@ -1696,8 +1789,8 @@ func (db *CardDB) fuzzyCandidates(tokens []string) []uint32 {
 	for _, pl := range matchedLists {
 		total += len(pl)
 	}
-	seen := make(map[uint32]struct{}, total)
-	out := make([]uint32, 0, total)
+	seen := make(map[uint16]struct{}, total)
+	out := make([]uint16, 0, total)
 	for _, pl := range matchedLists {
 		for _, idx := range pl {
 			if _, ok := seen[idx]; !ok {

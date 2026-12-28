@@ -18,13 +18,9 @@ import (
 )
 
 func main() {
-	// Keep Go heap and Windows working set lean (comparable to native C++ EDOPro)
-	// unless the user explicitly overrides GOGC / GOMEMLIMIT.
+	// Keep Go heap compact without triggering soft-memory-limit GC CPU thrashing.
 	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(50)
-	}
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(256 << 20)
+		debug.SetGCPercent(60)
 	}
 	root := data.ResolveRuntimeRoot()
 	crashLogPath := filepath.Join(root, "client-crash.log")

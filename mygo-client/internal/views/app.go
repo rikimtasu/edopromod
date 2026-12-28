@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -1189,6 +1188,7 @@ func (a *App) LoadSync() {
 		a.DB = db
 		a.mu.Unlock()
 		a.applyLoadedDB(db)
+		a.RunSearch()
 		if d := a.CurrentDeck.Get(); d != nil {
 			if org := a.DeckOrganizer.Get(); org != nil {
 				if keyID := org.GetMeta(d.Name).KeyCard; keyID != 0 {
@@ -1242,12 +1242,7 @@ func (a *App) StartAsync() {
 	if !a.Config.NoCheckUpdates {
 		a.syncYGOPro()
 	}
-	go func() {
-		if a.Art != nil {
-			_ = a.Art.Texture("bg.png")
-			_ = a.Art.Playmat3D()
-		}
-	}()
+	// Textures (bg_menu.png, Playmat3D) are loaded lazily on demand when their views render.
 
 	go func() {
 		a.reloadLocalState(a.Config.Language, false)
@@ -1298,7 +1293,7 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 	a.DB = db
 	a.YGOProDB = nil
 	a.mu.Unlock()
-	debug.FreeOSMemory()
+	data.ReleaseUnusedMemory()
 
 	arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
 	puzzles := data.ListPuzzles(a.Root)
@@ -1603,7 +1598,7 @@ func (a *App) ReloadDBAsync(lang string) {
 		a.DB = db
 		a.YGOProDB = nil
 		a.mu.Unlock()
-		debug.FreeOSMemory()
+		data.ReleaseUnusedMemory()
 		puzzles := data.ListPuzzles(a.Root)
 		a.uiDo(func() {
 			a.applyLoadedDB(db)
@@ -1691,7 +1686,11 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 			a.InspectedCard.Set(db.Sorted[0])
 		}
 	}
-	a.RunSearch()
+	// Defer initial deck-catalog search (and trigram index build) until Deck Editor is opened
+	// so startup/home/duel sessions skip allocating the ~20 MB search index unnecessarily.
+	if a.ActiveTab.Get() == TabDeck {
+		a.RunSearch()
+	}
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 }
 
@@ -1942,6 +1941,9 @@ func (a *App) SwitchTab(tab NavTab) {
 		return
 	}
 	a.ActiveTab.Set(tab)
+	if tab == TabDeck && len(a.SearchResults.Get()) == 0 && a.GetDB() != nil {
+		a.RunSearch()
+	}
 	a.syncTabBGM(tab)
 }
 

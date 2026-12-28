@@ -118,8 +118,8 @@ func ExtractCardDNA(c *Card) ([dnaDimCount]float64, uint32, uint32) {
 	if c == nil {
 		return v, 0, 0
 	}
-	if c.dnaInit {
-		return c.dnaVec, c.dnaLockAttr, c.dnaLockRace
+	if c.dna != nil {
+		return c.dna.vec, c.dna.lockAttr, c.dna.lockRace
 	}
 	txt := cardLowerText(c)
 
@@ -196,10 +196,11 @@ func ExtractCardDNA(c *Card) ([dnaDimCount]float64, uint32, uint32) {
 			}
 		}
 	}
-	c.dnaVec = v
-	c.dnaLockAttr = lockAttr
-	c.dnaLockRace = lockRace
-	c.dnaInit = true
+	c.dna = &cardDNACache{
+		vec:      v,
+		lockAttr: lockAttr,
+		lockRace: lockRace,
+	}
 	return v, lockAttr, lockRace
 }
 

@@ -15,13 +15,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -141,12 +141,17 @@ func AllCardArtQualities() []CardArtQuality {
 }
 
 const (
-	defaultArtCacheCap = 160 // ~160 cards (>2.5 full duels) keeps RGBA bitmap RAM lean vs 512
-	maxFullArtCap      = 24
-	maxFieldArtCap     = 16
-	maxCutInArtCap     = 16
-	artFailedRetryTTL  = 60 * time.Second
-	artBumpDebounce    = 32 * time.Millisecond
+	defaultArtCacheCap      = 96       // hard entry cap (>1.5 full duels)
+	defaultArtCacheMaxBytes = 16 << 20 // 16 MB RGBA byte budget (~58 crisp 220x320 card bitmaps)
+	maxFullArtCap           = 6
+	maxFieldArtCap          = 4
+	maxCutInArtCap          = 4
+	maxCardBitmapSide       = 320 // ~220x320 (~280 KB RGBA vs 3.85 MB unscaled HD)
+	maxFullArtSide          = 640 // crisp lightbox / field spell backdrop (~1 MB RGBA)
+	maxCutInArtSide         = 512
+	maxBackgroundSide       = 960 // ~960x540 (~2.0 MB RGBA vs 10.5 MB unscaled 1080p+raw)
+	artFailedRetryTTL       = 60 * time.Second
+	artBumpDebounce         = 32 * time.Millisecond
 )
 
 // newArtHTTPClient returns a high-concurrency pooled HTTP/2 client so bulk OCG/TCG art downloads
@@ -187,6 +192,12 @@ type cardArtKey struct {
 	style CardArtStyle
 }
 
+type pendingPixelRelease struct {
+	bm      weak.Pointer[ui.Bitmap]
+	path    string
+	maxSide int
+}
+
 // ArtCache asynchronously loads & caches card artwork bitmaps using a unified CardArtStyle
 // pipeline across overlays, local folders, CDN fallbacks, full-art crops, and field backdrops.
 type ArtCache struct {
@@ -201,6 +212,8 @@ type ArtCache struct {
 
 	mu               sync.Mutex
 	maxEntries       int
+	maxBytes         int64
+	curBytes         int64
 	bitmaps          map[cardArtKey]*ui.Bitmap
 	lruOrder         *list.List
 	lruNodes         map[cardArtKey]*list.Element
@@ -220,6 +233,8 @@ type ArtCache struct {
 	playerAvatar     *ui.Bitmap
 	bumpPending      bool
 	bumpTimer        *time.Timer
+	pendingRelease   []pendingPixelRelease
+	releaseTimer     *time.Timer
 
 	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
 	Version          *ui.Signal[int]
@@ -251,6 +266,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		allowNetwork:    true,
 		client:          newArtHTTPClient(),
 		maxEntries:      defaultArtCacheCap,
+		maxBytes:        defaultArtCacheMaxBytes,
 		bitmaps:         make(map[cardArtKey]*ui.Bitmap, defaultArtCacheCap),
 		lruOrder:        list.New(),
 		lruNodes:        make(map[cardArtKey]*list.Element, defaultArtCacheCap),
@@ -264,7 +280,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		cardBack:        makeCardBackBitmap(),
 		Version:         ui.NewSignal(0),
 		dispatch:        dispatch,
-		sem:             make(chan struct{}, 12),
+		sem:             make(chan struct{}, 4),
 	}
 	// Load custom cover if present
 	for _, cand := range []string{
@@ -272,8 +288,9 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		filepath.Join(root, "textures", "cover.png"),
 	} {
 		if raw, err := os.ReadFile(cand); err == nil {
-			if bm, err := decodeBitmapBytes(raw); err == nil {
+			if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
 				ac.cardBack = bm
+				ac.schedulePixelRelease(bm, cand, maxCardBitmapSide)
 				break
 			}
 		}
@@ -310,8 +327,33 @@ func (ac *ArtCache) Len() int {
 	return len(ac.bitmaps)
 }
 
+// CacheBytes returns the approximate resident RGBA byte footprint of cached card bitmaps.
+func (ac *ArtCache) CacheBytes() int64 {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	return ac.curBytes
+}
+
+func bitmapMemBytes(bm *ui.Bitmap) int64 {
+	if bm == nil {
+		return 0
+	}
+	w, h := bm.Size()
+	if w <= 0 || h <= 0 {
+		return 4096
+	}
+	return int64(w) * int64(h) * 4
+}
+
 func (ac *ArtCache) putBitmapLocked(key cardArtKey, bm *ui.Bitmap) {
+	if old, ok := ac.bitmaps[key]; ok {
+		ac.curBytes -= bitmapMemBytes(old)
+	}
 	ac.bitmaps[key] = bm
+	ac.curBytes += bitmapMemBytes(bm)
+	if ac.curBytes < 0 {
+		ac.curBytes = 0
+	}
 	delete(ac.failed, key)
 	if el, ok := ac.lruNodes[key]; ok {
 		ac.lruOrder.MoveToFront(el)
@@ -325,7 +367,13 @@ func (ac *ArtCache) removeBitmapLocked(key cardArtKey) {
 	if el := ac.lruNodes[key]; el != nil {
 		ac.lruOrder.Remove(el)
 		delete(ac.lruNodes, key)
-		delete(ac.bitmaps, key)
+		if old, ok := ac.bitmaps[key]; ok {
+			ac.curBytes -= bitmapMemBytes(old)
+			if ac.curBytes < 0 {
+				ac.curBytes = 0
+			}
+			delete(ac.bitmaps, key)
+		}
 	}
 	delete(ac.failed, key)
 }
@@ -335,7 +383,11 @@ func (ac *ArtCache) evictOverflowLocked() {
 	if capN <= 0 {
 		capN = defaultArtCacheCap
 	}
-	for len(ac.bitmaps) > capN {
+	maxB := ac.maxBytes
+	if maxB <= 0 {
+		maxB = defaultArtCacheMaxBytes
+	}
+	for len(ac.bitmaps) > capN || (ac.curBytes > maxB && len(ac.bitmaps) > 16) {
 		back := ac.lruOrder.Back()
 		if back == nil {
 			break
@@ -428,6 +480,7 @@ func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
 	ac.preferOCG = eff == ArtStyleOCG
 	if effChanged {
 		clear(ac.bitmaps)
+		ac.curBytes = 0
 		ac.fieldArt = make(map[uint32]*ui.Bitmap)
 		ac.fullArt = make(map[uint32]*ui.Bitmap)
 		ac.fullArtInflight = make(map[uint32]bool)
@@ -497,8 +550,9 @@ func (ac *ArtCache) FieldArt(code uint32) *ui.Bitmap {
 		if err != nil {
 			continue
 		}
-		if decoded, err := decodeBitmapBytes(raw); err == nil {
+		if decoded, err := decodeBitmapScaled(raw, maxFullArtSide); err == nil {
 			bm = decoded
+			ac.schedulePixelRelease(decoded, path, maxFullArtSide)
 			break
 		}
 	}
@@ -596,7 +650,7 @@ func (ac *ArtCache) loadFullArtBitmap(id uint32, style CardArtStyle, allowNet bo
 		if quality == ArtQualityHD {
 			if raw, dest := ac.downloadRawAndSaveWithQuality(id, ArtStyleArtwork, quality); len(raw) >= 64 {
 				if isFullArtDest(dest) {
-					if bm, err := decodeBitmapBytes(raw); err == nil {
+					if bm, err := decodeBitmapScaled(raw, maxFullArtSide); err == nil {
 						return bm
 					}
 				}
@@ -650,7 +704,8 @@ func (ac *ArtCache) loadLocalFullArt(id uint32) *ui.Bitmap {
 		if err != nil || len(raw) < 64 {
 			continue
 		}
-		if bm, err := decodeBitmapBytes(raw); err == nil {
+		if bm, err := decodeBitmapScaled(raw, maxFullArtSide); err == nil {
+			ac.schedulePixelRelease(bm, p, maxFullArtSide)
 			return bm
 		}
 	}
@@ -725,10 +780,11 @@ func (ac *ArtCache) SetCustomPlayerAvatar(path string) bool {
 	if err != nil {
 		return false
 	}
-	bm, err := decodeBitmapBytes(raw)
+	bm, err := decodeBitmapScaled(raw, maxCardBitmapSide)
 	if err != nil {
 		return false
 	}
+	ac.schedulePixelRelease(bm, path, maxCardBitmapSide)
 	ac.mu.Lock()
 	ac.playerAvatar = bm
 	ac.mu.Unlock()
@@ -764,10 +820,11 @@ func (ac *ArtCache) SetCustomBackground(path string) bool {
 	if err != nil {
 		return false
 	}
-	bm, err := decodeBitmapBytes(raw)
+	bm, err := decodeBitmapScaled(raw, maxBackgroundSide)
 	if err != nil {
 		return false
 	}
+	ac.schedulePixelRelease(bm, path, maxBackgroundSide)
 	ac.mu.Lock()
 	ac.customBG = bm
 	ac.mu.Unlock()
@@ -784,7 +841,7 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 			filepath.Join(ac.root, "textures", "cover.png"),
 		} {
 			if raw, err := os.ReadFile(cand); err == nil {
-				if dec, err := decodeBitmapBytes(raw); err == nil {
+				if dec, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
 					bm = dec
 					break
 				}
@@ -800,7 +857,7 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 	if err != nil {
 		return false
 	}
-	bm, err := decodeBitmapBytes(raw)
+	bm, err := decodeBitmapScaled(raw, maxCardBitmapSide)
 	if err != nil {
 		return false
 	}
@@ -859,12 +916,10 @@ func (ac *ArtCache) CutInArt(code uint32) *ui.Bitmap {
 			if err != nil {
 				continue
 			}
-			img, _, err := image.Decode(bytes.NewReader(raw))
-			if err != nil {
-				continue
+			if dec, err := decodeBitmapScaled(raw, maxCutInArtSide); err == nil {
+				loaded = dec
+				break
 			}
-			loaded = ui.NewBitmap(img)
-			break
 		}
 		if loaded != nil {
 			break
@@ -898,8 +953,11 @@ func (ac *ArtCache) SetCustomPlaymat(path string) bool {
 	if err != nil {
 		return false
 	}
-	flatBM := ui.NewBitmap(img)
-	warped3D := ui.NewBitmap(WarpPlaymat3D(img, 960, 600))
+	flatBM, err := decodeBitmapScaled(raw, maxBackgroundSide)
+	if err != nil {
+		flatBM = ui.NewBitmap(img)
+	}
+	warped3D := ui.NewBitmap(WarpPlaymat3D(img, 720, 450))
 	ac.mu.Lock()
 	ac.customPlaymat = flatBM
 	ac.customPlaymat3D = warped3D
@@ -936,9 +994,9 @@ func (ac *ArtCache) SetSplitPlaymat(p1Path, p2Path string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	combined := CompositeSplitPlaymat(img1, img2, 960, 600)
+	combined := CompositeSplitPlaymat(img1, img2, 720, 450)
 	flatBM := ui.NewBitmap(combined)
-	warped3D := ui.NewBitmap(WarpPlaymat3D(combined, 960, 600))
+	warped3D := ui.NewBitmap(WarpPlaymat3D(combined, 720, 450))
 	ac.mu.Lock()
 	ac.customPlaymat = flatBM
 	ac.customPlaymat3D = warped3D
@@ -1010,7 +1068,7 @@ func (ac *ArtCache) Playmat3D() *ui.Bitmap {
 		return bm
 	}
 	if ac.defaultPlaymat3D == nil {
-		ac.defaultPlaymat3D = ui.NewBitmap(RenderDefaultPlaymat3D(960, 600))
+		ac.defaultPlaymat3D = ui.NewBitmap(RenderDefaultPlaymat3D(720, 450))
 	}
 	bm := ac.defaultPlaymat3D
 	ac.mu.Unlock()
@@ -1031,12 +1089,24 @@ func (ac *ArtCache) Texture(name string) *ui.Bitmap {
 	}
 	ac.mu.Unlock()
 
-	raw, err := os.ReadFile(ResolveOverlayPath(ac.root, "textures", name))
+	texPath := ResolveOverlayPath(ac.root, "textures", name)
+	raw, err := os.ReadFile(texPath)
 	var decoded *ui.Bitmap
 	if err == nil && len(raw) > 64 {
-		decoded, _ = decodeBitmapBytes(raw)
+		decoded, _ = decodeBitmapScaled(raw, maxBackgroundSide)
+		if decoded != nil {
+			ac.schedulePixelRelease(decoded, texPath, maxBackgroundSide)
+		}
 	}
 	ac.mu.Lock()
+	// Keep only the active screen background texture resident (evict stale bg*.png peers).
+	if strings.HasPrefix(strings.ToLower(name), "bg") {
+		for k := range ac.textures {
+			if k != name && strings.HasPrefix(strings.ToLower(k), "bg") {
+				delete(ac.textures, k)
+			}
+		}
+	}
 	ac.textures[name] = decoded
 	ac.mu.Unlock()
 	return decoded
@@ -1293,7 +1363,8 @@ func (ac *ArtCache) loadLocal(id uint32, style CardArtStyle) *ui.Bitmap {
 		if err != nil || len(raw) < 128 {
 			continue
 		}
-		if bm, err := decodeBitmapBytes(raw); err == nil {
+		if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
+			ac.schedulePixelRelease(bm, p, maxCardBitmapSide)
 			return bm
 		}
 	}
@@ -1578,14 +1649,15 @@ func localArtDirs(base string) []string {
 }
 
 func (ac *ArtCache) downloadAndSave(id uint32, style CardArtStyle) *ui.Bitmap {
-	raw := ac.downloadRawAndSave(id, style)
+	raw, dest := ac.downloadRawAndSaveWithQuality(id, style, ac.ArtQuality())
 	if len(raw) == 0 {
 		return nil
 	}
-	bm, err := decodeBitmapBytes(raw)
+	bm, err := decodeBitmapScaled(raw, maxCardBitmapSide)
 	if err != nil {
 		return nil
 	}
+	ac.schedulePixelRelease(bm, dest, maxCardBitmapSide)
 	return bm
 }
 
@@ -1925,7 +1997,7 @@ enqueueLoop:
 	emit(true)
 	if downloaded.Load() > 0 {
 		ac.bumpVersion()
-		debug.FreeOSMemory()
+		ReleaseUnusedMemory()
 	}
 	return ArtDownloadResult{
 		Total:      total,
@@ -1933,6 +2005,234 @@ enqueueLoop:
 		Skipped:    int(skipped.Load()),
 		Failed:     int(failed.Load()),
 		Canceled:   ctx.Err() != nil,
+	}
+}
+
+// schedulePixelRelease drops CPU RGBA pixels (+ mipmaps) on the UI thread shortly after
+// the GPU renderer uploads the texture, reclaiming nearly 100% of Go heap bitmap RAM while
+// retaining lossless on-demand disk restore if the GPU device ever resets.
+func (ac *ArtCache) schedulePixelRelease(bm *ui.Bitmap, path string, maxSide int) {
+	if ac == nil || ac.dispatch == nil || bm == nil || path == "" {
+		return
+	}
+	ac.mu.Lock()
+	ac.pendingRelease = append(ac.pendingRelease, pendingPixelRelease{
+		bm:      weak.Make(bm),
+		path:    path,
+		maxSide: maxSide,
+	})
+	if ac.releaseTimer == nil {
+		ac.releaseTimer = time.AfterFunc(450*time.Millisecond, ac.flushPixelReleases)
+	}
+	ac.mu.Unlock()
+}
+
+func (ac *ArtCache) flushPixelReleases() {
+	ac.mu.Lock()
+	batch := ac.pendingRelease
+	ac.pendingRelease = nil
+	ac.releaseTimer = nil
+	dispatch := ac.dispatch
+	ac.mu.Unlock()
+	if len(batch) == 0 || dispatch == nil {
+		return
+	}
+	dispatch(func() {
+		for _, item := range batch {
+			bm := item.bm.Value()
+			if bm == nil {
+				continue
+			}
+			p := item.path
+			ms := item.maxSide
+			bm.ReleasePixelsWith(func() (image.Image, error) {
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					return nil, err
+				}
+				return decodeImageDownscaled(raw, ms)
+			})
+		}
+	})
+}
+
+func decodeBitmapScaled(raw []byte, maxSide int) (*ui.Bitmap, error) {
+	if maxSide > 0 {
+		if img, err := decodeImageDownscaled(raw, maxSide); err == nil {
+			return ui.NewBitmap(img), nil
+		}
+	}
+	return decodeBitmapBytes(raw)
+}
+
+// decodeImageDownscaled decodes raw bytes and directly box-filters into a compact target RGBA
+// without allocating a full-resolution intermediate RGBA buffer (saves ~3.85 MB transient per HD card).
+func decodeImageDownscaled(raw []byte, maxSide int) (image.Image, error) {
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw <= 0 || sh <= 0 {
+		return nil, fmt.Errorf("empty image bounds")
+	}
+	if maxSide <= 0 || (sw <= maxSide && sh <= maxSide) {
+		return img, nil
+	}
+	dw, dh := maxSide, maxSide
+	if sw > sh {
+		dh = max(sh*maxSide/sw, 1)
+	} else {
+		dw = max(sw*maxSide/sh, 1)
+	}
+	out := image.NewRGBA(image.Rect(0, 0, dw, dh))
+
+	switch src := img.(type) {
+	case *image.YCbCr:
+		ox, oy := b.Min.X, b.Min.Y
+		for y := 0; y < dh; y++ {
+			y0 := oy + y*sh/dh
+			y1 := oy + (y+1)*sh/dh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			rowOff := y * out.Stride
+			for x := 0; x < dw; x++ {
+				x0 := ox + x*sw/dw
+				x1 := ox + (x+1)*sw/dw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var sr, sg, sb int
+				for sy := y0; sy < y1; sy++ {
+					for sx := x0; sx < x1; sx++ {
+						yi := src.YOffset(sx, sy)
+						ci := src.COffset(sx, sy)
+						r, g, bVal := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
+						sr += int(r)
+						sg += int(g)
+						sb += int(bVal)
+					}
+				}
+				n := (x1 - x0) * (y1 - y0)
+				half := n / 2
+				p := rowOff + x*4
+				out.Pix[p] = byte((sr + half) / n)
+				out.Pix[p+1] = byte((sg + half) / n)
+				out.Pix[p+2] = byte((sb + half) / n)
+				out.Pix[p+3] = 255
+			}
+		}
+		return out, nil
+	case *image.RGBA:
+		ox, oy := b.Min.X, b.Min.Y
+		for y := 0; y < dh; y++ {
+			y0 := oy + y*sh/dh
+			y1 := oy + (y+1)*sh/dh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			rowOff := y * out.Stride
+			for x := 0; x < dw; x++ {
+				x0 := ox + x*sw/dw
+				x1 := ox + (x+1)*sw/dw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var sr, sg, sb, sa int
+				for sy := y0; sy < y1; sy++ {
+					sRow := (sy - src.Rect.Min.Y) * src.Stride
+					for sx := x0; sx < x1; sx++ {
+						sp := sRow + (sx-src.Rect.Min.X)*4
+						sr += int(src.Pix[sp])
+						sg += int(src.Pix[sp+1])
+						sb += int(src.Pix[sp+2])
+						sa += int(src.Pix[sp+3])
+					}
+				}
+				n := (x1 - x0) * (y1 - y0)
+				half := n / 2
+				p := rowOff + x*4
+				out.Pix[p] = byte((sr + half) / n)
+				out.Pix[p+1] = byte((sg + half) / n)
+				out.Pix[p+2] = byte((sb + half) / n)
+				out.Pix[p+3] = byte((sa + half) / n)
+			}
+		}
+		return out, nil
+	case *image.NRGBA:
+		ox, oy := b.Min.X, b.Min.Y
+		for y := 0; y < dh; y++ {
+			y0 := oy + y*sh/dh
+			y1 := oy + (y+1)*sh/dh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			rowOff := y * out.Stride
+			for x := 0; x < dw; x++ {
+				x0 := ox + x*sw/dw
+				x1 := ox + (x+1)*sw/dw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var sr, sg, sb, sa int
+				for sy := y0; sy < y1; sy++ {
+					sRow := (sy - src.Rect.Min.Y) * src.Stride
+					for sx := x0; sx < x1; sx++ {
+						sp := sRow + (sx-src.Rect.Min.X)*4
+						a := int(src.Pix[sp+3])
+						sr += (int(src.Pix[sp])*a + 127) / 255
+						sg += (int(src.Pix[sp+1])*a + 127) / 255
+						sb += (int(src.Pix[sp+2])*a + 127) / 255
+						sa += a
+					}
+				}
+				n := (x1 - x0) * (y1 - y0)
+				half := n / 2
+				p := rowOff + x*4
+				out.Pix[p] = byte((sr + half) / n)
+				out.Pix[p+1] = byte((sg + half) / n)
+				out.Pix[p+2] = byte((sb + half) / n)
+				out.Pix[p+3] = byte((sa + half) / n)
+			}
+		}
+		return out, nil
+	default:
+		ox, oy := b.Min.X, b.Min.Y
+		for y := 0; y < dh; y++ {
+			y0 := oy + y*sh/dh
+			y1 := oy + (y+1)*sh/dh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			rowOff := y * out.Stride
+			for x := 0; x < dw; x++ {
+				x0 := ox + x*sw/dw
+				x1 := ox + (x+1)*sw/dw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var sr, sg, sb, sa int
+				for sy := y0; sy < y1; sy++ {
+					for sx := x0; sx < x1; sx++ {
+						r, g, bVal, a := img.At(sx, sy).RGBA()
+						sr += int(r >> 8)
+						sg += int(g >> 8)
+						sb += int(bVal >> 8)
+						sa += int(a >> 8)
+					}
+				}
+				n := (x1 - x0) * (y1 - y0)
+				half := n / 2
+				p := rowOff + x*4
+				out.Pix[p] = byte((sr + half) / n)
+				out.Pix[p+1] = byte((sg + half) / n)
+				out.Pix[p+2] = byte((sb + half) / n)
+				out.Pix[p+3] = byte((sa + half) / n)
+			}
+		}
+		return out, nil
 	}
 }
 

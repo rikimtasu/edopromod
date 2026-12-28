@@ -20,7 +20,7 @@ func makeTestDB() *data.CardDB {
 				Race:      0x2000, // Dragon
 				Attribute: data.AttrLight,
 				Setcode:   0x00dd,
-				Strings:   [16]string{"Destruction effect", "Special Summon effect"},
+				Strings:   []string{"Destruction effect", "Special Summon effect"},
 			},
 			14558127: {
 				ID:        14558127,

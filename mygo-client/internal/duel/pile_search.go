@@ -87,6 +87,7 @@ func FilterPileCards(cards []*FieldCard, db *data.CardDB, query string, typeFilt
 				if strings.Contains(strings.ToLower(c.Name), q) ||
 					strings.Contains(strings.ToLower(c.NameEN), q) ||
 					strings.Contains(strings.ToLower(c.NameJA), q) ||
+					strings.Contains(strings.ToLower(c.NameZH), q) ||
 					strings.Contains(strings.ToLower(c.Desc), q) ||
 					strings.Contains(strings.ToLower(c.DescEN), q) ||
 					strings.Contains(strings.ToLower(c.DescJA), q) ||

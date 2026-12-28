@@ -84,3 +84,26 @@ func TestStreamDecodeFileProgressiveWAV(t *testing.T) {
 		t.Fatalf("expected 512 mixed bytes, got %d", n)
 	}
 }
+
+func TestBGMStreamsMP3WithoutFullPCMCache(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "build", "gframe")
+	e := NewHeadlessEngine(root, Config{EnableMusic: true, MusicVolume: 0.7})
+	defer e.Close()
+
+	e.PlayBGM(BGMMenu)
+	if got := e.BGMCacheSize(); got != 0 {
+		t.Fatalf("expected streaming MP3 BGM to keep BGMCacheSize()==0, got %d", got)
+	}
+	st := e.PlaybackStatus()
+	if st.DurationSec <= 10 {
+		t.Fatalf("expected valid streaming MP3 duration > 10s, got %.2fs", st.DurationSec)
+	}
+	// Mix across multiple chunks to verify chunk refill works cleanly.
+	buf := make([]byte, 44100*4) // 1 second of stereo PCM
+	if n := e.MixPCM(buf); n != len(buf) {
+		t.Fatalf("expected %d mixed bytes, got %d", len(buf), n)
+	}
+	if st2 := e.PlaybackStatus(); st2.ElapsedSec < 0.9 {
+		t.Fatalf("expected ElapsedSec >= 0.9s after mixing 1s, got %.3fs", st2.ElapsedSec)
+	}
+}

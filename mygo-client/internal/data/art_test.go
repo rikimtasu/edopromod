@@ -3,6 +3,7 @@ package data
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -488,5 +489,42 @@ func TestBulkDownloadArtDoesNotBloatBitmapCacheAndPrewarmsH2(t *testing.T) {
 	}
 	if isValidImageHeader([]byte("<html>404 not found</html>")) {
 		t.Fatal("isValidImageHeader accepted non-image HTML payload")
+	}
+}
+
+func TestArtCacheDownscalesOversizedCardsAndBoundsBytes(t *testing.T) {
+	root := t.TempDir()
+	hdImg := makeTestPNGBytes(t, 813, 1185, color.RGBA{R: 120, G: 80, B: 200, A: 255})
+	picsDir := filepath.Join(root, "pics")
+	if err := os.MkdirAll(picsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		if err := os.WriteFile(filepath.Join(picsDir, fmt.Sprintf("%d.png", 50000+i)), hdImg, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ac := NewArtCacheWithStyle(root, ArtStyleTCG, "English", nil)
+	// Restrict byte budget to ~6 MB to verify byte-cap eviction kicks in well before maxEntries.
+	ac.mu.Lock()
+	ac.maxBytes = 6 << 20
+	ac.mu.Unlock()
+
+	for i := 0; i < 40; i++ {
+		bm := ac.GetSync(uint32(50000 + i))
+		if bm == nil {
+			t.Fatalf("card %d returned nil bitmap", 50000+i)
+		}
+		w, h := bm.Size()
+		if w > maxCardBitmapSide || h > maxCardBitmapSide {
+			t.Fatalf("expected downscaled card bitmap <= %dpx, got %dx%d", maxCardBitmapSide, w, h)
+		}
+	}
+	if got := ac.CacheBytes(); got > 6<<20 {
+		t.Fatalf("expected ArtCache.CacheBytes() <= 6 MiB, got %d", got)
+	}
+	if got := ac.Len(); got >= 40 {
+		t.Fatalf("expected byte-budget eviction to trim cache below 40 entries, got %d", got)
 	}
 }

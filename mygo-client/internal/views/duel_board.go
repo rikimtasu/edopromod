@@ -522,8 +522,12 @@ func (dc *DuelController) startHoldWatcher(sess *duel.Session) {
 		}
 		inputBusy := dc.ChatInput.Get() != "" || dc.AnnounceQuery.Get() != "" || dc.PileQuery.Get() != "" || dc.SaveReplayOpen.Get() || dc.SavePuzzleOpen.Get()
 		sess.SetChainHoldInputPaused(inputBusy)
-		dc.ChainHoldBadge.Set(sess.ActiveChainHold())
-		dc.ChainMode.Set(sess.GetChainMode())
+		if nextHold := sess.ActiveChainHold(); dc.ChainHoldBadge.Get() != nextHold {
+			dc.ChainHoldBadge.Set(nextHold)
+		}
+		if nextMode := sess.GetChainMode(); dc.ChainMode.Get() != nextMode {
+			dc.ChainMode.Set(nextMode)
+		}
 	}
 	go func() {
 		ticker := time.NewTicker(60 * time.Millisecond)
@@ -542,6 +546,10 @@ func (dc *DuelController) startHoldWatcher(sess *duel.Session) {
 }
 
 func (dc *DuelController) Start(cfg DuelLaunchConfig) {
+	if dc.App != nil && dc.App.Audio != nil {
+		// Pre-warm duel SFX lazily when entering a duel instead of on app launch (~5 MB RAM saved at idle).
+		go dc.App.Audio.PreloadSFX()
+	}
 	cfg.Core = dc.App.coreForDuel(cfg)
 	seq := dc.startSeq.Add(1)
 	dc.stopHoldWatcher()
@@ -6716,6 +6724,9 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 							return
 						}
 						queryTokens := strings.Fields(strings.ToLower(strings.TrimSpace(dc.AnnounceQuery.Get())))
+						if len(queryTokens) > 0 {
+							db.EnsureSearchFold()
+						}
 						var matches []*data.Card
 						for _, c := range db.Sorted {
 							if !duel.MatchesAnnounceFilter(c, pr.AnnounceOpcodes) {

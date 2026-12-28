@@ -220,7 +220,7 @@ func (db *CardDB) ResolveEffectDetail(code uint32, desc uint64) EffectDetail {
 	}
 
 	engineStr := ""
-	if strIdx >= 0 && strIdx < 16 {
+	if strIdx >= 0 && strIdx < len(card.Strings) {
 		engineStr = strings.TrimSpace(card.Strings[strIdx])
 	}
 

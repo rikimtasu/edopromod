@@ -37,7 +37,7 @@ func TestResolveEffectDetailNumberedMapping(t *testing.T) {
 				ID:   97631303,
 				Name: "Test Multi-Effect Card",
 				Desc: "このカード名の①②の効果はそれぞれ１ターンに１度しか使用できない。\n①：手札から特殊召喚する。\n②：墓地へ送ってカードを１枚ドローする。",
-				Strings: [16]string{
+				Strings: []string{
 					0: "墓地へ送ってカードを１枚ドローする", // intentionally mapped to ② while strIdx==0!
 					1: "",
 				},
