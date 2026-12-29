@@ -69,13 +69,7 @@ func (a *App) renderDeckEditor() {
 		_ = a.SelectedBanlist.Get()
 		a.RunSearch()
 	})
-	ui.Effect(func() {
-		name := a.SelectedDeck.Get()
-		cur := a.CurrentDeck.Get()
-		if name != "" && (cur == nil || cur.Name != name) {
-			a.loadDeckByName(name)
-		}
-	})
+	ui.Watch(a.SelectedDeck.Get, func(name, _ string) { a.requestDeckSwitch(name) })
 
 	ui.Dynamic(func() {
 		// Allow for the fixed side panels, gutters and the two-row toolbar.
@@ -140,7 +134,7 @@ func (a *App) renderDeckEditor() {
 			return
 		}
 
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 12), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 8, 8), s.Gap(6)).Children(func() {
 			a.renderCardInspector(false)
 			a.renderDeckCanvas(false)
 			a.renderCardPool(false)
@@ -160,9 +154,9 @@ func (a *App) renderDeckCanvas(compact bool) {
 		cols = min(10, max(4, int(workspaceWidth()/64)))
 		pad = theme.Sp2
 	}
-	canvasAttrs := []s.Attr{s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.NeosGlass)}
+	canvasAttrs := []s.Attr{s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.ColorSurface)}
 	if !compact {
-		canvasAttrs = append(canvasAttrs, s.BorderWidth(1), s.BorderColor(theme.NeosRim), s.Radius(12), s.Overflow(s.Clip))
+		canvasAttrs = append(canvasAttrs, s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Overflow(s.Clip))
 	}
 	ui.Column().Style(canvasAttrs...).Children(func() {
 		// Consolidated 2-Row Deck Studio Header + Progressive-Disclosure Tools Drawer
@@ -308,6 +302,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 						if d := a.CurrentDeck.Get(); d != nil {
 							a.pushDeckUndo()
 							d.Shuffle()
+							a.DeckDirty.Set(true)
 							a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 							a.Audio.PlaySFX(audio.SFXShuffle)
 						}
@@ -483,7 +478,7 @@ func (a *App) renderDeckCanvas(compact bool) {
 								}
 								a.HistoryDeckFilter.Set(deckName)
 								a.ReplaysSubTab.Set("history")
-								a.ActiveTab.Set(TabReplays)
+								a.SwitchTab(TabReplays)
 							})
 							ui.Button(a.T("deck.diff")).Style(s.Padding(3, 9), s.FontSize(theme.TypeXS)).OnClick(func() {
 								a.openDeckDiff()
@@ -554,26 +549,33 @@ func (a *App) renderDeckSection(
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Background(theme.ColorSurface.Alpha(0.88)),
+		s.Background(theme.BgInput),
 		s.BorderWidth(1),
 		s.BorderColor(theme.ColorBorder),
-		s.Radius(10),
-		s.Padding(8, 10),
+		s.Radius(3),
+		s.Padding(7, 9),
 		s.Gap(6),
-	).Children(func() {
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.InsetShadow(r, 3, 0, 1, 8, 0, s.RGBA(0, 0, 0, 0.55))
+		p.Line(r.X, r.Y+1, r.X+min(r.W*0.35, 110), r.Y+1, 1.5, accent.Alpha(0.75))
+	}).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-				ui.Box().Style(s.Width(4), s.Height(13), s.Rotate(14), s.Background(accent))
+				ui.Box().Style(s.Width(7), s.Height(7), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+					theme.PaintDiamondEmblem(p, r, accent)
+				})
 				ui.Text(title).Style(
 					s.FontSize(11.5),
 					s.FontWeight(s.Bold),
-					s.LetterSpacing(0.6),
+					s.LetterSpacing(0.9),
 					s.TextColor(theme.ColorInk),
 				)
 				ui.Box().Style(
 					s.Padding(1, 7),
-					s.Radius(5),
+					s.Radius(2),
 					s.Background(accent.Alpha(0.16)),
+					s.BorderWidth(1),
+					s.BorderColor(accent.Alpha(0.42)),
 				).Children(func() {
 					ui.Text(fmt.Sprintf("%d", count)).Style(
 						s.Font(theme.UIFontMono),
@@ -648,30 +650,7 @@ func (a *App) renderDeckSection(
 							}
 						}
 					} else if ev.Button == 2 {
-						// Middle-click: Move/Swap between Main and Side; if destination is full, swap with its last card!
-						if d := a.CurrentDeck.Get(); d != nil && (section == "main" || section == "side") {
-							if section == "main" && len(d.Side) >= 15 {
-								a.pushDeckUndo()
-								swapped := d.Side[len(d.Side)-1]
-								d.Side[len(d.Side)-1] = cardID
-								d.Main[idx] = swapped
-								a.DeckDirty.Set(true)
-								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-								a.ShowToast("Swapped with full Side Deck")
-							} else if section == "side" && len(d.Main) >= 60 {
-								a.pushDeckUndo()
-								swapped := d.Main[len(d.Main)-1]
-								d.Main[len(d.Main)-1] = cardID
-								d.Side[idx] = swapped
-								a.DeckDirty.Set(true)
-								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-								a.ShowToast("Swapped with full Main Deck")
-							} else {
-								a.addCardToDeck(cardID, section == "side")
-							}
-						} else {
-							a.addCardToDeck(cardID, section == "side")
-						}
+						a.moveDeckCard(section, idx)
 					}
 				}).Children(func() {
 					ui.Image(func() ui.ImageSource {
@@ -758,7 +737,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 	artHeight := tileWidth * 86 / 59
 	colW := s.Width(344)
 	borderL := s.BorderWidth(1)
-	radius := s.Radius(12)
+	radius := s.Radius(4)
 	if fullWidth {
 		colW = s.Width(s.Fill)
 		borderL = s.BorderWidth(0)
@@ -768,9 +747,9 @@ func (a *App) renderCardPool(fullWidth bool) {
 		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.WorkspaceGlass),
+		s.Background(theme.ColorSurface),
 		borderL, radius, s.Overflow(s.Clip),
-		s.BorderColor(theme.NeosRim),
+		s.BorderColor(theme.ColorBorder),
 		s.Gap(0),
 	).Children(func() {
 		// Compact search + filter header
@@ -1015,20 +994,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 						ui.TextInput(a.SearchDEFMin).Placeholder("DEF >=").Style(s.Grow(1), s.MinWidth(0))
 						ui.TextInput(a.SearchDEFMax).Placeholder("DEF <=").Style(s.Grow(1), s.MinWidth(0))
 						ui.Button(a.T("common.reset")).Style(s.Padding(4, 8), s.FontSize(11)).OnClick(func() {
-							a.SearchQuery.Set("")
-							a.SearchCategory.Set("All")
-							a.SearchSubtype.Set("All Type")
-							a.SearchAttr.Set("All Attr")
-							a.SearchRace.Set("All Race")
-							a.SearchLimit.Set("All Limit")
-							a.SearchLevel.Set("")
-							a.SearchScale.Set("")
-							a.SearchATKMin.Set("")
-							a.SearchATKMax.Set("")
-							a.SearchDEFMin.Set("")
-							a.SearchDEFMax.Set("")
-							a.SearchLinkMask.Set(0)
-							a.SearchEffectMask.Set(0)
+							a.resetSearchFilters()
 						})
 					})
 
@@ -1198,7 +1164,11 @@ func (a *App) renderCardPool(fullWidth bool) {
 									a.InspectedCard.Set(card)
 									a.addCardToDeck(card.ID, false)
 								}).Children(func() {
-									ui.Text("+ Main").Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+									addLbl := "+ Main"
+									if card.IsExtra() {
+										addLbl = "+ Extra"
+									}
+									ui.Text(addLbl).Style(s.FontSize(9.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
 								})
 								ui.Box().Style(
 									s.Width(26), s.Height(23), s.Radius(4), s.Background(theme.ColorSurfaceRaised),
@@ -1215,6 +1185,71 @@ func (a *App) renderCardPool(fullWidth bool) {
 					}
 				})
 			}).RowHeight(artHeight+35+nameHeight).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
+	})
+}
+
+// Middle-click moves one copy. A full destination swaps back the last card
+// that belongs in the source section, keeping the total number of cards fixed.
+func (a *App) moveDeckCard(section string, idx int) {
+	d := a.CurrentDeck.Get()
+	if d == nil || idx < 0 {
+		return
+	}
+	db := a.GetDB()
+	isExtra := func(id uint32) bool {
+		return db != nil && db.Cards[id] != nil && db.Cards[id].IsExtra()
+	}
+	from, to, limit := &d.Main, &d.Side, 15
+	switch section {
+	case "main":
+	case "extra":
+		from = &d.Extra
+	case "side":
+		if idx >= len(d.Side) {
+			return
+		}
+		from, to, limit = &d.Side, &d.Main, 60
+		if isExtra(d.Side[idx]) {
+			to, limit = &d.Extra, 15
+		}
+	default:
+		return
+	}
+	if idx >= len(*from) {
+		return
+	}
+	if len(*to) >= limit && !a.SetIgnoreDeckLimits.Get() {
+		j := len(*to) - 1
+		for j >= 0 && section != "side" && isExtra((*to)[j]) != (section == "extra") {
+			j--
+		}
+		if j < 0 {
+			a.ShowToast(a.T("deck.no_swap"))
+			return
+		}
+		a.pushDeckUndo()
+		(*from)[idx], (*to)[j] = (*to)[j], (*from)[idx]
+	} else {
+		a.pushDeckUndo()
+		*to = append(*to, (*from)[idx])
+		d.RemoveAt(section, idx)
+	}
+	a.DeckDirty.Set(true)
+	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	a.Audio.PlaySFX(audio.SFXSet)
+}
+
+func (a *App) renderDeckSwitchModal() {
+	ui.Dialog(a.deckSwitchOpen, func(panel ui.Element) {
+		panel.Style(s.Width(340), s.Background(theme.BgSurface), s.Radius(8), s.Padding(16), s.Gap(12))
+		ui.Text(a.Tf("deck.switch_confirm", a.pendingDeckName)).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.TextPrimary))
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Button(a.T("common.cancel")).OnClick(func() { a.deckSwitchOpen.Set(false) })
+			ui.PrimaryButton(a.T("common.discard")).OnClick(func() {
+				a.deckSwitchOpen.Set(false)
+				a.loadDeckByName(a.pendingDeckName)
+			})
 		})
 	})
 }
@@ -1261,7 +1296,7 @@ func (a *App) renderClearDeckConfirmModal() {
 func (a *App) addCardToDeck(id uint32, toSide bool) {
 	d := a.CurrentDeck.Get()
 	if d == nil {
-		d = &data.Deck{Name: "Untitled", Path: filepath.Join(data.DeckDir(a.Root), "Untitled.ydk")}
+		d = &data.Deck{Name: "Untitled"}
 		a.CurrentDeck.Set(d)
 	}
 	before := snapshotDeck(d)
@@ -1321,22 +1356,24 @@ func (a *App) saveCurrentDeck() {
 		return
 	}
 	if d.Path == "" {
-		name := data.SanitizeDeckName(d.Name)
-		if name == "" {
-			name = "New Deck"
+		cp := d.Clone()
+		if cp.Name == "" {
+			cp.Name = "New Deck"
 		}
-		d.Name = name
-		d.Path = filepath.Join(data.DeckDir(a.Root), name+".ydk")
-	}
-	if err := data.SaveDeckWithOptions(d, a.GetDB(), a.SetAddCardNames.Get()); err != nil {
-		a.ShowToast("Save failed: " + err.Error())
+		var err error
+		d, err = data.SaveDeckCopy(a.Root, cp, a.GetDB(), a.SetAddCardNames.Get())
+		if err != nil {
+			a.ShowToast(a.Tf("common.save_failed", err.Error()))
+			return
+		}
+	} else if err := data.SaveDeckWithOptions(d, a.GetDB(), a.SetAddCardNames.Get()); err != nil {
+		a.ShowToast(a.Tf("common.save_failed", err.Error()))
 		return
 	}
 	_, _, _ = data.CreateDeckSnapshot(a.Root, d, "", false)
 	a.DeckDirty.Set(false)
-	a.Config.LastDeck = d.Name
-	_ = a.Config.Save()
-	a.RefreshDeckList(d.Name)
+	a.DeckNames.Set(data.ListDecks(a.Root))
+	a.setCurrentDeck(d)
 	a.Audio.PlaySFX(audio.SFXActivate)
 	a.ShowToast("Saved " + d.Name)
 }
@@ -1517,37 +1554,23 @@ func (a *App) applyYDKEImport(saveToDisk bool) {
 	}
 	deck.SortDeck(a.GetDB())
 
-	customName := data.SanitizeDeckName(a.YDKESaveName.Get())
-	if customName != "" {
-		deck.Name = customName
-	} else if deck.Name == "" || deck.Name == "Imported Deck" {
-		if cur := a.CurrentDeck.Get(); cur != nil && !saveToDisk {
-			deck.Name = cur.Name
-			deck.Path = cur.Path
-		} else {
-			deck.Name = "Imported Deck"
-		}
-	}
-
 	if saveToDisk {
-		deck.Path = filepath.Join(data.DeckDir(a.Root), deck.Name+".ydk")
-		if err := data.SaveDeck(deck); err != nil {
+		if customName := data.SanitizeDeckName(a.YDKESaveName.Get()); customName != "" {
+			deck.Name = customName
+		}
+		saved, err := data.SaveDeckCopy(a.Root, deck, a.GetDB(), a.SetAddCardNames.Get())
+		if err != nil {
 			a.YDKEError.Set("Save failed: " + err.Error())
 			return
 		}
-		a.CurrentDeck.Set(deck)
-		a.DeckDirty.Set(false)
-		a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-		a.RefreshDeckList(deck.Name)
+		a.RefreshDeckList(saved.Name)
 		a.YDKEOpen.Set(false)
 		a.Audio.PlaySFX(audio.SFXActivate)
-		a.ShowToast(fmt.Sprintf("Imported %s (%d/%d/%d) & saved", kind, len(deck.Main), len(deck.Extra), len(deck.Side)))
+		a.ShowToast(a.Tf("common.saved_fmt", saved.Name))
 		return
 	}
 
-	a.CurrentDeck.Set(deck)
-	a.DeckDirty.Set(true)
-	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	a.applyDeckContents(deck)
 	if db := a.GetDB(); db != nil && len(deck.Main) > 0 {
 		if c := db.Cards[deck.Main[0]]; c != nil {
 			a.InspectedCard.Set(c)
@@ -1556,6 +1579,19 @@ func (a *App) applyYDKEImport(saveToDisk bool) {
 	a.YDKEOpen.Set(false)
 	a.Audio.PlaySFX(audio.SFXActivate)
 	a.ShowToast(fmt.Sprintf("Imported %s (%d Main · %d Extra · %d Side)", kind, len(deck.Main), len(deck.Extra), len(deck.Side)))
+}
+
+// Applying an import or an AI build edits the open deck. Never retain a
+// source file's path or a temporary sidecar path as the next Save target.
+func (a *App) applyDeckContents(deck *data.Deck) {
+	a.pushDeckUndo()
+	deck.Name, deck.Path = "", ""
+	if cur := a.CurrentDeck.Get(); cur != nil {
+		deck.Name, deck.Path = cur.Name, cur.Path
+	}
+	a.CurrentDeck.Set(deck)
+	a.DeckDirty.Set(true)
+	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 }
 
 func (a *App) renderSaveAsModal() {
@@ -1584,16 +1620,15 @@ func (a *App) renderSaveAsModal() {
 				}
 				cp := d.Clone()
 				cp.Name = name
-				cp.Path = filepath.Join(data.DeckDir(a.Root), name+".ydk")
-				if err := data.SaveDeck(cp); err != nil {
+				saved, err := data.SaveDeckCopy(a.Root, cp, a.GetDB(), a.SetAddCardNames.Get())
+				if err != nil {
 					a.ShowToast(a.Tf("common.save_failed", err.Error()))
 					return
 				}
-				a.CurrentDeck.Set(cp)
 				a.DeckDirty.Set(false)
 				a.SaveAsOpen.Set(false)
-				a.RefreshDeckList(name)
-				a.ShowToast(a.Tf("common.saved_fmt", name))
+				a.RefreshDeckList(saved.Name)
+				a.ShowToast(a.Tf("common.saved_fmt", saved.Name))
 			})
 		})
 	})
@@ -1626,14 +1661,15 @@ func (a *App) renderRenameDeckModal() {
 					return
 				}
 				newName := data.SanitizeDeckName(a.RenameName.Get())
-				if org := a.DeckOrganizer.Get(); org != nil {
-					org.RenameDeck(oldName, newName)
-					a.saveDeckOrganizer(org)
+				a.DeckOrganizer.Set(data.LoadDeckOrganizer(a.Root))
+				renamed := cur.Clone()
+				renamed.Name, renamed.Path = newName, newPath
+				if a.SoloBotDeck.Get() == oldName {
+					a.SoloBotDeck.Set(newName)
 				}
-				cur.Name = newName
-				cur.Path = newPath
 				a.RenameOpen.Set(false)
-				a.RefreshDeckList(newName)
+				a.DeckNames.Set(data.ListDecks(a.Root))
+				a.setCurrentDeck(renamed)
 				a.ShowToast(a.Tf("common.renamed_fmt", newName))
 			})
 		})
@@ -1672,11 +1708,15 @@ func (a *App) renderDeleteDeckModal() {
 				names := data.ListDecks(a.Root)
 				a.DeckNames.Set(names)
 				if len(names) > 0 {
-					a.SelectedDeck.Set(names[0])
 					a.loadDeckByName(names[0])
+					if a.SoloBotDeck.Get() == name {
+						a.SoloBotDeck.Set(names[0])
+					}
 				} else {
-					a.CurrentDeck.Set(&data.Deck{Name: "Untitled"})
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+					a.clearDeckHistory()
+					a.DeckDirty.Set(false)
+					a.SoloBotDeck.Set("")
+					a.setCurrentDeck(&data.Deck{})
 				}
 				a.ShowToast(a.Tf("common.deleted_fmt", name))
 			})
@@ -2002,23 +2042,16 @@ func (a *App) applyPendingDeckAI(saveAsNew bool) {
 			}
 		}
 		out.Name = name
-		out.Path = filepath.Join(data.DeckDir(a.Root), out.Name+".ydk")
-		if err := data.SaveDeck(out); err != nil {
+		saved, err := data.SaveDeckCopy(a.Root, out, db, a.SetAddCardNames.Get())
+		if err != nil {
 			a.ShowToast("Save failed: " + err.Error())
 			return
 		}
-		a.CurrentDeck.Set(out)
-		a.DeckDirty.Set(false)
+		out = saved
 		a.RefreshDeckList(out.Name)
-		a.ShowToast("Saved " + out.Name)
+		a.ShowToast(a.Tf("common.saved_fmt", out.Name))
 	} else {
-		if cur := a.CurrentDeck.Get(); cur != nil {
-			out.Name = cur.Name
-			out.Path = cur.Path
-		}
-		a.CurrentDeck.Set(out)
-		a.DeckDirty.Set(true)
-		a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+		a.applyDeckContents(out)
 		a.ShowToast("Applied AI build to current deck")
 	}
 
@@ -2378,37 +2411,48 @@ func (a *App) renderHandTestSettingsModal() {
 			if maxHand <= 0 || maxHand > 15 {
 				maxHand = 5
 			}
+			maxH := float32(680)
+			if vh := ui.Current().Size().Get().Height; vh > 120 && vh-32 < maxH {
+				maxH = vh - 32
+			}
 			ui.Column().Style(
-				s.Width(460),
+				s.Width(s.Fill),
+				s.MaxWidth(460),
+				s.MaxHeight(maxH),
 				s.Background(theme.BgGlassDeep),
 				s.BorderWidth(1.5),
 				s.BorderColor(theme.BorderGold),
 				s.Radius(10),
 				s.Padding(20),
 				s.Gap(12),
+				s.Overflow(s.Clip),
 			).Children(func() {
-				ui.Text(a.T("deck.handtest_title")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-				formRow(a.T("deck.handtest_start_hand"), func() {
-					ui.TextInput(a.HandTestHand).Placeholder("5").Style(s.Width(180))
+				ui.Text(a.T("deck.handtest_title")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright), s.Shrink(0))
+				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+						formRow(a.T("deck.handtest_start_hand"), func() {
+							ui.TextInput(a.HandTestHand).Placeholder("5").Style(s.Width(180))
+						})
+						formRow(a.T("deck.handtest_start_lp"), func() {
+							ui.TextInput(a.HandTestLP).Placeholder("8000").Style(s.Width(180))
+						})
+						formRow(a.T("deck.handtest_mr"), func() {
+							ui.Select(a.HandTestRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(180))
+						})
+						formRow(a.T("deck.handtest_no_shuffle"), func() {
+							ui.Switch(a.HandTestNoShuffle, "")
+						})
+						formRow(a.T("deck.handtest_turbo"), func() {
+							ui.Switch(a.HandTestTurbo, "")
+						})
+						a.renderCustomHandPicker("Exact Opening Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 148)
+						a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
+						formRow(a.T("deck.handtest_ai_ht"), func() {
+							ui.Switch(a.HandTestAutoOpp, "")
+						})
+					})
 				})
-				formRow(a.T("deck.handtest_start_lp"), func() {
-					ui.TextInput(a.HandTestLP).Placeholder("8000").Style(s.Width(180))
-				})
-				formRow(a.T("deck.handtest_mr"), func() {
-					ui.Select(a.HandTestRule, []string{"MR5", "MR4", "MR3"}).Style(s.Width(180))
-				})
-				formRow(a.T("deck.handtest_no_shuffle"), func() {
-					ui.Switch(a.HandTestNoShuffle, "")
-				})
-				formRow(a.T("deck.handtest_turbo"), func() {
-					ui.Switch(a.HandTestTurbo, "")
-				})
-				a.renderCustomHandPicker("Exact Opening Hand (optional)", a.CurrentDeck.Get(), a.HandTestStartHand, maxHand, 148)
-				a.renderHandtrapPresetStrip(a.HandTestOppHand, nil)
-				formRow(a.T("deck.handtest_ai_ht"), func() {
-					ui.Switch(a.HandTestAutoOpp, "")
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Shrink(0), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
 					ui.Button(a.T("common.close")).OnClick(func() { a.HandTestOpen.Set(false) })
 					ui.PrimaryButton(a.T("deck.handtest_start")).OnClick(func() {
 						a.HandTestOpen.Set(false)
@@ -2434,7 +2478,9 @@ func (a *App) renderEffectFilterModal() {
 			s.Justify(s.Center),
 		).Children(func() {
 			ui.Column().Style(
-				s.Width(544),
+				s.Width(s.Fill),
+				s.MaxWidth(544),
+				s.MaxHeight(max32(360, ui.Current().Size().Get().Height-32)),
 				s.Background(theme.BgGlassDeep),
 				s.BorderWidth(1.5),
 				s.BorderColor(theme.BorderGold),

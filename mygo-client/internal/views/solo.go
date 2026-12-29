@@ -65,22 +65,19 @@ func (a *App) renderSolo() {
 		// Centered Segmented Mode Bar: Bot Duel | PvE Tower | Puzzles
 		ui.Box().Style(
 			s.Width(s.Fill),
-			s.Padding(theme.Sp1, theme.Sp3, theme.Sp2, theme.Sp3),
+			s.Padding(theme.Sp2, theme.Sp3, theme.Sp2, theme.Sp3),
 			s.Align(s.Center),
 			s.Shrink(0),
 		).Children(func() {
 			ui.Row().Style(
-				s.Background(theme.NeosGlass),
+				s.Background(theme.BgInput),
 				s.BorderWidth(1),
-				s.BorderColor(theme.NeosRim),
-				s.Radius(11),
+				s.BorderColor(theme.ColorBorder),
+				s.Radius(4),
 				s.Padding(3),
 				s.Align(s.Center),
 				s.Gap(3),
-				s.Shadow(theme.SoftCardShadow),
-			).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Line(r.X+12, r.Y+1, r.X+r.W-12, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
-			}).Children(func() {
+			).Children(func() {
 				for _, mode := range []struct {
 					id   string
 					icon *ui.SVG
@@ -124,9 +121,16 @@ func (a *App) renderSolo() {
 							iconCol = theme.ColorAccentBright
 						}
 						ui.Box().Style(
-							s.Padding(7, pad),
+							s.Padding(6, pad),
 							s.Background(bg),
-							s.Radius(6),
+							s.BorderWidth(0, 0, 2, 0),
+							s.BorderColor(func() s.Color {
+								if active {
+									return theme.ColorAccent
+								}
+								return s.Transparent
+							}()),
+							s.Radius(3),
 							s.Cursor(s.CursorPointer),
 							s.Hover(s.Background(func() s.Color {
 								if active {
@@ -197,16 +201,116 @@ func (a *App) renderSoloBotOptions() {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.MaxWidth(1120),
-					s.Background(theme.WorkspaceGlass),
+					s.Background(theme.ColorSurface),
 					s.BorderWidth(1),
-					s.BorderColor(theme.NeosRim),
-					s.Radius(12),
+					ui.BorderGradient(&theme.MetallicGoldBorder),
+					s.Radius(4),
 					s.Padding(cardPad),
 					s.Gap(theme.Sp3),
 					s.Shadow(theme.SoftCardShadow),
 				).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Line(r.X+14, r.Y+1, r.X+r.W-14, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+					theme.PaintSimPanel(p, r, theme.ColorAccent)
 				}).Children(func() {
+					// VS Matchup Stage Preview (Desktop & Tablet): Your Ace Card vs Bot Deck Ace Card
+					if !compact {
+						ui.Dynamic(func() {
+							_ = a.Art.Version.Get()
+							db := a.GetDB()
+							pDeckName := a.SoloPlayerDeck.Get()
+							pDeck, _ := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
+							var pinnedKey uint32
+							if org := a.DeckOrganizer.Get(); org != nil && pDeckName != "" {
+								pinnedKey = org.GetMeta(pDeckName).KeyCard
+							}
+							pAce := pickDeckShowcaseCard(pDeck, db, pinnedKey)
+							pCounts := "—"
+							if pDeck != nil {
+								pCounts = fmt.Sprintf("%dM · %dE · %dS", len(pDeck.Main), len(pDeck.Extra), len(pDeck.Side))
+							}
+
+							botMode := a.SoloBotMode.Get()
+							botTitle := a.SoloBotDeck.Get()
+							var bAce uint32
+							bSub := a.SoloBotEngine.Get()
+							if botMode == "AI Auto-Build" {
+								botTitle = strings.TrimSpace(a.SoloBotArchetype.Get())
+								if botTitle == "" {
+									botTitle = "AI Auto-Build"
+								}
+							} else if botMode == "Meta Rival" {
+								botTitle = strings.TrimSpace(a.SoloMetaRival.Get())
+								if botTitle == "" {
+									botTitle = "Meta Rival"
+								}
+							} else if botMode == "Random" {
+								botTitle = "Random Opponent"
+							} else if botPath, _ := a.soloOpponent(); botPath != "" {
+								if bDeck, err := data.LoadDeck(botPath); err == nil && bDeck != nil {
+									bAce = pickDeckShowcaseCard(bDeck, db, 0)
+									bSub = fmt.Sprintf("%dM · %dE", len(bDeck.Main), len(bDeck.Extra))
+								}
+							}
+							fmtTag := strings.ToUpper(strings.TrimSpace(a.SoloFormat.Get()))
+							if fmtTag == "" {
+								fmtTag = "OCG"
+							}
+
+							ui.Row().Style(
+								s.Width(s.Fill), s.Padding(10, 14), s.Radius(4),
+								s.Background(theme.BgInput), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+								s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp3),
+							).Draw(func(p *ui.Painter, r ui.Rect) {
+								theme.PaintArenaBackdrop(p, r, theme.ColorSecondary)
+							}).Children(func() {
+								// Left: Player Deck + Ace Card
+								ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(12)).Children(func() {
+									ui.Box().Style(
+										s.Width(48), s.Height(70), s.Shrink(0), s.Radius(2), s.Overflow(s.Clip),
+										s.Background(theme.ColorCanvas), s.BorderWidth(1.5), s.BorderColor(theme.ColorSecondary),
+									).Children(func() {
+										if pAce != 0 {
+											ui.Image(a.Art.Get(pAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+										} else {
+											ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+										}
+									})
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+										ui.Text("PLAYER").Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(1.2), s.TextColor(theme.ColorSecondary))
+										ui.Text(pDeckName).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+										ui.Text(pCounts).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+									})
+								})
+								// Center: VS Emblem + Format Tag
+								ui.Column().Style(s.Shrink(0), s.Align(s.Center), s.Gap(3)).Children(func() {
+									ui.Text("VS").Style(
+										s.FontSize(22), s.FontWeight(s.Bold), s.LetterSpacing(2), s.TextColor(theme.ColorAccentBright),
+										ui.TextStroke(1.5, theme.ColorCanvas), ui.TextShadow(0, 2, 6, s.RGBA(0, 0, 0, 0.8)),
+									)
+									ui.Box().Style(s.Padding(2, 8), s.Radius(2), s.Background(theme.AccentSubtle), s.BorderWidth(1), s.BorderColor(theme.ColorAccent.Alpha(0.5))).Children(func() {
+										ui.Text(fmtTag).Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+									})
+								})
+								// Right: Opponent Deck + Ace Card
+								ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(12)).Children(func() {
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.End), s.Gap(2)).Children(func() {
+										ui.Text("OPPONENT").Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(1.2), s.TextColor(theme.DuelCrimson))
+										ui.Text(botTitle).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.SingleLine(true))
+										ui.Text(bSub).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.TextColor(theme.InkSecondary), s.SingleLine(true))
+									})
+									ui.Box().Style(
+										s.Width(48), s.Height(70), s.Shrink(0), s.Radius(2), s.Overflow(s.Clip),
+										s.Background(theme.ColorCanvas), s.BorderWidth(1.5), s.BorderColor(theme.DuelCrimson),
+									).Children(func() {
+										if bAce != 0 {
+											ui.Image(a.Art.Get(bAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+										} else {
+											ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+										}
+									})
+								})
+							})
+						})
+					}
 					ui.Row().Style(
 						s.Width(s.Fill),
 						s.Wrap(true),
@@ -214,12 +318,14 @@ func (a *App) renderSoloBotOptions() {
 						s.Justify(s.SpaceBetween),
 						s.BorderWidth(0, 0, 1, 0),
 						s.BorderColor(theme.BorderSubtle),
-						s.Padding(0, 0, theme.Sp3, 0),
+						s.Padding(0, 0, theme.Sp2, 0),
 						s.Gap(theme.Sp2),
 					).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-							ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
-							ui.Text(a.T("solo.title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+							ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+								theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+							})
+							ui.Text(strings.ToUpper(a.T("solo.title"))).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.LetterSpacing(1.0), s.TextColor(theme.ColorAccentBright))
 						})
 						ui.Dynamic(func() {
 							ver := a.BotVersion.Get()
@@ -948,26 +1054,45 @@ func filterHandForDeck(deck *data.Deck, wanted []uint32) []uint32 {
 }
 
 func (a *App) renderSoloPracticeSection(compact bool) {
+	playerFilter := ui.NewSignal("")
+	oppFilter := ui.NewSignal("")
 	ui.Dynamic(func() {
 		open := a.SoloCustomHandsOpen.Get()
 		pDeckName := a.SoloPlayerDeck.Get()
-		botPath, _ := a.soloOpponent()
+		botMode := a.SoloBotMode.Get()
+		var botPath string
+		if botMode != "Random" {
+			botPath, _ = a.soloOpponent()
+		}
 		pDeck, _ := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
 		var bDeck *data.Deck
 		if botPath != "" {
 			bDeck, _ = data.LoadDeck(botPath)
 		}
+		maxHand := 5
+		if parsed, err := strconv.Atoi(strings.TrimSpace(a.SoloStartHand.Get())); err == nil && parsed >= 1 && parsed <= 15 {
+			maxHand = parsed
+		}
+		injectOpp := a.SoloInjectOppHand.Get()
 		pSel := filterHandForDeck(pDeck, a.SoloPlayerStartHand.Get())
-		bSel := filterHandForDeck(bDeck, a.SoloBotStartHand.Get())
+		var bSel []uint32
+		if injectOpp {
+			bSel = append([]uint32(nil), a.SoloBotStartHand.Get()...)
+			if len(bSel) > maxHand {
+				bSel = bSel[:maxHand]
+			}
+		} else {
+			bSel = filterHandForDeck(bDeck, a.SoloBotStartHand.Get())
+		}
 		peekOn := a.SoloPeekOppHand.Get()
 		takeOverOn := a.SoloTakeOverOpp.Get()
 
 		var summaryParts []string
 		if len(pSel) > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("You %d/5", len(pSel)))
+			summaryParts = append(summaryParts, fmt.Sprintf("You %d/%d", len(pSel), maxHand))
 		}
 		if len(bSel) > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("Opp %d/5", len(bSel)))
+			summaryParts = append(summaryParts, fmt.Sprintf("Opp %d/%d", len(bSel), maxHand))
 		}
 		if peekOn {
 			summaryParts = append(summaryParts, "Peek")
@@ -1050,8 +1175,8 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 				s.Columns(s.Repeat(pickerCols, s.Fr(1))),
 				s.Gap(theme.Sp3),
 			).Children(func() {
-				a.renderCustomHandPicker("Your Starting Hand", pDeck, a.SoloPlayerStartHand, 5, 132)
-				if botPath == "" {
+				a.renderCustomHandPickerWithFilter("Your Starting Hand", pDeck, a.SoloPlayerStartHand, playerFilter, false, maxHand, 132)
+				if botPath == "" && !injectOpp {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Background(theme.ColorSurface),
@@ -1065,7 +1190,7 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 						ui.Text(a.T("solo.opp_hand_deck_file_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 					})
 				} else {
-					a.renderCustomHandPicker(a.T("solo.opp_start_hand"), bDeck, a.SoloBotStartHand, 5, 132)
+					a.renderCustomHandPickerWithFilter(a.T("solo.opp_start_hand"), bDeck, a.SoloBotStartHand, oppFilter, injectOpp, maxHand, 132)
 				}
 			})
 		})
@@ -1073,10 +1198,22 @@ func (a *App) renderSoloPracticeSection(compact bool) {
 }
 
 func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Signal[[]uint32], maxCards int, gridMaxH float32) {
+	a.renderCustomHandPickerWithFilter(title, deck, sig, a.HandTestStartFilter, false, maxCards, gridMaxH)
+}
+
+func (a *App) renderCustomHandPickerWithFilter(title string, deck *data.Deck, sig *ui.Signal[[]uint32], filterSig *ui.Signal[string], allowInject bool, maxCards int, gridMaxH float32) {
 	if maxCards <= 0 {
 		maxCards = 5
 	}
-	sel := filterHandForDeck(deck, sig.Get())
+	var sel []uint32
+	if allowInject {
+		sel = append([]uint32(nil), sig.Get()...)
+		if len(sel) > maxCards {
+			sel = sel[:maxCards]
+		}
+	} else {
+		sel = filterHandForDeck(deck, sig.Get())
+	}
 	pickedCounts := make(map[uint32]int, len(sel))
 	for _, code := range sel {
 		pickedCounts[code]++
@@ -1149,8 +1286,8 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 				}
 			})
 		})
-		if a.HandTestStartFilter != nil {
-			ui.TextInput(a.HandTestStartFilter).Placeholder(a.T("solo.filter_deck_cards")).Style(s.Width(s.Fill), s.FontSize(theme.TypeXS))
+		if filterSig != nil {
+			ui.TextInput(filterSig).Placeholder(a.T("solo.filter_deck_cards")).Style(s.Width(s.Fill), s.FontSize(theme.TypeXS))
 		}
 
 		// Selected guaranteed cards strip (click any thumbnail to remove)
@@ -1197,8 +1334,8 @@ func (a *App) renderCustomHandPicker(title string, deck *data.Deck, sig *ui.Sign
 		}
 
 		filterQ := ""
-		if a.HandTestStartFilter != nil {
-			filterQ = strings.ToLower(strings.TrimSpace(a.HandTestStartFilter.Get()))
+		if filterSig != nil {
+			filterQ = strings.ToLower(strings.TrimSpace(filterSig.Get()))
 		}
 		db := a.GetDB()
 		lang := a.SetLanguage.Get()

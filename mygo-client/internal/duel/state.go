@@ -1590,6 +1590,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.ExtraShuffledAt = [2]time.Time{}
 		s.HandShuffledAt = [2]time.Time{}
 		s.LogEntries = nil
+		s.Log = nil
+		s.DisabledZones = 0
+		s.LastPrompt = Prompt{Kind: PromptNone}
+		s.HintBanner = ""
+		s.HintSelectMsg = ""
+		s.selectHintID = 0
+		s.LastNegateBanner = ""
+		s.LastNegateAt = time.Time{}
+		s.ImpermColumns = [5]bool{}
 		s.Turn = 0
 		s.Winner = -1
 		s.WinReason = 0
@@ -2228,25 +2237,41 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				}
 				prevCards[i] = fc
 			}
+			// Clear all source slots first so moving into an empty slot never leaves a ghost duplicate.
+			for _, wl := range prevLocs {
+				p := s.mapPlayer(wl.con)
+				seq := int(wl.seq)
+				switch loc {
+				case LocMZone:
+					if seq >= 0 && seq < len(s.MZone[p]) {
+						s.MZone[p][seq] = nil
+					}
+				case LocSZone:
+					if seq >= 0 && seq < len(s.SZone[p]) {
+						s.SZone[p][seq] = nil
+					}
+				}
+			}
 			for i := 0; i < cnt; i++ {
 				wl := r.readLoc(compat)
-				if wl.loc == 0 || prevCards[i] == nil {
+				if prevCards[i] == nil {
+					continue
+				}
+				if wl.loc == 0 {
+					// Card stayed in its previous slot if destination loc is 0.
+					srcP := s.mapPlayer(prevLocs[i].con)
+					srcSeq := int(prevLocs[i].seq)
+					prevCards[i].Con = srcP
+					prevCards[i].Seq = srcSeq
+					s.placeAt(srcP, loc, srcSeq, prevCards[i])
 					continue
 				}
 				p := s.mapPlayer(wl.con)
 				dstSeq := int(wl.seq)
 				s.ClearKnownZoneCard(p, loc, dstSeq)
-				srcSeq := prevCards[i].Seq
-				if dstSeq == srcSeq {
-					continue
-				}
-				existing := s.getCard(p, loc, dstSeq)
+				prevCards[i].Con = p
 				prevCards[i].Seq = dstSeq
 				s.placeAt(p, loc, dstSeq, prevCards[i])
-				if existing != nil {
-					existing.Seq = srcSeq
-				}
-				s.placeAt(p, loc, srcSeq, existing)
 			}
 			s.emitAudio("shuffle", "")
 			s.AddLogEvent(LogSystem, -1, 0, "Shuffled set cards on the field")
@@ -3253,6 +3278,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			pr.Cards = append(pr.Cards, CardChoice{Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Value: avail})
 		}
 		s.ActivePrompt = pr
+		s.SelectedIdxs = map[int]bool{}
 		return true, rp
 
 	case MsgRockPaperScissors:

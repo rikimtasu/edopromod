@@ -121,7 +121,7 @@ func writeAllDeckNotes(root string, all map[string]DeckNotes) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }
 
 // SidePlanResult summarizes the outcome of applying a MatchupNote's side-decking swaps.

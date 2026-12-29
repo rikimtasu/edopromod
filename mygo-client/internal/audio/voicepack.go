@@ -187,7 +187,7 @@ func (e *Engine) SetVoicePack(id string) error {
 	}
 	e.mu.Lock()
 	e.custom.VoicePack = strings.ToLower(strings.TrimSpace(id))
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }

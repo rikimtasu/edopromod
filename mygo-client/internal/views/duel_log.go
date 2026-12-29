@@ -36,13 +36,13 @@ func (dc *DuelController) renderStructuredPlayLog(st *duel.DuelState) {
 					fg = theme.NeosSignal
 				}
 				ui.Box().Style(
-					s.Padding(5, 5), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
+					s.Padding(4, 5), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(bg),
 					s.BorderWidth(1),
 					s.BorderColor(border),
-					s.Radius(6),
+					s.Radius(3),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.BorderColor(theme.NeosSignal.Alpha(0.85))),
+					s.Hover(s.BorderColor(theme.ColorSecondary.Alpha(0.85))),
 				).OnClick(func() {
 					dc.LogFilter.Set(flt.id)
 				}).Children(func() {
@@ -123,18 +123,18 @@ func (dc *DuelController) renderLogEntry(ev duel.LogEntry) {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Radius(8),
-		s.Background(theme.NeosFieldGlass),
-		s.BorderWidth(1, 1, 1, 3),
-		s.BorderColor(sideCol.Alpha(0.78)),
+		s.Radius(3),
+		s.Background(theme.BgInput),
+		s.BorderWidth(1, 1, 1, 2.5),
+		s.BorderColor(sideCol.Alpha(0.72)),
 	).Children(func() {
-		dc.logCardRow(ev.CardCode, ev.Player, 38, func() {
+		dc.logCardRow(ev.CardCode, ev.Player, 34, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(4)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Box().Style(
-							s.Padding(1, 6),
-							s.Radius(4),
+							s.Padding(1, 5),
+							s.Radius(2),
 							s.Background(badgeCol.Alpha(0.16)),
 						).Children(func() {
 							ui.Text(badge).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(badgeCol))

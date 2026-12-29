@@ -1,9 +1,31 @@
 package data
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// RenameFile checks for an existing destination before renaming a user file.
+// Windows also reports the source as an existing file for a case-only change.
+func RenameFile(oldPath, newPath string) error {
+	oldInfo, err := os.Stat(oldPath)
+	if err != nil {
+		return err
+	}
+	if oldPath == newPath {
+		return nil
+	}
+	if info, err := os.Stat(newPath); err == nil {
+		if !strings.EqualFold(oldPath, newPath) || !os.SameFile(oldInfo, info) {
+			return fmt.Errorf("%q already exists", filepath.Base(newPath))
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(oldPath, newPath)
+}
 
 // ResolveRuntimeRoot locates the EDOProMod asset root directory containing expansions/, config/, deck/, pics/.
 func ResolveRuntimeRoot() string {

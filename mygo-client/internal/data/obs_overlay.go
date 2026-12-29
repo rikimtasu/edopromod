@@ -190,6 +190,7 @@ func BuildOBSSnapshot(records []MatchRecord, sessionStart time.Time, activeDeck 
 // OBSOverlayServer serves a local-only (loopback) transparent HTML/CSS/JS Browser Source
 // and JSON stats endpoint for OBS Studio and streaming setups.
 type OBSOverlayServer struct {
+	lifeMu   sync.Mutex
 	mu       sync.Mutex
 	provider func() OBSOverlaySnapshot
 	srv      *http.Server
@@ -244,6 +245,9 @@ func (s *OBSOverlayServer) Start(port int) error {
 	if port < 1024 || port > 65535 {
 		port = DefaultOBSOverlayPort
 	}
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+
 	s.mu.Lock()
 	if s.running && s.port == port {
 		s.mu.Unlock()
@@ -280,12 +284,22 @@ func (s *OBSOverlayServer) Start(port int) error {
 
 	go func() {
 		_ = srv.Serve(ln)
+		s.mu.Lock()
+		if s.srv == srv {
+			s.srv = nil
+			s.ln = nil
+			s.running = false
+		}
+		s.mu.Unlock()
 	}()
 	return nil
 }
 
 // Stop gracefully shuts down the local OBS overlay server if running.
 func (s *OBSOverlayServer) Stop() error {
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+
 	s.mu.Lock()
 	srv := s.srv
 	s.srv = nil

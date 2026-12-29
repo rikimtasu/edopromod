@@ -1029,7 +1029,7 @@ func TestRushDuelSoloRulesAndBotAI(t *testing.T) {
 		},
 	}
 	holdResp := binary.LittleEndian.Uint32(computeBotResponse(st, 0))
-	if holdResp != (1<<16)|0 { // index 1 (Dark Sorcerer), category 0
+	if holdResp != 1<<16 { // index 1 (Dark Sorcerer), category 0
 		t.Fatalf("Rush bot broke up 2-of-3 Maximum pieces instead of summoning Dark Sorcerer: got %#x", holdResp)
 	}
 }

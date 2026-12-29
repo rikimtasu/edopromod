@@ -65,7 +65,7 @@ func SaveModOverlayEnabled(root, packName string, enabled bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, raw, 0o644)
+	return writeFileAtomic(p, raw, 0o644)
 }
 
 func dirHasFiles(dir string) bool {

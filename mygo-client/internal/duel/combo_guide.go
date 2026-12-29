@@ -292,11 +292,9 @@ func ExportComboGuidePNG(g *ComboGuide, db *data.CardDB, artLookup func(uint32) 
 		y := headerH + 16 + r*(cardH+gapY)
 
 		cardBG := color.RGBA{22, 30, 48, 255}
-		border := color.RGBA{51, 65, 85, 255}
+		border := color.RGBA{56, 189, 248, 190}
 		if s.Player == 1 {
 			border = color.RGBA{239, 68, 68, 190}
-		} else {
-			border = color.RGBA{56, 189, 248, 190}
 		}
 		cgFillRect(img, x, y, x+cardW, y+cardH, cardBG)
 		cgStrokeRect(img, x, y, x+cardW, y+cardH, border)

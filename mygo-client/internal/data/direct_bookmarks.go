@@ -83,7 +83,7 @@ func writeDirectServers(root string, st DirectServerStore) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }
 
 // SaveDirectBookmark upserts a named bookmark, persists to disk, and returns the updated store.

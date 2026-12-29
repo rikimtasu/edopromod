@@ -547,9 +547,8 @@ func (a *App) renderDeckOrganizerModal() {
 										})
 
 										ui.Button(a.T("org.load")).Style(s.Padding(3, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
-											a.SelectedDeck.Set(name)
-											a.loadDeckByName(name)
 											a.DeckOrgOpen.Set(false)
+											a.requestDeckSwitch(name)
 										})
 									})
 								}
@@ -572,9 +571,8 @@ func (a *App) renderDeckOrganizerModal() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 									ui.Text(a.T("org.editing")+": "+editDeck).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
 									ui.PrimaryButton(a.T("org.load")).Style(s.Padding(3, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
-										a.SelectedDeck.Set(editDeck)
-										a.loadDeckByName(editDeck)
 										a.DeckOrgOpen.Set(false)
+										a.requestDeckSwitch(editDeck)
 									})
 								})
 

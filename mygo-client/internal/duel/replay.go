@@ -198,13 +198,10 @@ func RenameReplay(oldPath, newName string) (string, error) {
 	}
 	ext := filepath.Ext(oldPath)
 	newPath := filepath.Join(filepath.Dir(oldPath), clean+ext)
-	if strings.EqualFold(oldPath, newPath) {
-		return newPath, nil
-	}
-	if err := os.Rename(oldPath, newPath); err != nil {
+	if err := data.RenameFile(oldPath, newPath); err != nil {
 		return "", err
 	}
-	if err := os.Rename(oldPath+shuffleSuffix, newPath+shuffleSuffix); err != nil {
+	if err := data.RenameFile(oldPath+shuffleSuffix, newPath+shuffleSuffix); err != nil {
 		if !os.IsNotExist(err) {
 			_ = os.Rename(newPath, oldPath)
 			return "", err
@@ -565,7 +562,10 @@ func saveYRPX(path, p0Name, p1Name string, packets []RawPacket, shuffle *opening
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	return writeReplay(path, encodeYRPX(p0Name, p1Name, packets), shuffle)
+}
 
+func encodeYRPX(p0Name, p1Name string, packets []RawPacket) []byte {
 	var body bytes.Buffer
 	writeName := func(s string) {
 		u16 := utf16.Encode([]rune(s))
@@ -609,7 +609,7 @@ func saveYRPX(path, p0Name, p1Name string, packets []RawPacket, shuffle *opening
 	var out bytes.Buffer
 	out.Write(hdr[:])
 	out.Write(body.Bytes())
-	return writeReplay(path, out.Bytes(), shuffle)
+	return out.Bytes()
 }
 
 // AutoSaveReplayPrefix marks rolling auto-saved replays eligible for retention pruning.
@@ -689,17 +689,13 @@ func AutoSaveDuelReplayWithFormat(
 		if s1 == "" {
 			s1 = "Opponent"
 		}
-		if len(s0) > 18 {
-			s0 = s0[:18]
-		}
-		if len(s1) > 18 {
-			s1 = s1[:18]
-		}
-		base := fmt.Sprintf("%s%s_%s_%s_vs_%s", AutoSaveReplayPrefix, time.Now().Format("20060102_150405"), tag, s0, s1)
+		base := fmt.Sprintf("%s%s_%s_%.18s_vs_%.18s", AutoSaveReplayPrefix, time.Now().Format("20060102_150405"), tag, s0, s1)
 		dest = filepath.Join(dir, base+ext)
 		for idx := 2; ; idx++ {
 			if _, err := os.Stat(dest); os.IsNotExist(err) {
 				break
+			} else if err != nil {
+				return lastPath, err
 			}
 			dest = filepath.Join(dir, fmt.Sprintf("%s_%d%s", base, idx, ext))
 		}
@@ -766,7 +762,7 @@ func PruneAutoSavedReplays(root string, maxKeep int) int {
 	removed := 0
 	metaChanged := false
 	for _, c := range autos[maxKeep:] {
-		if err := os.Remove(c.path); err == nil {
+		if err := DeleteReplay(c.path); err == nil {
 			removed++
 			if meta != nil {
 				meta.Delete(c.path)

@@ -219,6 +219,63 @@ func TestSoloBanlistBlocksEitherDeck(t *testing.T) {
 	}
 }
 
+func queuedUI(t *testing.T, a *App) func() func() {
+	t.Helper()
+	jobs := make(chan func(), 12)
+	a.Dispatch = func(f func()) { jobs <- f }
+	return func() func() {
+		t.Helper()
+		select {
+		case f := <-jobs:
+			return f
+		case <-time.After(5 * time.Second):
+			t.Fatal("background operation did not post to the UI")
+			return nil
+		}
+	}
+}
+
+func TestQueuedQuickMatchCannotReplaceManualDuel(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	a.Servers.Set([]data.ServerConfig{{Name: "Queue", Address: "127.0.0.1", Protocol: "srvpro", Online: true, PingMs: 10}})
+	a.CurrentDeck.Set(&data.Deck{Main: make([]uint32, 40)})
+	next := queuedUI(t, a)
+	var launched []string
+	a.OnLaunchDuel = func(cfg DuelLaunchConfig) { launched = append(launched, cfg.Mode) }
+	a.startQuickMatch(&data.MatchmakingRequest{ServerName: "Queue"})
+	a.SetUILang.Set("Japanese (ja)")
+	status, join := next(), next()
+	a.LaunchDuel(DuelLaunchConfig{Mode: "solo"})
+	status()
+	join()
+	if len(launched) != 1 || launched[0] != "solo" || a.QuickMatchSearching.Get() || a.QuickMatchStatus.Get() != "" {
+		t.Fatalf("late Quick Match interfered with the manual launch: %v", launched)
+	}
+}
+
+func TestCardLanguageReloadPublishesOnlyLatestResultOnUI(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	initial := &data.CardDB{}
+	a.DB = initial
+	next := queuedUI(t, a)
+	a.ReloadDBAsync("English")
+	first := next()
+	if a.GetDB() != initial {
+		t.Error("the worker replaced the database before dispatching the UI update")
+	}
+	a.SetLanguage.Set("Japanese (ja)")
+	a.ReloadDBAsync(a.SetLanguage.Get())
+	next()()
+	latest, toast := a.GetDB(), a.ToastMsg.Get()
+	if latest == initial || !a.DBReady.Get() {
+		t.Fatal("latest database was not installed")
+	}
+	first()
+	if a.GetDB() != latest || a.ToastMsg.Get() != toast {
+		t.Error("an older language load changed the new database or status")
+	}
+}
+
 func TestRoomRefreshIgnoresLateResult(t *testing.T) {
 	server := func(id int) data.ServerConfig {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,18 +290,7 @@ func TestRoomRefreshIgnoresLateResult(t *testing.T) {
 	}
 	a := NewApp(t.TempDir(), nil)
 	a.Servers.Set([]data.ServerConfig{server(1), server(2)})
-	jobs := make(chan func(), 12)
-	a.Dispatch = func(f func()) { jobs <- f }
-	next := func() func() {
-		t.Helper()
-		select {
-		case f := <-jobs:
-			return f
-		case <-time.After(3 * time.Second):
-			t.Fatal("room request did not finish")
-			return nil
-		}
-	}
+	next := queuedUI(t, a)
 	a.RefreshRooms()
 	// Deliver the first completed request last, even though cancellation
 	// can no longer stop it from reaching the UI queue.

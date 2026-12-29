@@ -382,8 +382,11 @@ func (c *wsConn) Write(p []byte) (int, error) {
 func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	return c.writeFrameLocked(opcode, payload, false)
+}
 
-	if c.raw == nil || c.closed.Load() {
+func (c *wsConn) writeFrameLocked(opcode byte, payload []byte, allowClosing bool) error {
+	if c.raw == nil || (!allowClosing && c.closed.Load()) {
 		return errors.New("websocket connection closed")
 	}
 
@@ -443,10 +446,10 @@ func (c *wsConn) Close() error {
 		if c.stopPing != nil {
 			close(c.stopPing)
 		}
-		// Best-effort close frame only if no writer is currently stalled on writeMu.
+		// Best-effort RFC 6455 close frame only if no writer is currently stalled on writeMu.
 		if c.writeMu.TryLock() {
+			_ = c.writeFrameLocked(0x8, nil, true)
 			c.writeMu.Unlock()
-			_ = c.writeFrame(0x8, nil)
 		}
 		err = c.raw.Close()
 	})

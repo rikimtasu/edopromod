@@ -78,6 +78,9 @@ func CompareBanlists(oldBL, newBL *Banlist, db *CardDB, deck *Deck, preferOCG bo
 		if v, ok := bl.Limits[code]; ok {
 			return v
 		}
+		if bl.Whitelist {
+			return 0
+		}
 		return 3
 	}
 

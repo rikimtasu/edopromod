@@ -314,11 +314,22 @@ func TestNetClientCloseSendsLeaveGameAndZeroFrameDoSProtection(t *testing.T) {
 	}
 	cli.Close()
 
-	// Separate clean connect + Close() -> peer must receive CTOSLeaveGame.
+	// Separate clean connect + STOCJoinGame + Close() -> peer must receive CTOSLeaveGame.
+	joinedCh := make(chan struct{}, 1)
 	cli2 := &NetClient{
 		Host: "127.0.0.1",
 		Port: ln.Addr().(*net.TCPAddr).Port,
 		Name: "Bob",
+		OnLobby: func(fn func(*LobbyState)) {
+			var ls LobbyState
+			fn(&ls)
+			if ls.InLobby {
+				select {
+				case joinedCh <- struct{}{}:
+				default:
+				}
+			}
+		},
 	}
 	if err := cli2.Connect(); err != nil {
 		t.Fatal(err)
@@ -334,9 +345,41 @@ func TestNetClientCloseSendsLeaveGameAndZeroFrameDoSProtection(t *testing.T) {
 			t.Fatalf("unexpected handshake proto %d", proto)
 		}
 	}
+	writeNetPacket(t, peer2, STOCJoinGame, make([]byte, 28))
+	select {
+	case <-joinedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for cli2 STOCJoinGame")
+	}
 	cli2.Close()
 	if proto, _ := readNetPacket(t, peer2); proto != CTOSLeaveGame {
-		t.Fatalf("expected CTOSLeaveGame (0x%02x) on clean Close(), got 0x%02x", CTOSLeaveGame, proto)
+		t.Fatalf("expected CTOSLeaveGame (0x%02x) on clean Close() after join, got 0x%02x", CTOSLeaveGame, proto)
+	}
+
+	// Closing before STOCJoinGame (e.g., after join rejection) must NOT send CTOSLeaveGame.
+	cli3 := &NetClient{
+		Host: "127.0.0.1",
+		Port: ln.Addr().(*net.TCPAddr).Port,
+		Name: "Eve",
+	}
+	if err := cli3.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	peer3, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer3.Close()
+	_ = peer3.SetDeadline(time.Now().Add(3 * time.Second))
+	for _, want := range []uint8{CTOSPlayerInfo, CTOSJoinGame} {
+		if proto, _ := readNetPacket(t, peer3); proto != want {
+			t.Fatalf("unexpected handshake proto %d", proto)
+		}
+	}
+	cli3.Close()
+	var probe [1]byte
+	if n, err := peer3.Read(probe[:]); n != 0 || err == nil {
+		t.Fatalf("expected clean EOF without CTOSLeaveGame before join, got n=%d err=%v", n, err)
 	}
 }
 

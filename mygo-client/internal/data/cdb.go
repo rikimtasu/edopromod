@@ -98,9 +98,8 @@ type Card struct {
 	foldedAliases   []string
 	nameWords       []string
 	searchMetaInit  bool
-	dna             *cardDNACache
-	defaultRole     CardRole
-	defaultRoleInit bool
+	dna              *cardDNACache
+	defaultRoleState uint32
 }
 
 // IsJapaneseLang reports whether a card language selector value refers to Japanese.
@@ -1063,12 +1062,12 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	if wantJA {
 		db.loadStrings(filepath.Join(root, "config", "languages", "ja", "strings.conf"))
 		for _, jf := range jaFiles {
-			_ = db.loadCDB(jf, false)
+			_ = db.loadCDBTextOverlay(jf)
 		}
 	} else if wantZH {
 		db.loadStrings(filepath.Join(root, "config", "languages", "zh-CN", "strings.conf"))
 		for _, zf := range zhFiles {
-			_ = db.loadCDB(zf, false)
+			_ = db.loadCDBTextOverlay(zf)
 		}
 	}
 
@@ -1237,6 +1236,85 @@ func (db *CardDB) loadCDBOverlay(path, targetLang string, loadDesc bool) error {
 					}
 					if desc != "" {
 						c.DescZH = desc
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (db *CardDB) loadCDBTextOverlay(path string) error {
+	conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	hasStrCols := true
+	rows, err := conn.Query(`
+		SELECT id, COALESCE(name, ''), COALESCE(desc, ''),
+		       COALESCE(str1, ''), COALESCE(str2, ''), COALESCE(str3, ''), COALESCE(str4, ''),
+		       COALESCE(str5, ''), COALESCE(str6, ''), COALESCE(str7, ''), COALESCE(str8, ''),
+		       COALESCE(str9, ''), COALESCE(str10, ''), COALESCE(str11, ''), COALESCE(str12, ''),
+		       COALESCE(str13, ''), COALESCE(str14, ''), COALESCE(str15, ''), COALESCE(str16, '')
+		FROM texts
+	`)
+	if err != nil {
+		hasStrCols = false
+		rows, err = conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
+		if err != nil {
+			return err
+		}
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id uint32
+		var name, desc string
+		var strs [16]string
+		var scanErr error
+		if hasStrCols {
+			scanErr = rows.Scan(
+				&id, &name, &desc,
+				&strs[0], &strs[1], &strs[2], &strs[3],
+				&strs[4], &strs[5], &strs[6], &strs[7],
+				&strs[8], &strs[9], &strs[10], &strs[11],
+				&strs[12], &strs[13], &strs[14], &strs[15],
+			)
+		} else {
+			scanErr = rows.Scan(&id, &name, &desc)
+		}
+		if scanErr != nil {
+			continue
+		}
+		existing, ok := db.Cards[id]
+		if !ok || existing == nil {
+			continue
+		}
+		if name != "" {
+			existing.Name = name
+		}
+		if desc != "" {
+			existing.Desc = desc
+		}
+		if hasStrCols {
+			lastNonEmpty := -1
+			for i := 15; i >= 0; i-- {
+				if strs[i] != "" {
+					lastNonEmpty = i
+					break
+				}
+			}
+			if lastNonEmpty >= 0 {
+				if len(existing.Strings) <= lastNonEmpty {
+					grown := make([]string, lastNonEmpty+1)
+					copy(grown, existing.Strings)
+					existing.Strings = grown
+				}
+				for i := 0; i <= lastNonEmpty; i++ {
+					if strs[i] != "" {
+						existing.Strings[i] = strs[i]
 					}
 				}
 			}
@@ -1514,7 +1592,7 @@ func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 			cur.Whitelist = true
 			continue
 		}
-		sp := strings.IndexByte(line, ' ')
+		sp := strings.IndexAny(line, " \t")
 		if sp <= 0 {
 			continue
 		}

@@ -23,9 +23,7 @@ func TestReplayStatsScreens(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no replay files")
 	}
-	a := views.NewApp(data.ResolveRuntimeRoot(), nil)
-	a.Art.SetAllowNetwork(false)
-	a.LoadSync()
+	a := newVisualApp(t, data.ResolveRuntimeRoot())
 	a.Art = data.NewArtCache(root, false, nil)
 	a.Art.SetAllowNetwork(false)
 	a.SetShowFPS.Set(false)

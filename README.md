@@ -77,7 +77,10 @@ Everything (card database, banlists, card scripts, puzzles, starter decks, audio
 
 ### Option B — Import via YDKE Link (Single Deck)
 1. Copy any **`ydke://...`** deck link to your clipboard.
-2. Open **Deck Studio** in EDOProMod, click **YDKE**, paste the link, and click **Import**.
+2. Open **Deck Studio**, click **YDKE**, and paste the link.
+3. Choose **Import** to replace the cards in the open deck. You can undo the import or click **Save** to write the changes. Choose **Import & Save** to create a separate deck with an optional name.
+
+**Import & Save**, **Save As**, AI builds saved as new decks, and decks exported from replays keep existing files intact. If the name is taken, the new copy gets a suffix such as ` (2)`. Renaming a deck also moves its snapshots, notes, card roles, side plans, combo guides, and organizer settings.
 
 ---
 
@@ -161,9 +164,11 @@ The script checks out the pinned Fluorohydride core and scripts and the pinned M
 ```powershell
 cd mygo-client
 go vet ./...
-go test ./internal/audio ./internal/data ./internal/i18n
+go test ./...
 go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../build/edopromod-mygo.exe .
 ```
+
+The suite runs on a fresh Windows checkout. Tests that need native duel engines, puzzles or replay files use the local runtime in `build/gframe` when available. The UI tests write screenshots to `build/mygo_shots`.
 
 ---
 

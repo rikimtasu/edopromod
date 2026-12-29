@@ -20,7 +20,7 @@ import (
 
 const (
 	DefaultClientReleaseAPI = "https://api.github.com/repos/rikimtasu/edopromod/releases/latest"
-	ClientVersion           = "v0.1.33"
+	ClientVersion           = "v0.1.34"
 	maxClientUpdateBytes    = int64(1024 * 1024 * 1024)
 )
 
@@ -475,10 +475,10 @@ try {
       }
     }
     [IO.File]::WriteAllText($versionPath, ($update.version + [Environment]::NewLine))
-    Start-Process -FilePath $Target
     foreach ($item in $applied) { if (Test-Path -LiteralPath $item.Backup) { Remove-Item -LiteralPath $item.Backup -Force -ErrorAction SilentlyContinue } }
     Remove-Item -LiteralPath $Pending -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $Target
   } catch {
     for ($i = $applied.Count - 1; $i -ge 0; $i--) {
       $item = $applied[$i]

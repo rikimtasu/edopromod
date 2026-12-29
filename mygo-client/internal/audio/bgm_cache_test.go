@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -86,7 +87,18 @@ func TestStreamDecodeFileProgressiveWAV(t *testing.T) {
 }
 
 func TestBGMStreamsMP3WithoutFullPCMCache(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := t.TempDir()
+	dir := filepath.Join(root, "sound", "BGM", "menu")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Silent MPEG-1 Layer III frames: 128 kbps, 44.1 kHz, no padding.
+	// 420 frames of 1152 samples give just under 11 seconds of stream.
+	frame := make([]byte, 144*128000/44100)
+	copy(frame, []byte{0xff, 0xfb, 0x90, 0x00})
+	if err := os.WriteFile(filepath.Join(dir, "silence.mp3"), bytes.Repeat(frame, 420), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	e := NewHeadlessEngine(root, Config{EnableMusic: true, MusicVolume: 0.7})
 	defer e.Close()
 

@@ -37,13 +37,17 @@ func (dc *DuelController) renderChat(st *duel.DuelState, title string) {
 		ui.List(newSliceSignal(indices), func(i int) int { return i }, func(i int, _ ui.ListRow) {
 			m := lines[i]
 			col := s.Hex("#89C5FF")
+			sender := m.Sender
 			if m.Sender == st.PlayerNames[0] {
 				col = s.Hex("#70DBB0")
+				sender = dc.App.DisplayPlayerName(m.Sender, true)
 			} else if m.Sender == "System" || m.Sender == "EDOPro" {
 				col = theme.ColorAccentBright
+			} else if m.Sender != "" {
+				sender = dc.App.DisplayPlayerName(m.Sender, false)
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 6), s.Radius(5), s.Background(theme.ColorSurface)).Children(func() {
-				ui.Text(m.Sender).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(col), s.SingleLine(true))
+				ui.Text(sender).Style(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(col), s.SingleLine(true))
 				ui.Text(m.Text).Style(s.FontSize(13), s.LineHeight(1.28), s.TextColor(theme.ColorInk))
 				if m.Failed {
 					ui.Text(dc.App.T("duel.chat_not_sent")).Style(s.FontSize(11), s.TextColor(theme.DuelCrimson))

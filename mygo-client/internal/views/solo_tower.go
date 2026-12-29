@@ -244,7 +244,6 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 	if pDeck == nil {
 		if cur := a.CurrentDeck.Get(); cur != nil && len(cur.Main) > 0 {
 			pDeck = cur
-			pDeckName = cur.Name
 		}
 	}
 	if pDeck == nil {

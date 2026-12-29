@@ -175,6 +175,7 @@ type Engine struct {
 	bgmLoop         bool
 	bgmStreaming    bool // true while background stream open/decoder is initializing
 	bgmFadeIn       int  // remaining fade-in frames
+	bgmFadeTotal    int  // total frames in active fade-in envelope
 	bgmDuckHold     int  // remaining frames holding BGM duck on hero SFX
 	bgmDuckGain     float64
 
@@ -330,7 +331,7 @@ func (e *Engine) scanAssetsLocked() {
 			if ent.IsDir() {
 				continue
 			}
-			ext := strings.ToLower(filepath.Ext(ent.Name()))
+			ext := filepath.Ext(ent.Name())
 			if !IsSupportedAudioExt(ext) {
 				continue
 			}
@@ -393,7 +394,7 @@ func (e *Engine) scanAssetsLocked() {
 					if ent.IsDir() {
 						continue
 					}
-					ext := strings.ToLower(filepath.Ext(ent.Name()))
+					ext := filepath.Ext(ent.Name())
 					if !IsSupportedAudioExt(ext) {
 						continue
 					}
@@ -427,7 +428,7 @@ func (e *Engine) scanAssetsLocked() {
 				if ent.IsDir() {
 					continue
 				}
-				ext := strings.ToLower(filepath.Ext(ent.Name()))
+				ext := filepath.Ext(ent.Name())
 				if !IsSupportedAudioExt(ext) {
 					continue
 				}
@@ -849,7 +850,7 @@ func (e *Engine) SetCustomSFX(event, path string) error {
 	e.custom.SFXOverrides[key] = path
 	delete(e.sfxCache, key)
 	e.applyCustomOverridesLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }
@@ -861,7 +862,7 @@ func (e *Engine) ClearCustomSFX(event string) error {
 	delete(e.custom.SFXOverrides, key)
 	delete(e.sfxCache, key)
 	e.applyCustomOverridesLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }
@@ -874,7 +875,7 @@ func (e *Engine) SetCustomBGM(cat BGMCategory, path string) error {
 	e.mu.Lock()
 	e.custom.BGMOverrides[cat] = path
 	e.rebuildJukeboxListLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	shouldReload := e.currentCat == cat
 	e.mu.Unlock()
 	err := saveCustomConfig(e.root, cfg)
@@ -889,7 +890,7 @@ func (e *Engine) ClearCustomBGM(cat BGMCategory) error {
 	e.mu.Lock()
 	delete(e.custom.BGMOverrides, cat)
 	e.rebuildJukeboxListLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }
@@ -912,7 +913,7 @@ func (e *Engine) AddJukeboxTrack(path string) error {
 		e.custom.JukeboxTracks = append(e.custom.JukeboxTracks, clean)
 	}
 	e.rebuildJukeboxListLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }
@@ -921,7 +922,7 @@ func (e *Engine) AddJukeboxTrack(path string) error {
 func (e *Engine) RemoveJukeboxTrack(path string) error {
 	clean := filepath.Clean(path)
 	e.mu.Lock()
-	next := e.custom.JukeboxTracks[:0]
+	next := make([]string, 0, len(e.custom.JukeboxTracks))
 	for _, p := range e.custom.JukeboxTracks {
 		if !strings.EqualFold(filepath.Clean(p), clean) {
 			next = append(next, p)
@@ -929,7 +930,7 @@ func (e *Engine) RemoveJukeboxTrack(path string) error {
 	}
 	e.custom.JukeboxTracks = next
 	e.rebuildJukeboxListLocked()
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	return saveCustomConfig(e.root, cfg)
 }
@@ -949,7 +950,7 @@ func (e *Engine) SetJukeboxMode(mode JukeboxMode) {
 			e.bgmLoop = false
 		}
 	}
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	_ = saveCustomConfig(e.root, cfg)
 }
@@ -964,7 +965,7 @@ func (e *Engine) StickTrack(path string, cat BGMCategory) {
 	e.custom.JukeboxMode = JukeboxLock
 	e.custom.LockedTrack = clean
 	e.bgmLoop = true
-	cfg := e.custom
+	cfg := e.custom.Clone()
 	e.mu.Unlock()
 	_ = saveCustomConfig(e.root, cfg)
 	e.PlayTrack(clean, cat)
@@ -979,6 +980,11 @@ func (e *Engine) TogglePauseBGM() bool {
 	return p
 }
 
+func (e *Engine) setBGMFadeLocked(frames int) {
+	e.bgmFadeIn = frames
+	e.bgmFadeTotal = frames
+}
+
 // SeekBGM jumps to a normalized position [0.0, 1.0] within the currently loaded BGM track.
 func (e *Engine) SeekBGM(progress float32) {
 	if e == nil {
@@ -991,16 +997,49 @@ func (e *Engine) SeekBGM(progress float32) {
 		progress = 1
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.bgmStream != nil {
+		if _, isFLAC := e.bgmStream.(*flacStream); isFLAC && e.currentTrack != "" {
+			target := e.currentTrack
+			gen := e.bgmGen
+			e.mu.Unlock()
+			staged, err := openBGMStream(target)
+			if err != nil {
+				return
+			}
+			newFrame, err := staged.SeekFraction(float64(progress))
+			if err != nil {
+				_ = staged.Close()
+				return
+			}
+			firstChunk, _, _ := staged.ReadChunk(defaultStreamChunkSamps)
+			var bufCopy []int16
+			if len(firstChunk) > 0 {
+				bufCopy = append([]int16(nil), firstChunk...)
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.closed || e.bgmGen != gen {
+				_ = staged.Close()
+				return
+			}
+			e.closeBGMStreamLocked()
+			e.bgmStream = staged
+			e.bgmStreamBuf = bufCopy
+			e.bgmStreamPos = 0
+			e.bgmPlayedFrames = newFrame
+			e.setBGMFadeLocked(TargetSampleRate / 20) // 50ms micro-fade to avoid clicks
+			return
+		}
 		if newFrame, err := e.bgmStream.SeekFraction(float64(progress)); err == nil {
 			e.bgmStreamBuf = nil
 			e.bgmStreamPos = 0
 			e.bgmPlayedFrames = newFrame
-			e.bgmFadeIn = TargetSampleRate / 20 // 50ms micro-fade to avoid clicks
+			e.setBGMFadeLocked(TargetSampleRate / 20) // 50ms micro-fade to avoid clicks
 		}
+		e.mu.Unlock()
 		return
 	}
+	defer e.mu.Unlock()
 	if len(e.bgmSamples) < 2 {
 		return
 	}
@@ -1013,7 +1052,7 @@ func (e *Engine) SeekBGM(progress float32) {
 		pos = 0
 	}
 	e.bgmPos = pos
-	e.bgmFadeIn = TargetSampleRate / 20 // 50ms micro-fade to avoid clicks
+	e.setBGMFadeLocked(TargetSampleRate / 20) // 50ms micro-fade to avoid clicks
 }
 
 // IsTrackAssignedTo reports whether path is currently set as the custom BGM override for cat.
@@ -1047,7 +1086,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	var saveCfg *CustomAudioConfig
 	if (e.custom.JukeboxMode == JukeboxLock || e.custom.JukeboxMode == JukeboxLoopOne) && !strings.EqualFold(e.custom.LockedTrack, e.currentTrack) {
 		e.custom.LockedTrack = e.currentTrack
-		cp := e.custom
+		cp := e.custom.Clone()
 		saveCfg = &cp
 	}
 
@@ -1059,7 +1098,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 		e.bgmPos = 0
 		e.bgmLoop = loop
 		e.bgmStreaming = false
-		e.bgmFadeIn = TargetSampleRate / 12
+		e.setBGMFadeLocked(TargetSampleRate / 12)
 		e.mu.Unlock()
 		if saveCfg != nil {
 			_ = saveCustomConfig(e.root, *saveCfg)
@@ -1074,7 +1113,7 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	e.bgmPos = 0
 	e.bgmLoop = loop
 	e.bgmStreaming = true
-	e.bgmFadeIn = TargetSampleRate / 12
+	e.setBGMFadeLocked(TargetSampleRate / 12)
 	e.mu.Unlock()
 	if saveCfg != nil {
 		_ = saveCustomConfig(e.root, *saveCfg)
@@ -1246,9 +1285,9 @@ func (e *Engine) PlaySFX(name string) {
 		}
 		e.mu.Lock()
 		delete(e.sfxLoading, key)
-		if err == nil && len(pcm) > 0 {
+		if err == nil && len(pcm) > 0 && !e.closed && e.sfxFiles[key] == path {
 			e.sfxCache[key] = pcm
-			if e.enableSound && !e.muted && !e.closed {
+			if e.enableSound && !e.muted {
 				e.enqueueVoiceLocked(pcm, origKey)
 			}
 		}
@@ -1357,7 +1396,7 @@ func (e *Engine) Close() {
 	e.player = nil
 	e.mu.Unlock()
 	if p != nil {
-		_ = p.Close()
+		p.PauseAndStopReading()
 	}
 }
 
@@ -1411,7 +1450,7 @@ func (e *Engine) MixPCM(dst []byte) int {
 					if e.bgmLoop && err == nil {
 						if _, sErr := e.bgmStream.SeekFraction(0); sErr == nil {
 							e.bgmPlayedFrames = 0
-							e.bgmFadeIn = TargetSampleRate / 30 // subtle 33ms anti-click on loop wrap
+							e.setBGMFadeLocked(TargetSampleRate / 30) // subtle 33ms anti-click on loop wrap
 							chunk, _, _ = e.bgmStream.ReadChunk(defaultStreamChunkSamps)
 							if len(chunk) >= 2 {
 								e.bgmStreamBuf = chunk
@@ -1441,7 +1480,11 @@ func (e *Engine) MixPCM(dst []byte) int {
 				}
 				g := bgmGain * e.bgmDuckGain
 				if e.bgmFadeIn > 0 {
-					progress := float64(fadeFrames-e.bgmFadeIn) / float64(fadeFrames)
+					fadeTotal := e.bgmFadeTotal
+					if fadeTotal <= 0 {
+						fadeTotal = fadeFrames
+					}
+					progress := float64(fadeTotal-e.bgmFadeIn) / float64(fadeTotal)
 					if progress < 0 {
 						progress = 0
 					}
@@ -1492,7 +1535,11 @@ func (e *Engine) MixPCM(dst []byte) int {
 				}
 				g := bgmGain * e.bgmDuckGain
 				if e.bgmFadeIn > 0 {
-					progress := float64(fadeFrames-e.bgmFadeIn) / float64(fadeFrames)
+					fadeTotal := e.bgmFadeTotal
+					if fadeTotal <= 0 {
+						fadeTotal = fadeFrames
+					}
+					progress := float64(fadeTotal-e.bgmFadeIn) / float64(fadeTotal)
 					if progress < 0 {
 						progress = 0
 					}

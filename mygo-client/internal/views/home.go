@@ -46,66 +46,88 @@ func (a *App) renderHome() {
 
 func (a *App) renderPlayModes(compact bool, gap float32) {
 	width := min(workspaceWidth(), lobbyWidth)
-	height := max(132, min(width*.145, ui.Current().Size().Get().Height*.205))
-	bar, font, pad := float32(58), float32(24), theme.Sp4
+	height := max(108, min(width*.112, ui.Current().Size().Get().Height*.155))
+	bar, font, pad := float32(46), float32(22), theme.Sp4
 	if width < 1000 {
-		bar, font, pad = 46, 19, theme.Sp3
+		bar, font, pad = 40, 18, theme.Sp3
 	}
 	if compact {
-		height, bar, font, pad = 92, 36, theme.TypeMD, theme.Sp2
+		height, bar, font, pad = 80, 34, theme.TypeMD, theme.Sp2
 	}
 	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(gap)).Children(func() {
 		for _, m := range []struct {
-			key    string
-			tab    NavTab
-			accent s.Color
-			icon   *ui.SVG
+			key        string
+			tab        NavTab
+			accent     s.Color
+			fillGrad   ui.LinearGradient
+			borderGrad ui.LinearGradient
+			icon       *ui.SVG
+			tag        string
 		}{
-			{"home.online", TabServers, theme.NeosGold, theme.IconTrophy},
-			{"home.duel", TabSolo, theme.NeosSignal, theme.IconSwords},
+			{"home.online", TabServers, theme.ColorAccent, theme.SimGoldBannerGradient, theme.MetallicGoldBorder, theme.IconTrophy, "PVP"},
+			{"home.duel", TabSolo, theme.ColorSecondary, theme.SimCyanBannerGradient, theme.MetallicCyanBorder, theme.IconSwords, "PVE"},
 		} {
 			label := a.T(m.key)
 			accent := m.accent
-			ui.ButtonBase().Label(label).Tooltip(a.T(m.key+"_desc")).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(height), s.Radius(16), s.Overflow(s.Clip),
-				s.Background(theme.WorkspaceGlass), s.BorderWidth(1), s.BorderColor(accent.Alpha(.42)), s.Shadow(theme.SoftCardShadow),
-				s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(accent), s.Background(theme.ColorSurfaceHover))).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, ui.LinearGradient{From: accent.Alpha(0.16), To: accent.Alpha(0.01), Angle: 126}, 16)
-				p.FillRadialGradient(r, ui.RadialGradient{
-					Center: ui.Point{X: 0.88, Y: 0.16},
-					Stops: []ui.GradientStop{
-						{Color: accent.Alpha(0.15), At: 0},
-						{Color: s.Transparent, At: 0.68},
-					},
-				}, 16)
-				// Subtle celestial arc ornament on the upper-right so hero cards feel crafted
-				cx, cy := r.X+r.W-r.H*0.26, r.Y+r.H*0.22
-				p.StrokePath(circlePath(cx, cy, r.H*0.54), 1, accent.Alpha(0.13))
-				p.StrokePath(circlePath(cx, cy, r.H*0.34), 1, theme.NeosRimTop.Alpha(0.14))
-				p.Line(r.X+16, r.Y+1, r.X+r.W-16, r.Y+1, 1.2, theme.NeosRimTop.Alpha(0.55))
+			fillG := m.fillGrad
+			borderG := m.borderGrad
+			cut := float32(18)
+			if compact {
+				cut = 10
+			}
+			ui.ButtonBase().Label(label).Tooltip(a.T(m.key+"_desc")).Style(
+				s.Width(s.Fill), s.MinWidth(0), s.Height(height), s.Overflow(s.Clip),
+				s.Background(s.Transparent), s.Padding(0, pad),
+				s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp3),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(accent.Alpha(0.08))),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintAsymPlaque(p, r, cut, fillG, borderG, accent)
 			}).OnClick(func() { a.SwitchTab(m.tab) }).Children(func() {
-				ui.Box().Style(s.Position(s.Absolute), s.Left(pad), s.Top(pad), s.Width(bar*.76), s.Height(bar*.76),
-					s.Background(accent.Alpha(.14)), s.BorderWidth(1), s.BorderColor(accent.Alpha(.34)),
-					s.Radius(bar*.38), s.Align(s.Center), s.Justify(s.Center)).Children(func() { homeIcon(m.icon, bar*.44, accent) })
-				ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(pad), s.Padding(0, pad), s.Gap(theme.Sp3), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+					ui.Box().Style(
+						s.Width(bar), s.Height(bar), s.Shrink(0), s.Radius(3),
+						s.Background(theme.BgInput), s.BorderWidth(1), s.BorderColor(accent.Alpha(0.55)),
+						s.Align(s.Center), s.Justify(s.Center),
+					).DrawOver(func(p *ui.Painter, r ui.Rect) {
+						theme.PaintCornerBrackets(p, r, 6, 1.2, accent)
+					}).Children(func() {
+						homeIcon(m.icon, bar*.48, accent)
+					})
 					ui.Column().Style(s.Grow(1), s.Gap(3), s.MinWidth(0)).Children(func() {
-						ui.Text(label).Style(s.FontSize(font), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(1))
+						if !compact {
+							ui.Text(m.tag).Style(
+								s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold),
+								s.LetterSpacing(1.4), s.TextColor(accent),
+							)
+						}
+						ui.Text(label).Style(
+							s.FontSize(font), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk), s.MaxLines(1),
+							ui.TextShadow(0, 1, 4, s.RGBA(0, 0, 0, 0.8)),
+						)
 						if !compact {
 							ui.Text(a.T(m.key+"_desc")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 						}
 					})
-					ui.Box().Style(s.Width(bar*.64), s.Height(bar*.64), s.Shrink(0), s.Background(accent), s.Radius(bar*.32),
-						s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: accent.Alpha(0.32)}),
-						s.Align(s.Center), s.Justify(s.Center)).Children(func() { homeIcon(theme.IconLaunch, bar*.36, theme.ColorCanvas) })
 				})
+				if !compact {
+					ui.Box().Style(
+						s.Shrink(0), s.Padding(6, 12), s.Radius(3),
+						s.Background(accent.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(accent.Alpha(0.55)),
+						s.Align(s.Center), s.Justify(s.Center),
+					).Children(func() {
+						ui.Text("▸").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(accent))
+					})
+				}
 			})
 		}
 	})
 }
 
 func (a *App) renderHomeDestinations(compact bool) {
-	cols, gap, pad := 4, theme.Sp3, theme.Sp3
+	cols, gap, padV, padH := 4, theme.Sp3, theme.Sp2, theme.Sp3
 	if compact {
-		cols, gap, pad = 2, theme.Sp2, theme.Sp1
+		cols, gap, padV, padH = 2, theme.Sp2, theme.Sp1, theme.Sp2
 	}
 	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap)).Children(func() {
 		for _, item := range []struct {
@@ -114,24 +136,24 @@ func (a *App) renderHomeDestinations(compact bool) {
 			tab    NavTab
 			accent s.Color
 		}{
-			{theme.IconCards, "home.decks", TabDeck, theme.NeosSignal},
-			{theme.IconSparkles, "solo.puzzles", TabSolo, theme.CatSapphire},
-			{theme.IconPlay, "home.replays", TabReplays, theme.NeosSignal},
-			{theme.IconSettings, "home.settings", TabSettings, theme.CatSapphire},
+			{theme.IconCards, "home.decks", TabDeck, theme.ColorAccent},
+			{theme.IconSparkles, "solo.puzzles", TabSolo, theme.ColorSecondary},
+			{theme.IconPlay, "home.replays", TabReplays, theme.CatTeal},
+			{theme.IconSettings, "home.settings", TabSettings, theme.InkSecondary},
 		} {
 			if compact && (item.tab == TabSolo || item.tab == TabSettings) {
 				continue
 			}
 			label := a.T(item.key)
+			accent := item.accent
 			ui.ButtonBase().Label(label).Style(
-				s.Width(s.Fill), s.MinWidth(0), s.Padding(pad), s.Gap(theme.Sp2),
-				s.Direction(s.Horizontal), s.Align(s.Center), s.Radius(12), s.Cursor(s.CursorPointer),
-				s.Background(theme.NeosGlass), s.BorderWidth(1), s.BorderColor(item.accent.Alpha(0.32)),
-				s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(item.accent)),
-				s.Shadow(theme.SoftCardShadow),
+				s.Width(s.Fill), s.MinWidth(0), s.Padding(padV, padH), s.Gap(theme.Sp2),
+				s.Direction(s.Horizontal), s.Align(s.Center), s.Radius(4), s.Cursor(s.CursorPointer),
+				s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
+				s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(accent.Alpha(0.75))),
 			).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, ui.LinearGradient{From: item.accent.Alpha(0.14), To: item.accent.Alpha(0.01), Angle: 118}, 12)
-				p.Line(r.X+12, r.Y+1, r.X+r.W-12, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+				p.FillGradient(r, theme.SimPanelGradient, 4)
+				p.Fill(ui.Rect{X: r.X, Y: r.Y + 4, W: 2.5, H: max(0, r.H-8)}, accent.Alpha(0.85), 0)
 			}).OnClick(func() {
 				if item.tab == TabSolo {
 					a.SoloSubMode.Set("Puzzles")
@@ -141,12 +163,10 @@ func (a *App) renderHomeDestinations(compact bool) {
 				}
 				a.SwitchTab(item.tab)
 			}).Children(func() {
-				homeBadge(item.accent, func() { homeIcon(item.icon, 19, item.accent) })
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-					ui.Text(label).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
-				})
+				homeIcon(item.icon, 16, accent)
+				ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
 				if !compact {
-					homeIcon(theme.IconChevronRight, 16, item.accent)
+					homeIcon(theme.IconChevronRight, 13, theme.InkMuted)
 				}
 			})
 		}
@@ -154,11 +174,9 @@ func (a *App) renderHomeDestinations(compact bool) {
 }
 
 func homePanel(content func()) {
-	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Background(theme.NeosGlass), s.BorderWidth(1),
-		s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(theme.Sp4), s.Gap(theme.Sp3),
-		s.Shadow(theme.SoftCardShadow)).Draw(func(p *ui.Painter, r ui.Rect) {
-		p.FillGradient(r, ui.LinearGradient{From: theme.NeosSignal.Alpha(0.05), To: s.Transparent, Angle: 135}, 12)
-		p.Line(r.X+14, r.Y+1, r.X+r.W-14, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Background(theme.ColorSurface), s.BorderWidth(1),
+		s.BorderColor(theme.ColorBorder), s.Radius(4), s.Padding(theme.Sp3, theme.Sp4), s.Gap(theme.Sp2)).Draw(func(p *ui.Painter, r ui.Rect) {
+		theme.PaintSimPanel(p, r, theme.ColorAccent)
 	}).Children(content)
 }
 
@@ -167,14 +185,15 @@ func homeIcon(icon *ui.SVG, size float32, ink s.Color) {
 }
 
 func homeBadge(ink s.Color, content func()) {
-	ui.Box().Style(s.Width(32), s.Height(32), s.Shrink(0), s.Radius(8), s.Background(ink.Alpha(0.12)),
+	ui.Box().Style(s.Width(28), s.Height(28), s.Shrink(0), s.Radius(3), s.Background(ink.Alpha(0.14)),
+		s.BorderWidth(1), s.BorderColor(ink.Alpha(0.45)),
 		s.Align(s.Center), s.Justify(s.Center)).Children(content)
 }
 
 func homeHeading(icon *ui.SVG, label string) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-		homeIcon(icon, 17, theme.ColorAccent)
-		ui.Text(label).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+		homeIcon(icon, 15, theme.ColorAccent)
+		ui.Text(strings.ToUpper(label)).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.LetterSpacing(0.9), s.TextColor(theme.ColorAccentBright))
 	})
 }
 
@@ -249,14 +268,17 @@ func (a *App) renderHomeDeckCard(compact bool) {
 		open := func() { a.OpenCardArtLightbox(key) }
 		renderCover := func() {
 			ui.ButtonBase().Label(a.T("home.key_card")).Tooltip(a.T("card.preview")).Style(s.Shrink(0), s.Cursor(s.CursorPointer),
-				s.Radius(5), s.Shadow(theme.SoftCardShadow), s.BorderWidth(1), s.BorderColor(theme.BorderStrong),
-				s.Hover(s.BorderColor(theme.ColorAccent))).OnClick(open).Children(func() {
+				s.Radius(3), s.Shadow(theme.SoftCardShadow), s.BorderWidth(1.5), s.BorderColor(theme.ColorAccent.Alpha(0.7)),
+				s.Padding(2), s.Background(theme.BgInput),
+				s.Hover(s.BorderColor(theme.ColorAccentBright))).DrawOver(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintCornerBrackets(p, r, 10, 1.6, theme.ColorAccentBright)
+			}).OnClick(open).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.Art.Version.Get()
 					if a.Art.FullVersion != nil {
 						_ = a.Art.FullVersion.Get()
 					}
-					ui.Image(a.Art.GetFullCard(key)).Fit(ui.Contain).Style(s.Width(cardWidth), s.Height(cardWidth*1.45), s.Radius(4))
+					ui.Image(a.Art.GetFullCard(key)).Fit(ui.Contain).Style(s.Width(cardWidth), s.Height(cardWidth*1.45), s.Radius(2))
 				})
 			})
 		}
@@ -267,20 +289,18 @@ func (a *App) renderHomeDeckCard(compact bool) {
 			}
 			badge := ui.Row().Style(s.Align(s.Center), s.Gap(6))
 			if !compact && !wide {
-				badge = badge.Style(s.Position(s.Absolute), s.Right(theme.Sp4), s.Top(theme.Sp4), s.Radius(12),
-					s.Background(theme.BgGlass), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Padding(5, 10))
+				badge = badge.Style(s.Position(s.Absolute), s.Right(theme.Sp4), s.Top(theme.Sp4), s.Radius(3),
+					s.Background(theme.BgInput), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Padding(4, 8))
 			}
 			badge.Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(ink))
-				ui.Text(status).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(1), s.Background(ink))
+				ui.Text(status).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.TextColor(theme.InkSecondary))
 			})
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1), s.BorderColor(theme.NeosRim),
-			s.Radius(14), s.Overflow(s.Clip), s.Padding(pad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow)).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.FillGradient(r, ui.LinearGradient{From: theme.NeosGold.Alpha(0.08), To: s.Transparent, Angle: 112}, 14)
-			p.Line(r.X+16, r.Y+1, r.X+r.W-16, r.Y+1, 1.1, theme.NeosRimTop.Alpha(0.5))
+		ui.Column().Style(s.Width(s.Fill), s.Background(theme.ColorSurface), s.BorderWidth(1), ui.BorderGradient(&theme.MetallicGoldBorder),
+			s.Radius(4), s.Overflow(s.Clip), s.Padding(pad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow)).Draw(func(p *ui.Painter, r ui.Rect) {
+			theme.PaintArenaBackdrop(p, r, theme.ColorAccent)
 		}).Children(func() {
-			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(12), s.Bottom(12), s.Width(3), s.Radius(2), s.Background(theme.NeosGold))
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(pad)).Children(func() {
 				if key != 0 && !wide {
 					renderCover()
@@ -350,11 +370,11 @@ func (a *App) renderHomeBreakdown(d *data.Deck, db *data.CardDB) {
 	monsters, spells, traps := d.MainBreakdown(db)
 	total := len(d.Main)
 	ui.Box().Style(s.Width(s.Fill), s.MaxWidth(240), s.Height(5)).Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, theme.ColorSurfaceHover, 2.5)
+		p.Fill(r, theme.BgInput, 1)
 		segment := func(n int, ink s.Color) {
 			w := r.W * float32(n) / float32(total)
 			if w > 1.5 {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w - 1.5, H: r.H}, ink, 2.5)
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w - 1.5, H: r.H}, ink, 1)
 			}
 			r.X += w
 		}
@@ -362,7 +382,7 @@ func (a *App) renderHomeBreakdown(d *data.Deck, db *data.CardDB) {
 		segment(spells, theme.CatTeal)
 		segment(traps, theme.CatPink)
 	})
-	ui.Text(a.Tf("home.breakdown", monsters, spells, traps)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+	ui.Text(a.Tf("home.breakdown", monsters, spells, traps)).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.TextColor(theme.InkSecondary))
 }
 
 func (a *App) renderHomeDeckActions(d *data.Deck) {
@@ -464,8 +484,8 @@ func (a *App) renderHomeStatsStrip(compact bool) {
 					}
 					index++
 					column.Children(func() {
-						ui.Text(label).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
-						ui.Text(value).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
+						ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.LetterSpacing(0.3), s.TextColor(theme.InkMuted))
+						ui.Text(value).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 						ui.Text(detail).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 					})
 				}
@@ -543,8 +563,8 @@ func (a *App) renderHomeRecentMatches() {
 		if m.WentFirst {
 			order = a.T("history.first")
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp3), s.Padding(6, 8), s.Radius(8),
-			s.Background(theme.NeosBtnTint.Alpha(0.55)), s.BorderWidth(1), s.BorderColor(theme.BorderSubtle)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Sp3), s.Padding(5, 8), s.Radius(3),
+			s.Background(theme.BgInput), s.BorderWidth(1), s.BorderColor(theme.BorderSubtle)).Children(func() {
 			homeBadge(ink, func() {
 				ui.Text(result).Style(s.FontSize(theme.TypeSM), s.FontWeight(s.Bold), s.TextColor(ink))
 			})
@@ -571,8 +591,8 @@ func (a *App) renderHomeRecentReplays() {
 			fmtCol, fmtBg = theme.InkMuted, theme.ColorSurface
 		}
 		ui.ButtonBase().Label(title).Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(theme.Sp3),
-			s.Padding(6, 8), s.Radius(8), s.Background(theme.NeosBtnTint.Alpha(0.55)), s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
-			s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(theme.NeosRim))).OnClick(func() {
+			s.Padding(5, 8), s.Radius(3), s.Background(theme.BgInput), s.BorderWidth(1), s.BorderColor(theme.BorderSubtle),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.ColorSurfaceHover), s.BorderColor(theme.ColorAccent.Alpha(0.55)))).OnClick(func() {
 			a.LaunchDuel(DuelLaunchConfig{Mode: "replay", Title: rp.Name, ReplayPath: rp.Path})
 		}).Children(func() {
 			homeBadge(theme.CatTeal, func() { homeIcon(theme.IconPlay, 16, theme.CatTeal) })

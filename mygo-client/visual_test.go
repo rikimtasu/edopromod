@@ -17,6 +17,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func newVisualApp(t *testing.T, root string) *views.App {
+	t.Helper()
+	app := views.NewApp(root, nil)
+	t.Cleanup(app.Audio.Close)
+	app.Config.Path = filepath.Join(t.TempDir(), "system.conf")
+	app.SetAutoSaveReplay.Set(false)
+	app.Art.SetAllowNetwork(false)
+	app.LoadSync()
+	return app
+}
+
 func saveShot(t *testing.T, tr *ui.Tester, dir, name string) {
 	t.Helper()
 	tr.Frame()
@@ -82,9 +93,7 @@ func changedPixelsIn(a, b image.Image, region image.Rectangle) int {
 
 func TestVisualPhase1Views(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
-	app := views.NewApp(root, nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	app := newVisualApp(t, root)
 	avatarPath := writeAvatarFixture(t)
 	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
 		t.Fatal("failed to load custom avatar fixture")
@@ -196,9 +205,10 @@ func TestVisualPhase1Views(t *testing.T) {
 // Deck Test Hand solitaire mode, and vanilla .yrpX Replay playback!
 func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
-	app := views.NewApp(root, nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	if duel.FindOCGCoreDLL(root) == "" {
+		t.Skip("native puzzle test requires ocgcore64.dll")
+	}
+	app := newVisualApp(t, root)
 	avatarPath := writeAvatarFixture(t)
 	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
 		t.Fatal("failed to load custom avatar fixture")
@@ -283,9 +293,10 @@ func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 // real summoning & turn passing against the built-in AI, and renders 1440x900 GPU Duel Board PNGs!
 func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
-	app := views.NewApp(root, nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	if !duel.HasYGOProCore(root) {
+		t.Skip("native solo test requires the Fluorohydride profile")
+	}
+	app := newVisualApp(t, root)
 	avatarPath := writeAvatarFixture(t)
 	if !app.Art.SetCustomPlayerAvatar(avatarPath) {
 		t.Fatal("failed to load custom avatar fixture")
@@ -512,9 +523,7 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 func TestResponsiveAuditShots(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
 	runSize := func(subdir string, w, h float32) {
-		app := views.NewApp(root, nil)
-		app.Art.SetAllowNetwork(false)
-		app.LoadSync()
+		app := newVisualApp(t, root)
 		dc := views.AttachDuelController(app)
 
 		if db := app.GetDB(); db != nil {
@@ -622,9 +631,7 @@ func countOccupied(z [7]*duel.FieldCard) int {
 // the longest card text in Yu-Gi-Oh!, fits cleanly inside the 1440x900 Deck Studio card inspector.
 func TestEndymionBenchmarkFit(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
-	app := views.NewApp(root, nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	app := newVisualApp(t, root)
 
 	db := app.GetDB()
 	if db == nil {

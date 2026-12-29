@@ -51,16 +51,16 @@ func TestResolveEffectDetailNumberedMapping(t *testing.T) {
 	}
 
 	// Engine strIdx=0 matches printed ② (not blindly ①!).
-	det := db.ResolveEffectDetail(97631303, (97631303<<4)|0)
+	det := db.ResolveEffectDetail(97631303, 97631303<<4)
 	if det.Confidence != "text-match" || det.EffectNumber != 2 || det.Marker != "②" {
 		t.Fatalf("expected ② text-match, got %+v", det)
 	}
-	if got := db.ResolveDescForCard(97631303, (97631303<<4)|0); !strings.HasPrefix(got, "② ") {
+	if got := db.ResolveDescForCard(97631303, 97631303<<4); !strings.HasPrefix(got, "② ") {
 		t.Fatalf("expected ② prefix in ResolveDescForCard, got %q", got)
 	}
 
 	// Blank strN falls back to English PSCT effect text instead of returning empty!
-	detBlank := db.ResolveEffectDetail(11111111, (11111111<<4)|0)
+	detBlank := db.ResolveEffectDetail(11111111, 11111111<<4)
 	if detBlank.Text == "" || !strings.Contains(detBlank.Text, "add 1 Spell") {
 		t.Fatalf("expected PSCT fallback for blank strN, got %+v", detBlank)
 	}

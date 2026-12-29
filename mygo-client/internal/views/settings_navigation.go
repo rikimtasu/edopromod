@@ -28,11 +28,11 @@ func (a *App) renderSettingsNavigation(anchors *[settingsSectionCount]ui.Element
 			ui.Row().Style(
 				s.Width(s.Fill), s.MaxWidth(1280), s.Wrap(true), s.Gap(theme.Sp2),
 				s.Align(s.Center), s.Justify(s.SpaceBetween),
-				s.Padding(6, 10), s.Radius(12),
-				s.Background(theme.WorkspaceGlass), s.BorderWidth(1), s.BorderColor(theme.NeosRim),
+				s.Padding(6, 10), s.Radius(4),
+				s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 				s.Shadow(theme.SoftCardShadow),
 			).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Line(r.X+12, r.Y+1, r.X+r.W-12, r.Y+1, 1, theme.NeosRimTop.Alpha(0.45))
+				theme.PaintSimPanel(p, r, theme.ColorAccent)
 			}).Children(func() {
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Gap(theme.Sp1)).Children(func() {
 					for i, key := range [...]string{"settings.jump_profile", "settings.jump_duel", "settings.jump_audio", "settings.jump_updates"} {

@@ -281,6 +281,12 @@ type cachedQAPayload struct {
 	fetchedAt time.Time
 }
 
+type rulingInflightCall struct {
+	done     chan struct{}
+	err      error
+	canceled bool
+}
+
 // RulingClient fetches and caches live Official OCG Rulings and Q&As from YGOResources.
 type RulingClient struct {
 	baseURL  string
@@ -297,7 +303,7 @@ type RulingClient struct {
 
 	cardCache map[int]*cachedCardPayload
 	qaCache   map[int]*cachedQAPayload
-	inflight  map[string]chan struct{}
+	inflight  map[string]*rulingInflightCall
 }
 
 // NewRulingClient creates a RulingClient rooted at the EDOProMod asset root.
@@ -312,7 +318,7 @@ func NewRulingClient(root string) *RulingClient {
 		client:    &http.Client{Timeout: rulingHTTPTimeout},
 		cardCache: make(map[int]*cachedCardPayload),
 		qaCache:   make(map[int]*cachedQAPayload),
-		inflight:  make(map[string]chan struct{}),
+		inflight:  make(map[string]*rulingInflightCall),
 	}
 }
 
@@ -330,7 +336,7 @@ func NewRulingClientWithOptions(baseURL, cacheDir string, httpClient *http.Clien
 		client:    httpClient,
 		cardCache: make(map[int]*cachedCardPayload),
 		qaCache:   make(map[int]*cachedQAPayload),
-		inflight:  make(map[string]chan struct{}),
+		inflight:  make(map[string]*rulingInflightCall),
 	}
 }
 
@@ -556,37 +562,48 @@ func (rc *RulingClient) ResolveCardCID(ctx context.Context, db *CardDB, card *Ca
 	return 0, fmt.Errorf("no official Konami DB mapping found for %q", card.Name)
 }
 
-func (rc *RulingClient) ensureNameIndex(ctx context.Context, locale string) error {
-	now := time.Now()
-	rc.mu.Lock()
-	if locale == "en" && len(rc.nameIdxEN) > 0 && now.Sub(rc.idxENLoadedAt) < rulingIndexTTL {
-		rc.mu.Unlock()
-		return nil
-	}
-	if locale == "ja" && len(rc.nameIdxJA) > 0 && now.Sub(rc.idxJALoadedAt) < rulingIndexTTL {
-		rc.mu.Unlock()
-		return nil
-	}
-	key := "idx:" + locale
-	if ch, ok := rc.inflight[key]; ok {
-		rc.mu.Unlock()
-		select {
-		case <-ch:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	ch := make(chan struct{})
-	rc.inflight[key] = ch
-	rc.mu.Unlock()
-
-	defer func() {
+func (rc *RulingClient) ensureNameIndex(ctx context.Context, locale string) (retErr error) {
+	for {
+		now := time.Now()
 		rc.mu.Lock()
-		delete(rc.inflight, key)
-		close(ch)
+		if locale == "en" && len(rc.nameIdxEN) > 0 && now.Sub(rc.idxENLoadedAt) < rulingIndexTTL {
+			rc.mu.Unlock()
+			return nil
+		}
+		if locale == "ja" && len(rc.nameIdxJA) > 0 && now.Sub(rc.idxJALoadedAt) < rulingIndexTTL {
+			rc.mu.Unlock()
+			return nil
+		}
+		key := "idx:" + locale
+		if call, ok := rc.inflight[key]; ok {
+			rc.mu.Unlock()
+			select {
+			case <-call.done:
+				if call.err != nil {
+					if call.canceled && ctx.Err() == nil {
+						continue
+					}
+					return call.err
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		call := &rulingInflightCall{done: make(chan struct{})}
+		rc.inflight[key] = call
 		rc.mu.Unlock()
-	}()
+
+		defer func() {
+			call.err = retErr
+			call.canceled = retErr != nil && ctx.Err() != nil
+			rc.mu.Lock()
+			delete(rc.inflight, key)
+			close(call.done)
+			rc.mu.Unlock()
+		}()
+		break
+	}
 
 	var raw []byte
 	var err error
@@ -611,7 +628,7 @@ func (rc *RulingClient) ensureNameIndex(ctx context.Context, locale string) erro
 			}
 		} else if diskPath != "" {
 			_ = os.MkdirAll(rc.cacheDir, 0o755)
-			_ = os.WriteFile(diskPath, raw, 0o644)
+			_ = writeFileAtomic(diskPath, raw, 0o644)
 		}
 	}
 	if err != nil {
@@ -679,7 +696,7 @@ func (rc *RulingClient) fetchCardPayload(ctx context.Context, cid int) (*ygoReso
 		}
 	} else if diskPath != "" {
 		_ = os.MkdirAll(rc.cacheDir, 0o755)
-		_ = os.WriteFile(diskPath, raw, 0o644)
+		_ = writeFileAtomic(diskPath, raw, 0o644)
 	}
 	if err != nil {
 		return nil, err
@@ -722,7 +739,7 @@ func (rc *RulingClient) fetchQAPayload(ctx context.Context, qaID int) (*ygoResou
 		}
 	} else if diskPath != "" {
 		_ = os.MkdirAll(rc.cacheDir, 0o755)
-		_ = os.WriteFile(diskPath, raw, 0o644)
+		_ = writeFileAtomic(diskPath, raw, 0o644)
 	}
 	if err != nil {
 		return nil, err

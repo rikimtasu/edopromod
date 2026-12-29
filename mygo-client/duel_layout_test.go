@@ -15,9 +15,7 @@ import (
 
 // Reproduce the same battle at fixed timestamps without depending on a bot's choices.
 func TestBattleShots(t *testing.T) {
-	app := views.NewApp(data.ResolveRuntimeRoot(), nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	app := newVisualApp(t, data.ResolveRuntimeRoot())
 	dc := views.AttachDuelController(app)
 	st := duel.NewDuelState(app.GetDB(), "Battle", "Player", "EDOPBot", 8000)
 	dc.Session = &duel.Session{Mode: "solo", State: st}
@@ -157,9 +155,7 @@ func TestBattleShots(t *testing.T) {
 
 // Hold the board state constant across presets, without a live engine or bot.
 func TestDuelLayoutShots(t *testing.T) {
-	app := views.NewApp(data.ResolveRuntimeRoot(), nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	app := newVisualApp(t, data.ResolveRuntimeRoot())
 	dc := views.AttachDuelController(app)
 	st := duel.NewDuelState(app.GetDB(), "Layout preview", "Player", "EDOPBot", 8000)
 	dc.Session = &duel.Session{Mode: "solo", State: st}

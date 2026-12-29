@@ -148,7 +148,7 @@ func TestYGOProProfilePrefersBundledYGOProDatabaseOverBabelCDB(t *testing.T) {
 	}
 
 	// Fluorohydride Magicians' Souls calls SelectOption(Stringid(97631303,0), Stringid(97631303,1)).
-	if got := ygoDB.ResolveDesc((97631303 << 4) | 0); got != "Special Summon this card" {
+	if got := ygoDB.ResolveDesc(97631303 << 4); got != "Special Summon this card" {
 		t.Fatalf("Magicians' Souls desc 0 = %q, want %q", got, "Special Summon this card")
 	}
 	if got := ygoDB.ResolveDesc((97631303 << 4) | 1); got != "Send this card to the GY" {

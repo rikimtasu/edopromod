@@ -30,8 +30,8 @@ jobs:
       - name: Vet all packages
         run: go vet ./...
 
-      - name: Run unit tests
-        run: go test ./internal/audio ./internal/data ./internal/i18n
+      - name: Run client tests
+        run: go test ./...
 
       - name: Build Windows executable
         run: go build -ldflags "-H=windowsgui -s -w" -o edopromod-mygo.exe .

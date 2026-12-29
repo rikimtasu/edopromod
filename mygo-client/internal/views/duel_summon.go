@@ -324,10 +324,8 @@ func (fx *DuelFX) paintAceCutInBackdrop(p *ui.Painter, r ui.Rect, it fxEvent, t,
 				if cw > 0 && ch > 0 {
 					targetH := bandH * 1.42
 					targetW := targetH * float32(cw) / float32(ch)
-					imgX := r.X + r.W*0.5 - targetW*0.5 + slide*0.75
-					if it.ev.ToCon == 0 {
-						imgX = r.X + r.W*0.24 - targetW*0.5 + slide
-					} else {
+					imgX := r.X + r.W*0.24 - targetW*0.5 + slide
+					if it.ev.ToCon != 0 {
 						imgX = r.X + r.W*0.76 - targetW*0.5 + slide
 					}
 					imgRect := ui.Rect{X: imgX, Y: cy - targetH*0.52, W: targetW, H: targetH}

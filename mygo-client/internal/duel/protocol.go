@@ -159,6 +159,7 @@ type NetClient struct {
 	closed         bool
 	errOnce        sync.Once
 	lobbyDirty     atomic.Bool
+	joined         atomic.Bool
 	isSpectator    atomic.Bool
 	inDuel         atomic.Bool
 	catchingUp     atomic.Bool
@@ -315,6 +316,13 @@ func absInt64(v int64) int64 {
 
 func (c *NetClient) reportConnError(err error) {
 	if c == nil || err == nil || c.isClosed() {
+		return
+	}
+	c.reportConnErrorForced(err)
+}
+
+func (c *NetClient) reportConnErrorForced(err error) {
+	if c == nil || err == nil {
 		return
 	}
 	c.errOnce.Do(func() {
@@ -766,8 +774,10 @@ func (c *NetClient) Close() {
 		close(stop)
 	}
 	if conn != nil {
-		// Best-effort CTOS_LEAVE_GAME if no writer is currently stalled so servers free the room seat immediately.
-		if c.writeMu.TryLock() {
+		// Best-effort CTOS_LEAVE_GAME only after joining a room (and if no writer is currently stalled).
+		// Upstream YGOPro/SrvPro servers index players[dp->type] in CTOS_LEAVE_GAME without checking dp->game,
+		// so sending CTOS_LEAVE_GAME before STOC_JOIN_GAME (dp->type == 0xff) triggers an OOB write on the server.
+		if c.joined.Load() && c.writeMu.TryLock() {
 			if leaveFrame, err := buildPacketFrame(CTOSLeaveGame, nil); err == nil {
 				_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 				_, _ = conn.Write(leaveFrame)
@@ -829,7 +839,7 @@ func (c *NetClient) failWriterAndDrain(ch <-chan queuedPacket, err error, conn n
 			}
 		default:
 			if !wasClosed {
-				c.reportConnError(fmt.Errorf("send failed: %w", err))
+				c.reportConnErrorForced(fmt.Errorf("send failed: %w", err))
 			}
 			if conn != nil {
 				_ = conn.Close()
@@ -1119,6 +1129,7 @@ func (c *NetClient) readLoop() {
 			}
 
 		case STOCJoinGame:
+			c.joined.Store(true)
 			c.lobbyDirty.Store(true)
 			if len(payload) >= 28 {
 				c.compatMode = c.IsSrvPro || binary.LittleEndian.Uint32(payload[24:28]) != 4043399681

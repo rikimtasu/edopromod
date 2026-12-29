@@ -173,7 +173,7 @@ func (s *KeybindStore) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.Path, raw, 0o644)
+	return writeFileAtomic(s.Path, raw, 0o644)
 }
 
 func defaultDefFor(action KeybindAction) (KeybindActionDef, bool) {

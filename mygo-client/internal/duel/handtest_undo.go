@@ -1,6 +1,23 @@
 package duel
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
+
+func (s *Session) recordHandTestAutoLocked(resp []byte) {
+	if s.Mode == "handtest" {
+		s.handTestHistory = append(s.handTestHistory, handTestStep{resp: append([]byte(nil), resp...), isUser: false})
+	}
+}
+
+func (s *Session) recordHandTestAutoIntLocked(val int32) {
+	if s.Mode == "handtest" {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(val))
+		s.handTestHistory = append(s.handTestHistory, handTestStep{resp: b[:], isUser: false})
+	}
+}
 
 // CanUndoHandTest reports whether the current Hand Test session has at least one user action to undo.
 func (s *Session) CanUndoHandTest() bool {
@@ -70,6 +87,7 @@ func (s *Session) UndoLastAction() (bool, error) {
 	prevOnVisual := s.State.OnVisual
 
 	st := NewDuelState(init.db, "Test Hand · "+init.deckName, init.playerName, "Training Dummy", init.startLP)
+	st.DuelFlags = init.flags
 	st.PeekOpponentHand = prevPeek
 	st.TakeOverOpponent = prevTakeOver
 	nd, err := NewLocalDuelEngine(init.coreKind, s.Root, init.db, init.flags, uint32(init.startLP), uint32(init.startHand), 1, func(msg string) {

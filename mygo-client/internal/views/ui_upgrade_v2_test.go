@@ -3,6 +3,7 @@ package views
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
@@ -130,6 +131,26 @@ func TestArenaStatusStripAndOnlineNetStallHUD(t *testing.T) {
 	tr2.Frame()
 	if !tr2.HasExactText("Stalled 14s · Rejoin") {
 		t.Fatal("expected Stalled 14s · Rejoin badge when NetStalled is true")
+	}
+}
+
+func TestRepeatedToastGetsFullDisplayTime(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	tr := ui.NewTester(a.renderToast, 480, 240)
+	defer tr.Close()
+	tr.Frame()
+	a.ShowToast("Saved")
+	tr.Frame()
+	tr.Advance(2 * time.Second)
+	a.ShowToast("Saved")
+	tr.Frame()
+	tr.Advance(2 * time.Second)
+	if !tr.HasExactText("Saved") {
+		t.Fatal("the first toast's timeout dismissed the second toast")
+	}
+	tr.Advance(1100 * time.Millisecond)
+	if a.ToastMsg.Get() != "" || tr.HasExactText("Saved") {
+		t.Fatal("toast did not expire after three seconds on the UI clock")
 	}
 }
 

@@ -137,6 +137,9 @@ func TestHiddenOpponentInfoSanitizationAndConfirmCards(t *testing.T) {
 
 func TestNativeSoloDuelHidesOpponentHandAndExtraDeck(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+	if !HasYGOProCore(root) {
+		t.Skip("Fluorohydride test profile unavailable")
+	}
 	db, err := data.LoadCardDB(root)
 	if err != nil || db == nil {
 		t.Skipf("card DB unavailable at %s: %v", root, err)
@@ -217,11 +220,12 @@ func TestNativeOCGCoreChainedEffectActivation(t *testing.T) {
 	}
 
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		PlayerDeck:  deckP0,
-		BotDeck:     deckP1,
-		BotEngine:   "builtin",
-		GoFirstMode: "first",
-		NoShuffle:   true,
+		PlayerDeck:      deckP0,
+		BotDeck:         deckP1,
+		BotEngine:       "builtin",
+		GoFirstMode:     "first",
+		NoShuffle:       true,
+		DisableAutoSave: true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("StartLocalSoloWithOptions failed: %v", err)

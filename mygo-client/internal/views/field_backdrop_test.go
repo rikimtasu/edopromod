@@ -137,6 +137,28 @@ func TestResetAutoDetectedPlaymatSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestOpponentPlaymatSurvivesRestartAndPlayerReset(t *testing.T) {
+	root := t.TempDir()
+	p1 := filepath.Join(root, "bottom.png")
+	p2 := filepath.Join(root, "top.png")
+	writeSolidFieldArt(t, p1, color.RGBA{R: 200, A: 255})
+	writeSolidFieldArt(t, p2, color.RGBA{B: 200, A: 255})
+	a := NewApp(root, nil)
+	a.applySplitPlaymatP2(p2)
+	if NewApp(root, nil).Art.Playmat() == nil {
+		t.Error("opponent-only playmat vanished on restart")
+	}
+	a.applyFieldImage(p1, true)
+	a.applySplitPlaymatP2(filepath.Join(root, "missing.png"))
+	if a.SetCustomPlaymatP2.Get() != p2 {
+		t.Error("a failed pick replaced the saved opponent image")
+	}
+	a.applyFieldImage("", true)
+	if a.Art.Playmat() == nil || a.SetCustomPlaymatP2.Get() != p2 {
+		t.Error("clearing just the player image also cleared the opponent image")
+	}
+}
+
 func TestFieldSpellBackdropCodes(t *testing.T) {
 	card := func(code, pos uint32) *duel.FieldCard {
 		return &duel.FieldCard{Code: code, Pos: pos}

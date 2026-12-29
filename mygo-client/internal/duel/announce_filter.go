@@ -368,13 +368,16 @@ func (s *DuelState) applyUpdateData(player int, loc uint32, payload []byte, comp
 }
 
 func (s *DuelState) syncPileFromUpdate(player int, loc uint32, pile *[]*FieldCard, cards []*FieldCard) {
-	for i, fc := range cards {
+	outIdx := 0
+	for _, fc := range cards {
 		if fc == nil {
 			continue
 		}
-		if i < len(*pile) {
-			if (*pile)[i] != nil {
-				s.mergeAndSanitizeCard((*pile)[i], fc)
+		if outIdx < len(*pile) {
+			if (*pile)[outIdx] != nil {
+				(*pile)[outIdx].Seq = outIdx
+				s.mergeAndSanitizeCard((*pile)[outIdx], fc)
+				outIdx++
 				continue
 			}
 			if fc.Pos == 0 {
@@ -384,9 +387,10 @@ func (s *DuelState) syncPileFromUpdate(player int, loc uint32, pile *[]*FieldCar
 					fc.Pos = PosFaceDownAttack
 				}
 			}
-			fc.Seq = i
+			fc.Seq = outIdx
 			s.sanitizeUpdatedCard(fc)
-			(*pile)[i] = fc
+			(*pile)[outIdx] = fc
+			outIdx++
 		} else if fc.Code != 0 || fc.Pos != 0 || player == 1 {
 			if fc.Pos == 0 {
 				if loc == LocGrave || (player == 0 && loc == LocHand) {
@@ -395,10 +399,14 @@ func (s *DuelState) syncPileFromUpdate(player int, loc uint32, pile *[]*FieldCar
 					fc.Pos = PosFaceDownAttack
 				}
 			}
-			fc.Seq = len(*pile)
+			fc.Seq = outIdx
 			s.sanitizeUpdatedCard(fc)
 			*pile = append(*pile, fc)
+			outIdx++
 		}
+	}
+	if outIdx < len(*pile) {
+		*pile = (*pile)[:outIdx]
 	}
 }
 

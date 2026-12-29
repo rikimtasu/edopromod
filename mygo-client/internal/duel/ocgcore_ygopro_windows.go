@@ -75,12 +75,18 @@ type ygoCoreContext struct {
 	db             *data.CardDB
 	scriptDirs     []string
 	virtualScripts map[string][]byte
+	scriptAllocs   map[string]uintptr
+	scriptAllocMu  sync.Mutex
 	onLog          func(string)
 }
 
 var (
 	ygoCoreMu   sync.Mutex
 	ygoCoreInst *YGOProCore
+
+	// ygoCallMu serializes calls into Fluorohydride's global-callback C API so
+	// concurrent YGOProDuel instances never clobber ygoActiveCtx mid-call.
+	ygoCallMu sync.Mutex
 
 	ygoActiveMu  sync.RWMutex
 	ygoActiveCtx *ygoCoreContext
@@ -89,10 +95,6 @@ var (
 	ygoCBCardReader   uintptr
 	ygoCBScriptReader uintptr
 	ygoCBMsgHandler   uintptr
-
-	ygoScriptBufMu  sync.Mutex
-	ygoScriptBufPtr uintptr
-	ygoScriptBufCap uintptr
 )
 
 // FindYGOProCoreDLL searches for a Fluorohydride ygopro-core DLL without colliding
@@ -220,33 +222,45 @@ func populateYGOCardData(out *ygoCardData, c *data.Card) {
 	}
 }
 
-func copyToYGOScriptHeap(raw []byte) uintptr {
-	if len(raw) == 0 {
+func (c *ygoCoreContext) allocScriptHeap(key string, raw []byte) uintptr {
+	if c == nil || len(raw) == 0 {
 		return 0
 	}
-	ygoScriptBufMu.Lock()
-	defer ygoScriptBufMu.Unlock()
-	need := uintptr(len(raw))
-	if ygoScriptBufCap < need {
-		if ygoScriptBufPtr != 0 {
-			pHeapFree.Call(getProcessHeap(), 0, ygoScriptBufPtr)
-			ygoScriptBufPtr = 0
-			ygoScriptBufCap = 0
-		}
-		allocSize := need
-		if allocSize < 64*1024 {
-			allocSize = 64 * 1024
-		}
-		ptr, _, _ := pHeapAlloc.Call(getProcessHeap(), 0, allocSize)
-		if ptr == 0 {
-			return 0
-		}
-		ygoScriptBufPtr = ptr
-		ygoScriptBufCap = allocSize
+	c.scriptAllocMu.Lock()
+	defer c.scriptAllocMu.Unlock()
+	if c.scriptAllocs == nil {
+		c.scriptAllocs = make(map[string]uintptr, 32)
 	}
-	dst := unsafe.Slice((*byte)(cNativePtr(ygoScriptBufPtr)), len(raw))
+	// Cache immutable script buffers per name+len so recursive Duel.LoadScript/dofile
+	// never overwrites or frees an outer script buffer while Lua is still reading it.
+	cacheKey := fmt.Sprintf("%s#%d", key, len(raw))
+	if ptr, ok := c.scriptAllocs[cacheKey]; ok && ptr != 0 {
+		return ptr
+	}
+	ptr, _, _ := pHeapAlloc.Call(getProcessHeap(), 0, uintptr(len(raw)))
+	if ptr == 0 {
+		return 0
+	}
+	dst := unsafe.Slice((*byte)(cNativePtr(ptr)), len(raw))
 	copy(dst, raw)
-	return ygoScriptBufPtr
+	c.scriptAllocs[cacheKey] = ptr
+	return ptr
+}
+
+func (c *ygoCoreContext) freeScriptAllocs() {
+	if c == nil {
+		return
+	}
+	c.scriptAllocMu.Lock()
+	allocs := c.scriptAllocs
+	c.scriptAllocs = nil
+	c.scriptAllocMu.Unlock()
+	heap := getProcessHeap()
+	for _, ptr := range allocs {
+		if ptr != 0 {
+			pHeapFree.Call(heap, 0, ptr)
+		}
+	}
 }
 
 func (c *ygoCoreContext) readScript(name string) []byte {
@@ -254,14 +268,18 @@ func (c *ygoCoreContext) readScript(name string) []byte {
 		return nil
 	}
 	baseName := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	ygoActiveMu.RLock()
 	if c.virtualScripts != nil {
 		if raw, ok := c.virtualScripts[name]; ok {
+			ygoActiveMu.RUnlock()
 			return raw
 		}
 		if raw, ok := c.virtualScripts[baseName]; ok {
+			ygoActiveMu.RUnlock()
 			return raw
 		}
 	}
+	ygoActiveMu.RUnlock()
 	cleanName := strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "./")
 	cleanName = strings.TrimPrefix(cleanName, "script/")
 	for _, dir := range c.scriptDirs {
@@ -311,7 +329,7 @@ func initYGOProCallbacks() {
 			if len(raw) == 0 {
 				return 0
 			}
-			bufPtr := copyToYGOScriptHeap(raw)
+			bufPtr := ctx.allocScriptHeap(name, raw)
 			if bufPtr == 0 {
 				return 0
 			}
@@ -388,9 +406,6 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 		virtualScripts: map[string][]byte{},
 		onLog:          onLog,
 	}
-	ygoActiveMu.Lock()
-	ygoActiveCtx = ctx
-	ygoActiveMu.Unlock()
 
 	var seeds [ygoSeedCount]uint32
 	var rb [ygoSeedCount * 4]byte
@@ -402,6 +417,12 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 		}
 	}
 
+	ygoCallMu.Lock()
+	ygoActiveMu.Lock()
+	prevCtx := ygoActiveCtx
+	ygoActiveCtx = ctx
+	ygoActiveMu.Unlock()
+
 	var handle uintptr
 	if err := y.pCreateDuelV2.Find(); err == nil {
 		handle, _, _ = y.pCreateDuelV2.Call(uintptr(unsafe.Pointer(&seeds[0])))
@@ -409,11 +430,17 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 		handle, _, _ = y.pCreateDuel.Call(uintptr(seeds[0]))
 	}
 	if handle == 0 {
+		ygoActiveMu.Lock()
+		ygoActiveCtx = prevCtx
+		ygoActiveMu.Unlock()
+		ygoCallMu.Unlock()
+		ctx.freeScriptAllocs()
 		return nil, fmt.Errorf("Fluorohydride create_duel failed")
 	}
 
 	y.pSetPlayerInfo.Call(handle, 0, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
 	y.pSetPlayerInfo.Call(handle, 1, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
+	ygoCallMu.Unlock()
 
 	return &YGOProDuel{
 		core:    y,
@@ -426,10 +453,24 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 // CompatMode reports true because Fluorohydride ygopro-core emits classic YGOPro/SrvPro wire format.
 func (yd *YGOProDuel) CompatMode() bool { return true }
 
+func (yd *YGOProDuel) bindActiveLocked() {
+	ygoActiveMu.Lock()
+	ygoActiveCtx = yd.ctx
+	ygoActiveMu.Unlock()
+}
+
 func (yd *YGOProDuel) AddDeck(team uint8, deck *data.Deck) {
-	if yd == nil || yd.handle == 0 || deck == nil {
+	if yd == nil || deck == nil {
 		return
 	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
+		return
+	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
+	yd.bindActiveLocked()
 	for i := len(deck.Main) - 1; i >= 0; i-- {
 		yd.core.pNewCard.Call(
 			yd.handle,
@@ -455,9 +496,17 @@ func (yd *YGOProDuel) AddDeck(team uint8, deck *data.Deck) {
 }
 
 func (yd *YGOProDuel) Start() {
-	if yd == nil || yd.handle == 0 {
+	if yd == nil {
 		return
 	}
+	yd.mu.Lock()
+	defer yd.mu.Unlock()
+	if yd.handle == 0 {
+		return
+	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
+	yd.bindActiveLocked()
 	yd.core.pStartDuel.Call(yd.handle, uintptr(yd.options))
 }
 
@@ -480,8 +529,166 @@ func (yd *YGOProDuel) Process() int {
 	if yd.handle == 0 {
 		return OCG_DUEL_STATUS_END
 	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
+	yd.bindActiveLocked()
 	r, _, _ := yd.core.pProcess.Call(yd.handle)
 	return translateYGOProProcessStatus(uint32(r))
+}
+
+// splitYGOProMessages splits a concatenated Fluorohydride get_message() buffer into
+// individual RawPackets, mirroring SingleDuel::Analyze in ygopro-room/gframe/single_duel.cpp.
+func splitYGOProMessages(buf []byte) []RawPacket {
+	var pkts []RawPacket
+	pos := 0
+	n := len(buf)
+	for pos < n {
+		msgType := buf[pos]
+		p := pos + 1
+		end := -1
+		switch msgType {
+		case MsgRetry, MsgSummoned, MsgSpSummoned, 65 /* MSG_FLIPSUMMONED */, MsgChainEnd,
+			MsgAttackDisabled, 113 /* MSG_DAMAGE_STEP_START */, 114 /* MSG_DAMAGE_STEP_END */,
+			37 /* MSG_REVERSE_DECK */:
+			end = p
+		case MsgShuffleDeck, 34 /* MSG_REFRESH_DECK */, MsgSwapGraveDeck, MsgNewTurn,
+			MsgChained, MsgChainSolving, MsgChainSolved, MsgChainNegated, MsgChainDisabled,
+			MsgRockPaperScissors, MsgHandRes:
+			end = p + 1
+		case MsgWin, MsgNewPhase:
+			end = p + 2
+		case MsgFieldDisabled, MsgUnequip, 170 /* MSG_MATCH_KILL */:
+			end = p + 4
+		case MsgSelectYesNo, MsgDamage, MsgRecover, MsgLPUpdate, MsgPayLPCost:
+			end = p + 5
+		case MsgHint, MsgSelectPlace, MsgSelectDisfield, MsgSelectPosition,
+			38 /* MSG_DECK_TOP */, MsgAnnounceRace, MsgAnnounceAttrib, 165 /* MSG_PLAYER_HINT */:
+			end = p + 6
+		case MsgAddCounter, MsgRemoveCounter:
+			end = p + 7
+		case MsgSet, MsgSummoning, MsgSpSummoning, MsgFlipSummoning,
+			MsgEquip, MsgCardTarget, MsgCancelTarget, MsgAttack, MsgMissedEffect:
+			end = p + 8
+		case MsgPosChange, 160 /* MSG_CARD_HINT */:
+			end = p + 9
+		case MsgSelectEffectYN:
+			end = p + 13
+		case MsgMove, MsgSwap, MsgChaining:
+			end = p + 16
+		case MsgBattle:
+			end = p + 26
+		case MsgSelectBattleCmd:
+			if p+2 <= n {
+				q := p + 1
+				c1 := int(buf[q])
+				q += 1 + c1*11
+				if q < n {
+					c2 := int(buf[q])
+					q += 1 + c2*8 + 2
+					end = q
+				}
+			}
+		case MsgSelectIdleCmd:
+			if p+1 <= n {
+				q := p + 1
+				ok := true
+				for i := 0; i < 5; i++ {
+					if q >= n {
+						ok = false
+						break
+					}
+					cnt := int(buf[q])
+					q += 1 + cnt*7
+				}
+				if ok && q < n {
+					cnt := int(buf[q])
+					q += 1 + cnt*11 + 3
+					end = q
+				}
+			}
+		case MsgSelectOption, MsgAnnounceCard, MsgAnnounceNumber:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + cnt*4
+			}
+		case MsgSelectCard, MsgSelectTribute:
+			if p+5 <= n {
+				cnt := int(buf[p+4])
+				end = p + 5 + cnt*8
+			}
+		case MsgSelectUnselect:
+			if p+6 <= n {
+				q := p + 5
+				c1 := int(buf[q])
+				q += 1 + c1*8
+				if q < n {
+					c2 := int(buf[q])
+					q += 1 + c2*8
+					end = q
+				}
+			}
+		case MsgSelectChain:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + 9 + cnt*14
+			}
+		case MsgSelectCounter:
+			if p+6 <= n {
+				cnt := int(buf[p+5])
+				end = p + 6 + cnt*9
+			}
+		case MsgSelectSum:
+			if p+8 <= n {
+				q := p + 7
+				c1 := int(buf[q])
+				q += 1 + c1*11
+				if q < n {
+					c2 := int(buf[q])
+					q += 1 + c2*11
+					end = q
+				}
+			}
+		case MsgSortCard, MsgSortChain, MsgConfirmDeckTop, MsgConfirmExtraTop:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + cnt*7
+			}
+		case MsgConfirmCards:
+			if p+3 <= n {
+				cnt := int(buf[p+2])
+				end = p + 3 + cnt*7
+			}
+		case MsgShuffleHand, MsgShuffleExtra, MsgDraw, MsgCardSelected, MsgRandomSelected:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + cnt*4
+			}
+		case MsgBecomeTarget:
+			if p+1 <= n {
+				cnt := int(buf[p])
+				end = p + 1 + cnt*4
+			}
+		case MsgShuffleSetCard:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + cnt*8
+			}
+		case MsgTossCoin, MsgTossDice:
+			if p+2 <= n {
+				cnt := int(buf[p+1])
+				end = p + 2 + cnt
+			}
+		}
+		if end < p || end > n {
+			// Unknown or truncated trailing message: deliver remaining bytes as one packet.
+			end = n
+		}
+		payload := make([]byte, end-p)
+		copy(payload, buf[p:end])
+		pkts = append(pkts, RawPacket{Type: msgType, Data: payload})
+		pos = end
+	}
+	return pkts
 }
 
 func (yd *YGOProDuel) PopMessages() []RawPacket {
@@ -493,15 +700,16 @@ func (yd *YGOProDuel) PopMessages() []RawPacket {
 	if yd.handle == 0 {
 		return nil
 	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
+	yd.bindActiveLocked()
 	var buf [0x10000]byte
 	r, _, _ := yd.core.pGetMessage.Call(yd.handle, uintptr(unsafe.Pointer(&buf[0])))
 	n := int(int32(r))
 	if n <= 0 || n > len(buf) {
 		return nil
 	}
-	payload := make([]byte, n-1)
-	copy(payload, buf[1:n])
-	return []RawPacket{{Type: buf[0], Data: payload}}
+	return splitYGOProMessages(buf[:n])
 }
 
 func (yd *YGOProDuel) SetResponse(resp []byte) {
@@ -540,6 +748,8 @@ func (yd *YGOProDuel) LoadScriptBytes(raw []byte, name string) bool {
 	if yd.handle == 0 {
 		return false
 	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
 	ygoActiveMu.Lock()
 	if yd.ctx.virtualScripts == nil {
 		yd.ctx.virtualScripts = map[string][]byte{}
@@ -566,6 +776,9 @@ func (yd *YGOProDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) 
 	if flags == 0 {
 		flags = DefaultBotQueryFlags
 	}
+	ygoCallMu.Lock()
+	defer ygoCallMu.Unlock()
+	yd.bindActiveLocked()
 	var buf [0x10000]byte
 	r, _, _ := yd.core.pQueryFieldCard.Call(
 		yd.handle,
@@ -585,7 +798,13 @@ func (yd *YGOProDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) 
 }
 
 func (yd *YGOProDuel) SyncFromCore(st *DuelState) {
-	if yd == nil || yd.handle == 0 || st == nil {
+	if yd == nil || st == nil {
+		return
+	}
+	yd.mu.Lock()
+	active := yd.handle != 0
+	yd.mu.Unlock()
+	if !active {
 		return
 	}
 	const qFlags uint32 = 0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x200 | 0x10000 | 0x20000 | 0x100000 | 0x200000 | 0x400000
@@ -604,7 +823,7 @@ func (yd *YGOProDuel) SyncFromCore(st *DuelState) {
 			fc.ApplyStatusFlags(st.DB)
 			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 				st.MaskHiddenOpponentCard(fc)
-			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
+			} else if fc.Code != 0 && (fc.ATK == -2 || fc.DEF == -2) {
 				st.fillStats(fc)
 			}
 		}
@@ -646,7 +865,10 @@ func (yd *YGOProDuel) Close() {
 	}
 	yd.mu.Lock()
 	if yd.handle != 0 {
+		ygoCallMu.Lock()
+		yd.bindActiveLocked()
 		yd.core.pEndDuel.Call(yd.handle)
+		ygoCallMu.Unlock()
 		yd.handle = 0
 	}
 	yd.mu.Unlock()
@@ -655,6 +877,9 @@ func (yd *YGOProDuel) Close() {
 		ygoActiveCtx = nil
 	}
 	ygoActiveMu.Unlock()
+	if yd.ctx != nil {
+		yd.ctx.freeScriptAllocs()
+	}
 }
 
 // ygoDuelOptionsFromFlags translates EDOPro duel flags into Fluorohydride ygopro-core uint32 options.

@@ -72,12 +72,6 @@ func (a *App) applyCardArtStyle(style data.CardArtStyle) {
 		a.Art.SetArtStyle(style, lang)
 	}
 	_ = a.Config.Save()
-	go func() {
-		n := data.CountDownloadedArtForStyle(a.Root, style)
-		a.uiDo(func() {
-			a.ArtDownloadedCount.Set(n)
-		})
-	}()
 	a.ShowToast("Card Art: " + data.CardArtStyleLabel(style))
 }
 

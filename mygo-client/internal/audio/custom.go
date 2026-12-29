@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // JukeboxMode controls how BGM transitions across screens and track completion.
@@ -25,6 +26,28 @@ type CustomAudioConfig struct {
 	JukeboxMode   JukeboxMode            `json:"jukebox_mode"`
 	LockedTrack   string                 `json:"locked_track,omitempty"`
 	VoicePack     string                 `json:"voice_pack,omitempty"`
+}
+
+// Clone returns a deep copy of CustomAudioConfig safe for concurrent serialization.
+func (c CustomAudioConfig) Clone() CustomAudioConfig {
+	out := c
+	if c.SFXOverrides != nil {
+		out.SFXOverrides = make(map[string]string, len(c.SFXOverrides))
+		for k, v := range c.SFXOverrides {
+			out.SFXOverrides[k] = v
+		}
+	}
+	if c.BGMOverrides != nil {
+		out.BGMOverrides = make(map[BGMCategory]string, len(c.BGMOverrides))
+		for k, v := range c.BGMOverrides {
+			out.BGMOverrides[k] = v
+		}
+	}
+	if c.JukeboxTracks != nil {
+		out.JukeboxTracks = make([]string, len(c.JukeboxTracks))
+		copy(out.JukeboxTracks, c.JukeboxTracks)
+	}
+	return out
 }
 
 // SFXInfo describes one configurable sound effect event for the Settings UI.
@@ -145,14 +168,37 @@ func loadCustomConfig(root string) CustomAudioConfig {
 	return cfg
 }
 
+var customConfigSaveMu sync.Mutex
+
 func saveCustomConfig(root string, cfg CustomAudioConfig) error {
 	p := customConfigPath(root)
-	_ = os.MkdirAll(filepath.Dir(p), 0755)
+	dir := filepath.Dir(p)
+	_ = os.MkdirAll(dir, 0755)
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, raw, 0644)
+	customConfigSaveMu.Lock()
+	defer customConfigSaveMu.Unlock()
+	tmp, err := os.CreateTemp(dir, ".audio_custom-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, p); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func trackDisplayTitle(path string) string {

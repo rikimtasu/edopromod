@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"edopromod/mygo-client/internal/data"
-	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
 	s "github.com/egoist/mygo/style"
@@ -188,10 +187,7 @@ func (a *App) cancelQuickMatchSearch() {
 }
 
 func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
-	if a.cancelQuickMatch != nil {
-		a.cancelQuickMatch()
-		a.cancelQuickMatch = nil
-	}
+	a.cancelQuickMatchSearch()
 	deck := a.CurrentDeck.Get()
 	if deck == nil || len(deck.Main) < 40 {
 		a.ShowToast(a.T("qm.err_deck_empty"))
@@ -211,7 +207,6 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 	}
 	req = req.Normalized()
 
-	a.quickMatchSeq++
 	seq := a.quickMatchSeq
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	a.cancelQuickMatch = cancel
@@ -221,28 +216,36 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 	serversSnapshot := append([]data.ServerConfig(nil), a.Servers.Get()...)
 	nick := a.SetNickname.Get()
 	deckCopy := deck.Clone()
+	profile, lang := a.onlineCoreKind(false).DBProfile(), a.SetLanguage.Get()
 
 	go func() {
 		defer cancel()
 		stillActive := func() bool {
 			return ctx.Err() == nil
 		}
-		setStatus := func(msg string) {
+		setStatus := func(key string, args ...any) {
 			a.uiDo(func() {
 				if a.quickMatchSeq == seq {
-					a.QuickMatchStatus.Set(msg)
+					a.QuickMatchStatus.Set(a.Tf(key, args...))
 				}
 			})
 		}
-		failWith := func(msg string) {
+		failWith := func(key string, args ...any) {
 			a.uiDo(func() {
 				if a.quickMatchSeq == seq {
+					msg := a.Tf(key, args...)
+					a.cancelQuickMatch = nil
 					a.QuickMatchSearching.Set(false)
 					a.QuickMatchStatus.Set(msg)
 					a.ShowToast(msg)
 				}
 			})
 		}
+		defer func() {
+			if ctx.Err() == context.DeadlineExceeded {
+				failWith("qm.err_no_online")
+			}
+		}()
 
 		// Probe servers if any haven't been probed yet (or if all currently appear offline)
 		needsProbe := len(serversSnapshot) == 0
@@ -277,13 +280,13 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 		if errCode != "" || len(candidates) == 0 {
 			switch errCode {
 			case "server_offline":
-				failWith(a.Tf("qm.err_server_offline", req.ServerName))
+				failWith("qm.err_server_offline", req.ServerName)
 			case "server_over_ping":
-				failWith(a.Tf("qm.err_server_over_ping", req.ServerName, req.MaxPingMs))
+				failWith("qm.err_server_over_ping", req.ServerName, req.MaxPingMs)
 			case "no_servers_in_ping":
-				failWith(a.Tf("qm.err_no_servers_ping", req.MaxPingMs))
+				failWith("qm.err_no_servers_ping", req.MaxPingMs)
 			default:
-				failWith(a.T("qm.err_no_online"))
+				failWith("qm.err_no_online")
 			}
 			return
 		}
@@ -303,7 +306,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 				// and ranks first with no EDOPro ahead, join its queue directly; otherwise keep as fallback.
 				if req.ServerName != data.MatchServerAny || (srv.RoomCodeProfile() == "ygo233" && fallbackEDO == nil && len(edoCandidates) == 0) {
 					pw := data.BuildSrvProQueuePassword(srv, req)
-					setStatus(a.Tf("qm.status_joining_queue", srv.Name, srv.PingMs))
+					setStatus("qm.status_joining_queue", srv.Name, srv.PingMs)
 					a.uiDo(func() {
 						if a.quickMatchSeq != seq {
 							return
@@ -342,8 +345,8 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 		// Scan all eligible EDOPro servers in parallel (bounded 3.5s cap) instead of serially,
 		// cutting multi-server Quick Match scan latency from up to 13s down to ~1 RTT.
 		if len(edoCandidates) > 0 && stillActive() {
-			setStatus(a.Tf("qm.status_scanning", edoCandidates[0].Name, edoCandidates[0].PingMs))
-			db := a.GetDBForProfile(duel.ServerCore(false).DBProfile())
+			setStatus("qm.status_scanning", edoCandidates[0].Name, edoCandidates[0].PingMs)
+			db := a.dbForLanguage(profile, lang)
 			scanCtx, scanCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 			type scanResult struct {
 				idx  int
@@ -376,7 +379,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 				if !res.ok {
 					continue
 				}
-				setStatus(a.Tf("qm.status_found_room", res.srv.Name, res.srv.PingMs))
+				setStatus("qm.status_found_room", res.srv.Name, res.srv.PingMs)
 				a.uiDo(func() {
 					if a.quickMatchSeq != seq {
 						return
@@ -407,9 +410,9 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 		// No instant open waiting room found — automatically host a public Quick Match room on the best eligible EDOPro server!
 		if fallbackEDO != nil {
 			srv := *fallbackEDO
-			db := a.GetDBForProfile(duel.ServerCore(false).DBProfile())
+			db := a.dbForLanguage(profile, lang)
 			preset := data.BuildQuickMatchHostPreset(req, db)
-			setStatus(a.Tf("qm.status_hosting", srv.Name, srv.PingMs))
+			setStatus("qm.status_hosting", srv.Name, srv.PingMs)
 			a.uiDo(func() {
 				if a.quickMatchSeq != seq {
 					return
@@ -434,7 +437,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 		if fallbackSrvPro != nil {
 			srv := *fallbackSrvPro
 			pw := data.BuildSrvProQueuePassword(srv, req)
-			setStatus(a.Tf("qm.status_joining_queue", srv.Name, srv.PingMs))
+			setStatus("qm.status_joining_queue", srv.Name, srv.PingMs)
 			a.uiDo(func() {
 				if a.quickMatchSeq != seq {
 					return
@@ -457,6 +460,6 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 			return
 		}
 
-		failWith(a.T("qm.err_no_online"))
+		failWith("qm.err_no_online")
 	}()
 }

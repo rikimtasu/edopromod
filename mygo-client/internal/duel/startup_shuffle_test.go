@@ -130,7 +130,7 @@ func TestSoloAutoBuildWithInstalledBot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := StartLocalSoloWithOptions(root, db, deckopt.NewRunner(root), SoloOptions{Title: "Auto-build test", PlayerName: "Tester", PlayerDeck: deck, BotArchetype: arch, BotEngine: "edopbot", Format: "ocg", GoFirstMode: "first", StartLP: 8000}, nil)
+	s, err := StartLocalSoloWithOptions(root, db, deckopt.NewRunner(root), SoloOptions{Title: "Auto-build test", PlayerName: "Tester", PlayerDeck: deck, BotArchetype: arch, BotEngine: "edopbot", Format: "ocg", GoFirstMode: "first", StartLP: 8000, DisableAutoSave: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

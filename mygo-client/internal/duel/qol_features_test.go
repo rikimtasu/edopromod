@@ -197,6 +197,12 @@ func TestPuzzleLuaExportAndLiveTakeOverFromReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartTakeOverFromReplay: %v", err)
 	}
+	cfg := data.LoadSystemConfig(root)
+	if sess.AutoSaveReplay != cfg.AutoSaveReplay || sess.AutoSaveReplayLimit != cfg.AutoSaveReplayLimit || sess.ReplaySaveFormat != cfg.ReplaySaveFormat {
+		t.Error("Play From Here did not honor the profile's replay settings")
+	}
+	// Closing a test session must not replace the player's last replay.
+	sess.AutoSaveReplay = false
 	defer sess.Close()
 	if !sess.PeekOpponentHand() || !sess.TakeOverOpponent() {
 		t.Fatalf("expected TakeOverFromReplay session to enable Peek & TakeOver")

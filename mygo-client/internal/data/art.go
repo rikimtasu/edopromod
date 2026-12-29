@@ -12,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -174,6 +175,7 @@ type thumbJob struct {
 	key      cardArtKey
 	framed   bool
 	allowNet bool
+	gen      uint64
 }
 
 // ArtCache asynchronously loads & caches card artwork bitmaps using a unified CardArtStyle
@@ -190,6 +192,7 @@ type ArtCache struct {
 	defaultClient  *http.Client
 
 	mu               sync.Mutex
+	cacheGen         uint64
 	maxEntries       int
 	maxBytes         int64
 	curBytes         int64
@@ -207,9 +210,12 @@ type ArtCache struct {
 	inflight         map[cardArtKey]bool
 	failed           map[cardArtKey]time.Time
 	cardBack         *ui.Bitmap
+	extraCardBack    *ui.Bitmap
+	customCardBack   bool
 	customBG         *ui.Bitmap
 	customPlaymat    *ui.Bitmap
 	customPlaymat3D  *ui.Bitmap
+	playmatOverride  bool
 	defaultPlaymat3D *ui.Bitmap
 	playerAvatar     *ui.Bitmap
 	bumpPending      bool
@@ -281,6 +287,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		inflight:         make(map[cardArtKey]bool),
 		failed:           make(map[cardArtKey]time.Time),
 		cardBack:         makeCardBackBitmap(),
+		extraCardBack:    makeExtraCardBackBitmap(),
 		maxThumbWorkers:  thumbWorkers,
 		Version:          ui.NewSignal(0),
 		FullVersion:      ui.NewSignal(0),
@@ -298,7 +305,27 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 			if raw, err := os.ReadFile(cand); err == nil {
 				if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
 					ac.mu.Lock()
-					ac.cardBack = bm
+					if !ac.customCardBack {
+						ac.cardBack = bm
+					}
+					ac.mu.Unlock()
+					ac.schedulePixelRelease(bm, cand, maxCardBitmapSide)
+					if dispatch != nil {
+						ac.scheduleBumpVersion()
+					}
+					break
+				}
+			}
+		}
+		// Load secondary Extra Deck sleeve (cover2) if present
+		for _, cand := range []string{
+			filepath.Join(root, "textures", "cover2.jpg"),
+			filepath.Join(root, "textures", "cover2.png"),
+		} {
+			if raw, err := os.ReadFile(cand); err == nil {
+				if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
+					ac.mu.Lock()
+					ac.extraCardBack = bm
 					ac.mu.Unlock()
 					ac.schedulePixelRelease(bm, cand, maxCardBitmapSide)
 					if dispatch != nil {
@@ -315,7 +342,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 			filepath.Join(root, "textures", "playmat.png"),
 			filepath.Join(root, "textures", "playmat.jpg"),
 		} {
-			if ac.SetCustomPlaymat(cand) {
+			if ac.loadPlaymat(cand, true) {
 				break
 			}
 		}
@@ -499,8 +526,11 @@ func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
 	ac.cardLang = cardLang
 	ac.preferOCG = eff == ArtStyleOCG
 	if effChanged {
+		ac.cacheGen++
 		clear(ac.bitmaps)
 		ac.curBytes = 0
+		clear(ac.inflight)
+		ac.thumbQueue = ac.thumbQueue[:0]
 		ac.fieldArt = make(map[uint32]*ui.Bitmap)
 		ac.fullCard = make(map[cardArtKey]*ui.Bitmap, maxFullCardCap)
 		ac.fullCardInflight = make(map[cardArtKey]bool)
@@ -518,10 +548,13 @@ func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
 }
 
 func (ac *ArtCache) SetPreferOCG(prefer bool) {
+	ac.mu.Lock()
+	lang := ac.cardLang
+	ac.mu.Unlock()
 	if prefer {
-		ac.SetArtStyle(ArtStyleOCG, ac.cardLang)
+		ac.SetArtStyle(ArtStyleOCG, lang)
 	} else {
-		ac.SetArtStyle(ArtStyleTCG, ac.cardLang)
+		ac.SetArtStyle(ArtStyleTCG, lang)
 	}
 }
 
@@ -621,6 +654,7 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 	}
 	effStyle := ac.effectiveStyle
 	allowNet := ac.allowNetwork
+	gen := ac.cacheGen
 	alreadyInflight := ac.fullArtInflight[id]
 	if !alreadyInflight {
 		ac.fullArtInflight[id] = true
@@ -635,12 +669,14 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 			bm := ac.loadFullArtBitmap(id, effStyle, allowNet)
 
 			ac.mu.Lock()
-			delete(ac.fullArtInflight, id)
-			if bm != nil && ac.effectiveStyle == effStyle {
-				if len(ac.fullArt) >= maxFullArtCap {
-					clear(ac.fullArt)
+			if ac.cacheGen == gen {
+				delete(ac.fullArtInflight, id)
+				if bm != nil && ac.effectiveStyle == effStyle {
+					if len(ac.fullArt) >= maxFullArtCap {
+						clear(ac.fullArt)
+					}
+					ac.fullArt[id] = bm
 				}
-				ac.fullArt[id] = bm
 			}
 			ac.mu.Unlock()
 
@@ -771,6 +807,18 @@ func (ac *ArtCache) CardBack() *ui.Bitmap {
 	return ac.cardBack
 }
 
+// ExtraCardBack returns the dedicated Extra Deck sleeve bitmap (textures/cover2.* or
+// procedural royal-violet sleeve), or the user's custom card back when overridden,
+// along with whether a user custom card back override is active.
+func (ac *ArtCache) ExtraCardBack() (*ui.Bitmap, bool) {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	if ac.customCardBack || ac.extraCardBack == nil {
+		return ac.cardBack, ac.customCardBack
+	}
+	return ac.extraCardBack, false
+}
+
 // SetCustomPlayerAvatar loads a user-selected image for the local player's duel HUD.
 // Passing an empty path clears the custom avatar.
 func (ac *ArtCache) SetCustomPlayerAvatar(path string) bool {
@@ -856,6 +904,7 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 		}
 		ac.mu.Lock()
 		ac.cardBack = bm
+		ac.customCardBack = false
 		ac.mu.Unlock()
 		ac.bumpVersion()
 		return true
@@ -870,6 +919,7 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 	}
 	ac.mu.Lock()
 	ac.cardBack = bm
+	ac.customCardBack = true
 	ac.mu.Unlock()
 	ac.bumpVersion()
 	return true
@@ -944,8 +994,13 @@ func (ac *ArtCache) CutInArt(code uint32) *ui.Bitmap {
 
 // SetCustomPlaymat loads a custom playmat image (PNG/JPG/WebP) and precomputes its 3D perspective projection.
 func (ac *ArtCache) SetCustomPlaymat(path string) bool {
+	return ac.loadPlaymat(path, false)
+}
+
+func (ac *ArtCache) loadPlaymat(path string, automatic bool) bool {
 	if path == "" {
 		ac.mu.Lock()
+		ac.playmatOverride = true
 		ac.customPlaymat = nil
 		ac.customPlaymat3D = nil
 		ac.mu.Unlock()
@@ -966,6 +1021,13 @@ func (ac *ArtCache) SetCustomPlaymat(path string) bool {
 	}
 	warped3D := ui.NewBitmap(WarpPlaymat3D(img, 720, 450))
 	ac.mu.Lock()
+	// The default texture may finish decoding after the configured playmat
+	// or an explicit reset has already been applied during startup.
+	if automatic && ac.playmatOverride {
+		ac.mu.Unlock()
+		return true
+	}
+	ac.playmatOverride = !automatic
 	ac.customPlaymat = flatBM
 	ac.customPlaymat3D = warped3D
 	ac.mu.Unlock()
@@ -988,12 +1050,6 @@ func (ac *ArtCache) SetSplitPlaymat(p1Path, p2Path string) bool {
 	raw1, err1 := os.ReadFile(p1Path)
 	raw2, err2 := os.ReadFile(p2Path)
 	if err1 != nil || err2 != nil {
-		if err1 == nil {
-			return ac.SetCustomPlaymat(p1Path)
-		}
-		if err2 == nil {
-			return ac.SetCustomPlaymat(p2Path)
-		}
 		return false
 	}
 	img1, _, err1 := image.Decode(bytes.NewReader(raw1))
@@ -1005,6 +1061,7 @@ func (ac *ArtCache) SetSplitPlaymat(p1Path, p2Path string) bool {
 	flatBM := ui.NewBitmap(combined)
 	warped3D := ui.NewBitmap(WarpPlaymat3D(combined, 720, 450))
 	ac.mu.Lock()
+	ac.playmatOverride = true
 	ac.customPlaymat = flatBM
 	ac.customPlaymat3D = warped3D
 	ac.mu.Unlock()
@@ -1153,6 +1210,7 @@ func (ac *ArtCache) GetFullCard(id uint32) *ui.Bitmap {
 		ac.fullCardInflight[key] = true
 	}
 	allowNet := async && ac.allowNetwork
+	gen := ac.cacheGen
 	ac.mu.Unlock()
 
 	load := func() *ui.Bitmap {
@@ -1163,14 +1221,16 @@ func (ac *ArtCache) GetFullCard(id uint32) *ui.Bitmap {
 			}
 		}
 		ac.mu.Lock()
-		if async {
-			delete(ac.fullCardInflight, key)
-		}
-		if ac.cardKeyLocked(id, true) == key && bm != nil {
-			if len(ac.fullCard) >= maxFullCardCap {
-				clear(ac.fullCard)
+		if ac.cacheGen == gen {
+			if async {
+				delete(ac.fullCardInflight, key)
 			}
-			ac.fullCard[key] = bm
+			if ac.cardKeyLocked(id, true) == key && bm != nil {
+				if len(ac.fullCard) >= maxFullCardCap {
+					clear(ac.fullCard)
+				}
+				ac.fullCard[key] = bm
+			}
 		}
 		ac.mu.Unlock()
 		return bm
@@ -1215,6 +1275,7 @@ func (ac *ArtCache) getCard(id uint32, framed, async bool) *ui.Bitmap {
 		ac.inflight[key] = true
 	}
 	allowNet := async && ac.allowNetwork
+	gen := ac.cacheGen
 	if !async {
 		ac.mu.Unlock()
 		bm := ac.loadCardBitmap(id, key.style, allowNet)
@@ -1224,7 +1285,7 @@ func (ac *ArtCache) getCard(id uint32, framed, async bool) *ui.Bitmap {
 			}
 		}
 		ac.mu.Lock()
-		if ac.cardKeyLocked(id, framed) == key && bm != nil {
+		if ac.cacheGen == gen && ac.cardKeyLocked(id, framed) == key && bm != nil {
 			ac.putBitmapLocked(key, bm)
 		}
 		ac.mu.Unlock()
@@ -1233,7 +1294,7 @@ func (ac *ArtCache) getCard(id uint32, framed, async bool) *ui.Bitmap {
 		}
 		return cb
 	}
-	ac.enqueueThumbLocked(thumbJob{id: id, key: key, framed: framed, allowNet: allowNet})
+	ac.enqueueThumbLocked(thumbJob{id: id, key: key, framed: framed, allowNet: allowNet, gen: gen})
 	ac.mu.Unlock()
 	return cb
 }
@@ -1269,9 +1330,11 @@ func (ac *ArtCache) runThumbWorker() {
 		}
 		job := ac.thumbQueue[n-1]
 		ac.thumbQueue = ac.thumbQueue[:n-1]
-		// Skip stale jobs if the active art style switched while queued.
-		if ac.cardKeyLocked(job.id, job.framed) != job.key {
-			delete(ac.inflight, job.key)
+		// Skip stale jobs if the active art style switched or cache was cleared while queued.
+		if ac.cacheGen != job.gen || ac.cardKeyLocked(job.id, job.framed) != job.key {
+			if ac.cacheGen == job.gen {
+				delete(ac.inflight, job.key)
+			}
 			ac.mu.Unlock()
 			continue
 		}
@@ -1285,6 +1348,10 @@ func (ac *ArtCache) runThumbWorker() {
 		}
 
 		ac.mu.Lock()
+		if ac.cacheGen != job.gen {
+			ac.mu.Unlock()
+			continue
+		}
 		delete(ac.inflight, job.key)
 		if ac.cardKeyLocked(job.id, job.framed) == job.key {
 			if bm != nil {
@@ -1394,8 +1461,11 @@ func (ac *ArtCache) bumpBGVersion() {
 // ClearCache drops cached card art and textures so toggling a mod overlay takes effect immediately.
 func (ac *ArtCache) ClearCache() {
 	ac.mu.Lock()
+	ac.cacheGen++
 	clear(ac.bitmaps)
 	ac.curBytes = 0
+	clear(ac.inflight)
+	ac.thumbQueue = ac.thumbQueue[:0]
 	ac.textures = make(map[string]*ui.Bitmap, 16)
 	ac.fieldArt = make(map[uint32]*ui.Bitmap)
 	ac.fullCard = make(map[cardArtKey]*ui.Bitmap, maxFullCardCap)
@@ -1638,7 +1708,7 @@ func (ac *ArtCache) downloadRawAndSaveWithClient(ctx context.Context, client *ht
 	idDest := filepath.Join(filepath.Dir(fbDest), fmt.Sprintf("%d%s", id, ext))
 	if idDest != fbDest {
 		if err := os.MkdirAll(filepath.Dir(idDest), 0o755); err == nil {
-			if err := os.WriteFile(idDest, raw, 0o644); err == nil {
+			if err := writeFileAtomic(idDest, raw, 0o644); err == nil {
 				if cleanSiblings {
 					removeSiblingArtExts(idDest)
 				}
@@ -1715,11 +1785,11 @@ func (ac *ArtCache) fetchTargetsAndSave(ctx context.Context, client *http.Client
 			if !isValidImageHeader(body) {
 				break
 			}
-			if err := os.WriteFile(t.dest, body, 0o644); err != nil {
+			if err := writeFileAtomic(t.dest, body, 0o644); err != nil {
 				if mkErr := os.MkdirAll(filepath.Dir(t.dest), 0o755); mkErr != nil {
 					break
 				}
-				if err = os.WriteFile(t.dest, body, 0o644); err != nil {
+				if err = writeFileAtomic(t.dest, body, 0o644); err != nil {
 					break
 				}
 			}
@@ -1758,7 +1828,7 @@ func (ac *ArtCache) copyLocalFallbackArt(id, fbID uint32, style CardArtStyle) ([
 		if err := os.MkdirAll(destDir, 0o755); err != nil {
 			continue
 		}
-		if err := os.WriteFile(dest, raw, 0o644); err != nil {
+		if err := writeFileAtomic(dest, raw, 0o644); err != nil {
 			continue
 		}
 		removeSiblingArtExts(dest)
@@ -2462,30 +2532,76 @@ func decodeBitmapBytes(raw []byte) (*ui.Bitmap, error) {
 	return ui.NewBitmap(img), nil
 }
 
-// makeCardBackBitmap renders a crisp Nordic dark card-back placeholder so missing art still looks sleek.
+// makeCardBackBitmap renders a rich classic amber-mahogany vortex sleeve placeholder.
 func makeCardBackBitmap() *ui.Bitmap {
+	return makeSleeveBitmap(
+		color.RGBA{182, 118, 66, 255}, // warm bronze-gold outer frame
+		color.RGBA{58, 24, 14, 255},   // deep mahogany inner field
+		color.RGBA{168, 72, 32, 255},  // radial vortex glow
+		color.RGBA{22, 10, 8, 255},    // dark void center
+	)
+}
+
+// makeExtraCardBackBitmap renders a royal-amethyst Extra Deck vortex sleeve placeholder.
+func makeExtraCardBackBitmap() *ui.Bitmap {
+	return makeSleeveBitmap(
+		color.RGBA{176, 158, 224, 255}, // silver-lavender outer frame
+		color.RGBA{46, 24, 68, 255},    // deep royal violet inner field
+		color.RGBA{138, 78, 196, 255},  // radial amethyst glow
+		color.RGBA{18, 10, 30, 255},    // dark void center
+	)
+}
+
+func makeSleeveBitmap(frame, field, glow, core color.RGBA) *ui.Bitmap {
 	const w, h = 118, 172
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	bg := color.RGBA{22, 27, 38, 255}
-	border := color.RGBA{67, 81, 108, 255}
-	accent := color.RGBA{136, 192, 208, 255}
-	inner := color.RGBA{30, 38, 54, 255}
 	cx, cy := float64(w)/2, float64(h)/2
+	lerpU8 := func(a, b uint8, t float64) uint8 {
+		if t <= 0 {
+			return a
+		}
+		if t >= 1 {
+			return b
+		}
+		return uint8(float64(a)*(1-t) + float64(b)*t + 0.5)
+	}
+	mix := func(a, b color.RGBA, t float64) color.RGBA {
+		return color.RGBA{
+			R: lerpU8(a.R, b.R, t),
+			G: lerpU8(a.G, b.G, t),
+			B: lerpU8(a.B, b.B, t),
+			A: 255,
+		}
+	}
 
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			c := bg
-			if x < 4 || x >= w-4 || y < 4 || y >= h-4 {
-				c = border
-			} else if x >= 10 && x < w-10 && y >= 10 && y < h-10 {
-				c = inner
-				dx := (float64(x) - cx) / 28.0
-				dy := (float64(y) - cy) / 46.0
-				d := dx*dx + dy*dy
-				if d < 0.85 {
-					c = color.RGBA{16, 20, 29, 255}
-				} else if d < 1.05 {
-					c = accent
+			edge := min(min(x, w-1-x), min(y, h-1-y))
+			var c color.RGBA
+			switch {
+			case edge < 5:
+				c = frame
+			case edge == 5:
+				c = mix(frame, core, 0.55)
+			default:
+				dx := (float64(x) - cx) / 27.0
+				dy := (float64(y) - cy) / 44.0
+				d := math.Sqrt(dx*dx + dy*dy)
+				ang := math.Atan2(dy, dx)
+				rays := 0.5 + 0.5*math.Cos(ang*10.0+d*1.8)
+				switch {
+				case d < 0.88:
+					c = core
+				case d < 0.98:
+					c = mix(core, glow, (d-0.88)/0.10)
+				default:
+					falloff := math.Exp(-(d - 0.98) * 1.15)
+					t := falloff * (0.58 + 0.42*rays)
+					c = mix(field, glow, t)
+					if edge < 11 {
+						vignette := float64(11-edge) / 6.0 * 0.35
+						c = mix(c, core, vignette)
+					}
 				}
 			}
 			img.SetRGBA(x, y, c)

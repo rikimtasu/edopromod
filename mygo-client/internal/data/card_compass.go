@@ -37,7 +37,9 @@ func (db *CardDB) AlternateArts(card *Card) []*Card {
 	}
 	db.ensureAltArtIndex()
 	canonID := db.canonicalGroupID(card)
+	db.searchMu.Lock()
 	group := db.altArtIndex[canonID]
+	db.searchMu.Unlock()
 	if len(group) == 0 {
 		return []*Card{card}
 	}
@@ -65,6 +67,8 @@ func (db *CardDB) ensureAltArtIndex() {
 	if db == nil {
 		return
 	}
+	db.searchMu.Lock()
+	defer db.searchMu.Unlock()
 	if db.altArtIndex != nil && db.altArtBuiltLen == len(db.Cards) {
 		return
 	}

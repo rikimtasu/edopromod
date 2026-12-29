@@ -90,5 +90,5 @@ func saveSolvedPuzzles(root string, solved map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }

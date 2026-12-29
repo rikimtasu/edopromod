@@ -36,7 +36,77 @@ func (a *App) replayDisplayName(name string) string {
 	return left + " vs " + right
 }
 
+func (a *App) renderReplaySaveControls(compact bool) {
+	attrs := []s.Attr{s.Align(s.Center), s.Shrink(0), s.Wrap(true), s.Gap(theme.Sp3)}
+	if compact {
+		attrs = append(attrs, s.Width(s.Fill), s.Justify(s.SpaceBetween))
+	}
+	ui.Row().Style(attrs...).Children(func() {
+		ui.Switch(a.SetAutoSaveReplay, a.T("settings.auto_save_replay")).
+			Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.Shrink(0)).
+			OnChange(a.saveReplaySettings)
+		// The format remains available for manual saves when auto-save is off.
+		ui.Dynamic(func() {
+			current := data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+			ui.Row().Style(
+				s.Align(s.Center), s.Gap(4), s.Shrink(0),
+				s.Padding(2, 6), s.Radius(8),
+				s.Background(theme.ColorCanvas.Alpha(0.78)),
+				s.BorderWidth(1), s.BorderColor(theme.NeosRim.Alpha(0.65)),
+			).Children(func() {
+				ui.Text(a.T("deck.save_as")).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
+				for _, opt := range []struct {
+					id     string
+					accent s.Color
+				}{{"yrpX", theme.ColorAccent}, {"yrp3d", theme.DuelCyan}} {
+					bg, fg, bc := s.Transparent, theme.InkMuted, s.Transparent
+					if current == opt.id {
+						bg, fg, bc = opt.accent.Alpha(0.18), opt.accent, opt.accent.Alpha(0.55)
+					}
+					ui.Box().Style(
+						s.Padding(2, 7), s.Radius(4), s.Background(bg), s.BorderWidth(1),
+						s.BorderColor(bc), s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						a.SetReplaySaveFormat.Set(opt.id)
+						a.saveReplaySettings()
+					}).Children(func() {
+						ui.Text("."+opt.id).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(fg))
+					})
+				}
+			})
+		})
+	})
+}
+
 func (a *App) renderReplays() {
+	visible := ui.NewMemoFunc(func() []duel.ReplayEntry {
+		list, rm := a.Replays.Get(), a.ReplayMeta.Get()
+		q, tag, starred := a.ReplayQuery.Get(), a.ReplayTagFilter.Get(), a.ReplayStarOnly.Get()
+		filtered := make([]duel.ReplayEntry, 0, len(list))
+		for _, item := range list {
+			if rm.Matches(item.Path, item.Name+" "+a.replayDisplayName(item.Name), tag, q, starred) {
+				filtered = append(filtered, item)
+			}
+		}
+		return filtered
+	}, nil)
+	// Toolbar actions (especially Delete) must never target an invisible row.
+	ui.Watch(func() bool {
+		path := a.SelectedReplay.Get()
+		if path == "" {
+			return false
+		}
+		for _, item := range visible.Get() {
+			if item.Path == path {
+				return false
+			}
+		}
+		return true
+	}, func(hidden, _ bool) {
+		if hidden {
+			a.SelectedReplay.Set("")
+		}
+	})
 	ui.Dynamic(func() {
 		compact := a.isCompact()
 		subTab := a.ReplaysSubTab.Get()
@@ -47,20 +117,22 @@ func (a *App) renderReplays() {
 		tagEditorOpen := ui.NewSignal(false)
 
 		shellAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)}
-		cardAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.WorkspaceGlass)}
+		cardAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Gap(0), s.Background(theme.ColorSurface)}
 		if !compact {
-			shellAttrs = append(shellAttrs, s.Padding(0, 12, 12))
-			cardAttrs = append(cardAttrs, s.Radius(12), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.NeosRim))
+			shellAttrs = append(shellAttrs, s.Padding(4, 10, 10))
+			cardAttrs = append(cardAttrs, s.Radius(4), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.ColorBorder))
 		}
 		ui.Box().Style(shellAttrs...).Children(func() {
-			ui.Column().Style(cardAttrs...).Children(func() {
+			ui.Column().Style(cardAttrs...).Draw(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintSimPanel(p, r, theme.ColorAccent)
+			}).Children(func() {
 				// Top toolbar with Replays | Match History switcher + contextual actions
 				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Shrink(0),
-					s.Background(theme.NeosFieldGlass),
+					s.Background(theme.BgInput),
 					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.NeosRim.Alpha(0.7)),
+					s.BorderColor(theme.ColorBorder),
 					s.Padding(theme.Sp2, padH),
 					s.Wrap(true),
 					s.Align(s.Center),
@@ -69,10 +141,10 @@ func (a *App) renderReplays() {
 				).Children(func() {
 				// Left: Replays | Match History segmented switcher
 				ui.Row().Style(
-					s.Background(theme.ColorCanvas.Alpha(0.85)),
+					s.Background(theme.ColorCanvas),
 					s.BorderWidth(1),
-					s.BorderColor(theme.NeosRim),
-					s.Radius(10),
+					s.BorderColor(theme.ColorBorder),
+					s.Radius(3),
 					s.Padding(2),
 					s.Align(s.Center),
 					s.Gap(2),
@@ -190,18 +262,21 @@ func (a *App) renderReplays() {
 									pName = rf.Players[i]
 								}
 								dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s", rf.Name, pName))
-								dk := &data.Deck{
-									Name:  dName,
-									Path:  filepath.Join(data.DeckDir(a.Root), dName+".ydk"),
-									Main:  rd.Main,
-									Extra: rd.Extra,
-								}
-								if err := data.SaveDeckWithOptions(dk, a.GetDB(), a.SetAddCardNames.Get()); err == nil {
-									exported++
-									if firstName == "" {
-										firstName = dName
-									}
-								}
+							dk := &data.Deck{
+								Name:  dName,
+								Main:  rd.Main,
+								Extra: rd.Extra,
+							}
+							saved, err := data.SaveDeckCopy(a.Root, dk, a.GetDB(), a.SetAddCardNames.Get())
+							if err != nil {
+								a.RefreshDeckList("")
+								a.ShowToast(a.Tf("common.save_failed", err.Error()))
+								return
+							}
+							exported++
+							if firstName == "" {
+								firstName = saved.Name
+							}
 							}
 							if exported > 0 {
 								a.RefreshDeckList(firstName)
@@ -224,6 +299,10 @@ func (a *App) renderReplays() {
 							}
 							a.SelectedReplay.Set("")
 							a.RefreshReplays()
+							if err := a.updateReplayLinks(sel, ""); err != nil {
+								a.ShowToast(a.Tf("common.save_failed", err.Error()))
+								return
+							}
 							a.ShowToast(a.T("replays.deleted"))
 						})
 						add(a.T("common.refresh"), a.RefreshReplays)
@@ -321,52 +400,14 @@ func (a *App) renderReplays() {
 							}
 						}
 					}
-					ui.Box().Style(s.Grow(1))
-					curSaveFmt := data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
-					ui.Row().Style(
-						s.Align(s.Center), s.Gap(4), s.Shrink(0),
-						s.Padding(2, 6), s.Radius(8),
-						s.Background(theme.ColorCanvas.Alpha(0.78)),
-						s.BorderWidth(1), s.BorderColor(theme.NeosRim.Alpha(0.65)),
-					).Children(func() {
-						ui.Text("Save as").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
-						for _, fOpt := range []struct {
-							id, label string
-							accent    s.Color
-						}{
-							{"yrpX", ".yrpX", theme.ColorAccent},
-							{"yrp3d", ".yrp3d", theme.DuelCyan},
-						} {
-							fo := fOpt
-							sel := curSaveFmt == fo.id
-							bg := s.Transparent
-							fg := theme.InkMuted
-							bc := s.Transparent
-							if sel {
-								bg = fo.accent.Alpha(0.18)
-								fg = fo.accent
-								bc = fo.accent.Alpha(0.55)
-							}
-							ui.Box().Style(
-								s.Padding(2, 7), s.Radius(4),
-								s.Background(bg), s.BorderWidth(1), s.BorderColor(bc),
-								s.Cursor(s.CursorPointer),
-							).OnClick(func() {
-								a.SetReplaySaveFormat.Set(fo.id)
-								if a.Config != nil {
-									a.Config.ReplaySaveFormat = fo.id
-									_ = a.Config.Save()
-								}
-								a.ShowToast("Replay save format: " + data.ReplaySaveFormatLabel(fo.id))
-							}).Children(func() {
-								ui.Text(fo.label).Style(s.Font(theme.UIFontMono), s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(fg))
-							})
-						}
-					})
+					if !compact {
+						ui.Box().Style(s.Grow(1))
+					}
+					a.renderReplaySaveControls(compact)
 				})
 			})
 
-			// Sticky Column Headers (desktop)
+			// Sticky Column Headers (desktop) — mirrors row geometry identically so columns align cleanly.
 			if !compact {
 				ui.Row().Style(
 					s.Width(s.Fill),
@@ -374,17 +415,18 @@ func (a *App) renderReplays() {
 					s.Background(theme.ColorSurface),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(theme.ColorBorder),
-					s.Padding(theme.Sp1, theme.Sp3),
 					s.Align(s.Center),
-					s.Gap(theme.Sp3),
 				).Children(func() {
 					hdrStyle := []s.Attr{s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted), s.SingleLine(true)}
-					ui.Box().Style(s.Width(28), s.Shrink(0))
-					ui.Text(a.T("replays.tab_replays")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
-					ui.Text(a.T("replays.col_fmt")).Style(append([]s.Attr{s.Width(52), s.Shrink(0)}, hdrStyle...)...)
-					ui.Text(a.T("replays.col_size")).Style(append([]s.Attr{s.Width(68), s.Shrink(0)}, hdrStyle...)...)
-					ui.Text(a.T("replays.col_date")).Style(append([]s.Attr{s.Width(126), s.Shrink(0)}, hdrStyle...)...)
-					ui.Box().Style(s.Width(136), s.Shrink(0))
+					ui.Box().Style(s.Width(3), s.Shrink(0))
+					ui.Box().Style(s.Width(30), s.Shrink(0))
+					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Sp1, theme.Sp3), s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
+						ui.Text(a.T("replays.tab_replays")).Style(append([]s.Attr{s.Grow(1), s.MinWidth(0)}, hdrStyle...)...)
+						ui.Text(a.T("replays.col_fmt")).Style(append([]s.Attr{s.Width(58), s.Shrink(0)}, hdrStyle...)...)
+						ui.Text(a.T("replays.col_size")).Style(append([]s.Attr{s.Width(68), s.Shrink(0)}, hdrStyle...)...)
+						ui.Text(a.T("replays.col_date")).Style(append([]s.Attr{s.Width(126), s.Shrink(0)}, hdrStyle...)...)
+						ui.Box().Style(s.Width(176), s.Shrink(0))
+					})
 				})
 			}
 
@@ -394,9 +436,6 @@ func (a *App) renderReplays() {
 					list := a.Replays.Get()
 					sel := a.SelectedReplay.Get()
 					rm := a.ReplayMeta.Get()
-					q := a.ReplayQuery.Get()
-					starOnly := a.ReplayStarOnly.Get()
-					tagFilter := a.ReplayTagFilter.Get()
 					if len(list) == 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 							ui.Icon(theme.IconPlay).Style(s.Width(26), s.Height(26), s.TextColor(theme.InkMuted))
@@ -404,12 +443,7 @@ func (a *App) renderReplays() {
 						})
 						return
 					}
-					filtered := make([]duel.ReplayEntry, 0, len(list))
-					for _, item := range list {
-						if rm == nil || rm.Matches(item.Path, item.Name+" "+a.replayDisplayName(item.Name), tagFilter, q, starOnly) {
-							filtered = append(filtered, item)
-						}
-					}
+					filtered := visible.Get()
 					if len(filtered) == 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Sp6), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 							ui.Icon(theme.IconSearch).Style(s.Width(24), s.Height(24), s.TextColor(theme.InkMuted))
@@ -445,14 +479,14 @@ func (a *App) renderReplays() {
 							).OnClick(func() {
 								a.SelectedReplay.Set(rp.Path)
 							}).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(42), s.Background(borderL), s.Shrink(0))
+								ui.Box().Style(s.Width(3), s.AlignSelf(s.Stretch), s.Background(borderL), s.Shrink(0))
 								starChar := "☆"
 								starCol := theme.InkMuted
 								if rMeta.Starred {
 									starChar = "★"
 									starCol = theme.ColorAccent
 								}
-								ui.Box().Style(s.Padding(theme.Sp1, theme.Sp2), s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
+								ui.Box().Style(s.Width(30), s.Padding(theme.Sp1, 0), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Shrink(0)).OnClick(func() {
 									if rm != nil {
 										rm.ToggleStar(rp.Path)
 										_ = data.SaveReplayMeta(a.Root, rm)
@@ -513,25 +547,27 @@ func (a *App) renderReplays() {
 										})
 										ui.Text(fmt.Sprintf("%.1f KB", float64(rp.Size)/1024.0)).Style(s.Width(68), s.Font(theme.UIFontMono), s.FontSize(12), s.TextColor(theme.InkMuted), s.Shrink(0))
 										ui.Text(rp.ModTime.Format("2006-01-02 15:04")).Style(s.Width(126), s.Font(theme.UIFontMono), s.FontSize(12), s.TextColor(theme.InkMuted), s.Shrink(0))
-										ui.Button("MP4/MKV").Style(s.Padding(4, 9), s.FontSize(11), s.Shrink(0)).OnClick(func() {
-											a.SelectedReplay.Set(rp.Path)
-											a.VideoProgress.Set("")
-											a.VideoProgressPct.Set(0)
-											a.VideoExportOpen.Set(true)
-										})
-										watchAction := func() {
-											a.SelectedReplay.Set(rp.Path)
-											a.LaunchDuel(DuelLaunchConfig{
-												Mode:       "replay",
-												Title:      "Replay · " + rp.Name,
-												ReplayPath: rp.Path,
+										ui.Row().Style(s.Width(176), s.Shrink(0), s.Align(s.Center), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+											ui.Button("MP4/MKV").Style(s.Padding(4, 9), s.FontSize(11), s.Shrink(0)).OnClick(func() {
+												a.SelectedReplay.Set(rp.Path)
+												a.VideoProgress.Set("")
+												a.VideoProgressPct.Set(0)
+												a.VideoExportOpen.Set(true)
 											})
-										}
-										if active {
-											ui.PrimaryButton("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
-										} else {
-											ui.Button("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
-										}
+											watchAction := func() {
+												a.SelectedReplay.Set(rp.Path)
+												a.LaunchDuel(DuelLaunchConfig{
+													Mode:       "replay",
+													Title:      "Replay · " + rp.Name,
+													ReplayPath: rp.Path,
+												})
+											}
+											if active {
+												ui.PrimaryButton("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
+											} else {
+												ui.Button("▶ "+a.T("replays.watch")).Style(s.Padding(4, 12), s.FontSize(theme.TypeXS), s.Shrink(0)).OnClick(watchAction)
+											}
+										})
 									})
 								}
 							})
@@ -693,9 +729,12 @@ func (a *App) renderMatchHistoryBody(compact bool, padH float32) {
 						coinVal = fmt.Sprintf("%.1f%%", overall.CoinWinRate)
 					}
 					renderStatTile(a.T("replays.coin_flip"), coinVal, fmt.Sprintf("%dW / %d", overall.CoinWins, overall.CoinTotal), colGold)
-					streakVal := fmt.Sprintf("W%d", overall.Streak)
-					streakCol := colWin
-					if overall.Streak < 0 {
+					streakVal := "—"
+					streakCol := theme.InkMuted
+					if overall.Streak > 0 {
+						streakVal = fmt.Sprintf("W%d", overall.Streak)
+						streakCol = colWin
+					} else if overall.Streak < 0 {
 						streakVal = fmt.Sprintf("L%d", -overall.Streak)
 						streakCol = colLoss
 					}
@@ -985,6 +1024,25 @@ func renderStatTile(label, value, sub string, accent s.Color) {
 	})
 }
 
+func (a *App) updateReplayLinks(oldPath, newPath string) error {
+	records := data.LoadMatchHistory(a.Root)
+	changed := false
+	for i := range records {
+		if strings.EqualFold(records[i].ReplayPath, oldPath) {
+			records[i].ReplayPath = newPath
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if err := data.SaveMatchHistory(a.Root, records); err != nil {
+		return err
+	}
+	a.MatchHistory.Set(records)
+	return nil
+}
+
 func (a *App) renderReplayRenameModal() {
 	ui.Dynamic(func() {
 		if !a.ReplayRenameOpen.Get() {
@@ -1027,9 +1085,13 @@ func (a *App) renderReplayRenameModal() {
 							_ = data.SaveReplayMeta(a.Root, rm)
 							a.ReplayMeta.Set(rm)
 						}
-						a.SelectedReplay.Set(newPath)
 						a.ReplayRenameOpen.Set(false)
-						a.RefreshReplays()
+						a.Replays.Set(duel.ListReplays(a.Root))
+						a.SelectedReplay.Set(newPath)
+						if err := a.updateReplayLinks(oldPath, newPath); err != nil {
+							a.ShowToast(a.Tf("common.save_failed", err.Error()))
+							return
+						}
 						a.ShowToast(a.T("replays.renamed"))
 					})
 				})

@@ -24,6 +24,9 @@ func (dc *DuelController) hasBlockingDuelModal() bool {
 	if dc.SaveReplayOpen != nil && dc.SaveReplayOpen.Peek() {
 		return true
 	}
+	if dc.ReplayDecksOpen != nil && dc.ReplayDecksOpen.Peek() {
+		return true
+	}
 	if dc.SavePuzzleOpen != nil && dc.SavePuzzleOpen.Peek() {
 		return true
 	}
@@ -37,6 +40,12 @@ func (dc *DuelController) hasBlockingDuelModal() bool {
 		return true
 	}
 	if dc.App != nil {
+		if dc.App.ArtLightboxOpen != nil && dc.App.ArtLightboxOpen.Peek() {
+			return true
+		}
+		if dc.App.ArtLightboxFullScreen != nil && dc.App.ArtLightboxFullScreen.Peek() {
+			return true
+		}
 		if dc.App.EscMenuOpen != nil && dc.App.EscMenuOpen.Peek() {
 			return true
 		}

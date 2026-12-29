@@ -6,7 +6,57 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+func TestReplayRenameProtectsOtherRecordings(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first.yrpX"), filepath.Join(dir, "second.yrpX")
+	for _, p := range []string{first, second, first + shuffleSuffix, second + shuffleSuffix} {
+		if err := os.WriteFile(p, []byte(p), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := RenameReplay(first, "second"); err == nil {
+		t.Fatal("rename accepted an existing recording")
+	}
+	for _, p := range []string{first, second, first + shuffleSuffix, second + shuffleSuffix} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != p {
+			t.Fatalf("rename changed %s: %v", p, err)
+		}
+	}
+	if _, err := RenameReplay(first, "First"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 4 || entries[0].Name() != "First.yrpX" || entries[1].Name() != "First.yrpX"+shuffleSuffix {
+		t.Fatalf("case-only rename did not move both files: %v, %v", entries, err)
+	}
+}
+
+func TestReplayPruningRemovesCompanionAndPreservesUnicode(t *testing.T) {
+	root := t.TempDir()
+	name := "Aプレイヤー名前"
+	for range 2 {
+		path, err := AutoSaveDuelReplayWithFormat(root, name, "Bot", nil, []byte("recording"), nil, "solo", 0, "", "yrpX")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !utf8.ValidString(path) || !strings.Contains(path, name) {
+			t.Errorf("autosave split a Unicode player name: %q", path)
+		}
+		if err := os.WriteFile(path+shuffleSuffix, []byte("companion"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed := PruneAutoSavedReplays(root, 1); removed != 1 {
+		t.Fatalf("pruned %d, want 1", removed)
+	}
+	companions, err := filepath.Glob(filepath.Join(ReplayDir(root), "*"+shuffleSuffix))
+	if err != nil || len(companions) != 1 {
+		t.Fatalf("stale shuffle companion: %v, %v", companions, err)
+	}
+}
 
 func TestReplayLoadVanillaAndRoundTrip(t *testing.T) {
 	// 1. Test reading the real vanilla EDOPro _LastReplay.yrpX on disk if present!

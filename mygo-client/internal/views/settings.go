@@ -23,22 +23,7 @@ import (
 // only successful selections so a failed load leaves the active image intact.
 func (a *App) applyFieldImage(path string, playmat bool) {
 	if playmat {
-		p2 := a.SetCustomPlaymatP2.Get()
-		var ok bool
-		if path != "" && p2 != "" {
-			ok = a.Art.SetSplitPlaymat(path, p2)
-		} else {
-			ok = a.Art.SetCustomPlaymat(path)
-		}
-		a.uiDo(func() {
-			if !ok {
-				a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(path)))
-				return
-			}
-			a.Config.DisableAutoPlaymat = path == "" && p2 == ""
-			a.SetCustomPlaymat.Set(path)
-			a.saveSettings()
-		})
+		a.applyPlaymat(path, a.SetCustomPlaymatP2.Get(), path)
 		return
 	}
 	ok := a.Art.SetCustomBackground(path)
@@ -53,21 +38,19 @@ func (a *App) applyFieldImage(path string, playmat bool) {
 }
 
 func (a *App) applySplitPlaymatP2(p2Path string) {
-	p1 := a.SetCustomPlaymat.Get()
-	var ok bool
-	if p2Path == "" {
-		ok = a.Art.SetCustomPlaymat(p1)
-	} else if p1 != "" {
-		ok = a.Art.SetSplitPlaymat(p1, p2Path)
-	} else {
-		ok = a.Art.SetCustomPlaymat(p2Path)
-	}
+	a.applyPlaymat(a.SetCustomPlaymat.Get(), p2Path, p2Path)
+}
+
+func (a *App) applyPlaymat(p1, p2, picked string) {
+	ok := a.Art.SetSplitPlaymat(p1, p2)
 	a.uiDo(func() {
 		if !ok {
-			a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(p2Path)))
+			a.ShowToast(a.Tf("settings.image_load_err", filepath.Base(picked)))
 			return
 		}
-		a.SetCustomPlaymatP2.Set(p2Path)
+		a.Config.DisableAutoPlaymat = p1 == "" && p2 == ""
+		a.SetCustomPlaymat.Set(p1)
+		a.SetCustomPlaymatP2.Set(p2)
 		a.saveSettings()
 	})
 }
@@ -80,12 +63,7 @@ func (a *App) applyActiveAssetPack(packID string) {
 		}
 		a.Art.SetAssetPackDir("")
 		// Restore user's configured playmat/sleeve or default
-		p1, p2 := a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get()
-		if p1 != "" && p2 != "" {
-			a.Art.SetSplitPlaymat(p1, p2)
-		} else {
-			a.Art.SetCustomPlaymat(p1)
-		}
+		a.Art.SetSplitPlaymat(a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get())
 		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
 		a.SetActiveAssetPack.Set("")
 		a.saveSettings()
@@ -107,12 +85,7 @@ func (a *App) applyActiveAssetPack(packID string) {
 		a.Art.SetCustomPlaymat(pack.PlaymatPath)
 	} else {
 		// Audio-only pack: preserve/restore the user's configured playmat.
-		p1, p2 := a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get()
-		if p1 != "" && p2 != "" {
-			a.Art.SetSplitPlaymat(p1, p2)
-		} else {
-			a.Art.SetCustomPlaymat(p1)
-		}
+		a.Art.SetSplitPlaymat(a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get())
 	}
 	if pack.SleevePath != "" {
 		a.Art.SetCustomCardBack(pack.SleevePath)
@@ -135,9 +108,10 @@ func (a *App) renderSplitPlaymatP2Picker() {
 				ui.Text(a.T("settings.single_mat")).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 			}
 			ui.Button(a.T("common.browse")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+				p1 := a.SetCustomPlaymat.Get()
 				go func() {
 					if p, ok := data.PickImageFile("Select Opponent Half-Field (Split Board)", filepath.Join(a.Root, "textures")); ok && p != "" {
-						a.applySplitPlaymatP2(p)
+						a.applyPlaymat(p1, p, p)
 					}
 				}()
 			})
@@ -195,10 +169,9 @@ func (a *App) renderAssetPacksSection() {
 								return
 							}
 							info := data.InspectMasterDuelInstall(paths[0])
-							msg := a.Tf("settings.packs_status_detected", info.Path)
 							a.uiDo(func() {
 								a.PackImportPath.Set(info.Path)
-								a.PackImportStatus.Set(msg)
+								a.PackImportStatus.Set(a.Tf("settings.packs_status_detected", info.Path))
 							})
 						}()
 					})
@@ -209,8 +182,8 @@ func (a *App) renderAssetPacksSection() {
 							return
 						}
 						a.PackImportStatus.Set(a.T("settings.packs_status_extracting"))
+						src := strings.TrimSpace(a.PackImportPath.Get())
 						go func() {
-							src := strings.TrimSpace(a.PackImportPath.Get())
 							if src == "" || !data.IsRawMasterDuelInstall(src) {
 								paths := data.DetectSteamMasterDuelPaths()
 								if len(paths) == 0 {
@@ -380,9 +353,14 @@ func (a *App) renderFieldImagePicker(playmat bool) {
 				ui.Text(a.T("common.default")).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 			}
 			ui.Button(a.T("common.browse")).Style(s.Padding(5, 9), s.FontSize(11.5)).OnClick(func() {
+				p2 := a.SetCustomPlaymatP2.Get()
 				go func() {
 					if p, ok := data.PickImageFile(title, filepath.Join(a.Root, "textures")); ok && p != "" {
-						a.applyFieldImage(p, playmat)
+						if playmat {
+							a.applyPlaymat(p, p2, p)
+						} else {
+							a.applyFieldImage(p, false)
+						}
 					}
 				}()
 			})
@@ -431,10 +409,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 1: Profile & Display
 						profile := ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.WorkspaceGlass),
+							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
-							s.BorderColor(theme.NeosRim),
-							s.Radius(12),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 							s.Shadow(theme.SoftCardShadow),
@@ -451,7 +429,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.profile_display")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Button("⌨ "+a.T("shortcuts.title")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -722,7 +702,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 									})
 								})
 							}
-							if pmPresets := append(discoverTexturePresets(a.Root, "playmat"), discoverTexturePresets(a.Root, "field")...); len(pmPresets) > 0 {
+							if pmPresets := discoverTexturePresets(a.Root, "playmat"); len(pmPresets) > 0 {
 								formRow(a.T("settings.quick_presets")+" (Playmat)", func() {
 									ui.Dynamic(func() {
 										cur := a.SetCustomPlaymat.Get()
@@ -761,10 +741,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 2: Audio Levels & Duel Rules
 						audioOptions := ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.WorkspaceGlass),
+							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
-							s.BorderColor(theme.NeosRim),
-							s.Radius(12),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						)
@@ -778,7 +758,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0),
 								s.Gap(theme.Sp2),
 							).Children(func() {
-								ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+								ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 								ui.Text(a.T("settings.audio_rules")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 							})
 
@@ -825,13 +807,16 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 							formRow(a.T("settings.no_shuffle"), func() {
 								ui.Switch(a.SetNoShuffle, "")
 							})
-							formRow(a.T("settings.auto_save_replay"), func() {
-								ui.Switch(a.SetAutoSaveReplay, "")
-							})
-							formRow(a.T("settings.auto_save_retention"), func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Select(a.SetAutoSaveReplayLimit, []string{"20", "50", "100", "200", "Unlimited"}).Style(s.Width(120))
-									ui.Text(a.T("settings.auto_save_kept_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							formRow(a.T("settings.auto_save_replay"), a.renderReplayAutoSaveSwitch)
+							ui.Dynamic(func() {
+								if !a.SetAutoSaveReplay.Get() {
+									return
+								}
+								formRow(a.T("settings.auto_save_retention"), func() {
+									ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+										ui.Select(a.SetAutoSaveReplayLimit, []string{"20", "50", "100", "200", "Unlimited"}).Style(s.Width(120)).OnChange(a.saveReplaySettings)
+										ui.Text(a.T("settings.auto_save_kept_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+									})
 								})
 							})
 							formRow("Replay Save Format", func() {
@@ -849,12 +834,12 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 											if curFmt == o.id {
 												ui.PrimaryButton(o.lbl).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 													a.SetReplaySaveFormat.Set(o.id)
-													a.saveSettings()
+													a.saveReplaySettings()
 												})
 											} else {
 												ui.Button(o.lbl).Style(s.Padding(4, 10), s.FontSize(theme.TypeXS)).OnClick(func() {
 													a.SetReplaySaveFormat.Set(o.id)
-													a.saveSettings()
+													a.saveReplaySettings()
 												})
 											}
 										}
@@ -876,7 +861,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.client_options")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.PrimaryButton(a.T("common.save")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() { a.saveSettings() })
@@ -933,7 +920,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.duel_options")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 							})
@@ -1059,7 +1048,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.voicepacks_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Button(a.T("common.rescan")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -1180,7 +1171,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.client_update")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Dynamic(func() {
@@ -1214,10 +1207,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.WorkspaceGlass),
+							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
-							s.BorderColor(theme.NeosRim),
-							s.Radius(12),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1227,7 +1220,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0), s.Gap(theme.Sp2),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.builtin_bot")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Dynamic(func() {
@@ -1286,10 +1281,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 4b: Local OBS Browser-Source Overlay & Session Stats
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.WorkspaceGlass),
+							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
-							s.BorderColor(theme.NeosRim),
-							s.Radius(12),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1299,7 +1294,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.obs_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Button(a.T("replays.reset_session")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
@@ -1368,10 +1365,10 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 						// Section 5: Repositories
 						ui.Column().Style(
 							s.Width(s.Fill),
-							s.Background(theme.WorkspaceGlass),
+							s.Background(theme.ColorSurface),
 							s.BorderWidth(1),
-							s.BorderColor(theme.NeosRim),
-							s.Radius(12),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
 							s.Padding(cardPad),
 							s.Gap(theme.Sp3),
 						).Children(func() {
@@ -1381,7 +1378,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								s.Padding(0, 0, theme.Sp3, 0),
 							).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
-									ui.Box().Style(s.Width(3), s.Height(18), s.Radius(2), s.Background(theme.ColorAccent))
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
 									ui.Text(a.T("settings.repositories")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 								})
 								ui.Dynamic(func() {
@@ -1446,16 +1445,19 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 	})
 }
 
-// discoverTexturePresets scans textures/ (and textures/bg or textures/sleeves) for quick-pick playmats or card sleeves.
+// discoverTexturePresets scans textures/ (and dedicated subfolders) for quick-pick backgrounds, playmats, or card sleeves.
 func discoverTexturePresets(root, kind string) []string {
 	if root == "" {
 		return nil
 	}
 	texDir := filepath.Join(root, "textures")
 	dirs := []string{texDir}
-	if kind == "bg" {
+	switch kind {
+	case "bg":
 		dirs = append(dirs, filepath.Join(texDir, "bg"))
-	} else {
+	case "playmat", "field":
+		dirs = append(dirs, filepath.Join(texDir, "playmats"), filepath.Join(texDir, "fields"))
+	default:
 		dirs = append(dirs, filepath.Join(texDir, "sleeves"), filepath.Join(texDir, "covers"))
 	}
 	var out []string
@@ -1476,11 +1478,19 @@ func discoverTexturePresets(root, kind string) []string {
 			low := strings.ToLower(e.Name())
 			// In root textures/, match standard naming prefixes; in dedicated subfolders, include all images.
 			if idx == 0 {
-				if kind == "bg" && !strings.HasPrefix(low, "bg") {
-					continue
-				}
-				if kind == "cover" && !strings.HasPrefix(low, "cover") && !strings.HasPrefix(low, "sleeve") {
-					continue
+				switch kind {
+				case "bg":
+					if !strings.HasPrefix(low, "bg") {
+						continue
+					}
+				case "playmat", "field":
+					if !strings.HasPrefix(low, "playmat") && !strings.HasPrefix(low, "field") {
+						continue
+					}
+				case "cover":
+					if !strings.HasPrefix(low, "cover") && !strings.HasPrefix(low, "sleeve") {
+						continue
+					}
 				}
 			}
 			full := filepath.Join(dir, e.Name())
@@ -1506,6 +1516,28 @@ func (a *App) renderShowFPSSwitch() {
 	})
 }
 
+func (a *App) renderReplayAutoSaveSwitch() {
+	ui.Switch(a.SetAutoSaveReplay, "").Label(a.T("settings.auto_save_replay")).OnChange(a.saveReplaySettings)
+}
+
+func (a *App) syncReplaySettings() {
+	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
+	a.Config.AutoSaveReplayLimit = a.autoSaveReplayLimit()
+	a.Config.ReplaySaveFormat = data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+	if a.onReplaySettingsChange != nil {
+		a.onReplaySettingsChange()
+	}
+}
+
+// Replay controls are also available outside Settings. Apply only their
+// values so an in-match toggle doesn't change the current chain mode.
+func (a *App) saveReplaySettings() {
+	a.syncReplaySettings()
+	if err := a.Config.Save(); err != nil {
+		a.ShowToast(a.Tf("common.save_failed", err.Error()))
+	}
+}
+
 func (a *App) saveSettings() {
 	prevLang := a.Config.Language
 	a.Config.Nickname = a.SetNickname.Get()
@@ -1527,9 +1559,7 @@ func (a *App) saveSettings() {
 	a.Config.NoShuffleDeck = a.SetNoShuffle.Get()
 	a.Config.HidePasscodes = a.SetHidePasscodes.Get()
 	a.Config.AddCardNames = a.SetAddCardNames.Get()
-	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
-	a.Config.AutoSaveReplayLimit = a.autoSaveReplayLimit()
-	a.Config.ReplaySaveFormat = data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+	a.syncReplaySettings()
 	a.Config.AutoUpdateBot = a.SetAutoUpdateBot.Get()
 	a.Config.ShowFPS = a.SetShowFPS.Get()
 	// Sync Topdown field view <-> Field3D
@@ -1648,9 +1678,8 @@ func (a *App) syncAllRepos() {
 		return
 	}
 	a.syncYGOPro()
-	go func() {
-		a.runAutoBootstrap(true)
-	}()
+	a.ReposSyncing.Set(true)
+	go a.runAutoBootstrap(true, a.SetLanguage.Get(), a.DeckAIFormat.Get())
 }
 
 func (a *App) applyCardArtQuality(q data.CardArtQuality) {
@@ -1663,25 +1692,20 @@ func (a *App) applyCardArtQuality(q data.CardArtQuality) {
 	_ = a.Config.Save()
 }
 
-func (a *App) ensureDownloadedArtCount() {
-	a.artDownloadMu.Lock()
-	if a.artCountRequested {
-		a.artDownloadMu.Unlock()
-		return
-	}
-	a.artCountRequested = true
-	a.artDownloadMu.Unlock()
-	style := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
-	go func() {
-		n := data.CountDownloadedArtForStyle(a.Root, style)
-		a.uiDo(func() {
-			a.ArtDownloadedCount.Set(n)
-		})
-	}()
-}
-
 func (a *App) renderCardArtDownloadControls() {
-	a.ensureDownloadedArtCount()
+	// Tie scans to the settings view. MyGo posts results on the UI thread and
+	// discards an old style's result if the user switches before it finishes.
+	count := ui.NewAsync(func() data.CardArtStyle {
+		return data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	}, func(_ context.Context, style data.CardArtStyle) (int, error) {
+		return data.CountDownloadedArtForStyle(a.Root, style), nil
+	})
+	ui.Watch(count.Get, func(n, _ int) { a.ArtDownloadedCount.Set(n) })
+	ui.Watch(a.ArtDownloadRunning.Get, func(running, prev bool) {
+		if prev && !running {
+			ui.Refresh(count)
+		}
+	})
 	ui.Dynamic(func() {
 		running := a.ArtDownloadRunning.Get()
 		status := a.ArtDownloadStatus.Get()
@@ -1757,7 +1781,7 @@ func (a *App) cancelBulkCardArtDownload() {
 	}
 }
 
-func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
+func collectCardArtIDsForScope(root, scope string, cur *data.Deck, db *data.CardDB) []uint32 {
 	seen := make(map[uint32]struct{}, 1024)
 	var ids []uint32
 	add := func(id uint32) {
@@ -1771,7 +1795,7 @@ func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
 		ids = append(ids, id)
 	}
 	if scope == "decks" {
-		if cur := a.CurrentDeck.Peek(); cur != nil {
+		if cur != nil {
 			for _, id := range cur.Main {
 				add(id)
 			}
@@ -1782,8 +1806,8 @@ func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
 				add(id)
 			}
 		}
-		for _, name := range data.ListDecks(a.Root) {
-			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), name+".ydk")); err == nil && d != nil {
+		for _, name := range data.ListDecks(root) {
+			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(root), name+".ydk")); err == nil && d != nil {
 				for _, id := range d.Main {
 					add(id)
 				}
@@ -1797,8 +1821,8 @@ func (a *App) collectCardArtIDsForScope(scope string) []uint32 {
 		}
 		return ids
 	}
-	if a.DB != nil {
-		for id := range a.DB.Cards {
+	if db != nil {
+		for id := range db.Cards {
 			add(id)
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
@@ -1819,12 +1843,14 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 	a.Config.PreferOCGArt = data.ResolveCardArtStyle(style, lang) == data.ArtStyleOCG
 	a.Art.SetArtStyle(style, lang)
 	a.Art.SetArtQuality(quality)
-	if a.DB != nil {
-		a.Art.SetFallbackResolver(a.DB.ArtFallbackID)
+	db := a.GetDB()
+	if db != nil {
+		a.Art.SetFallbackResolver(db.ArtFallbackID)
 	}
 	_ = a.Config.Save()
 
 	scope := a.ArtDownloadScope.Get()
+	deck := a.CurrentDeck.Get().Clone()
 	a.ArtDownloadRunning.Set(true)
 	a.ArtDownloadStatus.Set(a.T("settings.card_art_scanning"))
 
@@ -1847,13 +1873,12 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 			if len(ids) == 0 {
 				a.uiDo(func() {
 					a.ArtDownloadRunning.Set(false)
-					a.ArtDownloadedCount.Set(0)
 					a.ArtDownloadStatus.Set(a.T("settings.card_art_none_downloaded"))
 				})
 				return
 			}
 		} else {
-			ids = a.collectCardArtIDsForScope(scope)
+			ids = collectCardArtIDsForScope(a.Root, scope, deck, db)
 			if len(ids) == 0 {
 				a.uiDo(func() {
 					a.ArtDownloadRunning.Set(false)
@@ -1872,10 +1897,8 @@ func (a *App) startBulkCardArtDownload(replace bool) {
 				}
 			})
 		})
-		newCount := data.CountDownloadedArtForStyle(a.Root, style)
 		a.uiDo(func() {
 			a.ArtDownloadRunning.Set(false)
-			a.ArtDownloadedCount.Set(newCount)
 			if res.Canceled {
 				a.ArtDownloadStatus.Set(a.Tf("settings.card_art_canceled", res.Downloaded, res.Failed))
 				return

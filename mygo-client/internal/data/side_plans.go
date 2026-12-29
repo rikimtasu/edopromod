@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
+
+var sidePlanIDSeq atomic.Uint64
 
 // SideMatchupPlan defines a saved Going 1st / Going 2nd siding swap plan for a specific matchup.
 type SideMatchupPlan struct {
@@ -52,7 +55,7 @@ func SaveSidePlans(root string, st *SidePlanStore) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, raw, 0o644)
+	return writeFileAtomic(p, raw, 0o644)
 }
 
 func (s *SidePlanStore) PlansForDeck(deckName string) []SideMatchupPlan {
@@ -73,10 +76,24 @@ func (s *SidePlanStore) UpsertPlan(deckName string, plan SideMatchupPlan) {
 	if plan.Name == "" {
 		plan.Name = "Matchup Plan"
 	}
-	if plan.ID == "" {
-		plan.ID = fmt.Sprintf("sp_%d_%s", len(s.Decks[deckName])+1, SanitizeDeckName(plan.Name))
-	}
 	list := s.Decks[deckName]
+	if plan.ID == "" {
+		base := SanitizeDeckName(plan.Name)
+		for {
+			cand := fmt.Sprintf("sp_%d_%s", sidePlanIDSeq.Add(1), base)
+			dup := false
+			for i := range list {
+				if list[i].ID == cand {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				plan.ID = cand
+				break
+			}
+		}
+	}
 	for i := range list {
 		if list[i].ID == plan.ID {
 			list[i] = plan

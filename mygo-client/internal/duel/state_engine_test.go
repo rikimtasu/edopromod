@@ -147,7 +147,7 @@ func TestMsgHintAndDescResolutionAndRetry(t *testing.T) {
 	var opt []byte
 	opt = append(opt, 0, 2)
 	var d0, d1 [4]byte
-	binary.LittleEndian.PutUint32(d0[:], (89631139<<4)|0)
+	binary.LittleEndian.PutUint32(d0[:], 89631139<<4)
 	binary.LittleEndian.PutUint32(d1[:], (89631139<<4)|1)
 	opt = append(opt, d0[:]...)
 	opt = append(opt, d1[:]...)
@@ -374,6 +374,29 @@ func TestMsgSelectPlaceMultiZoneAndBotResponse(t *testing.T) {
 	}
 	if botResp[1] != uint8(LocMZone) || botResp[2] != 0 || botResp[4] != uint8(LocMZone) || botResp[5] != 2 {
 		t.Fatalf("unexpected bot multi-zone picks: %v", botResp)
+	}
+}
+
+func TestBotDistinguishesDisablingZonesFromPlacingCards(t *testing.T) {
+	for local := range 2 {
+		for player := range 2 {
+			st := NewDuelState(nil, "Test", "You", "Opp", 8000)
+			st.LocalPlayer = local
+			// The mask is relative to the player being prompted: their own
+			// center column or the opposing player's leftmost column.
+			p := []byte{byte(player), 1, 0, 0, 0, 0}
+			binary.LittleEndian.PutUint32(p[2:], ^uint32(1<<2|1<<16))
+			for _, tc := range []struct{ msg, owner, seq byte }{
+				{MsgSelectDisfield, byte(1 - player), 0},
+				{MsgSelectPlace, byte(player), 2},
+			} {
+				st.ApplyMessage(tc.msg, p, false)
+				got := computeBotResponse(st, 0)
+				if len(got) != 3 || got[0] != tc.owner || got[1] != byte(LocMZone) || got[2] != tc.seq {
+					t.Errorf("local=%d player=%d message=%d: got %v, want player %d monster zone %d", local, player, tc.msg, got, tc.owner, tc.seq)
+				}
+			}
+		}
 	}
 }
 

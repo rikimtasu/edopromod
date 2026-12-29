@@ -16,6 +16,7 @@ func (a *App) closeAnyOverlayModal() bool {
 		a.SaveAsOpen,
 		a.RenameOpen,
 		a.DeleteDeckOpen,
+		a.deckSwitchOpen,
 		a.DeckClearConfirmOpen,
 		a.HandTestOpen,
 		a.OddsOpen,
@@ -47,6 +48,9 @@ func (a *App) closeAnyOverlayModal() bool {
 		closed = true
 	}
 	for _, m := range modals {
+		if m == a.VideoExportOpen && a.VideoExporting != nil && a.VideoExporting.Get() {
+			continue
+		}
 		if m != nil && m.Get() {
 			m.Set(false)
 			closed = true
@@ -55,9 +59,13 @@ func (a *App) closeAnyOverlayModal() bool {
 	return closed
 }
 
+func (a *App) inActiveDuelView() bool {
+	return a.ActiveTab.Get() == TabDuel && (a.DuelActive.Get() || a.DuelViewFunc != nil)
+}
+
 // handleGlobalEscape handles Escape presses outside the active duel board.
 func (a *App) handleGlobalEscape() {
-	if a.ActiveTab.Get() == TabDuel && a.DuelActive.Get() {
+	if a.inActiveDuelView() {
 		// DuelController's own Escape handler manages duel modals, targeting cancel, and EscMenuOpen.
 		return
 	}
@@ -77,14 +85,14 @@ func (a *App) renderEscMenuModal() {
 			s.Width(340),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1.5),
-			s.BorderColor(theme.BorderGold),
-			s.Radius(12),
+			ui.BorderGradient(&theme.MetallicGoldBorder),
+			s.Radius(4),
 			s.Padding(20),
 			s.Gap(10),
 			s.Align(s.Stretch),
 		)
 
-		inMatch := a.ActiveTab.Get() == TabDuel && a.DuelActive.Get()
+		inMatch := a.inActiveDuelView()
 		unfinished := inMatch && a.IsDuelUnfinished != nil && a.IsDuelUnfinished()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
@@ -186,14 +194,21 @@ func (a *App) renderFullSettingsModal() {
 		return
 	}
 	ui.Dialog(a.FullSettingsOpen, func(panel ui.Element) {
+		maxH := float32(760)
+		if vh := ui.Current().Size().Get().Height; vh > 120 {
+			if capH := vh - 24; capH < maxH {
+				maxH = capH
+			}
+		}
 		panel.Style(
 			s.Width(s.Fill),
 			s.MaxWidth(1040),
-			s.Height(760),
+			s.Height(maxH),
+			s.MaxHeight(maxH),
 			s.Background(theme.BgSurface),
 			s.BorderWidth(1.5),
-			s.BorderColor(theme.BorderGold),
-			s.Radius(12),
+			ui.BorderGradient(&theme.MetallicGoldBorder),
+			s.Radius(4),
 			s.Padding(16),
 			s.Gap(10),
 			s.Overflow(s.Clip),

@@ -298,10 +298,16 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 		}
 	}
 
-	if len(setFreq) > 0 && len(db.setcodeCards) > 0 {
+	var setcodeCards map[uint16][]*Card
+	if len(setFreq) > 0 {
+		db.searchMu.Lock()
+		setcodeCards = db.setcodeCards
+		db.searchMu.Unlock()
+	}
+	if len(setFreq) > 0 && len(setcodeCards) > 0 {
 		seen := make(map[uint32]struct{}, 64)
 		for sc := range setFreq {
-			for _, c := range db.setcodeCards[sc] {
+			for _, c := range setcodeCards[sc] {
 				if c == nil {
 					continue
 				}

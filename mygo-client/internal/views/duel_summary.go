@@ -90,7 +90,11 @@ func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 		if compact && special && st.Turn == 0 {
 			return
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
+		statsDir := s.Horizontal
+		if compact {
+			statsDir = s.Vertical
+		}
+		ui.Box().Style(s.Direction(statsDir), s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
 			// Left Column: Head-to-Head Stats + Final Board Counts
 			ui.Column().Style(
 				s.Grow(1),

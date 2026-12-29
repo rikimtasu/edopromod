@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -124,6 +125,80 @@ func TestReplayCompactActionsAndTags(t *testing.T) {
 	}
 	if tags := data.LoadReplayMeta(app.Root).Get(path).Tags; len(tags) != 1 || "#"+tags[0] != tag {
 		t.Fatalf("tag editor did not save the tag: %v", tags)
+	}
+}
+
+func TestReplayFiltersCannotDeleteHiddenSelection(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	dir := duel.ReplayDir(a.Root)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "match.yrpX")
+	if err := os.WriteFile(path, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.RefreshReplays()
+	tr := ui.NewTester(a.renderReplays, 1440, 900)
+	defer tr.Close()
+	tr.Frame()
+	a.ReplayQuery.Set("no matches")
+	tr.Frame()
+	if err := tr.Click(a.T("common.delete")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("deleted a replay hidden by the filter: %v", err)
+	}
+	if a.SelectedReplay.Get() != "" {
+		t.Fatal("a hidden selection can still be acted on")
+	}
+}
+
+func TestReplayRenameKeepsMatchHistoryLink(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	old := filepath.Join(duel.ReplayDir(a.Root), "first.yrpX")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("recording"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.RecordMatch(data.MatchRecord{ReplayPath: old})
+	a.ReplayRenameName.Set("Renamed")
+	a.ReplayRenameOpen.Set(true)
+	tr := ui.NewTester(a.renderReplayRenameModal, 640, 480)
+	defer tr.Close()
+	tr.Frame()
+	if err := tr.Click(a.T("common.rename")); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(duel.ReplayDir(a.Root), "Renamed.yrpX")
+	if records := data.LoadMatchHistory(a.Root); len(records) != 1 || records[0].ReplayPath != want || a.MatchHistory.Get()[0].ReplayPath != want {
+		t.Fatalf("history link was not updated: %v", records)
+	}
+}
+
+func TestRefreshUpdatesSelectionsWithoutResettingUserChoices(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	a.SelectedBanlist.Set("B")
+	a.applyLoadedDB(&data.CardDB{BanlistNames: []string{"A", "B"}})
+	if a.SelectedBanlist.Get() != "B" {
+		t.Error("database refresh reset the selected banlist")
+	}
+	a.SelectedReplay.Set("removed.yrpX")
+	a.RefreshReplays()
+	if a.SelectedReplay.Get() != "" {
+		t.Error("removed replay remained selected")
+	}
+	a.applyPuzzles([]data.PuzzleEntry{{Path: "old.lua"}})
+	a.applyPuzzles([]data.PuzzleEntry{{Path: "new.lua"}})
+	if p := a.SelectedPuzzle.Get(); p == nil || p.Path != "new.lua" {
+		t.Error("removed puzzle remained selected")
+	}
+	a.applyPuzzles(nil)
+	if a.SelectedPuzzle.Get() != nil {
+		t.Error("empty puzzle list retained a selection")
 	}
 }
 

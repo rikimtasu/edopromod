@@ -1,6 +1,8 @@
 package views
 
 import (
+	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -9,6 +11,35 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestDisplaySettingsSaveOnlyAfterSuccessfulChange(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	before := a.Config.DisplayResolution
+	calls := 0
+	a.ApplyDisplay = func(fullscreen bool, resolution string) error {
+		calls++
+		if resolution == "unsupported" {
+			return errors.New("unsupported mode")
+		}
+		return nil
+	}
+	tr := ui.NewTester(a.View, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+	if _, err := os.Stat(a.Config.Path); !os.IsNotExist(err) || calls != 0 {
+		t.Error("rendering the first frame reapplied display settings or wrote system.conf")
+	}
+	a.DisplayResolution.Set("unsupported")
+	tr.Frame()
+	if a.DisplayResolution.Get() != before || a.Config.DisplayResolution != before {
+		t.Error("failed display mode was retained")
+	}
+	a.DisplayFullscreen.Set(!a.DisplayFullscreen.Get())
+	tr.Frame()
+	if calls != 2 || a.Config.DisplayFullscreen != a.DisplayFullscreen.Get() {
+		t.Fatalf("expected one rejected and one applied change, got %d calls", calls)
+	}
+}
 
 func TestFPSSettingCanBeChangedFromBothMenus(t *testing.T) {
 	root := t.TempDir()

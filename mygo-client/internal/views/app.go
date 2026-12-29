@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,7 @@ type DuelLaunchConfig struct {
 	TowerFloor           int           // >0 when challenging a PvE Tower floor
 	Puzzle               data.PuzzleEntry
 	ReplayPath           string
+	ReplayPreview        *duel.ReplayFile
 	ReplaySeekPkt        int // optional initial packet index when opening a replay from Roadmap
 }
 
@@ -101,9 +103,11 @@ type App struct {
 	ApplyDisplay      func(fullscreen bool, resolution string) error
 	Exit              func()
 
-	mu       sync.RWMutex
-	DB       *data.CardDB
-	YGOProDB *data.CardDB
+	mu        sync.RWMutex
+	DB        *data.CardDB
+	YGOProDB  *data.CardDB
+	ygoLang   string
+	dbRequest uint64
 
 	// Servers & Rooms
 	Servers           *ui.Signal[[]data.ServerConfig]
@@ -191,6 +195,8 @@ type App struct {
 	DeckNames            *ui.Signal[[]string]
 	SelectedDeck         *ui.Signal[string]
 	CurrentDeck          *ui.Signal[*data.Deck]
+	deckSwitchOpen       *ui.Signal[bool]
+	pendingDeckName      string
 	DeckVersion          *ui.Signal[int]
 	BanlistNames         *ui.Signal[[]string]
 	SelectedBanlist      *ui.Signal[string]
@@ -390,7 +396,6 @@ type App struct {
 	ArtDownloadStatus      *ui.Signal[string]
 	ArtDownloadScope       *ui.Signal[string]
 	ArtDownloadedCount     *ui.Signal[int]
-	artCountRequested      bool
 	artDownloadMu          sync.Mutex
 	artDownloadCancel      context.CancelFunc
 	SetEnableSound         *ui.Signal[bool]
@@ -407,6 +412,7 @@ type App struct {
 	SetAutoSaveReplay      *ui.Signal[bool]
 	SetAutoSaveReplayLimit *ui.Signal[string]
 	SetReplaySaveFormat    *ui.Signal[string]
+	onReplaySettingsChange func()
 	SetAutoUpdateBot       *ui.Signal[bool]
 	SetField3D             *ui.Signal[bool]
 	SetDuelLayout          *ui.Signal[string]
@@ -601,7 +607,9 @@ func NewApp(root string, dispatch func(func())) *App {
 	deckNames := data.ListDecks(root)
 
 	defaultDeck := cfg.LastDeck
-	if defaultDeck == "" && len(deckNames) > 0 {
+	if len(deckNames) == 0 {
+		defaultDeck = ""
+	} else if defaultDeck == "" {
 		defaultDeck = deckNames[0]
 	}
 	if defaultDeck != "" {
@@ -662,7 +670,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		Dispatch: dispatch,
 
 		ActiveTab:         ui.NewSignal(TabHome),
-		ToastMsg:          ui.NewSignal(""),
+		ToastMsg:          ui.NewSignalFunc("", nil), // repeated messages restart the display timer
 		SyncBanner:        ui.NewSignal(""),
 		DBReady:           ui.NewSignal(false),
 		AudioMuted:        ui.NewSignal(false),
@@ -739,6 +747,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckNames:            newSliceSignal(deckNames),
 		SelectedDeck:         ui.NewSignal(defaultDeck),
 		CurrentDeck:          ui.NewSignal(&data.Deck{Name: defaultDeck}),
+		deckSwitchOpen:       ui.NewSignal(false),
 		DeckVersion:          ui.NewSignal(0),
 		BanlistNames:         newSliceSignal([]string{"N/A (Unlimited)"}),
 		SelectedBanlist:      ui.NewSignal("N/A (Unlimited)"),
@@ -1071,18 +1080,21 @@ func NewApp(root string, dispatch func(func())) *App {
 		DuelSummary: ui.NewSignal(""),
 	}
 	a.Art.SetArtQuality(cfg.CardArtQuality)
-	applyVisualAssets := func() {
+	applyVisualAssets := func(cfg data.SystemConfig) {
 		if cfg.CustomBG != "" {
 			a.Art.SetCustomBackground(cfg.CustomBG)
 		}
 		if cfg.CustomCover != "" {
 			a.Art.SetCustomCardBack(cfg.CustomCover)
 		}
-		if cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
-			a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2)
-		} else if cfg.CustomPlaymat != "" {
-			a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
-		} else if cfg.DisableAutoPlaymat && a.Art.Playmat() != nil {
+		if cfg.CustomPlaymat != "" || cfg.CustomPlaymatP2 != "" {
+			if !a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2) && cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
+				// An image may have been moved since the last run.
+				if !a.Art.SetCustomPlaymat(cfg.CustomPlaymat) {
+					a.Art.SetCustomPlaymat(cfg.CustomPlaymatP2)
+				}
+			}
+		} else if cfg.DisableAutoPlaymat {
 			a.Art.SetCustomPlaymat("")
 		}
 		if cfg.ActiveAssetPack != "" {
@@ -1110,12 +1122,15 @@ func NewApp(root string, dispatch func(func())) *App {
 	if dispatch != nil {
 		// Decode custom backgrounds, playmats, sleeves, and avatars off the launch path
 		// so the native window opens immediately.
-		go applyVisualAssets()
+		go applyVisualAssets(*cfg)
 	} else {
-		applyVisualAssets()
+		applyVisualAssets(*cfg)
 	}
 
 	if defaultDeck != "" {
+		// Initial selection is part of loading the profile. Opening the app
+		// should not rewrite system.conf before the user changes anything.
+		cfg.LastDeck = defaultDeck
 		a.loadDeckByName(defaultDeck)
 	}
 	a.OBSOverlay = data.NewOBSOverlayServer(a.buildOBSSnapshot)
@@ -1167,14 +1182,6 @@ func (a *App) uiDo(fn func()) {
 
 func (a *App) ShowToast(msg string) {
 	a.ToastMsg.Set(msg)
-	go func(expected string) {
-		time.Sleep(3000 * time.Millisecond)
-		a.uiDo(func() {
-			if a.ToastMsg.Get() == expected {
-				a.ToastMsg.Set("")
-			}
-		})
-	}(msg)
 }
 
 func (a *App) GetDB() *data.CardDB {
@@ -1186,21 +1193,28 @@ func (a *App) GetDB() *data.CardDB {
 // GetDBForProfile returns the CardDB for the requested simulator profile (EDOPro or YGOPro/SrvPro).
 // The YGOPro loader uses the shared base cards.cdb if no private profile is installed.
 func (a *App) GetDBForProfile(profile data.DBProfile) *data.CardDB {
+	return a.dbForLanguage(profile, a.SetLanguage.Get())
+}
+
+// Background room requests take their language from the UI before starting.
+func (a *App) dbForLanguage(profile data.DBProfile, lang string) *data.CardDB {
 	if data.NormalizeDBProfile(profile) != data.DBProfileYGOPro {
 		return a.GetDB()
 	}
 	a.mu.RLock()
-	ydb := a.YGOProDB
+	base, ydb, cachedLang := a.DB, a.YGOProDB, a.ygoLang
 	a.mu.RUnlock()
-	if ydb != nil {
+	if ydb != nil && (cachedLang == "" || cachedLang == lang) {
 		return ydb
 	}
-	loaded, err := data.LoadCardDBWithProfile(a.Root, a.SetLanguage.Get(), data.DBProfileYGOPro)
+	loaded, err := data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
 	if err != nil || loaded == nil {
 		return nil
 	}
 	a.mu.Lock()
-	a.YGOProDB = loaded
+	if a.DB == base && a.YGOProDB == ydb {
+		a.YGOProDB, a.ygoLang = loaded, lang
+	}
 	a.mu.Unlock()
 	return loaded
 }
@@ -1208,9 +1222,6 @@ func (a *App) GetDBForProfile(profile data.DBProfile) *data.CardDB {
 func (a *App) LoadSync() {
 	db, err := data.LoadCardDBWithLang(a.Root, a.SetLanguage.Get())
 	if err == nil && db != nil {
-		a.mu.Lock()
-		a.DB = db
-		a.mu.Unlock()
 		a.applyLoadedDB(db)
 		a.RunSearch()
 		if d := a.CurrentDeck.Get(); d != nil {
@@ -1239,12 +1250,6 @@ func (a *App) LoadSync() {
 	a.RefreshPuzzles()
 	a.RefreshReplays()
 	a.Repos.Set(data.LoadRepos(a.Root))
-	srvs := a.Servers.Get()
-	for i := range srvs {
-		srvs[i].Online = true
-		srvs[i].PingMs = 38 + i*29
-	}
-	a.Servers.Set(srvs)
 }
 
 func (a *App) syncYGOPro() {
@@ -1271,8 +1276,9 @@ func (a *App) StartAsync() {
 	}
 	// Textures (bg_menu.png, Playmat3D) are loaded lazily on demand when their views render.
 
+	lang, format := a.SetLanguage.Get(), a.DeckAIFormat.Get()
 	go func() {
-		a.reloadLocalState(a.Config.Language, false)
+		a.reloadLocalState(lang, format)
 		// Tighten Go heap target after initial startup allocations finish so cold launch stays fast
 		// while idle RAM remains compact.
 		if os.Getenv("GOGC") == "" {
@@ -1280,21 +1286,24 @@ func (a *App) StartAsync() {
 		}
 		// Auto-sync card databases, banlists, Lua scripts, puzzles, starter decks, and audio on launch.
 		if data.ShouldBackgroundSync(a.Root, 6*time.Hour) {
-			a.runAutoBootstrap(false)
+			a.runAutoBootstrap(false, lang, format)
 		}
 		// Independently check & update the built-in EDOPBot sidecars without updating the main app.
-		if a.Config.AutoUpdateBot || !a.BotInstalledOK.Get() {
-			if data.ShouldAutoCheckBot(a.Root, 6*time.Hour) {
-				a.runBotUpdate(false, false)
-			}
+		if data.ShouldAutoCheckBot(a.Root, 6*time.Hour) {
+			a.uiDo(func() {
+				if a.Config.AutoUpdateBot || !a.BotInstalledOK.Get() {
+					a.startBotUpdate(false)
+				}
+			})
 		}
 	}()
 
 	a.RefreshRooms()
+	servers := slices.Clone(a.Servers.Get())
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		probed := data.ProbeServers(ctx, a.Servers.Get())
+		probed := data.ProbeServers(ctx, servers)
 		a.uiDo(func() {
 			// Merge probed ping/status by server key so concurrent edits or per-server refreshes aren't clobbered.
 			cur := append([]data.ServerConfig(nil), a.Servers.Get()...)
@@ -1314,25 +1323,21 @@ func (a *App) StartAsync() {
 }
 
 // reloadLocalState reloads CardDB, archetypes, decks, puzzles, replays, languages, and repo metadata from disk.
-func (a *App) reloadLocalState(lang string, showToast bool) {
+func (a *App) reloadLocalState(lang, format string) {
 	db, err := data.LoadCardDBWithLang(a.Root, lang)
 	if err != nil || db == nil {
 		return
 	}
-	// Keep YGOProDB lazy (loaded on demand by GetDBForProfile when entering a YGOPro/SrvPro duel)
-	// so startup doesn't hold two full 15,000-card databases in RAM simultaneously.
-	a.mu.Lock()
-	a.DB = db
-	a.YGOProDB = nil
-	a.mu.Unlock()
-
 	// Immediately make the card database, banlists, and deck showcase interactive on the UI thread
 	// before slower background scans (450+ puzzle .lua files, deckopt.exe archetype listing, etc.).
 	a.uiDo(func() {
-		a.applyLoadedDB(db)
-		if showToast {
-			a.ShowToast(a.Tf("settings.loaded_cards", len(db.Cards), lang))
+		if current := a.SetLanguage.Get(); current != lang {
+			// An asset sync can finish after a language change. Use the new
+			// assets with the current translation instead of switching back.
+			a.ReloadDBAsync(current)
+			return
 		}
+		a.applyLoadedDB(db)
 	})
 
 	// Load lightweight metadata in parallel with heavier puzzle/archetype scans.
@@ -1342,12 +1347,12 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 		decks := data.ListDecks(a.Root)
 		langs := data.ListLanguages(a.Root)
 		a.uiDo(func() {
-			a.Replays.Set(replays)
+			a.applyReplays(replays)
 			a.Repos.Set(repos)
 			a.Languages.Set(langs)
 			if len(decks) > 0 {
 				a.DeckNames.Set(decks)
-				if cur := a.CurrentDeck.Get(); cur == nil || (len(cur.Main) == 0 && len(cur.Extra) == 0) {
+				if cur := a.CurrentDeck.Get(); !a.DeckDirty.Get() && (cur == nil || cur.Path == "") {
 					pick := decks[0]
 					if a.Config != nil && a.Config.LastDeck != "" {
 						for _, dn := range decks {
@@ -1357,7 +1362,6 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 							}
 						}
 					}
-					a.SelectedDeck.Set(pick)
 					a.loadDeckByName(pick)
 				}
 			}
@@ -1372,10 +1376,12 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 	}()
 
 	go func() {
-		arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+		arches := a.DeckOpt.ListMergedArchetypes(db, format)
 		if len(arches) > 0 {
 			a.uiDo(func() {
-				a.DeckAIArchetype.Set(arches)
+				if a.GetDB() == db && a.DeckAIFormat.Get() == format {
+					a.DeckAIArchetype.Set(arches)
+				}
 			})
 		}
 	}()
@@ -1384,7 +1390,7 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 }
 
 // runAutoBootstrap downloads missing or updated databases, scripts, banlists, puzzles, starter decks, and audio.
-func (a *App) runAutoBootstrap(force bool) {
+func (a *App) runAutoBootstrap(force bool, lang, format string) {
 	a.uiDo(func() {
 		a.ReposSyncing.Set(true)
 		a.SyncBanner.Set("Syncing card databases & assets...")
@@ -1402,12 +1408,8 @@ func (a *App) runAutoBootstrap(force bool) {
 				a.ReposStatus.Set(status)
 			})
 		},
-		OnDBReady: func() {
-			a.reloadLocalState(a.SetLanguage.Get(), false)
-		},
-		OnExtrasReady: func() {
-			a.reloadLocalState(a.SetLanguage.Get(), false)
-		},
+		OnDBReady:     func() { a.reloadLocalState(lang, format) },
+		OnExtrasReady: func() { a.reloadLocalState(lang, format) },
 		OnAudioReady: func() {
 			if a.Audio != nil {
 				a.Audio.RescanAssets(audio.BGMDeck)
@@ -1416,12 +1418,11 @@ func (a *App) runAutoBootstrap(force bool) {
 	})
 
 	updatedRepos := data.LoadRepos(a.Root)
-	db := a.GetDB()
-	cardCount := 0
-	if db != nil {
-		cardCount = len(db.Cards)
-	}
 	a.uiDo(func() {
+		cardCount := 0
+		if db := a.GetDB(); db != nil {
+			cardCount = len(db.Cards)
+		}
 		a.Repos.Set(updatedRepos)
 		a.ReposSyncing.Set(false)
 		a.SyncBanner.Set("")
@@ -1453,30 +1454,17 @@ func (a *App) runAutoBootstrap(force bool) {
 
 // UpdateBotNow triggers a manual check & in-place update of EDOPBot from rikimtasu/edopbot.
 func (a *App) UpdateBotNow() {
-	if a.BotUpdating.Get() {
-		return
-	}
-	if a.DuelActive.Get() || a.DeckAIRunning.Get() {
-		msg := a.T("settings.bot_busy")
-		a.BotUpdateStatus.Set(msg)
-		a.ShowToast(msg)
-		return
-	}
-	go func() {
-		a.runBotUpdate(true, false)
-	}()
+	a.startBotUpdate(true)
 }
 
 func (a *App) CheckClientUpdateNow() {
 	if a.ClientUpdating.Get() {
 		return
 	}
+	a.ClientUpdating.Set(true)
+	a.ClientUpdateStatus.Set("Checking for client updates…")
+	a.ClientUpdateAvailable.Set(false)
 	go func() {
-		a.uiDo(func() {
-			a.ClientUpdating.Set(true)
-			a.ClientUpdateStatus.Set("Checking for client updates…")
-			a.ClientUpdateAvailable.Set(false)
-		})
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		currentVersion := data.InstalledClientVersion(a.Root)
@@ -1510,11 +1498,9 @@ func (a *App) InstallClientUpdateNow() {
 		return
 	}
 	check := *a.clientUpdate
+	a.ClientUpdating.Set(true)
+	a.ClientUpdateStatus.Set("Downloading and verifying client update…")
 	go func() {
-		a.uiDo(func() {
-			a.ClientUpdating.Set(true)
-			a.ClientUpdateStatus.Set("Downloading and verifying client update…")
-		})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		updated, err := data.DownloadClientUpdate(ctx, a.Root, check, nil)
@@ -1533,35 +1519,33 @@ func (a *App) InstallClientUpdateNow() {
 	}()
 }
 
-// runBotUpdate checks rikimtasu/edopbot GitHub Releases and updates only the built-in bot sidecars in place.
-func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
+func (a *App) startBotUpdate(manual bool) {
 	if a.BotUpdating.Get() {
 		return
 	}
 	if a.DuelActive.Get() || a.DeckAIRunning.Get() {
 		if manual {
-			a.uiDo(func() {
-				msg := a.T("settings.bot_busy")
-				a.BotUpdateStatus.Set(msg)
-				a.ShowToast(msg)
-			})
+			msg := a.T("settings.bot_busy")
+			a.BotUpdateStatus.Set(msg)
+			a.ShowToast(msg)
 		}
 		return
 	}
 
-	a.uiDo(func() {
-		a.BotUpdating.Set(true)
-		if manual {
-			a.BotUpdateStatus.Set("Checking latest EDOPBot release...")
-		}
-	})
+	a.BotUpdating.Set(true)
+	if manual {
+		a.BotUpdateStatus.Set("Checking latest EDOPBot release...")
+	}
+	go a.runBotUpdate(manual, a.DeckAIFormat.Get())
+}
 
+// runBotUpdate checks rikimtasu/edopbot GitHub Releases and updates only the built-in bot sidecars in place.
+func (a *App) runBotUpdate(manual bool, format string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	res, err := data.UpdateBotToLatest(ctx, a.Root, data.BotUpdateOptions{
 		IgnoreCooldown: manual,
-		ForceReinstall: forceReinstall,
 		Cooldown:       6 * time.Hour,
 		OnProgress: func(status string) {
 			a.uiDo(func() {
@@ -1588,7 +1572,7 @@ func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
 	var refreshedArches []string
 	if res.Updated && a.DeckOpt != nil {
 		if db := a.GetDB(); db != nil {
-			refreshedArches = a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+			refreshedArches = a.DeckOpt.ListMergedArchetypes(db, format)
 		}
 	}
 
@@ -1602,7 +1586,7 @@ func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
 		if strings.Contains(a.SyncBanner.Get(), "EDOPBot") {
 			a.SyncBanner.Set("")
 		}
-		if len(refreshedArches) > 0 {
+		if len(refreshedArches) > 0 && a.DeckAIFormat.Get() == format {
 			a.DeckAIArchetype.Set(refreshedArches)
 		}
 		if err != nil {
@@ -1640,18 +1624,19 @@ func (a *App) runBotUpdate(manual bool, forceReinstall bool) {
 
 // ReloadDBAsync reloads cards.cdb, banlists, and language packs in the background (after repo sync or language switch).
 func (a *App) ReloadDBAsync(lang string) {
+	a.dbRequest++
+	request := a.dbRequest
 	go func() {
 		db, err := data.LoadCardDBWithLang(a.Root, lang)
 		if err != nil || db == nil {
 			return
 		}
-		a.mu.Lock()
-		a.DB = db
-		a.YGOProDB = nil
-		a.mu.Unlock()
 		data.ReleaseUnusedMemory()
 		puzzles := data.ListPuzzles(a.Root)
 		a.uiDo(func() {
+			if request != a.dbRequest {
+				return
+			}
 			a.applyLoadedDB(db)
 			a.applyPuzzles(puzzles)
 			a.ShowToast(a.Tf("settings.loaded_cards", len(db.Cards), lang))
@@ -1674,10 +1659,22 @@ func (a *App) applyPuzzles(list []data.PuzzleEntry) {
 		}
 	}
 	a.PuzzleCategories.Set(cats)
-	if a.SelectedPuzzle.Get() == nil && len(list) > 0 {
-		first := list[0]
-		a.SelectedPuzzle.Set(&first)
+	if !seen[a.PuzzleCategory.Get()] {
+		a.PuzzleCategory.Set("All")
 	}
+	if len(list) == 0 {
+		a.SelectedPuzzle.Set(nil)
+		return
+	}
+	if selected := a.SelectedPuzzle.Get(); selected != nil {
+		for i := range list {
+			if list[i].Path == selected.Path {
+				a.SelectedPuzzle.Set(&list[i])
+				return
+			}
+		}
+	}
+	a.SelectedPuzzle.Set(&list[0])
 }
 
 func (a *App) MarkPuzzleSolved(path, name string) {
@@ -1698,22 +1695,39 @@ func (a *App) MarkPuzzleSolved(path, name string) {
 }
 
 func (a *App) RefreshReplays() {
-	list := duel.ListReplays(a.Root)
-	a.Replays.Set(list)
-	if a.SelectedReplay.Get() == "" && len(list) > 0 {
-		a.SelectedReplay.Set(list[0].Path)
+	a.applyReplays(duel.ListReplays(a.Root))
+}
+
+func (a *App) applyReplays(list []duel.ReplayEntry) {
+	selected := a.SelectedReplay.Get()
+	if len(list) == 0 {
+		selected = ""
+	} else if !slices.ContainsFunc(list, func(r duel.ReplayEntry) bool { return r.Path == selected }) {
+		selected = list[0].Path
 	}
+	a.Replays.Set(list)
+	a.SelectedReplay.Set(selected)
 }
 
 func (a *App) applyLoadedDB(db *data.CardDB) {
+	// Publish the database and its dependent UI state together. Discard
+	// in-flight language changes and reload the alternate profile on demand.
+	a.dbRequest++
+	a.mu.Lock()
+	a.DB = db
+	a.YGOProDB, a.ygoLang = nil, ""
+	a.mu.Unlock()
 	if a.Art != nil && db != nil {
 		a.Art.SetFallbackResolver(db.ArtFallbackID)
 	}
+	initial := !a.DBReady.Get()
 	a.DBReady.Set(true)
 	if len(db.BanlistNames) > 0 {
 		a.BanlistNames.Set(db.BanlistNames)
-		a.SelectedBanlist.Set(db.BanlistNames[0])
-		if cur := a.HostBanlist.Get(); cur == "" || cur == "N/A (Unlimited)" {
+		if cur := a.SelectedBanlist.Get(); !slices.Contains(db.BanlistNames, cur) || (initial && cur == "N/A (Unlimited)") {
+			a.SelectedBanlist.Set(db.BanlistNames[0])
+		}
+		if cur := a.HostBanlist.Get(); cur == "" || (initial && cur == "N/A (Unlimited)") {
 			a.HostBanlist.Set(db.BanlistNames[0])
 		}
 	}
@@ -1765,11 +1779,31 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 }
 
 func (a *App) persistLastDeck(name string) {
-	if a.Config == nil || name == "" || a.Config.LastDeck == name {
+	if a.Config == nil || a.Config.LastDeck == name {
 		return
 	}
 	a.Config.LastDeck = name
 	_ = a.Config.Save()
+}
+
+// requestDeckSwitch is shared by the picker and organizer. Keep the current
+// selection until the new file loads and the player agrees to discard edits.
+func (a *App) requestDeckSwitch(name string) {
+	if name == "" {
+		return
+	}
+	if cur := a.CurrentDeck.Get(); cur != nil {
+		if cur.Name == name {
+			return
+		}
+		if a.DeckDirty.Get() {
+			a.SelectedDeck.Set(cur.Name)
+			a.pendingDeckName = name
+			a.deckSwitchOpen.Set(true)
+			return
+		}
+	}
+	a.loadDeckByName(name)
 }
 
 func (a *App) loadDeckByName(name string) {
@@ -1779,19 +1813,15 @@ func (a *App) loadDeckByName(name string) {
 	path := filepath.Join(data.DeckDir(a.Root), name+".ydk")
 	d, err := data.LoadDeck(path)
 	if err != nil {
+		if cur := a.CurrentDeck.Get(); cur != nil {
+			a.SelectedDeck.Set(cur.Name)
+		}
+		a.ShowToast(a.Tf("common.load_failed", err.Error()))
 		return
 	}
-	a.CurrentDeck.Set(d)
-	if a.SelectedDeck != nil && a.SelectedDeck.Get() != d.Name {
-		a.SelectedDeck.Set(d.Name)
-	}
-	if a.SoloPlayerDeck != nil && a.SoloPlayerDeck.Get() != d.Name {
-		a.SoloPlayerDeck.Set(d.Name)
-	}
-	a.persistLastDeck(d.Name)
 	a.clearDeckHistory()
 	a.DeckDirty.Set(false)
-	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+	a.setCurrentDeck(d)
 	if db := a.GetDB(); db != nil && len(d.Main) > 0 {
 		if c := db.Cards[d.Main[0]]; c != nil {
 			a.InspectedCard.Set(c)
@@ -1799,11 +1829,18 @@ func (a *App) loadDeckByName(name string) {
 	}
 }
 
+func (a *App) setCurrentDeck(d *data.Deck) {
+	a.CurrentDeck.Set(d)
+	a.SelectedDeck.Set(d.Name)
+	a.SoloPlayerDeck.Set(d.Name)
+	a.persistLastDeck(d.Name)
+	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
+}
+
 func (a *App) RefreshDeckList(selectName string) {
 	names := data.ListDecks(a.Root)
 	a.DeckNames.Set(names)
-	if selectName != "" {
-		a.SelectedDeck.Set(selectName)
+	if selectName != "" && !a.DeckDirty.Get() {
 		a.loadDeckByName(selectName)
 	}
 }
@@ -1957,7 +1994,8 @@ func (a *App) RefreshRooms() {
 	}
 	// Stale-while-revalidate: immediately display cached rooms (up to 15s old) when switching
 	// servers while refreshing in the background, eliminating blank-list flicker.
-	cacheKey := fmt.Sprintf("%s|%s:%d", srv.Name, srv.RoomAddress, srv.RoomListPort)
+	profile, lang := a.onlineCoreKind(srv.IsSrvPro()).DBProfile(), a.SetLanguage.Get()
+	cacheKey := fmt.Sprintf("%s|%s:%d|%s|%s", srv.Name, srv.RoomAddress, srv.RoomListPort, profile, lang)
 	if a.roomCache != nil {
 		if entry, hit := a.roomCache[cacheKey]; hit && time.Since(entry.fetchedAt) < 15*time.Second {
 			a.Rooms.Set(entry.rooms)
@@ -1973,13 +2011,12 @@ func (a *App) RefreshRooms() {
 	a.RoomsLoading.Set(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	a.cancelRooms = cancel
-	profile := a.onlineCoreKind(srv.IsSrvPro()).DBProfile()
 	needDB := !srv.IsSrvPro() || srv.RoomListPort > 0
 	go func() {
 		defer cancel()
 		var db *data.CardDB
 		if needDB {
-			db = a.GetDBForProfile(profile)
+			db = a.dbForLanguage(profile, lang)
 		}
 		rooms, source, err := data.FetchRooms(ctx, srv, db)
 		a.uiDo(func() {
@@ -2057,7 +2094,7 @@ func (a *App) RecordMatch(rec data.MatchRecord) {
 		a.obsMu.Unlock()
 		a.uiDo(func() {
 			a.MatchHistory.Set(updated)
-			a.Replays.Set(duel.ListReplays(a.Root))
+			a.RefreshReplays()
 			a.syncOBSCache()
 		})
 	}
@@ -2093,7 +2130,7 @@ func (a *App) SetLiveDuelMeta(inDuel bool, deckName, opponent, oppArchetype stri
 func (a *App) SetLiveDuelScoreboard(live *data.OBSLiveDuel, deck *data.Deck) {
 	var dl *data.OBSDecklist
 	if deck != nil {
-		dl = data.BuildOBSDecklist(deck, a.DB)
+		dl = data.BuildOBSDecklist(deck, a.GetDB())
 	}
 	a.obsMu.Lock()
 	a.obsLiveDuel = live
@@ -2123,7 +2160,7 @@ func (a *App) syncOBSCache() {
 	var dl *data.OBSDecklist
 	if a.CurrentDeck != nil {
 		if cur := a.CurrentDeck.Get(); cur != nil {
-			dl = data.BuildOBSDecklist(cur, a.DB)
+			dl = data.BuildOBSDecklist(cur, a.GetDB())
 		}
 	}
 	var streaming bool
@@ -2236,6 +2273,9 @@ func (a *App) coreForDuel(cfg DuelLaunchConfig) duel.CoreKind {
 }
 
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
+	if a.cancelQuickMatch != nil {
+		a.cancelQuickMatchSearch()
+	}
 	cfg.Core = a.coreForDuel(cfg)
 	// Lock navigation during live Solo/Online duels; Hand Test, Puzzles, and Replays remain cleanly exitable.
 	lockNav := cfg.Mode == "solo" || cfg.Mode == "online"
@@ -2402,18 +2442,28 @@ func (a *App) View() {
 		}
 	})
 
-	ui.Effect(func() {
-		fullscreen := a.DisplayFullscreen.Get()
-		resolution := a.DisplayResolution.Get()
-		if a.Config != nil {
-			a.Config.DisplayFullscreen = fullscreen
-			a.Config.DisplayResolution = resolution
-			_ = a.Config.Save()
+	type displaySettings struct {
+		fullscreen bool
+		resolution string
+	}
+	ui.Watch(func() displaySettings {
+		return displaySettings{a.DisplayFullscreen.Get(), a.DisplayResolution.Get()}
+	}, func(next, _ displaySettings) {
+		cfg := a.Config
+		if cfg == nil || (cfg.DisplayFullscreen == next.fullscreen && cfg.DisplayResolution == next.resolution) {
+			return
 		}
 		if a.ApplyDisplay != nil {
-			if err := a.ApplyDisplay(fullscreen, resolution); err != nil {
+			if err := a.ApplyDisplay(next.fullscreen, next.resolution); err != nil {
+				a.DisplayFullscreen.Set(cfg.DisplayFullscreen)
+				a.DisplayResolution.Set(cfg.DisplayResolution)
 				a.ShowToast("Display setting error: " + err.Error())
+				return
 			}
+		}
+		cfg.DisplayFullscreen, cfg.DisplayResolution = next.fullscreen, next.resolution
+		if err := cfg.Save(); err != nil {
+			a.ShowToast(a.Tf("common.save_failed", err.Error()))
 		}
 	})
 
@@ -2501,6 +2551,7 @@ func (a *App) View() {
 		a.renderSaveAsModal()
 		a.renderRenameDeckModal()
 		a.renderDeleteDeckModal()
+		a.renderDeckSwitchModal()
 		a.renderClearDeckConfirmModal()
 		a.renderHandTestSettingsModal()
 		a.renderConsistencyModal()
@@ -2845,6 +2896,7 @@ func (a *App) renderToast() {
 		if msg == "" {
 			return
 		}
+		ui.OnCleanup(ui.Current().After(3*time.Second, func() { a.ToastMsg.Set("") }))
 		col := toastSemanticColor(msg)
 		ui.Box().PassThrough(true).Style(
 			s.Position(s.Absolute),

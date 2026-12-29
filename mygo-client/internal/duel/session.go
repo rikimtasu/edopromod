@@ -122,6 +122,7 @@ type Session struct {
 	delayChainFn          func() time.Duration // optional test hook; defaults to RandomChainDelay
 
 	// Replay recording (all local & online game packets)
+	replaySaveMu        sync.Mutex
 	Recorded            []RawPacket
 	openingShuffle      *openingShuffle
 	secondOpening       []uint32 // pending seat 1 draw if seat 0 opens Exodia
@@ -1078,6 +1079,30 @@ func StartReplayWithDispatch(root string, db *data.CardDB, replayPath string, on
 	if err != nil {
 		return nil, err
 	}
+	return rf.StartPlayback(root, db, onChange, dispatch)
+}
+
+// ReplayPreview uses the same event filtering and player mapping as a saved
+// replay, without creating a file or replacing the previous _LastReplay.
+func (s *Session) ReplayPreview() (*ReplayFile, error) {
+	s.mu.Lock()
+	players, title := s.State.PlayerNames, s.State.Title
+	packets := append([]RawPacket(nil), s.Recorded...)
+	raw := append([]byte(nil), s.ServerReplay...)
+	s.mu.Unlock()
+	if len(raw) == 0 {
+		raw = encodeYRPX(players[0], players[1], packets)
+	}
+	rf, err := parseReplayBytes("", raw)
+	if err != nil {
+		return nil, err
+	}
+	rf.Name = title
+	return rf, nil
+}
+
+// StartPlayback plays an already loaded recording, including unsaved previews.
+func (rf *ReplayFile) StartPlayback(root string, db *data.CardDB, onChange func(), dispatch func(func())) (*Session, error) {
 	// Synthesize YRP1 packet stream natively on ocgcore64.dll so legacy .yrp replays play with full VFX!
 	if rf.IsYRP1 && len(rf.Packets) == 0 && len(rf.Decks) >= 2 {
 		if pkts, turns, err := simulateYRP1(root, db, rf); err == nil && len(pkts) > 0 {
@@ -1367,7 +1392,7 @@ func (s *Session) ReplayStepPrev() {
 // ReplaySwapView flips the bottom/top player perspective live during replay playback (neos-ts style Swap View).
 func (s *Session) ReplaySwapView() bool {
 	s.mu.Lock()
-	if s.closed || s.ReplayFile == nil {
+	if s.closed || s.ReplayFile == nil || s.State == nil {
 		sw := s.ReplaySwapped
 		s.mu.Unlock()
 		return sw
@@ -1378,7 +1403,13 @@ func (s *Session) ReplaySwapView() bool {
 	origAudio := s.State.OnAudio
 	origVisual := s.State.OnVisual
 	origVis := s.State.ReplayVisibility
-	p0, p1 := s.ReplayFile.Players[0], s.ReplayFile.Players[1]
+	p0, p1 := "", ""
+	if len(s.ReplayFile.Players) > 0 {
+		p0 = s.ReplayFile.Players[0]
+	}
+	if len(s.ReplayFile.Players) > 1 {
+		p1 = s.ReplayFile.Players[1]
+	}
 	if p0 == "" {
 		p0 = "Player 1"
 	}
@@ -1623,8 +1654,17 @@ func (s *Session) ReplayRestart() {
 }
 
 // An opening win can be a complete replay in as few as four packets.
+func (s *Session) hasReplayLocked() bool {
+	return len(s.ServerReplay) > 0 || len(s.Recorded) > 4 || (len(s.Recorded) > 0 && s.Recorded[len(s.Recorded)-1].Type == MsgWin)
+}
+
 func (s *Session) HasReplay() bool {
-	return len(s.ServerReplay) > 0 || len(s.Recorded) > 4 || len(s.Recorded) > 0 && s.Recorded[len(s.Recorded)-1].Type == MsgWin
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasReplayLocked()
 }
 
 // SaveReplay writes the recorded duel packet stream using the session's configured format ("yrpX" or "yrp3d").
@@ -2111,6 +2151,13 @@ func StartOnlineWithDispatch(
 			})
 			if doSave {
 				go func() {
+					sess.replaySaveMu.Lock()
+					defer sess.replaySaveMu.Unlock()
+					sess.mu.Lock()
+					if sess.lastAutoSavePath != "" {
+						existingOut = sess.lastAutoSavePath
+					}
+					sess.mu.Unlock()
 					if dest, err := AutoSaveDuelReplayWithFormat(root, p0, p1, pkts, srvCopy, nil, "online", limit, existingOut, saveFmt); err == nil {
 						sess.mu.Lock()
 						sess.LastSavedReplayPath = dest
@@ -2254,6 +2301,8 @@ func (sess *Session) runOnlinePresentation(
 			sess.Recorded = append(sess.Recorded, RawPacket{Type: msgType, Data: append([]byte(nil), payload...)})
 			needs, _ := st.ApplyMessage(msgType, payload, compat)
 			if msgType == MsgStart {
+				sess.Recorded = []RawPacket{{Type: msgType, Data: append([]byte(nil), payload...)}}
+				sess.ServerReplay = nil
 				sess.openingDone = false
 				sess.onlineBotStep = 0
 				sess.onlineRetries = 0
@@ -2268,7 +2317,7 @@ func (sess *Session) runOnlinePresentation(
 			if msgType == MsgWin && sess.Lobby.IsMatch && (st.Winner == 0 || st.Winner == 1) {
 				sess.Lobby.MatchScore[st.Winner]++
 			}
-			if msgType == MsgWin && sess.AutoSaveReplay && sess.Root != "" && !sess.autoSaved && sess.HasReplay() {
+			if msgType == MsgWin && sess.AutoSaveReplay && sess.Root != "" && !sess.autoSaved && sess.hasReplayLocked() {
 				sess.autoSaved = true
 				saveRoot := sess.Root
 				saveP0, saveP1 := st.PlayerNames[0], st.PlayerNames[1]
@@ -2277,7 +2326,12 @@ func (sess *Session) runOnlinePresentation(
 				saveLimit := sess.AutoSaveReplayLimit
 				saveFmt := sess.ReplaySaveFormat
 				go func() {
-					if dest, err := AutoSaveDuelReplayWithFormat(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, "", saveFmt); err == nil {
+					sess.replaySaveMu.Lock()
+					defer sess.replaySaveMu.Unlock()
+					sess.mu.Lock()
+					existingOut := sess.lastAutoSavePath
+					sess.mu.Unlock()
+					if dest, err := AutoSaveDuelReplayWithFormat(saveRoot, saveP0, saveP1, savePkts, saveSrv, nil, "online", saveLimit, existingOut, saveFmt); err == nil {
 						sess.mu.Lock()
 						sess.LastSavedReplayPath = dest
 						sess.lastAutoSavePath = dest
@@ -2904,6 +2958,7 @@ func (s *Session) SetTakeOverOpponent(on bool) bool {
 		s.State.LastPrompt = s.State.ActivePrompt
 		s.State.ActivePrompt = Prompt{Kind: PromptNone}
 		s.State.SelectedIdxs = map[int]bool{}
+		s.recordHandTestAutoLocked(resp)
 		s.native.SetResponse(resp)
 		asyncBot := s.asyncPump
 		s.mu.Unlock()
@@ -2998,6 +3053,7 @@ func (s *Session) SetAutoPilot(on bool) bool {
 		s.State.LastPrompt = s.State.ActivePrompt
 		s.State.ActivePrompt = Prompt{Kind: PromptNone}
 		s.State.SelectedIdxs = map[int]bool{}
+		s.recordHandTestAutoLocked(resp)
 		s.native.SetResponse(resp)
 		asyncBot := s.asyncPump
 		s.mu.Unlock()
@@ -3347,6 +3403,12 @@ func (s *Session) SetOnlineConfig(root string, autoSave bool, autoSaveLimit int)
 
 // SetOnlineConfigWithFormat safely updates root, replay auto-save, and replay save format settings after online start.
 func (s *Session) SetOnlineConfigWithFormat(root string, autoSave bool, autoSaveLimit int, replayFormat string) {
+	s.SetReplayConfig(root, autoSave, autoSaveLimit, replayFormat)
+}
+
+// SetReplayConfig changes future automatic saves, including on duel close.
+// The in-memory recording stays available for manual Save Replay.
+func (s *Session) SetReplayConfig(root string, autoSave bool, autoSaveLimit int, replayFormat string) {
 	if s == nil {
 		return
 	}
@@ -3765,22 +3827,38 @@ func (s *Session) CycleChainMode() string {
 }
 
 func (s *Session) Surrender() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
+	if s.closed || s.State == nil {
+		s.mu.Unlock()
+		return
+	}
 	if s.Mode == "online" && s.Lobby.SelfSlot == 7 {
 		s.mu.Unlock()
 		return
 	}
 	cli := s.netCli
-	s.State.Winner = 1
-	s.State.LastBanner = "You surrendered."
-	s.State.ActivePrompt = Prompt{Kind: PromptGameOver, Title: "You surrendered."}
-	s.State.AddLog("Player surrendered.")
+	isOnlineTeam := s.Mode == "online" && (s.Lobby.IsTag || s.Lobby.Team1 > 1 || s.Lobby.Team2 > 1)
+	if isOnlineTeam {
+		// In Tag/Relay online duels, CTOSSurrender requests surrender from your teammate;
+		// keep the active prompt intact until the server finishes the duel.
+		s.State.LastBanner = "Surrender requested..."
+		s.State.AddLog("Requested team surrender.")
+	} else {
+		s.State.Winner = 1
+		s.State.LastBanner = "You surrendered."
+		s.State.ActivePrompt = Prompt{Kind: PromptGameOver, Title: "You surrendered."}
+		s.State.AddLog("Player surrendered.")
+	}
+	cb := s.onChange
 	s.mu.Unlock()
 	if cli != nil {
 		_ = cli.SendSurrenderAsync()
 	}
-	if s.onChange != nil {
-		s.onChange()
+	if cb != nil {
+		cb()
 	}
 }
 
@@ -3798,7 +3876,7 @@ func (s *Session) Close() {
 		close(s.replayStop)
 		s.replayStop = nil
 	}
-	autoSave := s.AutoSaveReplay && (s.Mode == "solo" || s.Mode == "online") && !s.autoSaved && s.HasReplay() && s.Root != ""
+	autoSave := s.AutoSaveReplay && (s.Mode == "solo" || s.Mode == "online") && !s.autoSaved && s.hasReplayLocked() && s.Root != ""
 	if autoSave {
 		s.autoSaved = true
 	}
@@ -3849,7 +3927,16 @@ func (s *Session) Close() {
 // and replays all recorded game packets so EDOPBot is 100% synced before Turn 2.
 func (s *Session) attachBotBridgeAsync(cfg BotBridgeConfig, startLP uint32, deck0, extra0, deck1, extra1 uint16) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	stopDone := make(chan struct{})
+	go func() {
+		select {
+		case <-s.stopCh:
+			cancel()
+		case <-stopDone:
+		}
+	}()
 	bridge, err := StartBotBridge(ctx, cfg)
+	close(stopDone)
 	cancel()
 
 	s.mu.Lock()
@@ -4230,7 +4317,7 @@ func (s *Session) pumpLocal() {
 
 		if status == OCG_DUEL_STATUS_END || s.State.Winner >= 0 {
 			duelEnded = true
-			if s.AutoSaveReplay && s.Mode == "solo" && !s.autoSaved && s.Root != "" && s.HasReplay() {
+			if s.AutoSaveReplay && s.Mode == "solo" && !s.autoSaved && s.Root != "" && s.hasReplayLocked() {
 				s.autoSaved = true
 				if dest, err := AutoSaveDuelReplayWithFormat(s.Root, s.State.PlayerNames[0], s.State.PlayerNames[1], s.Recorded, nil, s.openingShuffle, "solo", s.AutoSaveReplayLimit, "", s.ReplaySaveFormat); err == nil {
 					s.LastSavedReplayPath = dest
@@ -4248,6 +4335,7 @@ func (s *Session) pumpLocal() {
 				if pr := s.State.ActivePrompt; pr.Kind == PromptSelectChain && pr.Cancelable && !pr.Forced && len(pr.Cards) == 0 {
 					s.State.LastPrompt = pr
 					s.State.ActivePrompt = Prompt{}
+					s.recordHandTestAutoIntLocked(-1)
 					s.native.SetResponseInt(-1)
 					continue
 				}
@@ -4256,6 +4344,7 @@ func (s *Session) pumpLocal() {
 					posVal := int32(s.State.ActivePrompt.PosMask)
 					s.State.LastPrompt = s.State.ActivePrompt
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
+					s.recordHandTestAutoIntLocked(posVal)
 					s.native.SetResponseInt(posVal)
 					continue
 				}
@@ -4265,21 +4354,27 @@ func (s *Session) pumpLocal() {
 						s.State.LastPrompt = s.State.ActivePrompt
 						s.State.ActivePrompt = Prompt{Kind: PromptNone}
 						s.State.AddLogEvent(LogSystem, 0, 0, "Auto-picked blind face-down card(s)")
-						s.native.SetResponse(encodeCardSelection(idxs, s.State.CompatMode))
+						resp := encodeCardSelection(idxs, s.State.CompatMode)
+						s.recordHandTestAutoLocked(resp)
+						s.native.SetResponse(resp)
 						continue
 					}
 					// 1-Target Auto-Skip: auto-confirm mandatory prompts with exact 1 legal target set.
 					if idxs, ok := PickSingleTargetAutoSkip(s.AutoSkipSingleTarget, s.State); ok {
 						s.State.LastPrompt = s.State.ActivePrompt
 						s.State.ActivePrompt = Prompt{Kind: PromptNone}
-						s.native.SetResponse(encodeCardSelection(idxs, s.State.CompatMode))
+						resp := encodeCardSelection(idxs, s.State.CompatMode)
+						s.recordHandTestAutoLocked(resp)
+						s.native.SetResponse(resp)
 						continue
 					}
 					// Auto-place Monster / Spell & Trap cards when Auto-Placement is enabled.
 					if choices, ok := PickAutoPlaceChoices(s.AutoMonsterPlace, s.AutoSTPlace, s.RandomizePlace, s.State); ok {
 						s.State.LastPrompt = s.State.ActivePrompt
 						s.State.ActivePrompt = Prompt{Kind: PromptNone}
-						s.native.SetResponse(encodePlaceResponse(s.State.LocalPlayer, choices))
+						resp := encodePlaceResponse(s.State.LocalPlayer, choices)
+						s.recordHandTestAutoLocked(resp)
+						s.native.SetResponse(resp)
 						continue
 					}
 				}
@@ -4295,6 +4390,7 @@ func (s *Session) pumpLocal() {
 					}
 					s.State.LastPrompt = s.State.ActivePrompt
 					s.State.ActivePrompt = Prompt{Kind: PromptNone}
+					s.recordHandTestAutoIntLocked(-1)
 					s.native.SetResponseInt(-1)
 					continue
 				}
@@ -5606,7 +5702,13 @@ func pickSmartBotPlaces(st *DuelState, placeMask uint32, need int) []PlaceChoice
 			seq = rel - 8
 		}
 		sc := 100
-		if loc == LocSZone && seq >= 0 && seq < 5 {
+		if st != nil && st.ActivePrompt.IsDisfield {
+			// A zone lock should target the other player when possible.
+			// Keep mask order within each side, independent of placement bonuses.
+			if con != st.mapPlayer(uint8(st.ActivePrompt.Player)) {
+				sc++
+			}
+		} else if loc == LocSZone && seq >= 0 && seq < 5 {
 			// Keep Pendulum scale zones (0 and 4) open when middle S/T zones (1, 2, 3) are free.
 			switch seq {
 			case 2:

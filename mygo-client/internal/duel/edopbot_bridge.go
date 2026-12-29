@@ -50,11 +50,12 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 		IndexDB:    filepath.Join(root, "config", "card_index.db"),
 	}
 	if runner != nil {
+		_, bot, indexer := runner.Paths()
 		if p.BotExe == "" {
-			p.BotExe = runner.EdopBotExe
+			p.BotExe = bot
 		}
 		if p.IndexerExe == "" {
-			p.IndexerExe = runner.IndexerExe
+			p.IndexerExe = indexer
 		}
 	}
 	findSidecarData := func(filename string) string {
@@ -467,6 +468,7 @@ func DecodeUpdateDeck(payload []byte, db *data.CardDB) *data.Deck {
 // BotBridge hosts a loopback-only EDOPro server for a managed edopbot.exe process.
 type BotBridge struct {
 	mu        sync.Mutex
+	writeMu   sync.Mutex
 	listener  net.Listener
 	conn      net.Conn
 	br        *bufio.Reader
@@ -478,6 +480,8 @@ type BotBridge struct {
 	onLog     func(string)
 	responses atomic.Uint64
 	zoneCache map[uint16][]byte
+	compat    bool
+	duelRule  uint8
 
 	BotName    string
 	BotDeck    *data.Deck
@@ -587,6 +591,8 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		respCh:    make(chan []byte, 8),
 		onLog:     cfg.OnLog,
 		zoneCache: make(map[uint16][]byte, 12),
+		compat:    NormalizeCoreKind(cfg.Core) == CoreYGOPro,
+		duelRule:  cfg.DuelRule,
 		BotName:   "EDOPBot",
 	}
 
@@ -649,6 +655,8 @@ func NewBotBridgeFromConn(ctx context.Context, conn net.Conn, cfg BotBridgeConfi
 		respCh:    make(chan []byte, 8),
 		onLog:     cfg.OnLog,
 		zoneCache: make(map[uint16][]byte, 12),
+		compat:    NormalizeCoreKind(cfg.Core) == CoreYGOPro,
+		duelRule:  cfg.DuelRule,
 		BotName:   "EDOPBot",
 	}
 	if err := b.performHandshake(ctx, cfg, expectedPass); err != nil {
@@ -888,14 +896,16 @@ func (b *BotBridge) readLoop(r io.Reader) {
 	}
 }
 
-// SendStartMsg sends the 18-byte MSG_START packet to edopbot with its assigned team perspective.
+// SendStartMsg sends MSG_START to edopbot with its assigned team perspective and core protocol format.
 func (b *BotBridge) SendStartMsg(startLP uint32, deck0, extra0, deck1, extra1 uint16) error {
 	b.mu.Lock()
 	if b.zoneCache != nil {
 		clear(b.zoneCache)
 	}
+	compat := b.compat
+	duelRule := b.duelRule
 	b.mu.Unlock()
-	return b.SendGameMsg(MsgStart, startPayload(b.BotTeam, false, 0, startLP, deck0, extra0, deck1, extra1))
+	return b.SendGameMsg(MsgStart, startPayload(b.BotTeam, compat, duelRule, startLP, deck0, extra0, deck1, extra1))
 }
 
 // SendGameMsg wraps a duel message [msgType][payload...] in STOC_GAME_MSG.
@@ -1010,9 +1020,12 @@ func (b *BotBridge) Close() {
 	b.mu.Unlock()
 
 	if conn != nil {
-		// Bound the shutdown write so Close() never deadlocks if edopbot already exited or stopped reading.
-		_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-		_ = writeFrame(conn, STOCDuelEnd, nil)
+		// Bound the shutdown write and avoid racing active sendFrame writers.
+		if b.writeMu.TryLock() {
+			_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+			_ = writeFrame(conn, STOCDuelEnd, nil)
+			b.writeMu.Unlock()
+		}
 		_ = conn.Close()
 	}
 	if ln != nil {
@@ -1027,11 +1040,15 @@ func (b *BotBridge) Close() {
 
 func (b *BotBridge) sendFrame(proto uint8, payload []byte) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed || b.conn == nil {
+	closed := b.closed
+	conn := b.conn
+	b.mu.Unlock()
+	if closed || conn == nil {
 		return fmt.Errorf("bot bridge closed")
 	}
-	return writeFrame(b.conn, proto, payload)
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	return writeFrame(conn, proto, payload)
 }
 
 func writeFrame(w io.Writer, proto uint8, payload []byte) error {
@@ -1090,17 +1107,38 @@ func maskDrawForOpponentCore(payload []byte, core CoreKind) []byte {
 	if len(payload) < 5 {
 		return payload
 	}
+	// Native EDOPro MSG_DRAW encodes each drawn card as 8 bytes (uint32 code + uint32 pos).
 	out := append([]byte(nil), payload...)
 	count := int(binary.LittleEndian.Uint32(out[1:5]))
-	for i := 0; i < count && 5+(i+1)*4 <= len(out); i++ {
-		binary.LittleEndian.PutUint32(out[5+i*4:], 0)
+	for i := 0; i < count && 5+(i+1)*8 <= len(out); i++ {
+		binary.LittleEndian.PutUint32(out[5+i*8:], 0)
 	}
 	return out
 }
 
 // maskShuffleHandForOpponentCore masks card codes in opponent MSG_SHUFFLE_HAND packets.
 func maskShuffleHandForOpponentCore(payload []byte, core CoreKind) []byte {
-	return maskDrawForOpponentCore(payload, core)
+	if NormalizeCoreKind(core) == CoreYGOPro {
+		if len(payload) < 2 {
+			return payload
+		}
+		out := append([]byte(nil), payload...)
+		count := int(out[1])
+		for i := 0; i < count && 2+(i+1)*4 <= len(out); i++ {
+			binary.LittleEndian.PutUint32(out[2+i*4:], 0)
+		}
+		return out
+	}
+	if len(payload) < 5 {
+		return payload
+	}
+	// Native EDOPro MSG_SHUFFLE_HAND encodes each card as 4 bytes (uint32 code).
+	out := append([]byte(nil), payload...)
+	count := int(binary.LittleEndian.Uint32(out[1:5]))
+	for i := 0; i < count && 5+(i+1)*4 <= len(out); i++ {
+		binary.LittleEndian.PutUint32(out[5+i*4:], 0)
+	}
+	return out
 }
 
 // maskSetForOpponent clears the hidden card code in MSG_SET when the setter is not botTeam.

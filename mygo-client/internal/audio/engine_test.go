@@ -2,13 +2,36 @@ package audio
 
 import (
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
+// Keep the mixer tests independent of downloaded assets and the player's
+// jukebox preferences, which these tests modify.
+func audioTestRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	sound := filepath.Join(root, "sound")
+	wav := makeTinyTestWAV(4096)
+	for _, cat := range []BGMCategory{BGMMenu, BGMDeck, BGMDuel, BGMWin, BGMLose} {
+		dir := filepath.Join(sound, "BGM", string(cat))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, string(cat)+".wav"), wav, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sound, "Summon.WAV"), wav, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func TestAudioEngineDiscoveryAndMixing(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := audioTestRoot(t)
 	eng := NewHeadlessEngine(root, Config{
 		EnableSound: true,
 		EnableMusic: true,
@@ -35,22 +58,16 @@ func TestAudioEngineDiscoveryAndMixing(t *testing.T) {
 		t.Fatalf("expected non-zero PCM signal from SFXSummon")
 	}
 
-	// Play real MP3 BGM (menu) and verify mixer produces non-zero PCM after fade-in starts
+	// Let the effect finish so only music contributes to the next buffer.
+	eng.MixPCM(make([]byte, 4096*4))
 	eng.PlayBGM(BGMMenu)
 	if eng.CurrentBGM() != BGMMenu {
 		t.Fatalf("expected current BGM %q, got %q", BGMMenu, eng.CurrentBGM())
 	}
-	// Mix 0.5 seconds of audio so fade-in ramps past intro silence
 	big := make([]byte, 44100*2)
 	eng.MixPCM(big)
 	if peakPCM(big) == 0 {
-		// Some MP3 tracks have a short intro silence; advance a bit further
-		for i := 0; i < 6 && peakPCM(big) == 0; i++ {
-			eng.MixPCM(big)
-		}
-	}
-	if peakPCM(big) == 0 {
-		t.Fatalf("expected non-zero PCM signal from BGMMenu mp3 track")
+		t.Fatalf("expected non-zero PCM signal from BGMMenu track")
 	}
 
 	// Verify master mute zeroes output immediately
@@ -69,7 +86,7 @@ func TestAudioFormatsJukeboxAndCustomization(t *testing.T) {
 		}
 	}
 
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := audioTestRoot(t)
 	eng := NewHeadlessEngine(root, Config{
 		EnableSound: true,
 		EnableMusic: true,
@@ -118,7 +135,7 @@ func TestAudioFormatsJukeboxAndCustomization(t *testing.T) {
 }
 
 func TestJukeboxSeekAndStateAssignment(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := audioTestRoot(t)
 	eng := NewHeadlessEngine(root, Config{
 		EnableSound: true,
 		EnableMusic: true,
@@ -168,7 +185,7 @@ func TestLowLatencyBufferConfigAndPreloadSFX(t *testing.T) {
 		t.Fatalf("playerBufferBytes = %d, want 4-byte aligned in (0, 8192]", playerBufferBytes)
 	}
 
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := audioTestRoot(t)
 	eng := NewHeadlessEngine(root, Config{
 		EnableSound: true,
 		EnableMusic: false,
@@ -187,7 +204,7 @@ func TestLowLatencyBufferConfigAndPreloadSFX(t *testing.T) {
 }
 
 func TestWinAndLoseBGMDoesNotLoopInAutoMode(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "build", "gframe")
+	root := audioTestRoot(t)
 	eng := NewHeadlessEngine(root, Config{
 		EnableSound: true,
 		EnableMusic: true,

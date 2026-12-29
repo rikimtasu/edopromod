@@ -320,9 +320,11 @@ func UpdateBotToLatest(ctx context.Context, root string, opts BotUpdateOptions) 
 	// Resolve expected SHA-256 from GitHub release asset digest or .sha256 sidecar file.
 	expectedSHA := parseSHA256Digest(zipAsset.Digest)
 	if expectedSHA == "" && shaAsset != nil && shaAsset.BrowserDownloadURL != "" {
-		if fetched, serr := fetchExpectedSHA256(ctx, dlClient, shaAsset.BrowserDownloadURL); serr == nil {
-			expectedSHA = fetched
+		fetched, serr := fetchExpectedSHA256(ctx, dlClient, shaAsset.BrowserDownloadURL)
+		if serr != nil {
+			return out, fmt.Errorf("fetch release checksum (%s): %w", shaAsset.Name, serr)
 		}
+		expectedSHA = fetched
 	}
 
 	if err := os.MkdirAll(chk.SidecarDir, 0o755); err != nil {
@@ -814,11 +816,8 @@ func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if err := os.Rename(tmpPath, dst); err != nil {
-		_ = os.Remove(dst)
-		if err2 := os.Rename(tmpPath, dst); err2 != nil {
-			_ = os.Remove(tmpPath)
-			return err2
-		}
+		_ = os.Remove(tmpPath)
+		return err
 	}
 	return nil
 }

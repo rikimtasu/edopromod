@@ -745,7 +745,7 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 				seq++
 				continue
 			}
-			fc := &FieldCard{Con: mapped, Loc: loc, Seq: seq, Pos: 0}
+			fc := &FieldCard{Con: mapped, Loc: loc, Seq: seq, Pos: 0, ATK: -2, DEF: -2}
 			// Read TLV chunks until QUERY_END
 			for {
 				if chunkLen < 4 || pos+chunkLen > len(buf) {
@@ -826,7 +826,7 @@ func (nd *NativeDuel) SyncFromCore(st *DuelState) {
 			fc.ApplyStatusFlags(st.DB)
 			if !st.IsCardVisibleToLocal(fc.Con, fc.Loc, fc.Seq, fc.Pos) {
 				st.MaskHiddenOpponentCard(fc)
-			} else if fc.Code != 0 && fc.ATK == 0 && fc.DEF == 0 {
+			} else if fc.Code != 0 && (fc.ATK == -2 || fc.DEF == -2) {
 				st.fillStats(fc)
 			}
 			res = append(res, fc)

@@ -281,16 +281,17 @@ func StartTakeOverFromReplay(
 	nd.Start()
 
 	sess := &Session{
-		Root:           root,
-		Mode:           "solo",
-		CoreKind:       CoreEDOPro,
-		State:          st,
-		native:         nd,
-		stopCh:         make(chan struct{}),
-		onChange:       onChange,
-		ChainMode:      "auto",
-		AutoSaveReplay: true,
+		Mode:      "solo",
+		CoreKind:  CoreEDOPro,
+		State:     st,
+		native:    nd,
+		stopCh:    make(chan struct{}),
+		onChange:  onChange,
+		ChainMode: "auto",
 	}
+	// The first engine step can itself finish a taken-over position.
+	cfg := data.LoadSystemConfig(root)
+	sess.SetReplayConfig(root, cfg.AutoSaveReplay, cfg.AutoSaveReplayLimit, cfg.ReplaySaveFormat)
 	st.AddLog(fmt.Sprintf("Take Over From Replay started (Turn %d snapshot)", snap.Turn))
 	sess.pumpLocal()
 	return sess, nil

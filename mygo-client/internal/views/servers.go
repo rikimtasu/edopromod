@@ -28,23 +28,26 @@ func (a *App) renderServers() {
 		}
 
 		// Desktop 1440px: 274px Server Rail + Rooms Workspace
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12, 12), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 10, 10), s.Gap(8)).Children(func() {
 			ui.Column().Style(
 				s.Width(274),
 				s.Shrink(0),
 				s.Height(s.Fill),
-				s.Background(theme.WorkspaceGlass),
-				s.Radius(12), s.Overflow(s.Clip),
-				s.BorderWidth(1), s.BorderColor(theme.NeosRim),
+				s.Background(theme.ColorSurface),
+				s.Radius(4), s.Overflow(s.Clip),
+				s.BorderWidth(1), s.BorderColor(theme.ColorBorder),
 				s.Gap(0),
-			).Children(func() {
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintSimPanel(p, r, theme.ColorAccent)
+			}).Children(func() {
 				ui.Box().Style(
 					s.Width(s.Fill),
-					s.Padding(theme.Sp3, theme.Sp4),
+					s.Padding(theme.Sp2, theme.Sp3),
 					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.BorderSubtle),
+					s.BorderColor(theme.ColorBorder),
+					s.Background(theme.BgInput),
 				).Children(func() {
-					ui.Text(a.T("servers.title")).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					ui.Text(strings.ToUpper(a.T("servers.title"))).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.LetterSpacing(1.0), s.TextColor(theme.ColorAccentBright))
 				})
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 					ui.Dynamic(func() {
@@ -66,10 +69,15 @@ func (a *App) renderServers() {
 								ui.Row().Style(
 									s.Width(s.Fill),
 									s.Background(bg),
-									s.BorderWidth(1),
+									s.BorderWidth(1, 1, 1, func() float32 {
+										if active {
+											return 3
+										}
+										return 1
+									}()),
 									s.BorderColor(bc),
-									s.Radius(8),
-									s.Padding(8, 10),
+									s.Radius(3),
+									s.Padding(7, 9),
 									s.Align(s.Center),
 									s.Justify(s.SpaceBetween),
 									s.Gap(theme.Sp2),
@@ -78,7 +86,7 @@ func (a *App) renderServers() {
 										if active {
 											return theme.AccentSubtle
 										}
-										return theme.ColorSurfaceHover
+										return theme.ColorSurfaceRaised.Alpha(0.65)
 									}())),
 								).OnClick(func() {
 									a.SelectedServer.Set(idx)
@@ -136,7 +144,9 @@ func (a *App) renderServers() {
 			})
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(0),
-				s.Background(theme.WorkspaceGlass), s.Radius(12), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.NeosRim)).Children(func() {
+				s.Background(theme.ColorSurface), s.Radius(4), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(theme.ColorBorder)).Draw(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintSimPanel(p, r, theme.ColorSecondary)
+			}).Children(func() {
 				a.renderQuickMatchBar(false)
 				a.renderRoomsToolbar(false)
 				a.renderRoomsList(workspaceWidth() < 1224)
@@ -880,6 +890,11 @@ func (a *App) currentHostPreset(name string) data.RoomPreset {
 	}
 	rule := a.HostRule.Get()
 	customFlags := a.HostCustomFlags.Get()
+	if a.HostTCGSegoc.Get() {
+		customFlags |= data.DuelFlagTCGSegoc()
+	} else {
+		customFlags &^= data.DuelFlagTCGSegoc()
+	}
 	forbTypes := a.HostForbiddenTypes.Get()
 	dfltFlags, dfltForb := data.HostMasterRuleFlags(rule)
 	useCustom := rule == "Custom" || customFlags != dfltFlags || forbTypes != dfltForb
@@ -966,6 +981,58 @@ func (a *App) renderLocalRoomForm() {
 }
 
 func (a *App) renderHostRoomModal() {
+	ui.Watch(a.HostMode.Get, func(mode, _ string) {
+		if mode == a.lastHostMode {
+			return
+		}
+		a.lastHostMode = mode
+		switch mode {
+		case "Single (Bo1)":
+			a.HostTeam1.Set("1")
+			a.HostTeam2.Set("1")
+			a.HostBestOf.Set("1")
+			a.HostRelay.Set(false)
+		case "Match (Bo3)":
+			a.HostTeam1.Set("1")
+			a.HostTeam2.Set("1")
+			a.HostBestOf.Set("3")
+			a.HostRelay.Set(false)
+		case "Tag (2v2)":
+			a.HostTeam1.Set("2")
+			a.HostTeam2.Set("2")
+			a.HostBestOf.Set("1")
+			a.HostRelay.Set(false)
+		case "Relay":
+			a.HostTeam1.Set("2")
+			a.HostTeam2.Set("2")
+			a.HostBestOf.Set("1")
+			a.HostRelay.Set(true)
+		}
+	})
+	ui.Watch(a.HostRule.Get, func(rule, _ string) {
+		if rule == a.lastHostRule {
+			return
+		}
+		a.lastHostRule = rule
+		if rule != "Custom" {
+			f, forb := data.HostMasterRuleFlags(rule)
+			a.HostCustomFlags.Set(f)
+			a.HostForbiddenTypes.Set(forb)
+			a.HostTCGSegoc.Set(f&data.DuelFlagTCGSegoc() != 0)
+		}
+	})
+	ui.Watch(a.HostTCGSegoc.Get, func(on, _ bool) {
+		cur := a.HostCustomFlags.Peek()
+		next := cur
+		if on {
+			next |= data.DuelFlagTCGSegoc()
+		} else {
+			next &^= data.DuelFlagTCGSegoc()
+		}
+		if next != cur {
+			a.HostCustomFlags.Set(next)
+		}
+	})
 	ui.Dynamic(func() {
 		if !a.HostOpen.Get() {
 			return
@@ -980,43 +1047,6 @@ func (a *App) renderHostRoomModal() {
 		ctrlW := s.Width(240)
 		if compact {
 			ctrlW = s.Width(s.Fill)
-		}
-
-		// Sync Team1/Team2/BestOf/Relay defaults only when the user switches Duel Mode directly
-		if mode := a.HostMode.Get(); mode != a.lastHostMode {
-			a.lastHostMode = mode
-			switch mode {
-			case "Single (Bo1)":
-				a.HostTeam1.Set("1")
-				a.HostTeam2.Set("1")
-				a.HostBestOf.Set("1")
-				a.HostRelay.Set(false)
-			case "Match (Bo3)":
-				a.HostTeam1.Set("1")
-				a.HostTeam2.Set("1")
-				a.HostBestOf.Set("3")
-				a.HostRelay.Set(false)
-			case "Tag (2v2)":
-				a.HostTeam1.Set("2")
-				a.HostTeam2.Set("2")
-				a.HostBestOf.Set("1")
-				a.HostRelay.Set(false)
-			case "Relay":
-				a.HostTeam1.Set("2")
-				a.HostTeam2.Set("2")
-				a.HostBestOf.Set("1")
-				a.HostRelay.Set(true)
-			}
-		}
-		// Sync Custom Rule flags when user switches the Master Rule dropdown
-		if rule := a.HostRule.Get(); rule != a.lastHostRule {
-			a.lastHostRule = rule
-			if rule != "Custom" {
-				f, forb := data.HostMasterRuleFlags(rule)
-				a.HostCustomFlags.Set(f)
-				a.HostForbiddenTypes.Set(forb)
-				a.HostTCGSegoc.Set(f&data.DuelFlagTCGSegoc() != 0)
-			}
 		}
 
 		ui.Box().Style(

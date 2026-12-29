@@ -48,7 +48,7 @@ func SaveFavorites(root string, favs map[uint32]bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }
 
 // ToggleFavorite flips a card's favorite/staple status, saves it, and returns (isNowFavorite, updatedSet, err).

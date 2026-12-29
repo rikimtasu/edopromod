@@ -66,7 +66,7 @@ func SaveComboGuides(root string, st *ComboGuideStore) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, raw, 0o644)
+	return writeFileAtomic(p, raw, 0o644)
 }
 
 func (s *ComboGuideStore) GuidesForDeck(deckName string) []DeckComboGuide {

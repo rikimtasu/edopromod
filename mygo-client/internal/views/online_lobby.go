@@ -61,13 +61,17 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 			s.MaxWidth(940),
 			boxH,
 			s.Background(theme.ColorSurface),
-			s.BorderWidth(1),
-			s.BorderColor(theme.ColorBorder),
-			s.Radius(12),
+			s.BorderWidth(1.5),
+			ui.BorderGradient(&theme.MetallicGoldBorder),
+			s.Radius(4),
 			s.Padding(pad),
 			s.Gap(theme.Sp4),
 			s.Shadow(theme.ModalCardShadow),
-		).Children(func() {
+		).Draw(func(p *ui.Painter, r ui.Rect) {
+			theme.PaintSimPanel(p, r, theme.ColorAccent)
+		}).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			theme.PaintCornerBrackets(p, r, 12, 1.6, theme.ColorAccentBright)
+		}).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 				slotCount := lb.PlayerCount
@@ -244,18 +248,22 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 												avatarFg = theme.CatBlue
 											}
 											ui.Box().Style(
-												s.Width(36), s.Height(36), s.Radius(18),
-												s.Background(avatarBg), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
+												s.Width(36), s.Height(36), s.Radius(3),
+												s.Background(avatarBg), s.BorderWidth(1), s.BorderColor(avatarFg.Alpha(0.6)),
+												s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
 											).Children(func() {
 												ui.Text(fmt.Sprintf("P%d", slotIdx+1)).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(avatarFg))
 											})
 											ui.Column().Style(s.Gap(2)).Children(func() {
 												ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 													nameCol := theme.ColorInk
+													dispName := name
 													if !occupied {
 														nameCol = theme.InkMuted
+													} else {
+														dispName = dc.App.DisplayPlayerName(name, !isSelf)
 													}
-													ui.Text(name).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(nameCol))
+													ui.Text(dispName).Style(s.FontSize(theme.TypeMD), s.FontWeight(s.Bold), s.TextColor(nameCol))
 													if isSelf {
 														ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(theme.AccentSubtle)).Children(func() {
 															ui.Text(dc.App.T("lobby.you")).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
@@ -379,10 +387,20 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									if len(names) == 0 {
 										names = []string{dc.App.T("common.default")}
 									}
-									ui.Select(dc.App.SelectedDeck, names).Style(s.Grow(1), s.MinWidth(0))
+									if dc.LobbyDeckName.Peek() == "" {
+										initName := dc.App.SelectedDeck.Peek()
+										if sess.ActiveDeck != nil && sess.ActiveDeck.Name != "" {
+											initName = sess.ActiveDeck.Name
+										}
+										if initName == "" && len(names) > 0 {
+											initName = names[0]
+										}
+										dc.LobbyDeckName.Set(initName)
+									}
+									ui.Select(dc.LobbyDeckName, names).Style(s.Grow(1), s.MinWidth(0))
 								})
 								ui.Button(dc.App.T("common.use")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-									nm := dc.App.SelectedDeck.Get()
+									nm := dc.LobbyDeckName.Get()
 									if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
 										sess.LobbyUpdateDeck(d)
 										dc.App.ShowToast(dc.App.Tf("lobby.toast_sent_deck", nm))
@@ -694,7 +712,10 @@ func (dc *DuelController) renderSideSection(title string, ids []uint32, onSwap f
 					dc.SelectedCard.Set(&duel.FieldCard{Code: code})
 					onSwap(idx, code)
 				}).Children(func() {
-					ui.Image(dc.App.Art.Get(code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Image(func() ui.ImageSource {
+						_ = dc.App.Art.Version.Get()
+						return dc.App.Art.Get(code)
+					}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		})
@@ -824,6 +845,11 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 								dc.App.ShowToast(dc.App.Tf("common.save_failed", err.Error()))
 								return
 							}
+							if cur := dc.App.CurrentDeck.Peek(); cur != nil && strings.EqualFold(filepath.Clean(cur.Path), filepath.Clean(deck.Path)) {
+								dc.App.CurrentDeck.Set(deck.Clone())
+								dc.App.DeckVersion.Set(dc.App.DeckVersion.Peek() + 1)
+								dc.App.DeckDirty.Set(false)
+							}
 							sess.LobbyUpdateDeck(deck)
 							dc.QuickDeckOpen.Set(false)
 							dc.App.ShowToast(dc.App.T("lobby.toast_saved_sent"))
@@ -864,7 +890,7 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 			}
 			ui.Box().Style(s.Direction(bodyDir), s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(theme.Sp3)).Children(func() {
 				// Left: Current Deck Main / Extra / Side
-				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Height(520)).Children(func() {
+				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 						dc.renderQuickDeckSection(dc.App.T("deck.main_deck"), deck.Main, lb.DeckErrorCard, func(idx int) {
 							deck.RemoveAt("main", idx)
@@ -909,8 +935,16 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 									return
 								}
 								shown := 0
+								lang := dc.App.SetLanguage.Get()
 								for _, c := range db.Sorted {
-									if c == nil || !strings.Contains(strings.ToLower(c.Name), q) {
+									if c == nil {
+										continue
+									}
+									dispName := c.DisplayName(lang)
+									if dispName == "" {
+										dispName = c.Name
+									}
+									if !strings.Contains(strings.ToLower(dispName), q) && !strings.Contains(strings.ToLower(c.Name), q) {
 										continue
 									}
 									card := c
@@ -922,9 +956,12 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 									).Children(func() {
 										ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Sp1)).Children(func() {
 											ui.Box().Style(s.Width(26), s.Height(38), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
-												ui.Image(dc.App.Art.Get(card.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+												ui.Image(func() ui.ImageSource {
+													_ = dc.App.Art.Version.Get()
+													return dc.App.Art.Get(card.ID)
+												}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 											})
-											ui.Text(card.Name).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk), s.Grow(1), s.MinWidth(0))
+											ui.Text(dispName).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorInk), s.Grow(1), s.MinWidth(0))
 										})
 										ui.Row().Style(s.Shrink(0), s.Gap(3)).Children(func() {
 											addLbl := "+M"
@@ -932,18 +969,16 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 												addLbl = "+E"
 											}
 											ui.Button(addLbl).Style(s.Padding(2, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
-												if card.IsExtra() {
-													if len(deck.Extra) < 15 {
-														deck.Extra = append(deck.Extra, card.ID)
-													}
-												} else if len(deck.Main) < 60 {
-													deck.Main = append(deck.Main, card.ID)
+												if msg, ok := deck.AddCard(db, card.ID, false); !ok {
+													dc.App.ShowToast(msg)
+													return
 												}
 												dc.bump()
 											})
 											ui.Button("+S").Style(s.Padding(2, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
-												if len(deck.Side) < 15 {
-													deck.Side = append(deck.Side, card.ID)
+												if msg, ok := deck.AddCard(db, card.ID, true); !ok {
+													dc.App.ShowToast(msg)
+													return
 												}
 												dc.bump()
 											})
@@ -986,7 +1021,10 @@ func (dc *DuelController) renderQuickDeckSection(title string, ids []uint32, err
 					dc.SelectedCard.Set(&duel.FieldCard{Code: code})
 					onRemove(idx)
 				}).Children(func() {
-					ui.Image(dc.App.Art.Get(code)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.Image(func() ui.ImageSource {
+						_ = dc.App.Art.Version.Get()
+						return dc.App.Art.Get(code)
+					}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		})

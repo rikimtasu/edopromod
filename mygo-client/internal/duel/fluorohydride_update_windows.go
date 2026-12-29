@@ -160,7 +160,9 @@ func (s profileSource) stageCore() error {
 		if err = os.WriteFile(filepath.Join(stage, "revision"), []byte(r.SHA), 0644); err != nil {
 			return err
 		}
-		return os.Rename(stage, filepath.Join(s.dir, "core.pending"))
+		dest := filepath.Join(s.dir, "core.pending")
+		_ = os.RemoveAll(dest)
+		return os.Rename(stage, dest)
 	}
 	return errors.New("Windows build expired or unavailable")
 }
@@ -302,7 +304,9 @@ func (s profileSource) stageScripts() error {
 	if err = os.WriteFile(filepath.Join(stage, ".revision"), []byte(commit.SHA), 0644); err != nil {
 		return err
 	}
-	return os.Rename(stage, filepath.Join(s.dir, "script.pending"))
+	dest := filepath.Join(s.dir, "script.pending")
+	_ = os.RemoveAll(dest)
+	return os.Rename(stage, dest)
 }
 
 func validScriptTree(dir string) bool {
@@ -343,8 +347,9 @@ func applyProfileFiles(dir string) error {
 	installed := filepath.Join(dir, "script")
 	backup := filepath.Join(dir, "script.before-sync")
 	_, revisionErr := os.Stat(filepath.Join(installed, ".revision"))
-	if revisionErr == nil {
-		// A previous launch may have exited while old scripts were being removed.
+	_, beforeSyncErr := os.Stat(backup)
+	if revisionErr == nil || beforeSyncErr == nil {
+		// Keep any original unmanaged script.before-sync intact; rotate managed backups into script.previous.
 		backup = filepath.Join(dir, "script.previous")
 		if err := os.RemoveAll(backup); err != nil {
 			return err

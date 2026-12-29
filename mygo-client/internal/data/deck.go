@@ -65,19 +65,17 @@ func LoadDeck(path string) (*Deck, error) {
 	section := "main"
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff"))
 		if line == "" {
 			continue
 		}
-		switch {
-		case strings.HasPrefix(line, "#main"):
+		switch strings.ToLower(line) {
+		case "#main":
 			section = "main"
-		case strings.HasPrefix(line, "#extra"):
+		case "#extra":
 			section = "extra"
-		case strings.HasPrefix(line, "!side"):
+		case "!side":
 			section = "side"
-		case strings.HasPrefix(line, "#"):
-			continue
 		default:
 			id, err := strconv.ParseUint(line, 10, 32)
 			if err != nil || id == 0 {
@@ -106,9 +104,47 @@ func SaveDeckWithOptions(d *Deck, db *CardDB, addNames bool) error {
 	if d == nil || d.Path == "" {
 		return fmt.Errorf("deck path is empty")
 	}
-	if err := os.MkdirAll(filepath.Dir(d.Path), 0o755); err != nil {
-		return err
+	return writeFileAtomic(d.Path, deckBytes(d, db, addNames), 0o644)
+}
+
+// SaveDeckCopy creates a new .ydk under deck/ without replacing a saved deck
+// or writing back to an imported file. The returned deck has the actual name.
+func SaveDeckCopy(root string, d *Deck, db *CardDB, addNames bool) (*Deck, error) {
+	if d == nil || SanitizeDeckName(d.Name) == "" {
+		return nil, fmt.Errorf("invalid deck name")
 	}
+	dir := DeckDir(root)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	base := SanitizeDeckName(d.Name)
+	cp := d.Clone()
+	for n := 1; ; n++ {
+		cp.Name = base
+		if n > 1 {
+			cp.Name = fmt.Sprintf("%s (%d)", base, n)
+		}
+		cp.Path = filepath.Join(dir, cp.Name+".ydk")
+		f, err := os.OpenFile(cp.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		_, err = f.Write(deckBytes(cp, db, addNames))
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(cp.Path)
+			return nil, err
+		}
+		return cp, nil
+	}
+}
+
+func deckBytes(d *Deck, db *CardDB, addNames bool) []byte {
 	var sb strings.Builder
 	writeID := func(id uint32) {
 		if addNames && db != nil {
@@ -133,35 +169,45 @@ func SaveDeckWithOptions(d *Deck, db *CardDB, addNames bool) error {
 	for _, id := range d.Side {
 		writeID(id)
 	}
-	return os.WriteFile(d.Path, []byte(sb.String()), 0o644)
+	return []byte(sb.String())
 }
 
-// RenameDeck renames a .ydk file on disk and returns the new path.
+func isSafeDeckName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return false
+	}
+	return filepath.Base(name) == name
+}
+
+// RenameDeck moves the .ydk and the associated editor data to the new name.
 func RenameDeck(root, oldName, newName string) (string, error) {
+	if !isSafeDeckName(oldName) {
+		return "", fmt.Errorf("invalid source deck name")
+	}
 	clean := SanitizeDeckName(newName)
 	if clean == "" {
 		return "", fmt.Errorf("invalid deck name")
 	}
-	oldPath := filepath.Join(DeckDir(root), oldName+".ydk")
-	newPath := filepath.Join(DeckDir(root), clean+".ydk")
-	if strings.EqualFold(oldPath, newPath) {
-		return newPath, nil
-	}
-	if _, err := os.Stat(newPath); err == nil {
-		return "", fmt.Errorf("a deck named %q already exists", clean)
-	}
-	if err := os.Rename(oldPath, newPath); err != nil {
+	if err := renameDeckFiles(root, oldName, clean); err != nil {
 		return "", err
 	}
-	return newPath, nil
+	return filepath.Join(DeckDir(root), clean+".ydk"), nil
 }
 
-// DeleteDeck removes a .ydk deck file from disk.
+// DeleteDeck removes a .ydk deck file and its associated metadata/snapshots from disk.
 func DeleteDeck(root, name string) error {
-	if name == "" {
-		return fmt.Errorf("no deck selected")
+	if !isSafeDeckName(name) {
+		return fmt.Errorf("invalid deck name")
 	}
-	return os.Remove(filepath.Join(DeckDir(root), name+".ydk"))
+	if err := os.Remove(filepath.Join(DeckDir(root), name+".ydk")); err != nil {
+		return err
+	}
+	deleteDeckMetadata(root, name)
+	_ = os.RemoveAll(DeckSnapshotDir(root, name))
+	return nil
 }
 
 // Clone returns a deep copy of the deck.

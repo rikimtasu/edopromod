@@ -122,6 +122,9 @@ func ImportYDKE(raw string) (*Deck, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(b)%4 != 0 {
+			return nil, fmt.Errorf("incomplete card passcode")
+		}
 		n := len(b) / 4
 		out := make([]uint32, 0, n)
 		for i := 0; i < n; i++ {
@@ -306,6 +309,13 @@ func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
 		// Bare passcode?
 		if id, err := strconv.ParseUint(line, 10, 32); err == nil && id > 0 {
 			addImportedCard(d, uint32(id), section, 1, db)
+			continue
+		}
+
+		// Exact card-name match first so names starting with digits (e.g. "7 Colored Fish")
+		// are not misparsed as a leading copy count.
+		if id, ok := nameLookup[strings.ToLower(line)]; ok {
+			addImportedCard(d, id, section, 1, db)
 			continue
 		}
 

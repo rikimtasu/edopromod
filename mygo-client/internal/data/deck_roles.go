@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 // CardRole classifies a Main Deck card into a competitive deckbuilding bucket
@@ -102,19 +103,56 @@ func CardRoleColorHex(r CardRole) string {
 	}
 }
 
+func encodeDefaultRole(r CardRole) uint32 {
+	switch r {
+	case RoleStarter:
+		return 2
+	case RoleExtender:
+		return 3
+	case RoleHandtrap:
+		return 4
+	case RoleBoardbreaker:
+		return 5
+	case RoleGarnet:
+		return 6
+	default:
+		return 1 // RoleNone (initialized)
+	}
+}
+
+func decodeDefaultRole(v uint32) (CardRole, bool) {
+	switch v {
+	case 0:
+		return RoleNone, false
+	case 1:
+		return RoleNone, true
+	case 2:
+		return RoleStarter, true
+	case 3:
+		return RoleExtender, true
+	case 4:
+		return RoleHandtrap, true
+	case 5:
+		return RoleBoardbreaker, true
+	case 6:
+		return RoleGarnet, true
+	default:
+		return RoleNone, false
+	}
+}
+
 // InferDefaultCardRole estimates a competitive role from PSCT analysis when the user
 // has not explicitly overridden the card's role for a deck.
 func InferDefaultCardRole(card *Card, db *CardDB) CardRole {
 	if card == nil {
 		return RoleNone
 	}
-	if card.defaultRoleInit {
-		return card.defaultRole
+	if role, ok := decodeDefaultRole(atomic.LoadUint32(&card.defaultRoleState)); ok {
+		return role
 	}
 	// Normal monsters in Main Deck are commonly engine bricks/garnets.
 	if card.Type&TypeNormal != 0 && card.Type&TypePendulum == 0 {
-		card.defaultRole = RoleGarnet
-		card.defaultRoleInit = true
+		atomic.StoreUint32(&card.defaultRoleState, encodeDefaultRole(RoleGarnet))
 		return RoleGarnet
 	}
 	an := AnalyzeCard(card, db)
@@ -150,8 +188,7 @@ func InferDefaultCardRole(card *Card, db *CardDB) CardRole {
 	default:
 		out = RoleNone
 	}
-	card.defaultRole = out
-	card.defaultRoleInit = true
+	atomic.StoreUint32(&card.defaultRoleState, encodeDefaultRole(out))
 	return out
 }
 
@@ -208,7 +245,7 @@ func SaveDeckRoles(root, deckName string, roles map[uint32]CardRole) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }
 
 // DeckRoleSummary aggregates copy counts across a Main Deck for the Deck Studio Ratio Strip.

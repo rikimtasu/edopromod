@@ -6,7 +6,10 @@ import (
 	"math/bits"
 	"sort"
 	"strings"
+	"sync"
 )
+
+var cardDNAMu [64]sync.RWMutex
 
 var dnaRaceKeywords = [...]struct {
 	kw   string
@@ -118,9 +121,14 @@ func ExtractCardDNA(c *Card) ([dnaDimCount]float64, uint32, uint32) {
 	if c == nil {
 		return v, 0, 0
 	}
+	mu := &cardDNAMu[c.ID&63]
+	mu.RLock()
 	if c.dna != nil {
-		return c.dna.vec, c.dna.lockAttr, c.dna.lockRace
+		res := *c.dna
+		mu.RUnlock()
+		return res.vec, res.lockAttr, res.lockRace
 	}
+	mu.RUnlock()
 	txt := cardLowerText(c)
 
 	if strings.Contains(txt, "sent to the gy") || strings.Contains(txt, "in your gy") || strings.Contains(txt, "from your gy") || strings.Contains(txt, "墓地") {
@@ -196,11 +204,14 @@ func ExtractCardDNA(c *Card) ([dnaDimCount]float64, uint32, uint32) {
 			}
 		}
 	}
-	c.dna = &cardDNACache{
+	cached := &cardDNACache{
 		vec:      v,
 		lockAttr: lockAttr,
 		lockRace: lockRace,
 	}
+	mu.Lock()
+	c.dna = cached
+	mu.Unlock()
 	return v, lockAttr, lockRace
 }
 

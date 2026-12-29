@@ -169,14 +169,20 @@ func renderLinkMarkerGrid(markers uint32, linkRating uint32, size float32) {
 	})
 }
 
-func renderSmallPill(text string, fg s.Color, bg s.Color, _ s.Color) {
+func renderSmallPill(text string, fg s.Color, bg s.Color, border s.Color) {
+	bw := float32(0)
+	if border.A > 0 {
+		bw = 1
+	}
 	ui.Box().Style(
 		s.Background(bg),
-		s.Radius(5),
-		s.Padding(2, 7),
+		s.BorderWidth(bw),
+		s.BorderColor(border),
+		s.Radius(2),
+		s.Padding(2, 6),
 		s.Shrink(0),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg), s.MaxLines(1))
+		ui.Text(text).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg), s.MaxLines(1))
 	})
 }
 
@@ -184,7 +190,7 @@ func renderSmallPill(text string, fg s.Color, bg s.Color, _ s.Color) {
 func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 	colW := s.Width(304)
 	borderR := s.BorderWidth(1)
-	radius := s.Radius(12)
+	radius := s.Radius(4)
 	if fullWidth {
 		colW = s.Width(s.Fill)
 		borderR = s.BorderWidth(0)
@@ -194,9 +200,9 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 		colW,
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(theme.WorkspaceGlass),
+		s.Background(theme.ColorSurface),
 		borderR, radius, s.Overflow(s.Clip),
-		s.BorderColor(theme.NeosRim),
+		s.BorderColor(theme.ColorBorder),
 		s.Padding(0),
 		s.Gap(0),
 	).Children(func() {
@@ -242,14 +248,16 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 							s.Shrink(0),
 						).Children(func() {
 							ui.Box().Style(
-								s.BorderWidth(1),
-								s.BorderColor(frameCol.Alpha(0.8)),
-								s.Radius(6),
+								s.BorderWidth(1.5),
+								s.BorderColor(frameCol.Alpha(0.85)),
+								s.Radius(3),
 								s.Padding(3),
 								s.Background(theme.ColorCanvas),
 								s.Cursor(s.CursorPointer),
 								s.Hover(s.BorderColor(theme.ColorAccent)),
-							).OnClick(func() {
+							).DrawOver(func(p *ui.Painter, r ui.Rect) {
+								theme.PaintCornerBrackets(p, r, 9, 1.4, frameCol)
+							}).OnClick(func() {
 								a.OpenCardArtLightbox(cardID)
 							}).Children(func() {
 								// Reuse the already-cached crisp 261x380 card bitmap for the 144x210

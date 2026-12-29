@@ -16,9 +16,7 @@ import (
 // Hold the camera and board still while sampling both background layers and
 // the summon sequence. Only use local art, without writing user settings.
 func TestSummonFieldShots(t *testing.T) {
-	app := views.NewApp(data.ResolveRuntimeRoot(), nil)
-	app.Art.SetAllowNetwork(false)
-	app.LoadSync()
+	app := newVisualApp(t, data.ResolveRuntimeRoot())
 	dc := views.AttachDuelController(app)
 	st := duel.NewDuelState(app.GetDB(), "Field test", "Player", "EDOPBot", 8000)
 	dc.Session = &duel.Session{Mode: "solo", State: st}

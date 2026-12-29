@@ -522,10 +522,7 @@ func (c *SystemConfig) Save() error {
 	set("distinct_extra_sleeve", b2s(c.DistinctExtraSleeve))
 	set("boss_card_code", strconv.FormatUint(uint64(c.BossCardCode), 10))
 
-	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(c.Path, []byte(strings.Join(c.rawLines, "\n")+"\n"), 0o644)
+	return writeFileAtomic(c.Path, []byte(strings.Join(c.rawLines, "\n")+"\n"), 0o644)
 }
 
 // ParsePasscodeList parses a comma-separated list of card passcodes into a deduplicated slice.

@@ -148,12 +148,6 @@ func ApplyDisplayMode(value string, fullscreen bool) error {
 	// a 2-4 second black screen and can inadvertently drop the monitor's refresh rate.
 	cur, hasCur := currentDisplayMode()
 	if hasCur && cur.PelsWidth == width && cur.PelsHeight == height {
-		if displayModeChanged {
-			result, _, _ := changeDisplaySettings.Call(0, 0)
-			if result == 0 {
-				displayModeChanged = false
-			}
-		}
 		return nil
 	}
 

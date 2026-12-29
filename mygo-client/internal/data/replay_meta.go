@@ -63,7 +63,7 @@ func SaveReplayMeta(root string, st *ReplayMetaStore) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeFileAtomic(path, raw, 0o644)
 }
 
 func (s *ReplayMetaStore) normalize() {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -50,6 +51,7 @@ type Result struct {
 
 type Runner struct {
 	mu         sync.RWMutex
+	indexMu    sync.Mutex
 	Root       string
 	DeckOptExe string
 	EdopBotExe string
@@ -71,14 +73,15 @@ func (r *Runner) RefreshPaths() {
 	r.IndexerExe = data.FindSidecarBinary(r.Root, "indexer")
 }
 
-func (r *Runner) paths() (deckOpt, edopBot, indexer string) {
+// Paths returns a consistent snapshot while a bot update refreshes the runner.
+func (r *Runner) Paths() (deckOpt, edopBot, indexer string) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.DeckOptExe, r.EdopBotExe, r.IndexerExe
 }
 
 func (r *Runner) Available() bool {
-	deckOpt, _, _ := r.paths()
+	deckOpt, _, _ := r.Paths()
 	return deckOpt != ""
 }
 
@@ -139,15 +142,18 @@ func (r *Runner) ListMergedArchetypes(db *data.CardDB, format string) []string {
 	}
 
 	// 1. Official deckopt meta presets
-	deckOptExe, _, _ := r.paths()
+	deckOptExe, _, _ := r.Paths()
 	if deckOptExe != "" {
 		args := []string{"-list-deck-types", "-format", nonEmpty(format, "ocg")}
 		if lf := r.lflistsDir(); lf != "" {
 			args = append(args, "-lflists", lf)
 		}
-		cmd := exec.Command(deckOptExe, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		cmd := exec.CommandContext(ctx, deckOptExe, args...)
 		cmd.Dir = r.Root
-		if raw, err := cmd.CombinedOutput(); err == nil {
+		raw, err := cmd.CombinedOutput()
+		cancel()
+		if err == nil {
 			for _, line := range strings.Split(string(raw), "\n") {
 				dot := strings.Index(line, ". ")
 				if dot <= 0 || dot > 8 {
@@ -181,9 +187,34 @@ func (r *Runner) ListMergedArchetypes(db *data.CardDB, format string) []string {
 
 // Run executes deckopt.exe asynchronously (call in goroutine).
 func (r *Runner) Run(ctx context.Context, req Request) Result {
-	deckOptExe, _, indexerExe := r.paths()
+	deckOptExe, _, indexerExe := r.Paths()
 	if deckOptExe == "" {
 		return Result{Success: false, Report: "Error: deckopt.exe sidecar not found under ./runtime/sidecars/edopbot/"}
+	}
+	needsInput := req.Action == ActionAnalyze || req.Action == ActionOptimize || req.Action == ActionAutoBuildFromDeck
+	if needsInput && req.InputDeck == nil {
+		return Result{Report: "An input deck is required for " + string(req.Action)}
+	}
+
+	// A Solo opponent build can overlap a Deck Editor request. Keep all
+	// intermediate files private to this invocation, including the index build.
+	configDir := filepath.Join(r.Root, "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		return Result{Report: "Cannot create config directory: " + err.Error()}
+	}
+	tmpDir, err := os.MkdirTemp(configDir, "deckopt-*")
+	if err != nil {
+		return Result{Report: "Cannot create deck optimizer workspace: " + err.Error()}
+	}
+	defer os.RemoveAll(tmpDir)
+	inPath := filepath.Join(tmpDir, "input.ydk")
+	outPath := filepath.Join(tmpDir, "output.ydk")
+	if needsInput {
+		tmp := req.InputDeck.Clone()
+		tmp.Path = inPath
+		if err := data.SaveDeck(tmp); err != nil {
+			return Result{Report: "Cannot write input deck: " + err.Error()}
+		}
 	}
 
 	// Ensure card_index.db exists
@@ -199,11 +230,10 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 			cdb = path
 		}
 	}
+	r.indexMu.Lock()
 	if data.NeedsCardIndexRebuildWithIndexer(idxPath, cdb, scripts, indexerExe) {
 		if indexerExe != "" && scripts != "" && cdb != "" {
-			_ = os.MkdirAll(filepath.Dir(idxPath), 0o755)
-			tmpOut := idxPath + ".tmp"
-			_ = os.Remove(tmpOut)
+			tmpOut := filepath.Join(tmpDir, filepath.Base(idxPath))
 			idxCmd := exec.CommandContext(ctx, indexerExe,
 				"-cdb", cdb,
 				"-scripts", scripts,
@@ -211,28 +241,16 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 			)
 			idxCmd.Dir = r.Root
 			if out, err := idxCmd.CombinedOutput(); err != nil {
-				_ = os.Remove(tmpOut)
-				return Result{Success: false, Report: "Failed building " + filepath.Base(idxPath) + ":\n" + string(out)}
+				r.indexMu.Unlock()
+				return Result{Report: fmt.Sprintf("Failed building %s: %v\n%s", filepath.Base(idxPath), err, out)}
 			}
-			_ = os.Remove(idxPath)
 			if err := os.Rename(tmpOut, idxPath); err != nil {
-				_ = os.Remove(tmpOut)
+				r.indexMu.Unlock()
 				return Result{Success: false, Report: "Failed finalizing " + filepath.Base(idxPath) + ": " + err.Error()}
 			}
 		}
 	}
-
-	tmpDir := filepath.Join(r.Root, "config", "deckopt_tmp")
-	_ = os.MkdirAll(tmpDir, 0o755)
-	inPath := filepath.Join(tmpDir, "input.ydk")
-	outPath := filepath.Join(tmpDir, "output.ydk")
-	_ = os.Remove(outPath)
-
-	if req.InputDeck != nil {
-		tmp := req.InputDeck.Clone()
-		tmp.Path = inPath
-		_ = data.SaveDeck(tmp)
-	}
+	r.indexMu.Unlock()
 
 	mainSz := req.MainSize
 	if mainSz < 40 || mainSz > 60 {
@@ -279,7 +297,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 
 	var suggested string
 	wantDeck := false
-	brewDir := filepath.Join(r.Root, "config", "deckopt_brew")
+	brewDir := filepath.Join(tmpDir, "brew")
 
 	switch req.Action {
 	case ActionUpdateMeta:
@@ -308,8 +326,9 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 		args = append(args, "-out", outPath)
 		wantDeck = true
 	case ActionBrew:
-		_ = os.RemoveAll(brewDir)
-		_ = os.MkdirAll(brewDir, 0o755)
+		if err := os.Mkdir(brewDir, 0o755); err != nil {
+			return Result{Report: "Cannot create brew directory: " + err.Error()}
+		}
 		args = append(args, "-brew")
 		if strings.TrimSpace(req.Query) != "" {
 			args = append(args, "-brew-seed-card", strings.TrimSpace(req.Query))
@@ -319,7 +338,9 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 			args = append(args, "-optimize")
 		}
 		wantDeck = true
-		suggested = data.SanitizeDeckName(nonEmpty(strings.TrimSpace(req.Query)+" Brew", "AI Brew"))
+		suggested = data.SanitizeDeckName(nonEmpty(strings.TrimSpace(req.Query), "AI") + " Brew")
+	default:
+		return Result{Report: "Unknown deck optimizer action: " + string(req.Action)}
 	}
 
 	cmd := exec.CommandContext(ctx, deckOptExe, args...)
@@ -327,7 +348,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	err := cmd.Run()
+	err = cmd.Run()
 	report := strings.TrimSpace(buf.String())
 
 	res := Result{
@@ -357,11 +378,18 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 				}
 			}
 		}
-		if d, err := data.LoadDeck(loadPath); err == nil {
-			res.OutputDeck = d
-		} else {
-			res.Report += fmt.Sprintf("\n[Warning: could not read output deck: %v]", err)
+		d, err := data.LoadDeck(loadPath)
+		if err != nil || len(d.Main) == 0 {
+			res.Success = false
+			if err != nil {
+				res.Report += fmt.Sprintf("\nCould not read output deck: %v", err)
+			} else {
+				res.Report += "\nThe optimizer returned an empty main deck."
+			}
+			return res
 		}
+		d.Path = ""
+		res.OutputDeck = d
 	}
 	return res
 }

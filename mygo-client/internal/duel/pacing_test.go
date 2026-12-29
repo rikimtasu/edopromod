@@ -104,17 +104,18 @@ func TestStepByStepTurnPacingAndInstantClose(t *testing.T) {
 	var updates atomic.Int32
 	t0 := time.Now()
 	sess, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		Title:       "Paced Solo",
-		PlayerName:  "Player",
-		PlayerDeck:  deck,
-		BotDeck:     deck,
-		Format:      "ocg",
-		StartLP:     8000,
-		GoFirstMode: "first",
-		NoShuffle:   true,
-		BotEngine:   "builtin",
-		AsyncPump:   true,
-		PaceScale:   1.0,
+		Title:           "Paced Solo",
+		PlayerName:      "Player",
+		PlayerDeck:      deck,
+		BotDeck:         deck,
+		Format:          "ocg",
+		StartLP:         8000,
+		GoFirstMode:     "first",
+		NoShuffle:       true,
+		BotEngine:       "builtin",
+		AsyncPump:       true,
+		PaceScale:       1.0,
+		DisableAutoSave: true,
 	}, func() {
 		updates.Add(1)
 	})
@@ -178,17 +179,18 @@ func TestStepByStepTurnPacingAndInstantClose(t *testing.T) {
 
 	// 3. Verify Close() cancels an in-flight slow pacing sleep immediately (< 200ms).
 	sess2, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{
-		Title:       "Cancel Check",
-		PlayerName:  "Player",
-		PlayerDeck:  deck,
-		BotDeck:     deck,
-		Format:      "ocg",
-		StartLP:     8000,
-		GoFirstMode: "first",
-		NoShuffle:   true,
-		BotEngine:   "builtin",
-		AsyncPump:   true,
-		PaceScale:   5.0, // multi-second delays per packet
+		Title:           "Cancel Check",
+		PlayerName:      "Player",
+		PlayerDeck:      deck,
+		BotDeck:         deck,
+		Format:          "ocg",
+		StartLP:         8000,
+		GoFirstMode:     "first",
+		NoShuffle:       true,
+		BotEngine:       "builtin",
+		AsyncPump:       true,
+		PaceScale:       5.0, // multi-second delays per packet
+		DisableAutoSave: true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("StartLocalSoloWithOptions(2): %v", err)

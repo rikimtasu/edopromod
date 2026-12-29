@@ -16,9 +16,7 @@ import (
 // Offline visual fixtures: no public chat messages, live player names, or
 // simulated latency measurements are included in the captures.
 func TestOnlineSoloScreens(t *testing.T) {
-	a := views.NewApp(data.ResolveRuntimeRoot(), nil)
-	a.Art.SetAllowNetwork(false)
-	a.LoadSync()
+	a := newVisualApp(t, data.ResolveRuntimeRoot())
 	a.SetShowFPS.Set(false)
 	a.Servers.Set(data.LoadServers(a.Root))
 	dc := views.AttachDuelController(a)

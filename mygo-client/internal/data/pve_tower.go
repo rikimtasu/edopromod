@@ -274,7 +274,7 @@ func RecordPvETowerClear(root string, floor int, turns int) (PvETowerProgress, e
 	if err != nil {
 		return prog, err
 	}
-	return prog, os.WriteFile(p, raw, 0o644)
+	return prog, writeFileAtomic(p, raw, 0o644)
 }
 
 // ResetPvETowerProgress clears saved PvE Tower progression.
@@ -289,5 +289,5 @@ func ResetPvETowerProgress(root string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, raw, 0o644)
+	return writeFileAtomic(p, raw, 0o644)
 }
