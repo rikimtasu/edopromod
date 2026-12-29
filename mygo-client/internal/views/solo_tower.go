@@ -253,8 +253,16 @@ func (a *App) launchPvETowerFloor(floor data.PvETowerFloor) {
 
 	coreKind := a.soloCoreKind()
 	towerFmt := a.SoloFormat.Get()
-	if towerFmt == "goat" || towerFmt == "edison" || towerFmt == "" {
+	if towerFmt == "goat" || towerFmt == "edison" || towerFmt == "rush" || towerFmt == "" {
 		towerFmt = "ocg"
+	}
+	db := a.GetDBForProfile(coreKind.DBProfile())
+	if db == nil {
+		db = a.GetDB()
+	}
+	if err := data.ValidateDeckFormatMatch("Player", pDeck, db, towerFmt); err != nil {
+		a.ShowToast(err.Error())
+		return
 	}
 
 	a.LaunchDuel(DuelLaunchConfig{

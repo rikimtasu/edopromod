@@ -821,6 +821,7 @@ func importAudioFile(srcPath, destDir, targetStem, ext, vgmBin, ffmpegBin string
 	if ffmpegBin != "" {
 		outPath := filepath.Join(destDir, targetStem+".ogg")
 		cmd := exec.Command(ffmpegBin, "-y", "-v", "error", "-i", srcPath, "-c:a", "libvorbis", "-q:a", "4", outPath)
+		ConfigureHiddenCmd(cmd)
 		if err := cmd.Run(); err == nil {
 			if st, statErr := os.Stat(outPath); statErr == nil && st.Size() > 0 {
 				return st.Size(), true, nil
@@ -830,6 +831,7 @@ func importAudioFile(srcPath, destDir, targetStem, ext, vgmBin, ffmpegBin string
 	if vgmBin != "" {
 		outPath := filepath.Join(destDir, targetStem+".wav")
 		cmd := exec.Command(vgmBin, "-o", outPath, srcPath)
+		ConfigureHiddenCmd(cmd)
 		if err := cmd.Run(); err == nil {
 			if st, statErr := os.Stat(outPath); statErr == nil && st.Size() > 0 {
 				return st.Size(), true, nil

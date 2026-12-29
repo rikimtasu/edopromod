@@ -269,6 +269,7 @@ var catalog = map[string]map[string]string{
 
 		// Replays
 		"replays.export_decks":   "Export Decks",
+		"replays.copy_opp_deck":  "Copy Opp Deck",
 		"replays.watch":          "Watch",
 		"replays.empty":          "No replays in replay/",
 		"replays.rename_title":   "Rename Replay",
@@ -875,6 +876,7 @@ var catalog = map[string]map[string]string{
 
 		// Replays
 		"replays.export_decks":   "デッキ抽出",
+		"replays.copy_opp_deck":  "相手デッキコピー",
 		"replays.watch":          "再生",
 		"replays.empty":          "replay/ にリプレイがありません",
 		"replays.rename_title":   "リプレイ名を変更",
@@ -1481,6 +1483,7 @@ var catalog = map[string]map[string]string{
 
 		// Replays
 		"replays.export_decks":   "导出卡组",
+		"replays.copy_opp_deck":  "复制对手卡组",
 		"replays.watch":          "观看",
 		"replays.empty":          "replay/ 目录中暂无录像",
 		"replays.rename_title":   "重命名录像",

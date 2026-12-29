@@ -244,6 +244,89 @@ func TestWinAndLoseBGMDoesNotLoopInAutoMode(t *testing.T) {
 	}
 }
 
+type failingSeekStream struct {
+	pcm    []int16
+	pos    int
+	closed bool
+}
+
+func (f *failingSeekStream) ReadChunk(maxSamples int) ([]int16, bool, error) {
+	if f.pos+1 >= len(f.pcm) {
+		return nil, true, nil
+	}
+	end := f.pos + maxSamples
+	if end > len(f.pcm) {
+		end = len(f.pcm) &^ 1
+	}
+	out := f.pcm[f.pos:end]
+	f.pos = end
+	return out, f.pos+1 >= len(f.pcm), nil
+}
+
+func (f *failingSeekStream) SeekFraction(float64) (int64, error) {
+	return 0, os.ErrInvalid
+}
+
+func (f *failingSeekStream) TotalFrames() int64 { return int64(len(f.pcm) / 2) }
+func (f *failingSeekStream) Close() error       { f.closed = true; return nil }
+
+func TestBGMContinuityOnMoodFallbackAndLoopRecovery(t *testing.T) {
+	root := audioTestRoot(t)
+	eng := NewHeadlessEngine(root, Config{
+		EnableSound: true,
+		EnableMusic: true,
+		SoundVolume: 0.8,
+		MusicVolume: 0.7,
+	})
+	defer eng.Close()
+
+	// Start duel BGM and advance playback halfway.
+	eng.PlayBGM(BGMDuel)
+	eng.MixPCM(make([]byte, 2048*4))
+	before := eng.PlaybackStatus()
+	if before.ElapsedSec <= 0 {
+		t.Fatalf("expected ElapsedSec > 0 after mixing, got %v", before.ElapsedSec)
+	}
+
+	// No advantage/disadvantage directory exists in audioTestRoot: switching mood must
+	// keep the active duel stream playing uninterrupted without resetting progress.
+	eng.PlayBGM(BGMAdvantage)
+	afterAdv := eng.PlaybackStatus()
+	if afterAdv.Path != before.Path || afterAdv.ElapsedSec < before.ElapsedSec {
+		t.Fatalf("expected uninterrupted BGM on advantage fallback: before=%+v after=%+v", before, afterAdv)
+	}
+	eng.PlayBGM(BGMDuel)
+	afterDuel := eng.PlaybackStatus()
+	if afterDuel.Path != before.Path || afterDuel.ElapsedSec < afterAdv.ElapsedSec {
+		t.Fatalf("expected uninterrupted BGM returning to duel: before=%+v after=%+v", afterAdv, afterDuel)
+	}
+
+	// A looping stream whose SeekFraction(0) fails at EOF must reopen cleanly instead of going silent.
+	eng.mu.Lock()
+	eng.closeBGMStreamLocked()
+	eng.bgmStream = &failingSeekStream{pcm: []int16{4000, 4000, 4000, 4000}}
+	eng.bgmLoop = true
+	eng.mu.Unlock()
+
+	eng.MixPCM(make([]byte, 64))
+	out := make([]byte, 4096)
+	eng.MixPCM(out)
+	if peakPCM(out) == 0 {
+		t.Fatal("expected BGM to recover via reopen after SeekFraction failure instead of going silent")
+	}
+
+	// After a non-looping win jingle finishes, calling PlayBGM(BGMWin) or PlayBGM(BGMDuel)
+	// must restart audio instead of treating currentTrack != "" as still active.
+	eng.PlayBGM(BGMWin)
+	eng.MixPCM(make([]byte, 6000*4)) // exhaust 4096-frame jingle
+	eng.PlayBGM(BGMWin)
+	outWin := make([]byte, 4096)
+	eng.MixPCM(outWin)
+	if peakPCM(outWin) == 0 {
+		t.Fatal("expected PlayBGM to restart track after previous non-looping track ended")
+	}
+}
+
 func peakPCM(buf []byte) int {
 	peak := 0
 	for i := 0; i+1 < len(buf); i += 2 {

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -213,18 +214,309 @@ func ImportOmegaBase64(raw string, db *CardDB) (*Deck, error) {
 	return d, nil
 }
 
-var cardLineRe = regexp.MustCompile(`^(?:(\d+)\s*[xX×]?\s+)?(.+?)(?:\s*[xX×]\s*(\d+))?$`)
+var (
+	cardLineRe         = regexp.MustCompile(`^(?:(\d{1,2})\s*[xX×*ｘＸ＊]?\s+)?(.+?)(?:\s*(?:[xX×*ｘＸ＊]\s*(\d{1,2})|[（(](\d{1,2})[）)]))?$`)
+	inlinePasscodesRe  = regexp.MustCompile(`^\d{4,9}(?:[\s,，;；、]+\d{4,9})+$`)
+	sectionCountTailRe = regexp.MustCompile(`(?:[（(]|·)?\d+(?:张|枚|cards?)?[)）]?$`)
+)
+
+// ExportYGOMobileBitPacked encodes a deck into the compact YGOMobile v1 bit-packed URL
+// format (compatible with YGOMobile / deck.ourygo.top / duel-atlas YGO-DA v1).
+func ExportYGOMobileBitPacked(d *Deck) (string, error) {
+	if d == nil {
+		return "", fmt.Errorf("deck is nil")
+	}
+	zones := [3][]uint32{d.Main, d.Extra, d.Side}
+	if len(d.Main)+len(d.Extra)+len(d.Side) == 0 {
+		return "", fmt.Errorf("deck is empty")
+	}
+	var headBits strings.Builder
+	var dataBits strings.Builder
+	writeBits := func(sb *strings.Builder, val uint64, width int) {
+		for i := width - 1; i >= 0; i-- {
+			if (val>>uint(i))&1 == 1 {
+				sb.WriteByte('1')
+			} else {
+				sb.WriteByte('0')
+			}
+		}
+	}
+	for zi, ids := range zones {
+		var order []uint32
+		counts := map[uint32]int{}
+		for _, id := range ids {
+			if id == 0 {
+				continue
+			}
+			if counts[id] == 0 {
+				order = append(order, id)
+			}
+			counts[id]++
+		}
+		maxKinds := 255
+		kindBits := 8
+		if zi > 0 {
+			maxKinds = 15
+			kindBits = 4
+		}
+		if len(order) > maxKinds {
+			return "", fmt.Errorf("zone %d exceeds YGOMobile v1 unique-card limit (%d)", zi, maxKinds)
+		}
+		writeBits(&headBits, uint64(len(order)), kindBits)
+		for _, id := range order {
+			cnt := counts[id]
+			if cnt < 1 || cnt > 3 || id > 0x7FFFFFF {
+				return "", fmt.Errorf("card %d (count %d) not representable in YGOMobile v1", id, cnt)
+			}
+			writeBits(&dataBits, uint64(cnt), 2)
+			writeBits(&dataBits, uint64(id), 27)
+		}
+	}
+	bits := headBits.String() + dataBits.String()
+	for len(bits)%8 != 0 {
+		bits += "0"
+	}
+	raw := make([]byte, len(bits)/8)
+	for i := range raw {
+		var b byte
+		for j := 0; j < 8; j++ {
+			b <<= 1
+			if bits[i*8+j] == '1' {
+				b |= 1
+			}
+		}
+		raw[i] = b
+	}
+	code := base64.RawURLEncoding.EncodeToString(raw)
+	return "https://deck.ourygo.top/?ygotype=deck&v=1&d=" + code, nil
+}
+
+// ImportYGOMobileBitPacked decodes YGOMobile / deck.ourygo.top / duel-atlas v1 bit-packed URLs
+// (e.g. https://deck.ourygo.top/?ygotype=deck&v=1&d=<base64url>).
+func ImportYGOMobileBitPacked(raw string) (*Deck, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, fmt.Errorf("empty input")
+	}
+	var payload, version, name string
+	if idx := strings.Index(s, "?"); idx >= 0 {
+		if u, err := url.Parse(s); err == nil {
+			q := u.Query()
+			payload = strings.TrimSpace(q.Get("d"))
+			version = strings.TrimSpace(q.Get("v"))
+			name = strings.TrimSpace(q.Get("name"))
+		}
+	} else if strings.Contains(s, "d=") {
+		if q, err := url.ParseQuery(s); err == nil {
+			payload = strings.TrimSpace(q.Get("d"))
+			version = strings.TrimSpace(q.Get("v"))
+			name = strings.TrimSpace(q.Get("name"))
+		}
+	}
+	if payload == "" {
+		return nil, fmt.Errorf("missing YGOMobile v1 'd' payload")
+	}
+	if version != "" && version != "1" {
+		return nil, fmt.Errorf("unsupported YGOMobile deck version %q", version)
+	}
+	b, err := decodeFlexBase64(payload)
+	if err != nil || len(b) < 2 {
+		return nil, fmt.Errorf("invalid YGOMobile base64 payload")
+	}
+	totalBits := len(b) * 8
+	pos := 0
+	nextBits := func(n int) (uint32, error) {
+		if pos+n > totalBits {
+			return 0, fmt.Errorf("YGOMobile bit-packed payload truncated")
+		}
+		var out uint32
+		for i := 0; i < n; i++ {
+			byteIdx := pos / 8
+			bitIdx := 7 - (pos % 8)
+			out = (out << 1) | uint32((b[byteIdx]>>uint(bitIdx))&1)
+			pos++
+		}
+		return out, nil
+	}
+	var sizes [3]uint32
+	if sizes[0], err = nextBits(8); err != nil {
+		return nil, err
+	}
+	if sizes[1], err = nextBits(4); err != nil {
+		return nil, err
+	}
+	if sizes[2], err = nextBits(4); err != nil {
+		return nil, err
+	}
+	if name == "" {
+		name = "YGOMobile Import"
+	}
+	d := &Deck{Name: SanitizeDeckName(name)}
+	for z := 0; z < 3; z++ {
+		for k := uint32(0); k < sizes[z]; k++ {
+			cnt, err := nextBits(2)
+			if err != nil {
+				return nil, err
+			}
+			id, err := nextBits(27)
+			if err != nil {
+				return nil, err
+			}
+			if cnt == 0 || id == 0 {
+				return nil, fmt.Errorf("invalid YGOMobile card entry (count=%d, id=%d)", cnt, id)
+			}
+			for c := uint32(0); c < cnt; c++ {
+				switch z {
+				case 0:
+					d.Main = append(d.Main, id)
+				case 1:
+					d.Extra = append(d.Extra, id)
+				case 2:
+					d.Side = append(d.Side, id)
+				}
+			}
+		}
+	}
+	rem := totalBits - pos
+	if rem > 7 {
+		return nil, fmt.Errorf("unexpected trailing bits in YGOMobile payload (%d)", rem)
+	}
+	for pos < totalBits {
+		bit, _ := nextBits(1)
+		if bit != 0 {
+			return nil, fmt.Errorf("non-zero padding bits in YGOMobile payload")
+		}
+	}
+	if len(d.Main)+len(d.Extra)+len(d.Side) == 0 {
+		return nil, fmt.Errorf("YGOMobile deck is empty")
+	}
+	return d, nil
+}
+
+// ImportYGOMobileURL decodes YGOMobile / YGOPro web deck URLs such as:
+// ygo://deck?main=123,456&extra=789&side=111 or https://ygom.top/...?...&main=...
+func ImportYGOMobileURL(raw string) (*Deck, error) {
+	s := strings.TrimSpace(raw)
+	if !strings.Contains(s, "?") {
+		return nil, fmt.Errorf("not a deck URL")
+	}
+	low := strings.ToLower(s)
+	if !strings.HasPrefix(low, "ygo://") && !strings.HasPrefix(low, "ygodeck://") &&
+		!strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+		return nil, fmt.Errorf("unsupported URL scheme")
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	parseIDList := func(vals []string) []uint32 {
+		var out []uint32
+		for _, v := range vals {
+			for _, tok := range strings.FieldsFunc(v, func(r rune) bool {
+				return r == ',' || r == ' ' || r == ';' || r == '_' || r == '-'
+			}) {
+				if id, pErr := strconv.ParseUint(strings.TrimSpace(tok), 10, 32); pErr == nil && id > 0 {
+					out = append(out, uint32(id))
+				}
+			}
+		}
+		return out
+	}
+	// Check embedded ydke query param first.
+	if ydkeParam := q.Get("ydke"); ydkeParam != "" {
+		return ImportYDKE(ydkeParam)
+	}
+	// Check YGOMobile v1 bit-packed deck payload (?ygotype=deck&v=1&d=...).
+	if q.Get("d") != "" {
+		if d, bpErr := ImportYGOMobileBitPacked(s); bpErr == nil {
+			return d, nil
+		}
+	}
+	mainIDs := parseIDList(q["main"])
+	extraIDs := parseIDList(q["extra"])
+	sideIDs := parseIDList(q["side"])
+	if len(mainIDs) == 0 && len(extraIDs) == 0 && len(sideIDs) == 0 {
+		return nil, fmt.Errorf("no deck query parameters found")
+	}
+	name := strings.TrimSpace(q.Get("name"))
+	if name == "" {
+		name = "YGOMobile Import"
+	}
+	return &Deck{
+		Name:  SanitizeDeckName(name),
+		Main:  mainIDs,
+		Extra: extraIDs,
+		Side:  sideIDs,
+	}, nil
+}
+
+// ImportBase64YDK decodes plain Base64-encoded .ydk text (used by web deck builders like YGO_build).
+func ImportBase64YDK(raw string) (*Deck, error) {
+	s := strings.TrimSpace(raw)
+	if len(s) < 12 || strings.ContainsAny(s, " \t\r\n#!") {
+		return nil, fmt.Errorf("not a base64 ydk string")
+	}
+	b, err := decodeFlexBase64(s)
+	if err != nil || len(b) < 8 {
+		return nil, fmt.Errorf("invalid base64")
+	}
+	txt := string(b)
+	low := strings.ToLower(txt)
+	if !strings.Contains(low, "#main") && !strings.Contains(low, "#extra") && !strings.Contains(low, "!side") {
+		return nil, fmt.Errorf("decoded payload is not ydk text")
+	}
+	d := &Deck{Name: "Base64 Import"}
+	section := "main"
+	for _, ln := range strings.Split(strings.ReplaceAll(txt, "\r\n", "\n"), "\n") {
+		ln = strings.TrimSpace(ln)
+		switch strings.ToLower(ln) {
+		case "":
+			continue
+		case "#main":
+			section = "main"
+			continue
+		case "#extra":
+			section = "extra"
+			continue
+		case "!side":
+			section = "side"
+			continue
+		}
+		if strings.HasPrefix(ln, "#") {
+			continue
+		}
+		id, pErr := strconv.ParseUint(ln, 10, 32)
+		if pErr != nil || id == 0 {
+			continue
+		}
+		switch section {
+		case "extra":
+			d.Extra = append(d.Extra, uint32(id))
+		case "side":
+			d.Side = append(d.Side, uint32(id))
+		default:
+			d.Main = append(d.Main, uint32(id))
+		}
+	}
+	if len(d.Main) == 0 && len(d.Extra) == 0 && len(d.Side) == 0 {
+		return nil, fmt.Errorf("base64 ydk is empty")
+	}
+	return d, nil
+}
 
 // ImportDeckText automatically detects and imports:
 // 1. Local .ydk file path
 // 2. YDKE URI (ydke://main!extra!side!, including embedded inside a URL or message)
-// 3. YGO Omega Base64 compressed deck string
-// 4. Raw .ydk text (#main / #extra / !side + passcodes)
-// 5. Plain-text card list (e.g. "3x Cyber Dragon", "2 Ash Blossom & Joyous Spring", or raw passcodes)
+// 3. YGOMobile / web deck URL (ygo://deck?main=...&extra=...&side=...)
+// 4. YGO Omega Base64 compressed deck string
+// 5. Base64-encoded .ydk text
+// 6. Raw .ydk text (#main / #extra / !side + passcodes)
+// 7. Plain-text card list (e.g. "3x Cyber Dragon", "2 Ash Blossom & Joyous Spring", or raw passcodes)
 func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, "", fmt.Errorf("paste a YDKE link, Omega code, .ydk text, or card list")
+		return nil, "", fmt.Errorf("paste a YDKE link, YGOMobile URL, Omega/Base64 code, .ydk text, or card list")
 	}
 
 	// 1. Direct local .ydk file path
@@ -248,30 +540,111 @@ func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
 		return d, "YDKE", nil
 	}
 
-	// 3. YGO Omega Base64 compressed code
+	// 3. YGOMobile / web query URL (including YGOMobile v1 bit-packed ?v=1&d=...)
+	if d, err := ImportYGOMobileBitPacked(trimmed); err == nil {
+		return d, "YGOMobile v1", nil
+	}
+	if d, err := ImportYGOMobileURL(trimmed); err == nil {
+		return d, "YGOMobile URL", nil
+	}
+
+	// 4. YGO Omega Base64 compressed code
 	if d, err := ImportOmegaBase64(trimmed, db); err == nil {
 		return d, "Omega Base64", nil
 	}
 
-	// 4 & 5. Line-by-line .ydk text OR plain card name / passcode list
+	// 5. Base64-encoded .ydk text
+	if d, err := ImportBase64YDK(trimmed); err == nil {
+		return d, "Base64 YDK", nil
+	}
+
+	// 6 & 7. Line-by-line .ydk text OR plain multi-language card name / alias / passcode list
 	nameLookup := map[string]uint32{}
+	addLookup := func(key string, id uint32) {
+		k := FoldChineseQuery(key)
+		if k == "" || id == 0 {
+			return
+		}
+		if prev, exists := nameLookup[k]; !exists || id < prev {
+			nameLookup[k] = id
+		}
+	}
 	if db != nil {
 		for id, c := range db.Cards {
-			if c == nil || c.Name == "" {
+			if c == nil {
 				continue
 			}
-			key := strings.ToLower(strings.TrimSpace(c.Name))
-			if prev, exists := nameLookup[key]; !exists || id < prev {
-				nameLookup[key] = id
+			addLookup(c.Name, id)
+			addLookup(c.NameEN, id)
+			addLookup(c.NameZH, id)
+			addLookup(c.NameJA, id)
+			addLookup(c.NameCNNw, id)
+			addLookup(c.NameCNOfficial, id)
+			addLookup(c.NameCNMD, id)
+		}
+		for id, c := range db.Cards {
+			if c == nil {
+				continue
+			}
+			for _, al := range c.CNAliases {
+				k := FoldChineseQuery(al)
+				if k != "" {
+					if _, exists := nameLookup[k]; !exists {
+						nameLookup[k] = id
+					}
+				}
 			}
 		}
+	}
+	for id, aliases := range CommunityAliases() {
+		for _, al := range aliases {
+			k := FoldChineseQuery(al)
+			if k != "" {
+				if _, exists := nameLookup[k]; !exists {
+					nameLookup[k] = id
+				}
+			}
+		}
+	}
+	resolveName := func(s string) (uint32, bool) {
+		k := FoldChineseQuery(s)
+		if k == "" {
+			return 0, false
+		}
+		if id, ok := nameLookup[k]; ok {
+			return id, true
+		}
+		if ids := LookupCommunityAlias(k); len(ids) > 0 {
+			return ids[0], true
+		}
+		return 0, false
+	}
+
+	// Normalize full-width digits (０-９ -> 0-9) and expand inline multi-passcode lines.
+	normalized := normalizeFullWidthDigits(strings.TrimPrefix(trimmed, "\uFEFF"))
+	rawLines := strings.Split(strings.ReplaceAll(normalized, "\r\n", "\n"), "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, rl := range rawLines {
+		t := strings.TrimSpace(rl)
+		if inlinePasscodesRe.MatchString(t) {
+			for _, tok := range strings.FieldsFunc(t, func(r rune) bool {
+				return r == ' ' || r == '\t' || r == ',' || r == '，' || r == ';' || r == '；' || r == '、'
+			}) {
+				if tok != "" {
+					lines = append(lines, tok)
+				}
+			}
+			continue
+		}
+		lines = append(lines, rl)
 	}
 
 	d := &Deck{Name: "Imported Deck"}
 	section := "main"
 	isYDK := false
-	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
 	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		line = strings.TrimLeft(line, "-•*· ")
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -286,58 +659,61 @@ func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
 			section = "extra"
 			isYDK = true
 			continue
-		case strings.HasPrefix(low, "!side"):
+		case strings.HasPrefix(low, "!side") || strings.HasPrefix(low, "！side"):
 			section = "side"
 			isYDK = true
 			continue
-		case strings.HasPrefix(low, "#"):
+		case strings.HasPrefix(low, "#") || strings.HasPrefix(low, "//"):
 			continue
-		case strings.HasPrefix(low, "main deck") || low == "main:" || low == "main":
+		}
+		head := normalizeSectionHeader(line)
+		switch head {
+		case "main", "maindeck", "主卡", "主卡组", "主牌组", "メインデッキ":
 			section = "main"
 			continue
-		case strings.HasPrefix(low, "extra deck") || low == "extra:" || low == "extra":
+		case "extra", "extradeck", "额外", "额外卡组", "额外牌组", "エクストラデッキ":
 			section = "extra"
 			continue
-		case strings.HasPrefix(low, "side deck") || low == "side:" || low == "side":
+		case "side", "sidedeck", "副卡组", "备牌", "副牌组", "サイドデッキ":
 			section = "side"
 			continue
-		case strings.HasPrefix(low, "monster:") || strings.HasPrefix(low, "spell:") || strings.HasPrefix(low, "trap:"):
+		case "monster", "monsters", "monstercards", "spell", "spells", "spellcards", "trap", "traps", "trapcards",
+			"怪兽", "怪兽卡", "魔法", "魔法卡", "陷阱", "陷阱卡", "モンスターカード", "魔法カード", "罠カード":
 			section = "main"
 			continue
 		}
 
-		// Bare passcode?
-		if id, err := strconv.ParseUint(line, 10, 32); err == nil && id > 0 {
+		// Bare passcode? (4-9 digits, or any positive integer inside explicit YDK sections)
+		if id, err := strconv.ParseUint(line, 10, 32); err == nil && id > 0 && (isYDK || id >= 1000) {
 			addImportedCard(d, uint32(id), section, 1, db)
 			continue
 		}
 
-		// Exact card-name match first so names starting with digits (e.g. "7 Colored Fish")
-		// are not misparsed as a leading copy count.
-		if id, ok := nameLookup[strings.ToLower(line)]; ok {
+		// Exact card-name or community-alias match first so names starting with digits
+		// (e.g. "7 Colored Fish" or "39" -> Utopia) are not misparsed as copy counts.
+		if id, ok := resolveName(line); ok {
 			addImportedCard(d, id, section, 1, db)
 			continue
 		}
 
-		// "3x Card Name" / "3 Card Name" / "Card Name x3"
+		// "3x Card Name" / "3 Card Name" / "Card Name x3" / "Card Name (3)" / "灰流丽 ×3"
 		m := cardLineRe.FindStringSubmatch(line)
-		if len(m) == 4 {
+		if len(m) == 5 {
 			cnt := 1
-			if m[1] != "" {
-				if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 3 {
-					cnt = n
-				}
-			} else if m[3] != "" {
-				if n, err := strconv.Atoi(m[3]); err == nil && n > 0 && n <= 3 {
-					cnt = n
+			for _, grp := range []string{m[1], m[3], m[4]} {
+				if grp != "" {
+					if n, err := strconv.Atoi(grp); err == nil && n > 0 && n <= 3 {
+						cnt = n
+						break
+					}
 				}
 			}
 			body := strings.TrimSpace(m[2])
-			if id, err := strconv.ParseUint(body, 10, 32); err == nil && id > 0 {
+			if id, err := strconv.ParseUint(body, 10, 32); err == nil && id > 0 && id >= 1000 {
 				addImportedCard(d, uint32(id), section, cnt, db)
 				continue
 			}
-			if id, ok := nameLookup[strings.ToLower(body)]; ok {
+			if id, ok := resolveName(body); ok {
 				addImportedCard(d, id, section, cnt, db)
 				continue
 			}
@@ -377,6 +753,33 @@ func addImportedCard(d *Deck, id uint32, section string, count int, db *CardDB) 
 			}
 		}
 	}
+}
+
+func normalizeFullWidthDigits(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r >= '０' && r <= '９' {
+			b.WriteByte(byte('0' + (r - '０')))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func normalizeSectionHeader(line string) string {
+	folded := FoldChineseQuery(line)
+	var b strings.Builder
+	for _, r := range folded {
+		switch r {
+		case ' ', '\t', '【', '】', '[', ']', '#', '!', '！', ':', '：':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return sectionCountTailRe.ReplaceAllString(b.String(), "")
 }
 
 func decodeFlexBase64(s string) ([]byte, error) {

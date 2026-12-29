@@ -211,6 +211,75 @@ func ExtractTurnLocks(player int, card *data.Card) []TurnLock {
 	return locks
 }
 
+// ExtractTurnLocksWithIR combines card text extraction with language-independent Lua Card-IR
+// lock analysis so untranslated OCG/JP/CN/custom cards accurately surface turn locks.
+func ExtractTurnLocksWithIR(player int, card *data.Card, ir *CardIR) []TurnLock {
+	locks := ExtractTurnLocks(player, card)
+	if ir == nil || len(ir.TurnLockLabels) == 0 {
+		return locks
+	}
+	code := ir.Code
+	name := ""
+	if card != nil {
+		if card.ID != 0 {
+			code = card.ID
+		}
+		name = card.Name
+	}
+	hasSpecificSpLock := false
+	for _, lk := range locks {
+		if strings.HasSuffix(lk.Label, " Lock") || strings.HasSuffix(lk.Label, " Only (ED)") {
+			hasSpecificSpLock = true
+			break
+		}
+	}
+	for _, lbl := range ir.TurnLockLabels {
+		if lbl == "" {
+			continue
+		}
+		if lbl == "No Sp. Summon" && hasSpecificSpLock {
+			continue
+		}
+		dup := false
+		for _, existing := range locks {
+			if existing.Label == lbl {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			locks = append(locks, TurnLock{
+				Player:     player,
+				Label:      lbl,
+				SourceCode: code,
+				SourceName: name,
+			})
+			if strings.HasSuffix(lbl, " Lock") || strings.HasSuffix(lbl, " Only (ED)") {
+				hasSpecificSpLock = true
+			}
+		}
+	}
+	return locks
+}
+
+// ExtractCardOPTKindWithIR augments ExtractCardOPTKind with Lua SetCountLimit/EFFECT_COUNT_CODE_DUEL
+// fallback when card text lacks an English/CJK OPT phrase.
+func ExtractCardOPTKindWithIR(card *data.Card, ir *CardIR) string {
+	if kind := ExtractCardOPTKind(card); kind != "" {
+		return kind
+	}
+	if ir == nil || !ir.HasScript {
+		return ""
+	}
+	if ir.HasOPD {
+		return "OPD"
+	}
+	if ir.HasHOPT {
+		return "HOPT"
+	}
+	return ""
+}
+
 // ExtractCardOPTKind inspects a card's EN/JA/CN text and returns its OCG OPT badge:
 // "OPD" (Once Per Duel), "HOPT" (Hard Once Per Turn effect), "HOPT-A" (Hard Once Per Turn activation),
 // "SOPT" (Soft Once Per Turn), or "" if unlimited.
@@ -258,6 +327,29 @@ func titleWord(s string) string {
 	return strings.Join(parts, " ")
 }
 
+// IsImpermanenceCode reports whether code is Infinite Impermanence (original or alternate artwork).
+func IsImpermanenceCode(code uint32) bool {
+	return code == 10045474 || code == 10045475
+}
+
+// isImpermanenceHint checks whether a HINT_ZONE (type 11) mask represents an active
+// Infinite Impermanence column negation from a currently solving, unnegated chain link.
+func (s *DuelState) isImpermanenceHint(player int, mask uint32) bool {
+	if s == nil || player < 0 || player > 1 {
+		return false
+	}
+	// Single S/T zone bit in bits 8..12 (0x100 .. 0x1000).
+	if mask&0x1f00 == 0 || (mask&(mask-1)) != 0 {
+		return false
+	}
+	for _, cl := range s.ChainStack {
+		if cl.Solving && !cl.Negated && cl.Con == player && IsImpermanenceCode(cl.Code) {
+			return true
+		}
+	}
+	return false
+}
+
 // MarkImpermColumn marks the visual column (0..4) as negated by Infinite Impermanence for the turn.
 func (s *DuelState) MarkImpermColumn(con int, seq int) {
 	if s == nil || seq < 0 || seq >= 5 {
@@ -292,10 +384,11 @@ func (s *DuelState) recordTurnLocks(player int, code uint32) {
 		return
 	}
 	card := s.DB.Cards[code]
-	if card == nil {
+	ir := s.CardIR(code)
+	if card == nil && ir == nil {
 		return
 	}
-	locks := ExtractTurnLocks(player, card)
+	locks := ExtractTurnLocksWithIR(player, card, ir)
 	for _, lk := range locks {
 		dup := false
 		for _, existing := range s.ActiveTurnLocks {

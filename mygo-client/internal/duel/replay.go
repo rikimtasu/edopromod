@@ -27,6 +27,7 @@ const (
 	ReplayFlagExtendedHeader uint32 = 0x200
 
 	ReplayMagicYRP1 uint32 = 0x31707279 // "yrp1"
+	ReplayMagicYRP2 uint32 = 0x32707279 // "yrp2"
 	ReplayMagicYRPX uint32 = 0x58707279 // "yrpX"
 )
 
@@ -45,12 +46,13 @@ type ReplayDeck struct {
 	Extra []uint32
 }
 
-// ReplayFile holds a parsed EDOPro (.yrpX, .yrp) or Neos/MDPro3 (.yrp3d) replay ready for playback or deck export.
+// ReplayFile holds a parsed EDOPro (.yrpX, .yrp), YGOPro2 (.yrp2), or Neos/MDPro3 (.yrp3d) replay ready for playback or deck export.
 type ReplayFile struct {
 	Path           string
 	Name           string
 	IsYRP1         bool
-	IsCompatStream bool // classic YGOPro/SrvPro packets, including those stored in .yrpX
+	IsYRP2         bool // Fluorohydride YGOPro extended replay (80-byte header + [8]uint32 seed_sequence)
+	IsCompatStream bool // classic YGOPro/SrvPro packets, including those stored in .yrpX or simulated from .yrp2
 	Players        []string
 	Decks          []ReplayDeck
 	StartLP        uint32
@@ -58,6 +60,7 @@ type ReplayFile struct {
 	DrawCount      uint32
 	DuelFlags      uint64
 	Seed           [4]uint64
+	SeedV2         [8]uint32
 	Responses      [][]byte
 	Timestamp      time.Time
 	TurnCount      int
@@ -159,7 +162,7 @@ func ListReplays(root string) []ReplayEntry {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
-		if ext != ".yrpx" && ext != ".yrp" && ext != ".yrp3d" {
+		if ext != ".yrpx" && ext != ".yrp" && ext != ".yrp2" && ext != ".yrp3d" {
 			continue
 		}
 		info, err := e.Info()
@@ -170,6 +173,8 @@ func ListReplays(root string) []ReplayEntry {
 		switch ext {
 		case ".yrp":
 			fmtTag = "yrp"
+		case ".yrp2":
+			fmtTag = "yrp2"
 		case ".yrp3d":
 			fmtTag = "yrp3d"
 		}
@@ -281,7 +286,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 	}
 
 	id := binary.LittleEndian.Uint32(raw[0:4])
-	if id != ReplayMagicYRPX && id != ReplayMagicYRP1 {
+	if id != ReplayMagicYRPX && id != ReplayMagicYRP1 && id != ReplayMagicYRP2 {
 		return nil, fmt.Errorf("unsupported replay magic 0x%08x", id)
 	}
 	flag := binary.LittleEndian.Uint32(raw[8:12])
@@ -292,9 +297,20 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 
 	var seed [4]uint64
 	seed[0] = uint64(seed32)
+	var seedV2 [8]uint32
 
 	hdrLen := 32
-	if flag&ReplayFlagExtendedHeader != 0 {
+	if id == ReplayMagicYRP2 {
+		// Fluorohydride YGOPro ExtendedReplayHeader: 32-byte base header +
+		// 32-byte seed_sequence[8] + 4-byte header_version + 12-byte reserved values = 80 bytes.
+		if len(raw) < 80 {
+			return nil, fmt.Errorf("truncated yrp2 replay header (%d bytes)", len(raw))
+		}
+		for i := 0; i < 8; i++ {
+			seedV2[i] = binary.LittleEndian.Uint32(raw[32+i*4 : 36+i*4])
+		}
+		hdrLen = 80
+	} else if flag&ReplayFlagExtendedHeader != 0 {
 		if len(raw) < 72 {
 			return nil, fmt.Errorf("truncated extended replay header")
 		}
@@ -358,19 +374,32 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 	}
 
 	rf := &ReplayFile{
-		Path:      path,
-		Name:      strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
-		IsYRP1:    id == ReplayMagicYRP1,
-		Seed:      seed,
-		StartLP:   8000,
-		StartHand: 5,
-		DrawCount: 1,
-		DuelFlags: DUEL_MODE_MR5,
-		Timestamp: time.Unix(int64(ts), 0),
+		Path:           path,
+		Name:           strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+		IsYRP1:         id == ReplayMagicYRP1,
+		IsYRP2:         id == ReplayMagicYRP2,
+		IsCompatStream: id == ReplayMagicYRP2,
+		Seed:           seed,
+		SeedV2:         seedV2,
+		StartLP:        8000,
+		StartHand:      5,
+		DrawCount:      1,
+		DuelFlags:      DUEL_MODE_MR5,
+		Timestamp:      time.Unix(int64(ts), 0),
 	}
 
-	// ParseNames (matching gframe/replay.cpp:192)
-	if flag&ReplayFlagSingleMode != 0 {
+	// ParseNames (matching gframe/replay.cpp:192; YRP2 uses classic YGOPro layout)
+	if id == ReplayMagicYRP2 {
+		playerCnt := 2
+		if flag&ReplayFlagTag != 0 {
+			playerCnt = 4
+		}
+		for i := 0; i < playerCnt; i++ {
+			if nm, ok := readName(); ok {
+				rf.Players = append(rf.Players, nm)
+			}
+		}
+	} else if flag&ReplayFlagSingleMode != 0 {
 		for i := 0; i < 2; i++ {
 			if nm, ok := readName(); ok {
 				rf.Players = append(rf.Players, nm)
@@ -397,7 +426,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 	}
 
 	// ParseParams (matching gframe/replay.cpp:220)
-	if id == ReplayMagicYRP1 {
+	if id == ReplayMagicYRP1 || id == ReplayMagicYRP2 {
 		if v, ok := readU32(); ok && v > 0 {
 			rf.StartLP = v
 		}
@@ -408,7 +437,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 			rf.DrawCount = v
 		}
 	}
-	if flag&ReplayFlag64BitDuelFlag != 0 {
+	if id != ReplayMagicYRP2 && flag&ReplayFlag64BitDuelFlag != 0 {
 		if v, ok := readU64(); ok && v != 0 {
 			rf.DuelFlags = v
 		}
@@ -418,7 +447,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 		}
 	}
 
-	if id == ReplayMagicYRP1 {
+	if id == ReplayMagicYRP1 || id == ReplayMagicYRP2 {
 		if flag&ReplayFlagSingleMode != 0 && pos+2 <= len(payload) {
 			slen := int(binary.LittleEndian.Uint16(payload[pos : pos+2]))
 			pos += 2
@@ -427,7 +456,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 			}
 		}
 		// ParseDecks (matching gframe/replay.cpp:237)
-		if flag&ReplayFlagSingleMode == 0 || flag&ReplayFlagHandTest != 0 {
+		if flag&ReplayFlagSingleMode == 0 || (id != ReplayMagicYRP2 && flag&ReplayFlagHandTest != 0) {
 			for i := 0; i < len(rf.Players); i++ {
 				var dk ReplayDeck
 				if mainCnt, ok := readU32(); ok && mainCnt <= 200 {
@@ -446,7 +475,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 				}
 				rf.Decks = append(rf.Decks, dk)
 			}
-			if flag&ReplayFlagNewReplay != 0 && flag&ReplayFlagHandTest == 0 {
+			if id != ReplayMagicYRP2 && flag&ReplayFlagNewReplay != 0 && flag&ReplayFlagHandTest == 0 {
 				if rules, ok := readU32(); ok && rules <= 256 {
 					pos += int(rules) * 4
 				}
@@ -478,8 +507,8 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 		data := append([]byte(nil), payload[pos:pos+pktLen]...)
 		pos += pktLen
 
-		// Embedded OLD_REPLAY_MODE (0xFE) container carries player decks for Export Decks!
-		if msg == 0xFE {
+		// Embedded OLD_REPLAY_MODE (0xFE) or EDOPro server YRP1/YRP2 footer (0xE7) carries player decks for Export Decks!
+		if msg == 0xFE || (msg == 0xE7 && len(data) >= 4 && (binary.LittleEndian.Uint32(data[:4]) == ReplayMagicYRP1 || binary.LittleEndian.Uint32(data[:4]) == ReplayMagicYRP2)) {
 			if sub, err := parseReplayBytes(path, data); err == nil && len(sub.Decks) > 0 {
 				rf.Decks = sub.Decks
 			}
@@ -737,7 +766,7 @@ func PruneAutoSavedReplays(root string, maxKeep int) int {
 		if !strings.HasPrefix(lower, AutoSaveReplayPrefix) {
 			continue
 		}
-		if !strings.HasSuffix(lower, ".yrpx") && !strings.HasSuffix(lower, ".yrp") && !strings.HasSuffix(lower, ".yrp3d") {
+		if !strings.HasSuffix(lower, ".yrpx") && !strings.HasSuffix(lower, ".yrp") && !strings.HasSuffix(lower, ".yrp2") && !strings.HasSuffix(lower, ".yrp3d") {
 			continue
 		}
 		full := filepath.Join(dir, name)

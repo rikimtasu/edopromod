@@ -175,7 +175,7 @@ func (dc *DuelController) renderPileModal() {
 							actions = st.ActionsForCard(card.Con, card.Loc, card.Seq)
 						}
 						isHidden := card.Code == 0 || (st != nil && !st.IsCardVisibleToLocal(card.Con, card.Loc, card.Seq, card.Pos))
-						bm := dc.App.Art.CardBack()
+						bm := dc.App.Art.CardBackForPlayer(card.Con)
 						cardName := dc.App.T("pile.facedown")
 						if !isHidden {
 							bm = dc.App.Art.Get(card.Code)

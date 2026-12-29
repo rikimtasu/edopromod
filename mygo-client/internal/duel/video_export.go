@@ -405,13 +405,8 @@ func ExportReplayToVideo(ctx context.Context, root string, db *data.CardDB, opts
 	if err != nil {
 		return "", fmt.Errorf("load replay: %w", err)
 	}
-	if rf.IsYRP1 && len(rf.Packets) == 0 && len(rf.Decks) >= 2 {
-		pkts, turns, simErr := simulateYRP1(root, db, rf)
-		if simErr != nil {
-			return "", fmt.Errorf("simulate legacy .yrp replay: %w", simErr)
-		}
-		rf.Packets = pkts
-		rf.TurnCount = turns
+	if err := rf.EnsureSimulatedPackets(root, db); err != nil {
+		return "", fmt.Errorf("simulate legacy replay: %w", err)
 	}
 	if len(rf.Packets) == 0 {
 		return "", fmt.Errorf("replay contains no playable duel packets")

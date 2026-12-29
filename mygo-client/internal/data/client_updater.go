@@ -20,7 +20,7 @@ import (
 
 const (
 	DefaultClientReleaseAPI = "https://api.github.com/repos/rikimtasu/edopromod/releases/latest"
-	ClientVersion           = "v0.1.34"
+	ClientVersion           = "v0.1.35"
 	maxClientUpdateBytes    = int64(1024 * 1024 * 1024)
 )
 
@@ -502,6 +502,7 @@ try {
 		return false, err
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath, "-Target", exe, "-Root", root, "-Marker", marker, "-Pending", pendingRoot, "-WaitPid", fmt.Sprint(os.Getpid()))
+	ConfigureHiddenCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(scriptPath)
 		return false, err

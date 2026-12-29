@@ -249,7 +249,7 @@ func (fx *DuelFX) paintCenterCard(p *ui.Painter, r ui.Rect, st *duel.DuelState, 
 		if it.ev.Kind == duel.VisualFlipSummon && t < 0.18 {
 			flip := float32(math.Cos(math.Pi * float64(t/0.18)))
 			if flip > 0 {
-				bm = fx.art.CardBack()
+				bm = fx.art.CardBackForPlayer(it.ev.ToCon)
 			}
 			w *= max32(0.035, float32(math.Abs(float64(flip))))
 		}

@@ -448,3 +448,118 @@ func TestOnlineCoreSelectorOverrideAndStartupLazyDB(t *testing.T) {
 		t.Fatal("applyLoadedDB unexpectedly loaded YGOProDB synchronously for SrvPro preset rooms")
 	}
 }
+
+func TestSoloTowerAndQuickMatchBlockRushVsStandardOCGTCG(t *testing.T) {
+	root := t.TempDir()
+	if _, err := data.EnsureRushStarterDecks(root); err != nil {
+		t.Fatal(err)
+	}
+	ocgMain := make([]uint32, 40)
+	for i := range ocgMain {
+		ocgMain[i] = 89631139
+	}
+	ocgDeck := &data.Deck{
+		Name: "BlueEyes",
+		Path: filepath.Join(data.DeckDir(root), "BlueEyes.ydk"),
+		Main: ocgMain,
+	}
+	if err := data.SaveDeck(ocgDeck); err != nil {
+		t.Fatal(err)
+	}
+
+	a := NewApp(root, nil)
+	a.Art.SetAllowNetwork(false)
+	launched := 0
+	a.OnLaunchDuel = func(DuelLaunchConfig) { launched++ }
+
+	// 1. Rush player deck cannot start an OCG Solo Duel.
+	a.SoloFormat.Set("ocg")
+	a.SoloPlayerDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+	a.SoloBotMode.Set("Deck File")
+	a.SoloBotDeck.Set("BlueEyes")
+	a.startSoloDuel()
+	if launched != 0 || a.SoloStatus.Get() == "" {
+		t.Fatalf("expected Rush vs OCG Solo Duel to be blocked (launched=%d status=%q)", launched, a.SoloStatus.Get())
+	}
+
+	// 2. OCG player deck cannot fight a Rush opponent deck in OCG Solo Duel.
+	a.SoloPlayerDeck.Set("BlueEyes")
+	a.SoloBotDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+	a.startSoloDuel()
+	if launched != 0 || a.SoloStatus.Get() == "" {
+		t.Fatalf("expected OCG vs Rush Solo Duel to be blocked (launched=%d status=%q)", launched, a.SoloStatus.Get())
+	}
+
+	// 3. Rush format rejects an OCG opponent deck file or OCG Meta Rival.
+	a.SoloFormat.Set("rush")
+	a.SoloPlayerDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+	a.SoloBotMode.Set("Deck File")
+	a.SoloBotDeck.Set("BlueEyes")
+	a.startSoloDuel()
+	if launched != 0 || a.SoloStatus.Get() == "" {
+		t.Fatalf("expected Rush format vs OCG Deck File to be blocked (launched=%d status=%q)", launched, a.SoloStatus.Get())
+	}
+	a.SoloBotMode.Set("Meta Rival")
+	a.SoloMetaRival.Set("Blue-Eyes (Auto-Build)")
+	a.startSoloDuel()
+	if launched != 0 || a.SoloStatus.Get() == "" {
+		t.Fatalf("expected Rush format vs OCG Meta Rival to be blocked (launched=%d status=%q)", launched, a.SoloStatus.Get())
+	}
+
+	// 4. Random opponent pool strictly separates Rush and OCG decks.
+	a.SoloFormat.Set("rush")
+	for i := 0; i < 15; i++ {
+		p, arch, _, inline := a.pickRandomSoloOpponent()
+		if arch != "" {
+			t.Fatalf("Rush Random rolled OCG archetype %q", arch)
+		}
+		d := inline
+		if d == nil && p != "" {
+			d, _ = data.LoadDeck(p)
+		}
+		if d == nil || !data.IsRushDeck(d, nil) {
+			t.Fatalf("Rush Random rolled non-Rush deck: path=%q deck=%+v", p, d)
+		}
+	}
+	a.SoloFormat.Set("ocg")
+	for i := 0; i < 25; i++ {
+		p, _, _, inline := a.pickRandomSoloOpponent()
+		if inline != nil && data.HasRushCards(inline, nil) {
+			t.Fatal("OCG Random rolled Rush inline deck")
+		}
+		if p != "" {
+			if d, err := data.LoadDeck(p); err == nil && data.HasRushCards(d, nil) {
+				t.Fatalf("OCG Random rolled Rush deck %q", p)
+			}
+		}
+	}
+
+	// 5. Rush deck cannot enter OCG/TCG PvE Tower or Quick Match.
+	a.SoloPlayerDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+	a.SoloFormat.Set("rush")
+	a.launchPvETowerFloor(data.DefaultPvETowerFloors()[0])
+	if launched != 0 {
+		t.Fatal("expected Rush deck to be blocked from PvE Tower")
+	}
+
+	rushDeck, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "[Rush Starter] Sevens Road Spellcasters.ydk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.CurrentDeck.Set(rushDeck)
+	a.QuickMatchFormat.Set(data.MatchFormatOCG)
+	a.startQuickMatch(nil)
+	if a.QuickMatchSearching.Get() {
+		t.Fatal("expected Rush deck to be blocked from OCG Quick Match")
+	}
+
+	// 6. Valid Rush vs Rush Solo Duel launches cleanly.
+	a.SoloFormat.Set("rush")
+	a.SoloPlayerDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+	a.SoloBotMode.Set("Deck File")
+	a.SoloBotDeck.Set("[Rush Starter] Dragias Dragons")
+	a.startSoloDuel()
+	if launched != 1 {
+		t.Fatalf("expected valid Rush vs Rush duel to launch, launched=%d status=%q", launched, a.SoloStatus.Get())
+	}
+}

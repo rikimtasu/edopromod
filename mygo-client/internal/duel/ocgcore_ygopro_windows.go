@@ -386,6 +386,21 @@ func (y *YGOProCore) NewDuel(root string, db *data.CardDB, startLP uint32, onLog
 
 // NewDuelWithOptions creates a Fluorohydride ygopro-core duel with custom options and player parameters.
 func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options uint32, startLP, startHand, drawCount uint32, onLog func(string)) (*YGOProDuel, error) {
+	var seeds [ygoSeedCount]uint32
+	var rb [ygoSeedCount * 4]byte
+	_, _ = rand.Read(rb[:])
+	for i := 0; i < ygoSeedCount; i++ {
+		seeds[i] = binary.LittleEndian.Uint32(rb[i*4:])
+		if seeds[i] == 0 {
+			seeds[i] = uint32(i + 1337)
+		}
+	}
+	return y.NewDuelWithSeeds(root, db, seeds, options, startLP, startHand, drawCount, onLog)
+}
+
+// NewDuelWithSeeds creates a Fluorohydride ygopro-core duel using an explicit 8-word MT19937 seed sequence
+// (required for deterministic YRP2 replay playback).
+func (y *YGOProCore) NewDuelWithSeeds(root string, db *data.CardDB, seeds [ygoSeedCount]uint32, options uint32, startLP, startHand, drawCount uint32, onLog func(string)) (*YGOProDuel, error) {
 	dirs := resolveYGOProScriptDirs(root)
 	if len(dirs) == 0 {
 		return nil, fmt.Errorf("missing Fluorohydride scripts under profiles/ygopro/script")
@@ -405,16 +420,6 @@ func (y *YGOProCore) NewDuelWithOptions(root string, db *data.CardDB, options ui
 		scriptDirs:     dirs,
 		virtualScripts: map[string][]byte{},
 		onLog:          onLog,
-	}
-
-	var seeds [ygoSeedCount]uint32
-	var rb [ygoSeedCount * 4]byte
-	_, _ = rand.Read(rb[:])
-	for i := 0; i < ygoSeedCount; i++ {
-		seeds[i] = binary.LittleEndian.Uint32(rb[i*4:])
-		if seeds[i] == 0 {
-			seeds[i] = uint32(i + 1337)
-		}
 	}
 
 	ygoCallMu.Lock()

@@ -3,6 +3,8 @@ package duel
 import (
 	"encoding/binary"
 	"testing"
+
+	"edopromod/mygo-client/internal/data"
 )
 
 func TestSplitYGOProMessagesMultiPacketBurst(t *testing.T) {
@@ -105,5 +107,73 @@ func TestMsgStartResetsStaleBo3Fields(t *testing.T) {
 	}
 	if st.HintBanner != "" || st.LastPrompt.Kind != PromptNone {
 		t.Fatalf("stale hint/prompt survived MsgStart: hint=%q lastPrompt=%v", st.HintBanner, st.LastPrompt.Kind)
+	}
+}
+
+func TestDuplicateMsgAttackSuppressesSecondAttackSFXAndMsgStartResumesBGM(t *testing.T) {
+	st := NewDuelState(nil, "AttackSFX", "P1", "P2", 8000)
+	var sfxs []string
+	var bgms []string
+	st.OnAudio = func(sfx, bgmHint string) {
+		if sfx != "" {
+			sfxs = append(sfxs, sfx)
+		}
+		if bgmHint != "" {
+			bgms = append(bgms, bgmHint)
+		}
+	}
+
+	// MsgStart should emit duel BGM hint so Bo3 Game 2/3 & rematches resume music after win/lose.
+	st.ApplyMessage(MsgStart, startPayload(0, true, 5, 8000, 40, 15, 40, 15), true)
+	if len(bgms) == 0 || bgms[len(bgms)-1] != "duel" {
+		t.Fatalf("expected MsgStart to emit duel BGM hint, got %v", bgms)
+	}
+
+	st.MZone[0][0] = &FieldCard{Code: 89631139, Con: 0, Loc: LocMZone, Seq: 0, Pos: PosFaceUpAttack, ATK: 3000}
+	st.MZone[1][0] = &FieldCard{Code: 46986414, Con: 1, Loc: LocMZone, Seq: 0, Pos: PosFaceUpAttack, ATK: 2500}
+
+	// Compat MsgAttack: [attCon, attLoc, attSeq, 0, defCon, defLoc, defSeq, 0]
+	atkPkt := []byte{0, byte(LocMZone), 0, 0, 1, byte(LocMZone), 0, 0}
+	st.ApplyMessage(MsgAttack, atkPkt, true)
+	// Duplicate MsgAttack for the same unresolved attack (e.g. Duel.CalculateDamage / replay re-emit)
+	// must NOT trigger a second attack SFX.
+	st.ApplyMessage(MsgAttack, atkPkt, true)
+	if len(sfxs) != 1 || sfxs[0] != "attack" {
+		t.Fatalf("expected exactly 1 attack SFX for duplicate MsgAttack, got %v", sfxs)
+	}
+
+	// After MsgBattle finishes the first attack, a second attack by the same monster plays SFX again.
+	battlePkt := make([]byte, 26)
+	battlePkt[0], battlePkt[1], battlePkt[2] = 0, byte(LocMZone), 0
+	battlePkt[13], battlePkt[14], battlePkt[15] = 1, byte(LocMZone), 0
+	st.ApplyMessage(MsgBattle, battlePkt, true)
+	directPkt := []byte{0, byte(LocMZone), 0, 0, 0, 0, 0, 0}
+	st.ApplyMessage(MsgAttack, directPkt, true)
+	if len(sfxs) != 2 || sfxs[1] != "directattack" {
+		t.Fatalf("expected second attack after MsgBattle to emit directattack SFX, got %v", sfxs)
+	}
+}
+
+func TestSoloSessionRejectsRushVsOCGTCG(t *testing.T) {
+	rushDeck := &data.Deck{Name: "Rush", Main: data.RushStarterDecks()[0].Main}
+	stdMain := make([]uint32, 40)
+	for i := range stdMain {
+		stdMain[i] = 89631139
+	}
+	ocgDeck := &data.Deck{Name: "Blue-Eyes", Main: stdMain}
+
+	if _, err := StartLocalSoloWithOptions(t.TempDir(), nil, nil, SoloOptions{
+		PlayerDeck: rushDeck,
+		BotDeck:    ocgDeck,
+		Format:     "ocg",
+	}, nil); err == nil {
+		t.Fatal("expected StartLocalSoloWithOptions to reject Rush player deck in OCG format")
+	}
+	if _, err := StartLocalSoloWithOptions(t.TempDir(), nil, nil, SoloOptions{
+		PlayerDeck: ocgDeck,
+		BotDeck:    rushDeck,
+		Format:     "rush",
+	}, nil); err == nil {
+		t.Fatal("expected StartLocalSoloWithOptions to reject OCG player deck in Rush format")
 	}
 }

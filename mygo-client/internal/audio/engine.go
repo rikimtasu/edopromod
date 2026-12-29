@@ -187,9 +187,9 @@ type Engine struct {
 
 const (
 	// Hardware audio buffer duration and per-player ring buffer size tuned for
-	// low-latency SFX (~45ms total) without underruns on Windows WASAPI/WinMM.
-	hardwareBufferDuration = 25 * time.Millisecond
-	playerBufferBytes      = 4096 // 1024 stereo int16 frames (~23.2ms at 44.1kHz)
+	// low-latency SFX without underrun dropouts on Windows WinMM/WASAPI.
+	hardwareBufferDuration = 40 * time.Millisecond
+	playerBufferBytes      = 8192 // 2048 stereo int16 frames (~46.4ms at 44.1kHz)
 )
 
 // NewEngine creates and starts the pure-Go audio engine rooted at EDOProMod's runtime directory.
@@ -1071,17 +1071,32 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	if e == nil || path == "" {
 		return
 	}
+	cleanTarget := filepath.Clean(path)
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
 		return
 	}
-	loop := e.custom.JukeboxMode != JukeboxShuffle
-	if (cat == BGMWin || cat == BGMLose) && e.custom.JukeboxMode == JukeboxAuto {
-		loop = false
+	loop := e.shouldLoopBGMLocked(cat)
+	hasActive := e.bgmStream != nil || len(e.bgmSamples) >= 2 || e.bgmStreaming
+	if strings.EqualFold(cleanTarget, e.currentTrack) && hasActive {
+		e.currentCat = cat
+		e.bgmLoop = loop
+		e.paused = false
+		var saveCfg *CustomAudioConfig
+		if (e.custom.JukeboxMode == JukeboxLock || e.custom.JukeboxMode == JukeboxLoopOne) && !strings.EqualFold(e.custom.LockedTrack, e.currentTrack) {
+			e.custom.LockedTrack = e.currentTrack
+			cp := e.custom.Clone()
+			saveCfg = &cp
+		}
+		e.mu.Unlock()
+		if saveCfg != nil {
+			_ = saveCustomConfig(e.root, *saveCfg)
+		}
+		return
 	}
 	e.currentCat = cat
-	e.currentTrack = filepath.Clean(path)
+	e.currentTrack = cleanTarget
 	e.paused = false
 	var saveCfg *CustomAudioConfig
 	if (e.custom.JukeboxMode == JukeboxLock || e.custom.JukeboxMode == JukeboxLoopOne) && !strings.EqualFold(e.custom.LockedTrack, e.currentTrack) {
@@ -1106,14 +1121,11 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 		return
 	}
 	target := e.currentTrack
-	e.closeBGMStreamLocked()
+	// Keep the currently playing BGM stream alive until the replacement stream is opened
+	// and primed with its first chunk so track transitions never drop into silence.
 	e.bgmGen++
 	gen := e.bgmGen
-	e.bgmSamples = nil
-	e.bgmPos = 0
-	e.bgmLoop = loop
 	e.bgmStreaming = true
-	e.setBGMFadeLocked(TargetSampleRate / 12)
 	e.mu.Unlock()
 	if saveCfg != nil {
 		_ = saveCustomConfig(e.root, *saveCfg)
@@ -1125,6 +1137,9 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 			e.mu.Lock()
 			if e.bgmGen == gen {
 				e.bgmStreaming = false
+				if e.bgmStream == nil && len(e.bgmSamples) == 0 {
+					e.currentTrack = ""
+				}
 			}
 			e.mu.Unlock()
 			return
@@ -1140,12 +1155,17 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 			_ = st.Close()
 			return
 		}
+		e.closeBGMStreamLocked()
+		e.bgmSamples = nil
+		e.bgmPos = 0
 		e.bgmStream = st
 		e.bgmStreamBuf = bufCopy
 		e.bgmStreamPos = 0
 		e.bgmTotalFrames = st.TotalFrames()
 		e.bgmPlayedFrames = 0
+		e.bgmLoop = e.shouldLoopBGMLocked(cat)
 		e.bgmStreaming = false
+		e.setBGMFadeLocked(TargetSampleRate / 12)
 		e.mu.Unlock()
 	}
 
@@ -1154,6 +1174,53 @@ func (e *Engine) PlayTrack(path string, cat BGMCategory) {
 	} else {
 		go openStream()
 	}
+}
+
+func (e *Engine) shouldLoopBGMLocked(cat BGMCategory) bool {
+	loop := e.custom.JukeboxMode != JukeboxShuffle
+	if (cat == BGMWin || cat == BGMLose) && e.custom.JukeboxMode == JukeboxAuto {
+		loop = false
+	}
+	return loop
+}
+
+func (e *Engine) reopenLoopingStream(target string, cat BGMCategory, gen uint64) {
+	if target == "" {
+		return
+	}
+	st, err := openBGMStream(target)
+	if err != nil {
+		e.mu.Lock()
+		if e.bgmGen == gen {
+			e.bgmStreaming = false
+			if e.bgmStream == nil && len(e.bgmSamples) == 0 {
+				e.currentTrack = ""
+			}
+		}
+		e.mu.Unlock()
+		return
+	}
+	firstChunk, _, _ := st.ReadChunk(defaultStreamChunkSamps)
+	var bufCopy []int16
+	if len(firstChunk) > 0 {
+		bufCopy = append([]int16(nil), firstChunk...)
+	}
+	e.mu.Lock()
+	if e.closed || e.bgmGen != gen {
+		e.mu.Unlock()
+		_ = st.Close()
+		return
+	}
+	e.closeBGMStreamLocked()
+	e.bgmStream = st
+	e.bgmStreamBuf = bufCopy
+	e.bgmStreamPos = 0
+	e.bgmTotalFrames = st.TotalFrames()
+	e.bgmPlayedFrames = 0
+	e.bgmLoop = e.shouldLoopBGMLocked(cat)
+	e.bgmStreaming = false
+	e.setBGMFadeLocked(TargetSampleRate / 30)
+	e.mu.Unlock()
 }
 
 // PlayNextTrack advances to the next track in the Jukebox library (or random in Shuffle mode).
@@ -1238,26 +1305,19 @@ func (e *Engine) PlaySFX(name string) {
 		e.mu.Unlock()
 		return
 	}
-	// Coalesce identical rapid-fire SFX bursts (e.g. Dark Hole destroying 5 monsters on the same tick)
-	// within 45ms so identical waveforms don't phase-stack into distortion.
-	if !e.headless {
-		now := time.Now()
-		if prev, ok := e.lastSFXAt[key]; ok && now.Sub(prev) < 45*time.Millisecond {
-			e.mu.Unlock()
-			return
-		}
-		e.lastSFXAt[key] = now
-	}
 	origKey := key
 	// Resolve granular Master Duel-style SFX keys through fallback chain when not installed.
 	resolveKey := key
+	var cachedPCM []int16
+	var isCached bool
 	var path string
 	var found bool
 	for depth := 0; depth < 4; depth++ {
 		if pcm, ok := e.sfxCache[resolveKey]; ok {
-			e.enqueueVoiceLocked(pcm, origKey)
-			e.mu.Unlock()
-			return
+			cachedPCM = pcm
+			isCached = true
+			found = true
+			break
 		}
 		if p, ok := e.sfxFiles[resolveKey]; ok {
 			path = p
@@ -1270,7 +1330,37 @@ func (e *Engine) PlaySFX(name string) {
 		}
 		resolveKey = next
 	}
-	if !found || e.sfxLoading[resolveKey] {
+	if !found {
+		e.mu.Unlock()
+		return
+	}
+	// Coalesce identical rapid-fire SFX bursts on both the requested and resolved keys
+	// so aliased events (e.g. directattack -> attack) or duplicate triggers never double-play.
+	if !e.headless {
+		window := 45 * time.Millisecond
+		if origKey == SFXAttack || origKey == SFXDirectAttack || resolveKey == SFXAttack {
+			window = 180 * time.Millisecond
+		}
+		now := time.Now()
+		if prev, ok := e.lastSFXAt[resolveKey]; ok && now.Sub(prev) < window {
+			e.mu.Unlock()
+			return
+		}
+		if origKey != resolveKey {
+			if prev, ok := e.lastSFXAt[origKey]; ok && now.Sub(prev) < window {
+				e.mu.Unlock()
+				return
+			}
+		}
+		e.lastSFXAt[resolveKey] = now
+		e.lastSFXAt[origKey] = now
+	}
+	if isCached {
+		e.enqueueVoiceLocked(cachedPCM, origKey)
+		e.mu.Unlock()
+		return
+	}
+	if e.sfxLoading[resolveKey] {
 		e.mu.Unlock()
 		return
 	}
@@ -1343,7 +1433,8 @@ func (e *Engine) PlayBGM(cat BGMCategory) {
 			return
 		}
 	}
-	if cat == e.currentCat && e.currentTrack != "" {
+	hasActive := e.bgmStream != nil || len(e.bgmSamples) >= 2 || e.bgmStreaming
+	if cat == e.currentCat && e.currentTrack != "" && hasActive {
 		e.mu.Unlock()
 		return
 	}
@@ -1367,8 +1458,25 @@ func (e *Engine) PlayBGM(cat BGMCategory) {
 	}
 	if chosen == "" {
 		files := e.bgmFiles[cat]
+		isDuelFamily := e.currentCat == BGMDuel || e.currentCat == BGMAdvantage || e.currentCat == BGMDisadvantage
 		if len(files) == 0 && (cat == BGMAdvantage || cat == BGMDisadvantage) {
+			// No dedicated advantage/disadvantage tracks installed: keep the active duel BGM
+			// playing uninterrupted instead of restarting or dropping into silence.
+			if hasActive && isDuelFamily && e.currentTrack != "" {
+				e.currentCat = cat
+				e.mu.Unlock()
+				return
+			}
 			files = e.bgmFiles[BGMDuel]
+		}
+		if cat == BGMDuel && hasActive && (e.currentCat == BGMAdvantage || e.currentCat == BGMDisadvantage) && e.currentTrack != "" {
+			for _, f := range files {
+				if strings.EqualFold(filepath.Clean(f), e.currentTrack) {
+					e.currentCat = cat
+					e.mu.Unlock()
+					return
+				}
+			}
 		}
 		if len(files) == 0 {
 			e.currentCat = cat
@@ -1408,6 +1516,9 @@ func (e *Engine) MixPCM(dst []byte) int {
 	}
 
 	var triggerNext bool
+	var reopenPath string
+	var reopenCat BGMCategory
+	var reopenGen uint64
 	e.mu.Lock()
 
 	hasBGM := e.enableMusic && !e.paused && (e.bgmStream != nil || len(e.bgmSamples) >= 2)
@@ -1447,19 +1558,29 @@ func (e *Engine) MixPCM(dst []byte) int {
 					e.bgmStreamBuf = chunk
 					e.bgmStreamPos = 0
 				} else if eof || err != nil {
-					if e.bgmLoop && err == nil {
-						if _, sErr := e.bgmStream.SeekFraction(0); sErr == nil {
-							e.bgmPlayedFrames = 0
-							e.setBGMFadeLocked(TargetSampleRate / 30) // subtle 33ms anti-click on loop wrap
-							chunk, _, _ = e.bgmStream.ReadChunk(defaultStreamChunkSamps)
-							if len(chunk) >= 2 {
-								e.bgmStreamBuf = chunk
-								e.bgmStreamPos = 0
-							} else {
-								e.closeBGMStreamLocked()
+					if e.bgmLoop && (err == nil || e.bgmPlayedFrames > 0) {
+						looped := false
+						if err == nil {
+							if _, sErr := e.bgmStream.SeekFraction(0); sErr == nil {
+								e.bgmPlayedFrames = 0
+								e.setBGMFadeLocked(TargetSampleRate / 30) // subtle 33ms anti-click on loop wrap
+								chunk, _, _ = e.bgmStream.ReadChunk(defaultStreamChunkSamps)
+								if len(chunk) >= 2 {
+									e.bgmStreamBuf = chunk
+									e.bgmStreamPos = 0
+									looped = true
+								}
 							}
-						} else {
+						}
+						if !looped {
+							// Recover cleanly by reopening the track instead of letting BGM die into silence.
 							e.closeBGMStreamLocked()
+							if e.currentTrack != "" && !e.bgmStreaming {
+								reopenPath = e.currentTrack
+								reopenCat = e.currentCat
+								reopenGen = e.bgmGen
+								e.bgmStreaming = true
+							}
 						}
 					} else {
 						e.closeBGMStreamLocked()
@@ -1595,7 +1716,13 @@ func (e *Engine) MixPCM(dst []byte) int {
 	}
 	e.mu.Unlock()
 
-	if triggerNext && !e.headless {
+	if reopenPath != "" {
+		if e.headless {
+			e.reopenLoopingStream(reopenPath, reopenCat, reopenGen)
+		} else {
+			go e.reopenLoopingStream(reopenPath, reopenCat, reopenGen)
+		}
+	} else if triggerNext && !e.headless {
 		go e.PlayNextTrack()
 	}
 

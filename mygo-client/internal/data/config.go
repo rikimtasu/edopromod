@@ -52,6 +52,7 @@ type SystemConfig struct {
 	DisplayResolution   string
 	CustomBG            string
 	CustomCover         string
+	CustomCoverP2       string
 	CustomPlaymat       string
 	CustomPlaymatP2     string
 	DisableAutoPlaymat  bool
@@ -63,6 +64,7 @@ type SystemConfig struct {
 	FilterBotsByMR     bool
 	UIScale            int
 	HideHandsInReplays bool
+	HideNamesInReplays bool
 	IgnoreDeckLimits   bool
 	NoCheckUpdates     bool
 	ConfirmClearDeck   bool
@@ -172,7 +174,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		OBSOverlayPort:        47321,
 		StreamingMode:         false,
 		SuppressHeavyFX:       false,
-		DistinctExtraSleeve:   true,
+		DistinctExtraSleeve:   false,
 		BossCardCode:          0,
 		keyToLineIdx:          make(map[string]int),
 	}
@@ -302,6 +304,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.CustomBG = v
 		case "custom_cover":
 			cfg.CustomCover = v
+		case "custom_cover_p2":
+			cfg.CustomCoverP2 = v
 		case "custom_playmat":
 			cfg.CustomPlaymat = v
 		case "custom_playmat_p2":
@@ -324,6 +328,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			}
 		case "hide_hands_in_replays":
 			cfg.HideHandsInReplays = v != "0"
+		case "hide_names_in_replays":
+			cfg.HideNamesInReplays = v != "0"
 		case "ignore_deck_limits":
 			cfg.IgnoreDeckLimits = v != "0"
 		case "no_check_updates":
@@ -476,6 +482,7 @@ func (c *SystemConfig) Save() error {
 	set("display_resolution", c.DisplayResolution)
 	set("custom_bg", c.CustomBG)
 	set("custom_cover", c.CustomCover)
+	set("custom_cover_p2", c.CustomCoverP2)
 	set("custom_playmat", c.CustomPlaymat)
 	set("custom_playmat_p2", c.CustomPlaymatP2)
 	set("disable_auto_playmat", b2s(c.DisableAutoPlaymat))
@@ -486,6 +493,7 @@ func (c *SystemConfig) Save() error {
 	set("filter_bots_by_mr", b2s(c.FilterBotsByMR))
 	set("ui_scale", strconv.Itoa(c.UIScale))
 	set("hide_hands_in_replays", b2s(c.HideHandsInReplays))
+	set("hide_names_in_replays", b2s(c.HideNamesInReplays))
 	set("ignore_deck_limits", b2s(c.IgnoreDeckLimits))
 	set("no_check_updates", b2s(c.NoCheckUpdates))
 	set("confirm_clear_deck", b2s(c.ConfirmClearDeck))
@@ -559,15 +567,29 @@ func FormatPasscodeList(codes []uint32) string {
 const (
 	StreamingLocalAlias    = "Playmaker"
 	StreamingOpponentAlias = "Challenger"
+	ReplayPlayer1Alias     = "Player 1"
+	ReplayPlayer2Alias     = "Player 2"
 )
 
 // DisplayPlayerName returns a lore-friendly generic alias when StreamingMode is enabled.
 func DisplayPlayerName(realName string, isOpponent, streamingMode bool) string {
+	return DisplayReplayPlayerName(realName, isOpponent, streamingMode, false)
+}
+
+// DisplayReplayPlayerName masks player names when StreamingMode is enabled or when
+// HideNamesInReplays is enabled during replay viewing.
+func DisplayReplayPlayerName(realName string, isOpponent, streamingMode, hideReplayNames bool) string {
 	if streamingMode {
 		if isOpponent {
 			return StreamingOpponentAlias
 		}
 		return StreamingLocalAlias
+	}
+	if hideReplayNames {
+		if isOpponent {
+			return ReplayPlayer2Alias
+		}
+		return ReplayPlayer1Alias
 	}
 	return realName
 }

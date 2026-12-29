@@ -151,6 +151,7 @@ func (r *Runner) ListMergedArchetypes(db *data.CardDB, format string) []string {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		cmd := exec.CommandContext(ctx, deckOptExe, args...)
 		cmd.Dir = r.Root
+		data.ConfigureHiddenCmd(cmd)
 		raw, err := cmd.CombinedOutput()
 		cancel()
 		if err == nil {
@@ -240,6 +241,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 				"-out", tmpOut,
 			)
 			idxCmd.Dir = r.Root
+			data.ConfigureHiddenCmd(idxCmd)
 			if out, err := idxCmd.CombinedOutput(); err != nil {
 				r.indexMu.Unlock()
 				return Result{Report: fmt.Sprintf("Failed building %s: %v\n%s", filepath.Base(idxPath), err, out)}
@@ -345,6 +347,7 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 
 	cmd := exec.CommandContext(ctx, deckOptExe, args...)
 	cmd.Dir = r.Root
+	data.ConfigureHiddenCmd(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

@@ -38,7 +38,7 @@ func TestReplayFolderPlayback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			if s.ReplayFile.IsYRP1 {
+			if s.ReplayFile.IsYRP1 || s.ReplayFile.IsYRP2 {
 				counts := map[uint8]int{}
 				for _, p := range s.ReplayFile.Packets {
 					counts[p.Type]++

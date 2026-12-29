@@ -151,7 +151,11 @@ func (dc *DuelController) renderLogEntry(ev duel.LogEntry) {
 				if ev.Kind == duel.LogMove || ev.Kind == duel.LogSystem {
 					txtCol = theme.InkSecondary
 				}
-				text := cleanLogText(ev.Text)
+				var logSt *duel.DuelState
+				if dc.Session != nil {
+					logSt = dc.Session.State
+				}
+				text := dc.redactLogPlayerNames(cleanLogText(ev.Text), logSt)
 				if ev.Target != nil {
 					text = ev.Target.AttackerName
 				}
@@ -256,6 +260,23 @@ func isNoisyInternalLog(e duel.LogEntry) bool {
 		return true
 	}
 	return false
+}
+
+func (dc *DuelController) redactLogPlayerNames(text string, st *duel.DuelState) string {
+	if dc == nil || dc.App == nil || st == nil || text == "" {
+		return text
+	}
+	for idx, isOpp := range []bool{false, true} {
+		realName := strings.TrimSpace(st.PlayerNames[idx])
+		if realName == "" {
+			continue
+		}
+		shown := dc.App.DisplayPlayerName(realName, isOpp)
+		if shown != realName {
+			text = strings.ReplaceAll(text, realName, shown)
+		}
+	}
+	return text
 }
 
 func cleanLogText(text string) string {

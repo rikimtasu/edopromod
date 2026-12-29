@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // CardRole classifies a Main Deck card into a competitive deckbuilding bucket
@@ -197,9 +199,57 @@ func DeckRolesPath(root string) string {
 	return filepath.Join(root, "config", "deck_roles.json")
 }
 
-// LoadAllDeckRoles loads all saved per-deck card role overrides from disk.
+type deckRolesCacheEntry struct {
+	modTime time.Time
+	size    int64
+	exists  bool
+	data    map[string]map[uint32]CardRole
+}
+
+var (
+	deckRolesCacheMu sync.RWMutex
+	deckRolesCache   = map[string]deckRolesCacheEntry{}
+)
+
+func cloneAllDeckRoles(src map[string]map[uint32]CardRole) map[string]map[uint32]CardRole {
+	out := make(map[string]map[uint32]CardRole, len(src))
+	for k, m := range src {
+		cp := make(map[uint32]CardRole, len(m))
+		for cid, role := range m {
+			cp[cid] = role
+		}
+		out[k] = cp
+	}
+	return out
+}
+
+// LoadAllDeckRoles loads all saved per-deck card role overrides from disk (with stat-validated caching).
 func LoadAllDeckRoles(root string) map[string]map[uint32]CardRole {
-	raw, err := os.ReadFile(DeckRolesPath(root))
+	path := DeckRolesPath(root)
+	info, statErr := os.Stat(path)
+	exists := statErr == nil
+	var modTime time.Time
+	var size int64
+	if exists {
+		modTime = info.ModTime()
+		size = info.Size()
+	}
+
+	deckRolesCacheMu.RLock()
+	if ent, ok := deckRolesCache[path]; ok && ent.exists == exists && (!exists || (ent.size == size && ent.modTime.Equal(modTime))) {
+		cp := cloneAllDeckRoles(ent.data)
+		deckRolesCacheMu.RUnlock()
+		return cp
+	}
+	deckRolesCacheMu.RUnlock()
+
+	if !exists || size == 0 {
+		deckRolesCacheMu.Lock()
+		deckRolesCache[path] = deckRolesCacheEntry{exists: exists, modTime: modTime, size: size, data: map[string]map[uint32]CardRole{}}
+		deckRolesCacheMu.Unlock()
+		return map[string]map[uint32]CardRole{}
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 {
 		return map[string]map[uint32]CardRole{}
 	}
@@ -207,6 +257,9 @@ func LoadAllDeckRoles(root string) map[string]map[uint32]CardRole {
 	if err := json.Unmarshal(raw, &all); err != nil || all == nil {
 		return map[string]map[uint32]CardRole{}
 	}
+	deckRolesCacheMu.Lock()
+	deckRolesCache[path] = deckRolesCacheEntry{exists: true, modTime: modTime, size: size, data: cloneAllDeckRoles(all)}
+	deckRolesCacheMu.Unlock()
 	return all
 }
 
@@ -245,7 +298,13 @@ func SaveDeckRoles(root, deckName string, roles map[uint32]CardRole) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, raw, 0o644)
+	if err := writeFileAtomic(path, raw, 0o644); err != nil {
+		return err
+	}
+	deckRolesCacheMu.Lock()
+	delete(deckRolesCache, path)
+	deckRolesCacheMu.Unlock()
+	return nil
 }
 
 // DeckRoleSummary aggregates copy counts across a Main Deck for the Deck Studio Ratio Strip.

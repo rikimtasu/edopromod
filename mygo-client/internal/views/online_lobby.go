@@ -402,6 +402,14 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								ui.Button(dc.App.T("common.use")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
 									nm := dc.LobbyDeckName.Get()
 									if d, err := data.LoadDeck(filepath.Join(data.DeckDir(dc.App.Root), nm+".ydk")); err == nil {
+										roomFmt := "ocg"
+										if st.IsRushDuel() {
+											roomFmt = "rush"
+										}
+										if vErr := data.ValidateDeckFormatMatch("Player", d, dc.App.GetDB(), roomFmt); vErr != nil {
+											dc.App.ShowToast(vErr.Error())
+											return
+										}
 										sess.LobbyUpdateDeck(d)
 										dc.App.ShowToast(dc.App.Tf("lobby.toast_sent_deck", nm))
 									}
@@ -425,7 +433,19 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								if selfReady {
 									ui.Button(dc.App.T("lobby.btn_not_ready")).OnClick(func() { sess.LobbySetReady(false) })
 								} else {
-									ui.PrimaryButton(dc.App.T("lobby.btn_ready")).OnClick(func() { sess.LobbySetReady(true) })
+									ui.PrimaryButton(dc.App.T("lobby.btn_ready")).OnClick(func() {
+										if sess.ActiveDeck != nil {
+											roomFmt := "ocg"
+											if st.IsRushDuel() {
+												roomFmt = "rush"
+											}
+											if vErr := data.ValidateDeckFormatMatch("Player", sess.ActiveDeck, dc.App.GetDB(), roomFmt); vErr != nil {
+												dc.App.ShowToast(vErr.Error())
+												return
+											}
+										}
+										sess.LobbySetReady(true)
+									})
 								}
 								if slotCount > 2 {
 									moveBtn := ui.Button(dc.App.T("lobby.move_slot")).Disabled(selfReady || !hasOpenSlot).OnClick(func() {

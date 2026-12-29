@@ -156,3 +156,50 @@ func TestRushMaximumPartAndStarterDecks(t *testing.T) {
 		t.Fatalf("unexpected Rush rival deck: %+v", rival)
 	}
 }
+
+func TestRushCannotMixOrFightStandardOCGTCG(t *testing.T) {
+	ocg := &Card{ID: 89631139, Name: "Blue-Eyes White Dragon", OT: 3, Type: TypeMonster | TypeNormal}
+	rush := &Card{ID: 160301001, Name: "Sevens Road Magician", OT: ScopeRush, Type: TypeMonster | TypeEffect}
+	db := &CardDB{Cards: map[uint32]*Card{ocg.ID: ocg, rush.ID: rush}}
+
+	rushDeck := &Deck{Name: "Rush", Main: RushStarterDecks()[0].Main}
+	stdMain := make([]uint32, 40)
+	for i := range stdMain {
+		stdMain[i] = ocg.ID
+	}
+	stdDeck := &Deck{Name: "OCG", Main: stdMain}
+	mixedDeck := &Deck{Name: "Mixed", Main: []uint32{ocg.ID, rush.ID}}
+
+	if err := ValidateMatchupDecks(rushDeck, stdDeck, db, "ocg"); err == nil {
+		t.Fatal("expected Rush player deck vs OCG deck under ocg format to be rejected")
+	}
+	if err := ValidateMatchupDecks(stdDeck, rushDeck, db, "ocg"); err == nil {
+		t.Fatal("expected OCG player deck vs Rush deck under ocg format to be rejected")
+	}
+	if err := ValidateMatchupDecks(rushDeck, stdDeck, db, "rush"); err == nil {
+		t.Fatal("expected Rush player deck vs OCG deck under rush format to be rejected")
+	}
+	if err := ValidateMatchupDecks(stdDeck, rushDeck, db, "rush"); err == nil {
+		t.Fatal("expected OCG player deck vs Rush deck under rush format to be rejected")
+	}
+	if err := ValidateMatchupDecks(mixedDeck, rushDeck, db, "rush"); err == nil {
+		t.Fatal("expected mixed Rush+OCG deck to be rejected")
+	}
+	if err := ValidateMatchupDecks(rushDeck, DefaultRushBotDeck("Rush"), db, "rush"); err != nil {
+		t.Fatalf("expected Rush vs Rush under rush format to succeed, got %v", err)
+	}
+	if err := ValidateMatchupDecks(stdDeck, stdDeck, db, "ocg"); err != nil {
+		t.Fatalf("expected OCG vs OCG under ocg format to succeed, got %v", err)
+	}
+
+	// ValidateDeck rejects mixed decks and banlist/format mismatches.
+	if v := ValidateDeck(mixedDeck, db, nil); v.Legal {
+		t.Fatal("expected ValidateDeck to reject mixed Rush + OCG/TCG deck")
+	}
+	if v := ValidateDeck(rushDeck, nil, &Banlist{Name: "2026.01 OCG"}); v.Legal {
+		t.Fatal("expected ValidateDeck to reject Rush deck under OCG banlist")
+	}
+	if v := ValidateDeck(stdDeck, nil, &Banlist{Name: "2026.01 Rush"}); v.Legal {
+		t.Fatal("expected ValidateDeck to reject OCG deck under Rush banlist")
+	}
+}

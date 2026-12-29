@@ -270,34 +270,38 @@ func (s *oggStream) ReadChunk(maxSamples int) ([]int16, bool, error) {
 		s.fbuf = make([]float32, needFloats)
 	}
 	fbuf := s.fbuf[:needFloats]
-	n, err := s.dec.Read(fbuf)
-	if n > 0 {
-		frames := n / s.ch
-		if frames > 0 {
-			numSamps := frames * 2
-			if cap(s.outBuf) < numSamps {
-				s.outBuf = make([]int16, numSamps)
-			}
-			out := s.outBuf[:numSamps]
-			for i := 0; i < frames; i++ {
-				l := floatToInt16(fbuf[i*s.ch])
-				r := l
-				if s.ch >= 2 {
-					r = floatToInt16(fbuf[i*s.ch+1])
+	for {
+		n, err := s.dec.Read(fbuf)
+		if n > 0 {
+			frames := n / s.ch
+			if frames > 0 {
+				numSamps := frames * 2
+				if cap(s.outBuf) < numSamps {
+					s.outBuf = make([]int16, numSamps)
 				}
-				out[i*2] = l
-				out[i*2+1] = r
+				out := s.outBuf[:numSamps]
+				for i := 0; i < frames; i++ {
+					l := floatToInt16(fbuf[i*s.ch])
+					r := l
+					if s.ch >= 2 {
+						r = floatToInt16(fbuf[i*s.ch+1])
+					}
+					out[i*2] = l
+					out[i*2+1] = r
+				}
+				if s.sr != TargetSampleRate {
+					out = resampleStereo(out, s.sr, TargetSampleRate)
+				}
+				return out, err == io.EOF, nil
 			}
-			if s.sr != TargetSampleRate {
-				out = resampleStereo(out, s.sr, TargetSampleRate)
-			}
-			return out, err == io.EOF, nil
+		}
+		if err == io.EOF {
+			return nil, true, nil
+		}
+		if err != nil {
+			return nil, true, err
 		}
 	}
-	if err == io.EOF {
-		return nil, true, nil
-	}
-	return nil, err != nil, err
 }
 
 func (s *oggStream) SeekFraction(frac float64) (int64, error) {

@@ -22,16 +22,29 @@ func (a *App) replayDisplayName(name string) string {
 	if name == "_LastReplay" {
 		return a.T("replays.last_duel")
 	}
+	hideNames := a.IsHideReplayNames()
 	parts := strings.SplitN(name, "_", 5)
 	if len(parts) != 5 || parts[0]+"_" != duel.AutoSaveReplayPrefix || (parts[3] != "solo" && parts[3] != "online") {
+		if hideNames {
+			if left, right, ok := strings.Cut(name, "_vs_"); ok && left != "" && right != "" {
+				return data.ReplayPlayer1Alias + " vs " + data.ReplayPlayer2Alias
+			}
+			if left, right, ok := strings.Cut(name, " vs "); ok && left != "" && right != "" {
+				return data.ReplayPlayer1Alias + " vs " + data.ReplayPlayer2Alias
+			}
+		}
 		return name
 	}
-	if _, err := time.Parse("20060102_150405", parts[1]+"_"+parts[2]); err != nil {
+	ts, err := time.Parse("20060102_150405", parts[1]+"_"+parts[2])
+	if err != nil {
 		return name
 	}
 	left, right, ok := strings.Cut(parts[4], "_vs_")
 	if !ok || left == "" || right == "" {
 		return name
+	}
+	if hideNames {
+		return fmt.Sprintf("%s vs %s (%s)", data.ReplayPlayer1Alias, data.ReplayPlayer2Alias, ts.Format("01-02 15:04"))
 	}
 	return left + " vs " + right
 }
@@ -43,6 +56,9 @@ func (a *App) renderReplaySaveControls(compact bool) {
 	}
 	ui.Row().Style(attrs...).Children(func() {
 		ui.Switch(a.SetAutoSaveReplay, a.T("settings.auto_save_replay")).
+			Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.Shrink(0)).
+			OnChange(a.saveReplaySettings)
+		ui.Switch(a.SetHideNamesInReplays, a.T("settings.opt_hide_names_replays")).
 			Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.Shrink(0)).
 			OnChange(a.saveReplaySettings)
 		// The format remains available for manual saves when auto-save is off.
@@ -236,6 +252,67 @@ func (a *App) renderReplays() {
 							a.ReplayRenameName.Set(base)
 							a.ReplayRenameOpen.Set(true)
 						})
+						add(a.T("replays.copy_opp_deck"), func() {
+							sel := a.SelectedReplay.Get()
+							if sel == "" {
+								a.ShowToast(a.T("replays.select_first"))
+								return
+							}
+							rf, err := duel.LoadReplay(sel)
+							if err != nil {
+								a.ShowToast(a.Tf("common.load_failed", err.Error()))
+								return
+							}
+							extracted := rf.ExtractDecks(a.GetDB())
+							if len(extracted) == 0 {
+								a.ShowToast(a.T("replays.no_embedded_decks"))
+								return
+							}
+							oppSeat := rf.OpponentSeat(a.replayLocalAliases()...)
+							chosen := extracted[0]
+							foundOpp := false
+							for _, ed := range extracted {
+								if ed.Seat == oppSeat {
+									chosen = ed
+									foundOpp = true
+									break
+								}
+							}
+							if !foundOpp && len(extracted) > 1 {
+								chosen = extracted[len(extracted)-1]
+							}
+							suffix := ""
+							if chosen.Partial {
+								suffix = "_observed"
+							}
+							dName := data.SanitizeDeckName(fmt.Sprintf("Opp_%s%s", chosen.PlayerName, suffix))
+							if dName == "" {
+								dName = "Opp_Deck"
+							}
+							dk := &data.Deck{
+								Name:  dName,
+								Main:  chosen.Main,
+								Extra: chosen.Extra,
+							}
+							saved, err := data.SaveDeckCopy(a.Root, dk, a.GetDB(), a.SetAddCardNames.Get())
+							if err != nil {
+								a.RefreshDeckList("")
+								a.ShowToast(a.Tf("common.save_failed", err.Error()))
+								return
+							}
+							_ = data.WriteClipboard(data.ExportYDKE(saved))
+							a.RefreshDeckList(saved.Name)
+							kindTag := "Full"
+							if chosen.Partial {
+								kindTag = "Observed"
+							}
+							if !a.DeckDirty.Get() {
+								a.SwitchTab(TabDeck)
+								a.ShowToast(fmt.Sprintf("Copied opponent deck (%s: %d Main / %d Extra) → %s.ydk (+ YDKE)", kindTag, len(saved.Main), len(saved.Extra), saved.Name))
+							} else {
+								a.ShowToast(fmt.Sprintf("Saved opponent deck (%s: %d Main / %d Extra) as %s.ydk (+ YDKE)", kindTag, len(saved.Main), len(saved.Extra), saved.Name))
+							}
+						})
 						add(a.T("replays.export_decks"), func() {
 							sel := a.SelectedReplay.Get()
 							if sel == "" {
@@ -247,36 +324,37 @@ func (a *App) renderReplays() {
 								a.ShowToast(a.Tf("common.load_failed", err.Error()))
 								return
 							}
-							if len(rf.Decks) == 0 {
+							extracted := rf.ExtractDecks(a.GetDB())
+							if len(extracted) == 0 {
 								a.ShowToast(a.T("replays.no_embedded_decks"))
 								return
 							}
 							exported := 0
 							var firstName string
-							for i, rd := range rf.Decks {
+							for _, rd := range extracted {
 								if len(rd.Main) == 0 && len(rd.Extra) == 0 {
 									continue
 								}
-								pName := fmt.Sprintf("P%d", i+1)
-								if i < len(rf.Players) && rf.Players[i] != "" {
-									pName = rf.Players[i]
+								suffix := ""
+								if rd.Partial {
+									suffix = "_observed"
 								}
-								dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s", rf.Name, pName))
-							dk := &data.Deck{
-								Name:  dName,
-								Main:  rd.Main,
-								Extra: rd.Extra,
-							}
-							saved, err := data.SaveDeckCopy(a.Root, dk, a.GetDB(), a.SetAddCardNames.Get())
-							if err != nil {
-								a.RefreshDeckList("")
-								a.ShowToast(a.Tf("common.save_failed", err.Error()))
-								return
-							}
-							exported++
-							if firstName == "" {
-								firstName = saved.Name
-							}
+								dName := data.SanitizeDeckName(fmt.Sprintf("%s_%s%s", rf.Name, rd.PlayerName, suffix))
+								dk := &data.Deck{
+									Name:  dName,
+									Main:  rd.Main,
+									Extra: rd.Extra,
+								}
+								saved, err := data.SaveDeckCopy(a.Root, dk, a.GetDB(), a.SetAddCardNames.Get())
+								if err != nil {
+									a.RefreshDeckList("")
+									a.ShowToast(a.Tf("common.save_failed", err.Error()))
+									return
+								}
+								exported++
+								if firstName == "" {
+									firstName = saved.Name
+								}
 							}
 							if exported > 0 {
 								a.RefreshDeckList(firstName)
@@ -1307,4 +1385,16 @@ func renderOptionRow(label string, sig *ui.Signal[string], opts []optChip) {
 			}
 		})
 	})
+}
+
+func (a *App) replayLocalAliases() []string {
+	var out []string
+	if a != nil && a.SetNickname != nil {
+		if nick := strings.TrimSpace(a.SetNickname.Get()); nick != "" {
+			out = append(out, nick)
+		}
+	}
+	// Streaming Mode privacy alias and common default local alias.
+	out = append(out, "Playmaker", "Player")
+	return out
 }

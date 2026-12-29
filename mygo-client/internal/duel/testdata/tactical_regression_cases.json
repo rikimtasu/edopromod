@@ -1,0 +1,659 @@
+{
+  "schema_version": 1,
+  "description": "Replay-mined tactical regression positions with paired failure and control cases for EDOProMod AutoPilot / built-in AI.",
+  "cards": {
+    "7084129": {
+      "name": "Magician's Rod",
+      "type_flags": ["monster", "effect"],
+      "atk": 1600,
+      "def": 100,
+      "level": 3,
+      "desc_en": "When this card is Normal Summoned: You can add 1 Spell/Trap from your Deck to your hand, that mentions Dark Magician."
+    },
+    "53038956": {
+      "name": "Dark Magician of Destruction",
+      "type_flags": ["monster", "effect", "fusion"],
+      "atk": 2800,
+      "def": 2600,
+      "level": 8,
+      "desc_en": "If this card is Special Summoned: You can add 1 card that mentions Dark Magician from your Deck to your hand."
+    },
+    "38033121": {
+      "name": "Dark Magician Girl",
+      "type_flags": ["monster", "effect"],
+      "atk": 2000,
+      "def": 1700,
+      "level": 6,
+      "desc_en": "Gains 300 ATK for every Dark Magician or Magician of Black Chaos in either GY."
+    },
+    "68337209": {
+      "name": "Maliss in Underground",
+      "type_flags": ["spell", "field"],
+      "desc_en": "When this card is activated: You can banish 1 Maliss card from your hand, Deck, or GY."
+    },
+    "69272449": {
+      "name": "Maliss <P> White Rabbit",
+      "type_flags": ["monster", "effect"],
+      "atk": 1200,
+      "def": 300,
+      "level": 3,
+      "desc_en": "If this card is Normal or Special Summoned: You can Set 1 Maliss Trap from your Deck. If this card is banished: You can pay 300 LP; Special Summon it."
+    },
+    "96676583": {
+      "name": "Maliss <P> Chessy Cat",
+      "type_flags": ["monster", "effect"],
+      "atk": 1500,
+      "def": 300,
+      "level": 3,
+      "desc_en": "During your Main Phase: You can banish 1 Maliss card from your hand, then you can draw 2 cards. If this card is banished: You can pay 300 LP; Special Summon it."
+    },
+    "93039339": {
+      "name": "Super Starslayer TY-PHON - Sky Crisis",
+      "type_flags": ["monster", "effect", "xyz"],
+      "atk": 2900,
+      "def": 2900,
+      "level": 12,
+      "desc_en": "If you Xyz Summon this card this way, you cannot Normal or Special Summon monsters for the rest of this turn."
+    },
+    "42141493": {
+      "name": "Mulcharmy Fuwalos",
+      "type_flags": ["monster", "effect"],
+      "atk": 100,
+      "def": 600,
+      "level": 4,
+      "desc_en": "During the Main Phase (Quick Effect): You can discard this card; apply this effect this turn. Each time your opponent Special Summons a monster(s) from the Deck and/or Extra Deck, immediately draw 1 card."
+    },
+    "10045474": {
+      "name": "Infinite Impermanence",
+      "type_flags": ["trap"],
+      "desc_en": "Target 1 face-up monster your opponent controls; negate its effects (until the end of this turn)."
+    },
+    "14558127": {
+      "name": "Ash Blossom & Joyous Spring",
+      "type_flags": ["monster", "effect"],
+      "atk": 0,
+      "def": 1800,
+      "level": 3,
+      "desc_en": "When a card or effect is activated that includes any of these effects (Quick Effect): You can discard this card; negate that effect."
+    },
+    "4280258": {
+      "name": "Apollousa, Bow of the Goddess",
+      "type_flags": ["monster", "effect", "link"],
+      "atk": 2400,
+      "desc_en": "Once per Chain, when your opponent activates a monster effect (Quick Effect): You can make this card lose exactly 800 ATK, and if you do, negate the activation."
+    },
+    "9484285": {
+      "name": "Idle Effect Beater",
+      "type_flags": ["monster", "effect"],
+      "atk": 1400,
+      "def": 1200,
+      "level": 4,
+      "desc_en": "Once per turn: You can gain 500 LP."
+    },
+    "51945556": {
+      "name": "Zaborg the Thunder Monarch",
+      "type_flags": ["monster", "effect"],
+      "atk": 2400,
+      "def": 1000,
+      "level": 5,
+      "desc_en": "If this card is Tribute Summoned: Target 1 monster on the field; destroy that target."
+    },
+    "5318639": {
+      "name": "Mystical Space Typhoon",
+      "type_flags": ["spell", "quickplay"],
+      "desc_en": "Target 1 Spell/Trap on the field; destroy that target."
+    },
+    "19613556": {
+      "name": "Heavy Storm",
+      "type_flags": ["spell"],
+      "desc_en": "Destroy all Spells and Traps on the field."
+    },
+    "53582587": {
+      "name": "Torrential Tribute",
+      "type_flags": ["trap"],
+      "desc_en": "When a monster(s) is Summoned: Destroy all monsters on the field."
+    },
+    "70828912": {
+      "name": "Premature Burial",
+      "type_flags": ["spell", "equip"],
+      "desc_en": "Activate this card by paying 800 LP, then target 1 monster in your GY; Special Summon that target in Attack Position and equip it with this card."
+    },
+    "26202165": {
+      "name": "Sangan",
+      "type_flags": ["monster", "effect"],
+      "atk": 1000,
+      "def": 600,
+      "level": 3,
+      "desc_en": "If this card is sent from the field to the GY: Add 1 monster with 1500 or less ATK from your Deck to your hand."
+    }
+  },
+  "cases": [
+    {
+      "id": "chain_target_imperm_rod",
+      "category": "chain_targeting",
+      "role": "failure",
+      "source_replay": "auto_20261229_221050_online_Playmaker_vs_北洛.yrpX",
+      "note": "Infinite Impermanence must target active CL1 Magician's Rod instead of idle 2800 ATK Dark Magician of Destruction.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 1,
+        "compat_mode": true,
+        "lp": [8000, 8000],
+        "mzone": [
+          [],
+          [
+            {"seq": 0, "code": 53038956, "atk": 2800, "pos": "faceup_atk"},
+            {"seq": 1, "code": 7084129, "atk": 1600, "pos": "faceup_atk"}
+          ]
+        ],
+        "chain_stack": [
+          {"link_no": 1, "code": 7084129, "con": 1, "loc": "mzone", "seq": 1}
+        ]
+      },
+      "prompt": {
+        "kind": "select_card",
+        "player": 0,
+        "select_hint": 579,
+        "min": 1,
+        "max": 1,
+        "cards": [
+          {"index": 0, "code": 53038956, "con": 1, "loc": "mzone", "seq": 0},
+          {"index": 1, "code": 7084129, "con": 1, "loc": "mzone", "seq": 1}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"card_index": 1, "card_id": 7084129}]
+      }
+    },
+    {
+      "id": "chain_target_veiler_dmod_neutral_hint",
+      "category": "chain_targeting",
+      "role": "failure",
+      "source_replay": "auto_20261229_221050_online_Playmaker_vs_北洛.yrpX",
+      "note": "Effect Veiler with neutral SelectHint=0 must still target active CL1 Dark Magician of Destruction over idle Dark Magician Girl.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 1,
+        "compat_mode": true,
+        "lp": [8000, 8000],
+        "mzone": [
+          [],
+          [
+            {"seq": 0, "code": 38033121, "atk": 2000, "pos": "faceup_atk"},
+            {"seq": 2, "code": 53038956, "atk": 2800, "pos": "faceup_atk"}
+          ]
+        ],
+        "chain_stack": [
+          {"link_no": 1, "code": 53038956, "con": 1, "loc": "mzone", "seq": 2}
+        ]
+      },
+      "prompt": {
+        "kind": "select_card",
+        "player": 0,
+        "select_hint": 0,
+        "min": 1,
+        "max": 1,
+        "cards": [
+          {"index": 0, "code": 38033121, "con": 1, "loc": "mzone", "seq": 0},
+          {"index": 1, "code": 53038956, "con": 1, "loc": "mzone", "seq": 2}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"card_index": 1, "card_id": 53038956}]
+      }
+    },
+    {
+      "id": "banish_synergy_underground_prefers_white_rabbit",
+      "category": "banish_synergy",
+      "role": "failure",
+      "source_replay": "auto_20261229_220417_online_Playmaker_vs_Player.yrpX",
+      "note": "Maliss in Underground must banish a Maliss monster with a banish-revive trigger (White Rabbit) instead of another Field Spell.",
+      "state": {
+        "turn": 1,
+        "phase": "M1",
+        "turn_player": 0,
+        "compat_mode": true,
+        "lp": [8000, 8000]
+      },
+      "prompt": {
+        "kind": "select_card",
+        "player": 0,
+        "select_hint": 503,
+        "min": 1,
+        "max": 1,
+        "cards": [
+          {"index": 0, "code": 68337209, "con": 0, "loc": "deck", "seq": 0},
+          {"index": 1, "code": 69272449, "con": 0, "loc": "deck", "seq": 1}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"card_index": 1, "card_id": 69272449}]
+      }
+    },
+    {
+      "id": "own_turn_avoid_fuwalos_and_imperm_on_idle_opp",
+      "category": "own_turn_handtrap",
+      "role": "failure",
+      "source_replay": "auto_20261229_220417_online_Playmaker_vs_Player.yrpX",
+      "note": "On own MP1 against a non-disruptive idle monster, avoid firing Mulcharmy Fuwalos or Imperm from hand (Set Imperm instead).",
+      "state": {
+        "turn": 3,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [],
+          [
+            {"seq": 0, "code": 9484285, "atk": 1400, "pos": "faceup_atk"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "idle_cmd",
+        "player": 0,
+        "can_ep": true,
+        "actions": [
+          {"category": 5, "index": 0, "code": 42141493, "loc": "hand"},
+          {"category": 5, "index": 1, "code": 10045474, "loc": "hand"},
+          {"category": 4, "index": 0, "code": 10045474, "loc": "hand"}
+        ]
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [
+          {"action_category": 5, "action_index": 0, "card_id": 42141493},
+          {"action_category": 5, "action_index": 1, "card_id": 10045474}
+        ]
+      }
+    },
+    {
+      "id": "own_turn_imperm_live_negate_board_control",
+      "category": "own_turn_handtrap",
+      "role": "control",
+      "source_replay": "synthetic_control",
+      "note": "Control: on own MP1 facing a live opponent disruption monster (Apollousa) while holding a starter (White Rabbit), lead with Infinite Impermanence from hand before summoning into the negate.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [],
+          [
+            {"seq": 5, "code": 4280258, "atk": 2400, "pos": "faceup_atk"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "idle_cmd",
+        "player": 0,
+        "can_ep": true,
+        "actions": [
+          {"category": 5, "index": 0, "code": 10045474, "loc": "hand"},
+          {"category": 0, "index": 0, "code": 69272449, "loc": "hand"},
+          {"category": 4, "index": 0, "code": 10045474, "loc": "hand"}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"action_category": 5, "action_index": 0, "card_id": 10045474}]
+      }
+    },
+    {
+      "id": "normal_summon_starter_white_rabbit_over_chessy_cat",
+      "category": "combo_sequencing",
+      "role": "failure",
+      "source_replay": "auto_20261229_221050_online_Playmaker_vs_北洛.yrpX",
+      "note": "Holding both White Rabbit (on-summon Trap setter) and Chessy Cat, Normal Summon White Rabbit first.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000]
+      },
+      "prompt": {
+        "kind": "idle_cmd",
+        "player": 0,
+        "actions": [
+          {"category": 0, "index": 0, "code": 96676583, "loc": "hand"},
+          {"category": 0, "index": 1, "code": 69272449, "loc": "hand"}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"action_category": 0, "action_index": 1, "card_id": 69272449}]
+      }
+    },
+    {
+      "id": "sequencing_avoid_typhon_lock_before_chessy_cat",
+      "category": "combo_sequencing",
+      "role": "failure",
+      "source_replay": "auto_20261229_221050_online_Playmaker_vs_北洛.yrpX",
+      "note": "Activate Chessy Cat draw engine before locking further summons for the turn with Super Starslayer TY-PHON.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [
+            {"seq": 0, "code": 96676583, "atk": 1500, "pos": "faceup_atk"}
+          ],
+          [
+            {"seq": 0, "code": 53038956, "atk": 2800, "pos": "faceup_atk"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "idle_cmd",
+        "player": 0,
+        "actions": [
+          {"category": 1, "index": 0, "code": 93039339, "loc": "extra"},
+          {"category": 5, "index": 0, "code": 96676583, "loc": "mzone"}
+        ]
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"action_category": 1, "action_index": 0, "card_id": 93039339}]
+      }
+    },
+    {
+      "id": "sequencing_typhon_last_resort_control",
+      "category": "combo_sequencing",
+      "role": "control",
+      "source_replay": "synthetic_control",
+      "note": "Control: when TY-PHON is the only remaining play against a bigger opponent monster, summon TY-PHON.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [],
+          [
+            {"seq": 0, "code": 53038956, "atk": 2800, "pos": "faceup_atk"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "idle_cmd",
+        "player": 0,
+        "can_ep": true,
+        "actions": [
+          {"category": 1, "index": 0, "code": 93039339, "loc": "extra"}
+        ]
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"action_category": 1, "action_index": 0, "card_id": 93039339}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_self_negate_own_chain",
+      "category": "yes_no_self_harm",
+      "role": "failure",
+      "source_replay": "synthetic_failure",
+      "note": "Never answer YES to Ash Blossom optional prompt when our own card (Magician's Rod) is on top of the ChainStack.",
+      "state": {
+        "turn": 1,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "chain_stack": [
+          {"link_no": 1, "code": 7084129, "con": 0, "loc": "mzone", "seq": 0}
+        ]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 14558127,
+        "title": "Activate the effect of \"Ash Blossom & Joyous Spring\"?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_monster_pop_empty_opp",
+      "category": "yes_no_self_harm",
+      "role": "failure",
+      "source_replay": "synthetic_failure",
+      "note": "Avoid optional monster-removal trigger (Zaborg) when opponent controls 0 monsters and we control a monster.",
+      "state": {
+        "turn": 3,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [
+            {"seq": 0, "code": 51945556, "atk": 2400, "pos": "faceup_atk"}
+          ],
+          []
+        ]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 51945556,
+        "title": "Activate the effect of \"Zaborg the Thunder Monarch\"?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_monster_pop_with_opp_monster_control",
+      "category": "yes_no_self_harm",
+      "role": "control",
+      "source_replay": "synthetic_control",
+      "note": "Control: optional monster-removal trigger (Zaborg) answers YES when opponent controls a monster.",
+      "state": {
+        "turn": 3,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "mzone": [
+          [
+            {"seq": 0, "code": 51945556, "atk": 2400, "pos": "faceup_atk"}
+          ],
+          [
+            {"seq": 0, "code": 38033121, "atk": 2000, "pos": "faceup_atk"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 51945556,
+        "title": "Activate the effect of \"Zaborg the Thunder Monarch\"?"
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_backrow_pop_empty_opp",
+      "category": "yes_no_self_harm",
+      "role": "failure",
+      "source_replay": "synthetic_failure",
+      "note": "Avoid optional S/T pop (MST) when opponent has 0 Spells/Traps and we have our own set backrow.",
+      "state": {
+        "turn": 2,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "szone": [
+          [
+            {"seq": 1, "code": 10045474, "pos": "facedown_def"}
+          ],
+          []
+        ]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 5318639,
+        "title": "Activate the effect of \"Mystical Space Typhoon\"?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_heavy_storm_when_behind_on_backrow",
+      "category": "yes_no_self_harm",
+      "role": "failure",
+      "source_replay": "synthetic_failure",
+      "note": "Avoid Heavy Storm when we control more Spells/Traps (2) than opponent (1).",
+      "state": {
+        "turn": 3,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000],
+        "szone": [
+          [
+            {"seq": 1, "code": 10045474, "pos": "facedown_def"},
+            {"seq": 2, "code": 53582587, "pos": "facedown_def"}
+          ],
+          [
+            {"seq": 2, "code": 5318639, "pos": "facedown_def"}
+          ]
+        ]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 19613556,
+        "title": "Activate the effect of \"Heavy Storm\"?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_low_lp_premature_burial",
+      "category": "yes_no_lp_guard",
+      "role": "failure",
+      "source_replay": "goat_lp_burn_avoid_01_adapted",
+      "note": "Avoid paying 800 LP for Premature Burial at 1700 LP vs 5000 LP (would drop to 900 LP while far behind).",
+      "state": {
+        "turn": 4,
+        "phase": "M2",
+        "turn_player": 0,
+        "lp": [1700, 5000]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 70828912,
+        "title": "Activate the effect of \"Premature Burial\"?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_healthy_lp_premature_burial_control",
+      "category": "yes_no_lp_guard",
+      "role": "control",
+      "source_replay": "goat_lp_pay_control_adapted",
+      "note": "Control: paying 800 LP for Premature Burial at healthy 6000 LP IS preferred.",
+      "state": {
+        "turn": 4,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [6000, 5000]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 70828912,
+        "title": "Activate the effect of \"Premature Burial\"?"
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_prefer_maliss_white_rabbit_banish_revive",
+      "category": "yes_no_beneficial",
+      "role": "control",
+      "source_replay": "auto_20261229_220417_online_Playmaker_vs_Player.yrpX",
+      "note": "Control: Maliss <P> White Rabbit banished trigger (pay 300 LP to Special Summon) answers YES at healthy LP.",
+      "state": {
+        "turn": 1,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [4000, 8000]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 69272449,
+        "title": "Activate the effect of \"Maliss <P> White Rabbit\" in Banished?"
+      },
+      "expect": {
+        "mode": "prefer",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_fatal_lp_cost",
+      "category": "yes_no_lp_guard",
+      "role": "failure",
+      "source_replay": "synthetic_failure",
+      "note": "Never pay 300 LP for an optional banish-revive trigger when current LP is <= 300.",
+      "state": {
+        "turn": 5,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [300, 4000]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 69272449,
+        "title": "Activate the effect of \"Maliss <P> White Rabbit\" in Banished?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    },
+    {
+      "id": "yes_no_avoid_own_turn_fuwalos",
+      "category": "own_turn_handtrap",
+      "role": "failure",
+      "source_replay": "auto_20261229_220417_online_Playmaker_vs_Player.yrpX",
+      "note": "Avoid optional SelectEffectYN prompt for Mulcharmy Fuwalos on own empty Main Phase.",
+      "state": {
+        "turn": 1,
+        "phase": "M1",
+        "turn_player": 0,
+        "lp": [8000, 8000]
+      },
+      "prompt": {
+        "kind": "select_effect_yn",
+        "player": 0,
+        "effect_code": 42141493,
+        "title": "Activate the effect of \"Mulcharmy Fuwalos\" in Hand?"
+      },
+      "expect": {
+        "mode": "avoid",
+        "match": [{"yes_no": true}]
+      }
+    }
+  ]
+}

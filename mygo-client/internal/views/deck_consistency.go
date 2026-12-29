@@ -236,14 +236,14 @@ func (a *App) renderDeckCurveCharts(rep *data.DeckConsistencyReport) {
 func (a *App) renderConsistencyModal() {
 	ui.Dialog(a.OddsOpen, func(panel ui.Element) {
 		panel.Style(
-			s.Width(680),
-			s.MaxHeight(640),
+			s.Width(720),
+			s.MaxHeight(680),
 			s.Background(theme.ColorSurface),
 			s.BorderWidth(1),
 			s.BorderColor(theme.AccentBorder),
 			s.Radius(8),
 			s.Padding(18),
-			s.Gap(12),
+			s.Gap(10),
 		)
 
 		ui.Dynamic(func() {
@@ -289,6 +289,58 @@ func (a *App) renderConsistencyModal() {
 				renderSmallPill(fmt.Sprintf("Breakers: %d", mvRep.RoleCounts[data.RoleBoardbreaker]), psctHOPTColor, psctHOPTColor.Alpha(0.14), psctHOPTColor.Alpha(0.5))
 				renderSmallPill(fmt.Sprintf("Garnets: %d", mvRep.RoleCounts[data.RoleGarnet]), s.Hex("#E06666"), s.Hex("#E06666").Alpha(0.14), s.Hex("#E06666").Alpha(0.5))
 			})
+
+			// Sub-tab bar: Overview | Combo & Optimizer | Brick Rate | HT Risk
+			activeSub := "overview"
+			if a.OddsSubTab != nil {
+				if v := a.OddsSubTab.Get(); v != "" {
+					activeSub = v
+				}
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Background(theme.ColorCanvas), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(6), s.Padding(3), s.Gap(4), s.Wrap(true)).Children(func() {
+				for _, tab := range []struct{ id, lbl string }{
+					{"overview", "Overview & Sample Hand"},
+					{"combo", "Combo Expr & Ratio Optimizer"},
+					{"bricks", "HOPT Brick Rate"},
+					{"interruption", "Opp Handtrap Risk"},
+				} {
+					tItem := tab
+					isAct := activeSub == tItem.id
+					bg, fg := s.Transparent, theme.InkSecondary
+					if isAct {
+						bg, fg = theme.AccentSubtle, theme.ColorAccentBright
+					}
+					ui.Box().Style(
+						s.Padding(4, 10), s.Radius(4), s.Background(bg), s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(theme.ColorSurfaceHover)),
+					).OnClick(func() {
+						if a.OddsSubTab != nil {
+							a.OddsSubTab.Set(tItem.id)
+						}
+					}).Children(func() {
+						ui.Text(tItem.lbl).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg))
+					})
+				}
+			})
+
+			if activeSub == "combo" {
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					a.renderComboExprAndOptimizerTab(d, db, roleOverrides)
+				})
+				return
+			}
+			if activeSub == "bricks" {
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					a.renderDuplicateBrickTab(d, db)
+				})
+				return
+			}
+			if activeSub == "interruption" {
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					a.renderInterruptionRiskTab()
+				})
+				return
+			}
 
 			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {

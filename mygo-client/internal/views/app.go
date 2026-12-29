@@ -202,18 +202,21 @@ type App struct {
 	SelectedBanlist      *ui.Signal[string]
 	InspectedCard        *ui.Signal[*data.Card]
 	InspectorPSCT        *ui.Signal[bool]
-	InspectorRulings     *ui.Signal[bool]
-	RulingCompareCard    *ui.Signal[*data.Card]
-	RulingStateRev       *ui.Signal[int]
-	Rulings              *data.RulingClient
-	rulingMu             sync.Mutex
-	rulingStates         map[string]*rulingFetchState
-	interactionStates    map[string]*interactionFetchState
 	DeckCanUndo          *ui.Signal[bool]
 	DeckCanRedo          *ui.Signal[bool]
 	deckUndoStack        []deckSnapshot
 	deckRedoStack        []deckSnapshot
 	OddsOpen             *ui.Signal[bool]
+	OddsSubTab           *ui.Signal[string]
+	ComboExprInput       *ui.Signal[string]
+	ComboOptTarget       *ui.Signal[int]
+	ComboOptDraw         *ui.Signal[int]
+	ComboOptResult       *ui.Signal[*data.RatioOptimizeReport]
+	OppHTDeckSize        *ui.Signal[int]
+	OppHTHandSize        *ui.Signal[int]
+	OppHTCounts          *ui.Signal[map[string]int]
+	OppHTChokes          *ui.Signal[map[string]bool]
+	ReasoningMonOverride *ui.Signal[int]
 	OddsCustomCopies     *ui.Signal[int]
 	OddsCustomMin        *ui.Signal[int]
 	ComboStarterCopies   *ui.Signal[int]
@@ -422,11 +425,16 @@ type App struct {
 	SetDuelPace            *ui.Signal[string]
 	SetCustomBG            *ui.Signal[string]
 	SetCustomCover         *ui.Signal[string]
+	SetCustomCoverP2       *ui.Signal[string]
 	SetCustomPlaymat       *ui.Signal[string]
 	SetCustomPlaymatP2     *ui.Signal[string]
 	SetActiveAssetPack     *ui.Signal[string]
 	PackImportPath         *ui.Signal[string]
 	PackImportStatus       *ui.Signal[string]
+	LegacyImportPath       *ui.Signal[string]
+	LegacyImportStatus     *ui.Signal[string]
+	LegacyImportDecks      *ui.Signal[bool]
+	LegacyImportReplays    *ui.Signal[bool]
 	PackImportSFX          *ui.Signal[bool]
 	PackImportBGM          *ui.Signal[bool]
 	PackImportFields       *ui.Signal[bool]
@@ -440,6 +448,8 @@ type App struct {
 	SetFilterBotsByMR     *ui.Signal[bool]
 	SetUIScale            *ui.Signal[string]
 	SetHideHandsInReplays *ui.Signal[bool]
+	SetHideNamesInReplays *ui.Signal[bool]
+	activeReplayMode      bool
 	SetIgnoreDeckLimits   *ui.Signal[bool]
 	SetNoCheckUpdates     *ui.Signal[bool]
 	SetConfirmClearDeck   *ui.Signal[bool]
@@ -664,7 +674,6 @@ func NewApp(root string, dispatch func(func())) *App {
 		Root:     root,
 		Config:   cfg,
 		Art:      data.NewArtCacheWithStyle(root, cfg.CardArtStyle, cfg.Language, dispatch),
-		Rulings:  data.NewRulingClient(root),
 		Audio:    eng,
 		DeckOpt:  deckopt.NewRunner(root),
 		Dispatch: dispatch,
@@ -753,12 +762,19 @@ func NewApp(root string, dispatch func(func())) *App {
 		SelectedBanlist:      ui.NewSignal("N/A (Unlimited)"),
 		InspectedCard:        ui.NewSignal[*data.Card](nil),
 		InspectorPSCT:        ui.NewSignal(true),
-		InspectorRulings:     ui.NewSignal(false),
-		RulingCompareCard:    ui.NewSignal[*data.Card](nil),
-		RulingStateRev:       ui.NewSignal(0),
 		DeckCanUndo:          ui.NewSignal(false),
 		DeckCanRedo:          ui.NewSignal(false),
 		OddsOpen:             ui.NewSignal(false),
+		OddsSubTab:           ui.NewSignal("overview"),
+		ComboExprInput:       ui.NewSignal("Starter >= 1 && Garnet == 0"),
+		ComboOptTarget:       ui.NewSignal(85),
+		ComboOptDraw:         ui.NewSignal(5),
+		ComboOptResult:       ui.NewSignalFunc[*data.RatioOptimizeReport](nil, func(_, _ *data.RatioOptimizeReport) bool { return false }),
+		OppHTDeckSize:        ui.NewSignal(40),
+		OppHTHandSize:        ui.NewSignal(5),
+		OppHTCounts:          ui.NewSignalFunc(defaultOppHTCountMap(), func(_, _ map[string]int) bool { return false }),
+		OppHTChokes:          ui.NewSignalFunc(defaultOppHTChokeMap(), func(_, _ map[string]bool) bool { return false }),
+		ReasoningMonOverride: ui.NewSignal(-1),
 		OddsCustomCopies:     ui.NewSignal(12),
 		OddsCustomMin:        ui.NewSignal(1),
 		ComboStarterCopies:   ui.NewSignal(12),
@@ -961,11 +977,16 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetDuelPace:              ui.NewSignal(cfg.DuelPace),
 		SetCustomBG:              ui.NewSignal(cfg.CustomBG),
 		SetCustomCover:           ui.NewSignal(cfg.CustomCover),
+		SetCustomCoverP2:         ui.NewSignal(cfg.CustomCoverP2),
 		SetCustomPlaymat:         ui.NewSignal(cfg.CustomPlaymat),
 		SetCustomPlaymatP2:       ui.NewSignal(cfg.CustomPlaymatP2),
 		SetActiveAssetPack:       ui.NewSignal(cfg.ActiveAssetPack),
 		PackImportPath:           ui.NewSignal(""),
 		PackImportStatus:         ui.NewSignal(""),
+		LegacyImportPath:         ui.NewSignal(""),
+		LegacyImportStatus:       ui.NewSignal(""),
+		LegacyImportDecks:        ui.NewSignal(true),
+		LegacyImportReplays:      ui.NewSignal(true),
 		PackImportSFX:            ui.NewSignal(true),
 		PackImportBGM:            ui.NewSignal(true),
 		PackImportFields:         ui.NewSignal(true),
@@ -978,6 +999,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetFilterBotsByMR:        ui.NewSignal(cfg.FilterBotsByMR),
 		SetUIScale:               ui.NewSignal(fmt.Sprintf("%d", cfg.UIScale)),
 		SetHideHandsInReplays:    ui.NewSignal(cfg.HideHandsInReplays),
+		SetHideNamesInReplays:    ui.NewSignal(cfg.HideNamesInReplays),
 		SetIgnoreDeckLimits:      ui.NewSignal(cfg.IgnoreDeckLimits),
 		SetNoCheckUpdates:        ui.NewSignal(cfg.NoCheckUpdates),
 		SetConfirmClearDeck:      ui.NewSignal(cfg.ConfirmClearDeck),
@@ -1087,6 +1109,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		if cfg.CustomCover != "" {
 			a.Art.SetCustomCardBack(cfg.CustomCover)
 		}
+		if cfg.CustomCoverP2 != "" {
+			a.Art.SetCustomCardBackP2(cfg.CustomCoverP2)
+		}
 		if cfg.CustomPlaymat != "" || cfg.CustomPlaymatP2 != "" {
 			if !a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2) && cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
 				// An image may have been moved since the last run.
@@ -1112,6 +1137,9 @@ func NewApp(root string, dispatch func(func())) *App {
 				}
 				if cfg.CustomCover == "" && pack.SleevePath != "" {
 					a.Art.SetCustomCardBack(pack.SleevePath)
+				}
+				if cfg.CustomCoverP2 == "" && pack.SleevePath != "" {
+					a.Art.SetCustomCardBackP2(pack.SleevePath)
 				}
 			}
 		}
@@ -2181,9 +2209,25 @@ func (a *App) syncOBSCache() {
 	a.obsMu.Unlock()
 }
 
+func (a *App) IsHideReplayNames() bool {
+	return a != nil && a.SetHideNamesInReplays != nil && a.SetHideNamesInReplays.Get()
+}
+
+func (a *App) SetActiveReplayMode(active bool) {
+	if a == nil {
+		return
+	}
+	a.activeReplayMode = active
+}
+
+func (a *App) isActiveReplay() bool {
+	return a != nil && a.activeReplayMode
+}
+
 func (a *App) DisplayPlayerName(realName string, isOpponent bool) string {
 	streaming := a != nil && a.SetStreamingMode != nil && a.SetStreamingMode.Get()
-	return data.DisplayPlayerName(realName, isOpponent, streaming)
+	hideReplayNames := a.IsHideReplayNames() && a.isActiveReplay()
+	return data.DisplayReplayPlayerName(realName, isOpponent, streaming, hideReplayNames)
 }
 
 func (a *App) buildOBSSnapshot() data.OBSOverlaySnapshot {
@@ -2308,7 +2352,7 @@ func (a *App) activeFontLang() string {
 // and the top bar hides so the Duel Arena commands 100% of the window.
 func (a *App) View() {
 	theme.RegisterFontsForRoot(a.Root)
-	lastFontLang := a.activeFontLang()
+	lastFontLang := ui.Untrack(a.activeFontLang)
 	ui.Current().SetTheme(theme.NordicThemeForLanguage(lastFontLang))
 
 	// Live font switching when UI language or card language changes (Inter / HarmonyOS Sans SC / Noto Sans JP Medium).
@@ -2343,7 +2387,7 @@ func (a *App) View() {
 	})
 
 	// Persist online YGO core selection whenever changed on the Online Servers view.
-	lastOnlineCore := onlineCoreConfigKey(a.OnlineCore.Get())
+	lastOnlineCore := onlineCoreConfigKey(a.OnlineCore.Peek())
 	ui.Effect(func() {
 		key := onlineCoreConfigKey(a.OnlineCore.Get())
 		if key == lastOnlineCore {
@@ -2358,7 +2402,7 @@ func (a *App) View() {
 
 	// Persist UI language selection immediately when switched, and sync card database language
 	// to the matching installed pack (English / Chinese (zh-CN) / Japanese (ja)) when the user switches UI language.
-	lastUILangCode := i18n.NormalizeCode(a.SetUILang.Get())
+	lastUILangCode := i18n.NormalizeCode(a.SetUILang.Peek())
 	ui.Effect(func() {
 		code := i18n.NormalizeCode(a.SetUILang.Get())
 		if a.Config != nil && a.Config.UILanguage != code {
@@ -2392,7 +2436,7 @@ func (a *App) View() {
 	})
 
 	// Reload card database immediately whenever Card Language changes (either from Settings or UI language sync).
-	lastCardLang := a.SetLanguage.Get()
+	lastCardLang := a.SetLanguage.Peek()
 	ui.Effect(func() {
 		lang := a.SetLanguage.Get()
 		if lang == "" || lang == lastCardLang {
@@ -2408,7 +2452,7 @@ func (a *App) View() {
 	})
 
 	// Apply Card Art Style immediately if changed via signal anywhere in the UI.
-	lastArtStyle := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
+	lastArtStyle := data.ParseCardArtStyle(a.SetCardArtStyle.Peek())
 	ui.Effect(func() {
 		st := data.ParseCardArtStyle(a.SetCardArtStyle.Get())
 		if st == lastArtStyle {

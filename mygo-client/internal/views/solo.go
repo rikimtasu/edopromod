@@ -214,7 +214,6 @@ func (a *App) renderSoloBotOptions() {
 					// VS Matchup Stage Preview (Desktop & Tablet): Your Ace Card vs Bot Deck Ace Card
 					if !compact {
 						ui.Dynamic(func() {
-							_ = a.Art.Version.Get()
 							db := a.GetDB()
 							pDeckName := a.SoloPlayerDeck.Get()
 							pDeck, _ := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
@@ -268,11 +267,14 @@ func (a *App) renderSoloBotOptions() {
 										s.Width(48), s.Height(70), s.Shrink(0), s.Radius(2), s.Overflow(s.Clip),
 										s.Background(theme.ColorCanvas), s.BorderWidth(1.5), s.BorderColor(theme.ColorSecondary),
 									).Children(func() {
-										if pAce != 0 {
-											ui.Image(a.Art.Get(pAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-										} else {
-											ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-										}
+										ui.Dynamic(func() {
+											_ = a.Art.Version.Get()
+											if pAce != 0 {
+												ui.Image(a.Art.Get(pAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											} else {
+												ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											}
+										})
 									})
 									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 										ui.Text("PLAYER").Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(1.2), s.TextColor(theme.ColorSecondary))
@@ -301,11 +303,14 @@ func (a *App) renderSoloBotOptions() {
 										s.Width(48), s.Height(70), s.Shrink(0), s.Radius(2), s.Overflow(s.Clip),
 										s.Background(theme.ColorCanvas), s.BorderWidth(1.5), s.BorderColor(theme.DuelCrimson),
 									).Children(func() {
-										if bAce != 0 {
-											ui.Image(a.Art.Get(bAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-										} else {
-											ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-										}
+										ui.Dynamic(func() {
+											_ = a.Art.Version.Get()
+											if bAce != 0 {
+												ui.Image(a.Art.Get(bAce)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											} else {
+												ui.Image(a.Art.CardBack()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											}
+										})
 									})
 								})
 							})
@@ -841,23 +846,67 @@ type randomSoloCandidate struct {
 	path      string
 	archetype string
 	label     string
+	deck      *data.Deck
 }
 
-// pickRandomSoloOpponent rolls a random opponent from saved decks and Meta Rival presets.
-func (a *App) pickRandomSoloOpponent() (path, archetype, label string) {
+// pickRandomSoloOpponent rolls a random opponent compatible with the active Solo format.
+func (a *App) pickRandomSoloOpponent() (path, archetype, label string, inlineDeck *data.Deck) {
+	return a.pickRandomSoloOpponentForFormat(a.SoloFormat.Get())
+}
+
+// pickRandomSoloOpponentForFormat rolls a random opponent compatible with format:
+// Rush Duel only picks Rush decks (saved Rush decks or built-in Rush starters),
+// while OCG/TCG formats only pick standard OCG/TCG decks and Meta Rivals.
+func (a *App) pickRandomSoloOpponentForFormat(format string) (path, archetype, label string, inlineDeck *data.Deck) {
+	isRush := strings.EqualFold(strings.TrimSpace(format), "rush")
+	db := a.GetDB()
 	var pool []randomSoloCandidate
 	seen := map[string]bool{}
 	for _, name := range data.ListDecks(a.Root) {
 		p := filepath.Join(data.DeckDir(a.Root), name+".ydk")
+		d, err := data.LoadDeck(p)
+		if err != nil || d == nil || len(d.Main) == 0 {
+			continue
+		}
+		if isRush {
+			if !data.IsRushDeck(d, db) {
+				continue
+			}
+		} else {
+			if data.HasRushCards(d, db) {
+				continue
+			}
+		}
 		key := "deck:" + strings.ToLower(name)
 		if !seen[key] {
 			seen[key] = true
 			pool = append(pool, randomSoloCandidate{path: p, label: name})
 		}
 	}
+	if isRush {
+		for _, sd := range data.RushStarterDecks() {
+			key := "deck:" + strings.ToLower(sd.Name)
+			if !seen[key] {
+				seen[key] = true
+				pool = append(pool, randomSoloCandidate{
+					label: sd.Name,
+					deck:  &data.Deck{Name: sd.Name, Main: append([]uint32(nil), sd.Main...)},
+				})
+			}
+		}
+		if len(pool) == 0 {
+			d := data.DefaultRushBotDeck(a.SoloPlayerDeck.Get())
+			return "", "", d.Name, d
+		}
+		pick := pool[rand.Intn(len(pool))]
+		return pick.path, "", pick.label, pick.deck
+	}
 	for _, r := range a.metaRivalOptions() {
 		val, isLocal := a.resolveMetaRival(r)
 		if isLocal {
+			if d, err := data.LoadDeck(val); err == nil && data.HasRushCards(d, db) {
+				continue
+			}
 			key := "path:" + strings.ToLower(val)
 			if !seen[key] {
 				seen[key] = true
@@ -872,10 +921,10 @@ func (a *App) pickRandomSoloOpponent() (path, archetype, label string) {
 		}
 	}
 	if len(pool) == 0 {
-		return "", "Blue-Eyes", "Blue-Eyes"
+		return "", "Blue-Eyes", "Blue-Eyes", nil
 	}
 	pick := pool[rand.Intn(len(pool))]
-	return pick.path, pick.archetype, pick.label
+	return pick.path, pick.archetype, pick.label, pick.deck
 }
 
 // The practice hand picker and the engine must use the same opponent.
@@ -890,7 +939,7 @@ func (a *App) soloOpponent() (path, archetype string) {
 	case "AI Auto-Build":
 		return "", strings.TrimSpace(a.SoloBotArchetype.Get())
 	case "Random":
-		p, arch, _ := a.pickRandomSoloOpponent()
+		p, arch, _, _ := a.pickRandomSoloOpponent()
 		return p, arch
 	default:
 		return filepath.Join(data.DeckDir(a.Root), a.SoloBotDeck.Get()+".ydk"), ""
@@ -905,6 +954,18 @@ func (a *App) startSoloDuel() {
 		a.SoloStatus.Set("Select a saved player deck with cards in its Main Deck.")
 		return
 	}
+	coreKind := a.soloCoreKind()
+	format := strings.TrimSpace(a.SoloFormat.Get())
+	isRushFormat := strings.EqualFold(format, "rush")
+	db := a.GetDBForProfile(coreKind.DBProfile())
+	if db == nil {
+		db = a.GetDB()
+	}
+	if err := data.ValidateDeckFormatMatch("Player", pDeck, db, format); err != nil {
+		a.SoloStatus.Set(err.Error())
+		a.ShowToast(err.Error())
+		return
+	}
 	lp, _ := strconv.Atoi(a.SoloStartLP.Get())
 	if lp <= 0 {
 		lp = 8000
@@ -917,14 +978,16 @@ func (a *App) startSoloDuel() {
 	}
 	randomOpp := a.SoloBotMode.Get() == "Random"
 	var botPath, botArch, randomLabel string
+	var botDeck *data.Deck
 	if randomOpp {
-		botPath, botArch, randomLabel = a.pickRandomSoloOpponent()
+		botPath, botArch, randomLabel, botDeck = a.pickRandomSoloOpponent()
 	} else {
 		botPath, botArch = a.soloOpponent()
 	}
 	botMode := "autobuild"
-	var botDeck *data.Deck
-	if botPath != "" {
+	if botDeck != nil {
+		botMode = "deck"
+	} else if botPath != "" {
 		botMode = "deck"
 		botDeck, err = data.LoadDeck(botPath)
 		if err != nil || botDeck == nil || len(botDeck.Main) == 0 {
@@ -935,6 +998,19 @@ func (a *App) startSoloDuel() {
 		a.SoloStatus.Set("Choose an opponent archetype or rival preset.")
 		return
 	}
+	if isRushFormat && botDeck == nil {
+		msg := "Rush Duel opponents must use a Rush Duel deck (pick a Rush deck under Deck File, or use Random)."
+		a.SoloStatus.Set(msg)
+		a.ShowToast(msg)
+		return
+	}
+	if botDeck != nil {
+		if err := data.ValidateMatchupDecks(pDeck, botDeck, db, format); err != nil {
+			a.SoloStatus.Set(err.Error())
+			a.ShowToast(err.Error())
+			return
+		}
+	}
 	goMode := "first"
 	switch a.SoloTurnOrder.Get() {
 	case "Go Second":
@@ -942,14 +1018,12 @@ func (a *App) startSoloDuel() {
 	case "Random":
 		goMode = "rps"
 	}
-	coreKind := a.soloCoreKind()
 	_, list := a.soloBanlists()
 	if a.SoloBanlist.Get() != soloUnlimited && list == nil {
 		a.SoloStatus.Set("Select an available forbidden list.")
 		return
 	}
 	if list != nil {
-		db := a.GetDBForProfile(coreKind.DBProfile())
 		if err := duel.CheckSoloBanlist("Player", pDeck, db, list); err != nil {
 			a.SoloStatus.Set(err.Error())
 			return
@@ -1011,6 +1085,7 @@ func (a *App) startSoloDuel() {
 		PlayerName:           a.SetNickname.Get(),
 		PlayerDeck:           pDeck,
 		BotMode:              botMode,
+		BotDeck:              botDeck,
 		BotDeckPath:          botPath,
 		BotArchetype:         botArch,
 		RandomOpponent:       randomOpp,

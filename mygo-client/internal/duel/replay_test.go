@@ -2,10 +2,12 @@ package duel
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -289,5 +291,97 @@ func TestNeosReplayControlsStepPrevSwapViewAndSpeed(t *testing.T) {
 	s.ReplayJumpTo(len(packets))
 	if !s.ReplayEnded() {
 		t.Fatal("expected ReplayEnded() == true at end of packet stream")
+	}
+}
+
+func TestLoadAndListYRP2Replay(t *testing.T) {
+	root := t.TempDir()
+	replayDir := ReplayDir(root)
+	if err := os.MkdirAll(replayDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeUTF16Name := func(buf *bytes.Buffer, s string) {
+		var raw [40]byte
+		u16 := utf16.Encode([]rune(s))
+		if len(u16) > 19 {
+			u16 = u16[:19]
+		}
+		for i, c := range u16 {
+			binary.LittleEndian.PutUint16(raw[i*2:], c)
+		}
+		buf.Write(raw[:])
+	}
+
+	var body bytes.Buffer
+	writeUTF16Name(&body, "北洛")
+	writeUTF16Name(&body, "Playmaker")
+	_ = binary.Write(&body, binary.LittleEndian, uint32(8000))    // StartLP
+	_ = binary.Write(&body, binary.LittleEndian, uint32(5))       // StartHand
+	_ = binary.Write(&body, binary.LittleEndian, uint32(1))       // DrawCount
+	_ = binary.Write(&body, binary.LittleEndian, uint32(0x50000)) // MR5 options
+	// Player 0 deck
+	_ = binary.Write(&body, binary.LittleEndian, uint32(2))
+	_ = binary.Write(&body, binary.LittleEndian, uint32(46986414)) // Dark Magician
+	_ = binary.Write(&body, binary.LittleEndian, uint32(38033121)) // Dark Magician Girl
+	_ = binary.Write(&body, binary.LittleEndian, uint32(1))
+	_ = binary.Write(&body, binary.LittleEndian, uint32(37818794)) // Red-Eyes Dark Dragoon
+	// Player 1 deck
+	_ = binary.Write(&body, binary.LittleEndian, uint32(2))
+	_ = binary.Write(&body, binary.LittleEndian, uint32(69272449)) // Maliss <P> White Rabbit
+	_ = binary.Write(&body, binary.LittleEndian, uint32(96676583)) // Maliss <P> Chessy Cat
+	_ = binary.Write(&body, binary.LittleEndian, uint32(1))
+	_ = binary.Write(&body, binary.LittleEndian, uint32(93039339)) // TY-PHON
+	// Two responses
+	body.WriteByte(4)
+	body.Write([]byte{0xff, 0xff, 0xff, 0xff})
+	body.WriteByte(4)
+	body.Write([]byte{0x05, 0x00, 0x00, 0x00})
+
+	// Build 80-byte YRP2 header (uncompressed, REPLAY_UNIFORM=0x10 set like MyCard/YGOPro2 servers)
+	var hdr [80]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], ReplayMagicYRP2)
+	binary.LittleEndian.PutUint32(hdr[4:8], 0x1362)
+	binary.LittleEndian.PutUint32(hdr[8:12], 0x10) // REPLAY_UNIFORM (uncompressed)
+	binary.LittleEndian.PutUint32(hdr[16:20], uint32(body.Len()))
+	wantSeeds := [8]uint32{11, 22, 33, 44, 55, 66, 77, 88}
+	for i, sv := range wantSeeds {
+		binary.LittleEndian.PutUint32(hdr[32+i*4:36+i*4], sv)
+	}
+	binary.LittleEndian.PutUint32(hdr[64:68], 1) // header_version = 1
+
+	var fileBuf bytes.Buffer
+	fileBuf.Write(hdr[:])
+	fileBuf.Write(body.Bytes())
+
+	// Also verify .yrp2 extension is discovered by ListReplays.
+	p := filepath.Join(replayDir, "mycard_match.yrp2")
+	if err := os.WriteFile(p, fileBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := ListReplays(root)
+	if len(entries) != 1 || entries[0].Format != "yrp2" || entries[0].Name != "mycard_match" {
+		t.Fatalf("ListReplays = %+v, want single yrp2 entry", entries)
+	}
+
+	rf, err := LoadReplay(p)
+	if err != nil {
+		t.Fatalf("LoadReplay(yrp2) failed: %v", err)
+	}
+	if !rf.IsYRP2 || rf.IsYRP1 || !rf.IsCompatStream {
+		t.Fatalf("unexpected flags: IsYRP2=%v IsYRP1=%v IsCompat=%v", rf.IsYRP2, rf.IsYRP1, rf.IsCompatStream)
+	}
+	if rf.SeedV2 != wantSeeds {
+		t.Fatalf("SeedV2 = %v, want %v", rf.SeedV2, wantSeeds)
+	}
+	if len(rf.Players) != 2 || rf.Players[0] != "北洛" || rf.Players[1] != "Playmaker" {
+		t.Fatalf("Players = %v", rf.Players)
+	}
+	if len(rf.Decks) != 2 || len(rf.Decks[0].Main) != 2 || len(rf.Decks[0].Extra) != 1 || len(rf.Decks[1].Main) != 2 {
+		t.Fatalf("Decks = %+v", rf.Decks)
+	}
+	if len(rf.Responses) != 2 {
+		t.Fatalf("Responses = %d, want 2", len(rf.Responses))
 	}
 }

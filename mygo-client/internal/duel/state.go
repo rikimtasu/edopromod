@@ -161,6 +161,7 @@ type FieldCard struct {
 	Disabled            bool
 	Public              bool
 	NotProperlySummoned bool
+	FlippedFromSet      bool
 }
 
 // ApplyStatusFlags derives user-facing Disabled, Public, and NotProperlySummoned flags from Status & CardDB.
@@ -197,16 +198,19 @@ type ZoneRef struct {
 
 // ChainLink tracks an active effect on the chain stack.
 type ChainLink struct {
-	LinkNo  int
-	Code    uint32
-	Con     int
-	Loc     uint32
-	Seq     int
-	Name    string
-	Solving bool
-	Solved  bool
-	Negated bool
-	Targets []ZoneRef
+	LinkNo   int
+	Code     uint32
+	Con      int
+	Loc      uint32
+	Seq      int
+	Name     string
+	Desc     uint64
+	DescText string
+	FromSet  bool
+	Solving  bool
+	Solved   bool
+	Negated  bool
+	Targets  []ZoneRef
 }
 
 // ChatMessage stores a line in the duel chat log.
@@ -381,6 +385,9 @@ const (
 // DuelState holds the complete, renderable state of an active Yu-Gi-Oh! duel.
 type DuelState struct {
 	DB                    *data.CardDB
+	IRCache               *CardIRCache  // lazy Lua Card-IR static analysis cache (nil in pure synthetic tests)
+	Belief                *BeliefEngine // fair hidden-info Bayesian handtrap & archetype threat tracker
+	TurnSummons           [2]int        // cumulative summons per player in current turn (for Nibiru belief & tactics)
 	Title                 string
 	PlayerNames           [2]string
 	LocalPlayer           int // which raw team (0 or 1) is the bottom player ("You")
@@ -438,6 +445,7 @@ type DuelState struct {
 
 	ActivePrompt      Prompt
 	LastPrompt        Prompt
+	PromptSeq         uint64
 	SelectedIdxs      map[int]bool
 	ChainStack        []ChainLink
 	HintBanner        string
@@ -483,6 +491,8 @@ type DuelState struct {
 
 	pendingMaterials    []LogMaterial
 	pendingSummonMethod string
+	activeAttackValid   bool
+	activeAttackAtt     ZoneRef
 
 	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
 	OnAudio func(sfx, bgmHint string)
@@ -787,6 +797,38 @@ func NewDuelState(db *data.CardDB, title, p0Name, p1Name string, startLP int) *D
 		SelectedIdxs: map[int]bool{},
 		LastBanner:   "Duel Initializing...",
 	}
+}
+
+func (s *DuelState) SetCardIRCache(cache *CardIRCache) {
+	if s == nil {
+		return
+	}
+	s.IRCache = cache
+}
+
+func (s *DuelState) SetScriptRoot(root string) {
+	if s == nil || strings.TrimSpace(root) == "" {
+		return
+	}
+	s.IRCache = DefaultCardIRCache(root)
+}
+
+func (s *DuelState) CardIR(code uint32) *CardIR {
+	if s == nil || s.IRCache == nil || code == 0 {
+		return nil
+	}
+	return s.IRCache.Get(code)
+}
+
+// BeliefEngine returns the duel's lazy-initialized fair Bayesian handtrap belief tracker.
+func (s *DuelState) BeliefEngine() *BeliefEngine {
+	if s == nil {
+		return nil
+	}
+	if s.Belief == nil {
+		s.Belief = NewBeliefEngine(s.DB, s.IRCache)
+	}
+	return s.Belief
 }
 
 func (s *DuelState) mapPlayer(raw uint8) int {
@@ -1379,6 +1421,36 @@ type byteReader struct {
 }
 
 func (r *byteReader) rem() int { return len(r.b) - r.off }
+
+// probeIdleCmdTail validates whether the remainder of a non-compat MSG_SELECT_IDLECMD
+// starting at the reposition entries matches either 7-byte (u8 seq, v11 ocgcore) or
+// 10-byte (u32 seq, widened EDOPro) reposition layout with exact frame end and 0/1 flags.
+func probeIdleCmdTail(rest []byte, reposCnt int, reposWideSeq bool) bool {
+	entrySize := 7
+	if reposWideSeq {
+		entrySize = 10
+	}
+	if reposCnt < 0 || reposCnt > len(rest)/entrySize {
+		return false
+	}
+	off := reposCnt * entrySize
+	// 3: Monster Set (10 bytes/entry), 4: Spell/Trap Set (10 bytes/entry), 5: Activate (19 bytes/entry).
+	for _, elemSize := range [3]int{10, 10, 19} {
+		if off+4 > len(rest) {
+			return false
+		}
+		cnt := int(binary.LittleEndian.Uint32(rest[off : off+4]))
+		off += 4
+		if cnt < 0 || cnt > (len(rest)-off)/elemSize {
+			return false
+		}
+		off += cnt * elemSize
+	}
+	if off+3 != len(rest) {
+		return false
+	}
+	return rest[off] <= 1 && rest[off+1] <= 1 && rest[off+2] <= 1
+}
 func (r *byteReader) u8() uint8 {
 	if r.off >= len(r.b) {
 		return 0
@@ -1465,6 +1537,11 @@ func (r *byteReader) readLoc(compat bool) wireLoc {
 // ApplyMessage decodes an ocgcore / STOC_GAME_MSG packet and updates DuelState.
 // Returns true if this packet is an interactive prompt requiring a response for rawPlayer.
 func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needsResponse bool, rawPlayer int) {
+	defer func() {
+		if needsResponse {
+			s.PromptSeq++
+		}
+	}()
 	r := &byteReader{b: data}
 	pairedDice := s.previousWasDice && msgType == MsgTossDice
 	s.previousWasDice = msgType == MsgTossDice
@@ -1513,6 +1590,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		case 10: // HINT_CARD
 			code := uint32(val)
 			s.AddLogEvent(LogSystem, player, code, fmt.Sprintf("Effect hint: %s", s.cardName(code)))
+		case 11: // HINT_ZONE
+			mask := uint32(val)
+			if s.isImpermanenceHint(player, mask) {
+				for seq := 0; seq < 5; seq++ {
+					if mask == (1 << (8 + seq)) {
+						s.MarkImpermColumn(player, seq)
+					}
+				}
+			}
 		}
 
 	case MsgUpdateData:
@@ -1575,6 +1661,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
 		s.pendingSummonMethod = ""
+		s.activeAttackValid = false
 		s.RevealedCards = nil
 		s.RevealedTitle = ""
 		s.OpponentSeen = nil
@@ -1608,11 +1695,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.LPHistory = nil
 		s.recordLP("Start", true)
 		s.AddLogEvent(LogSystem, -1, 0, "Duel started! Starting LP: "+fmt.Sprintf("%d", s.StartLP))
+		s.emitAudio("", "duel")
 
 	case MsgWin:
 		if len(data) < 2 || data[0] > 2 {
 			return false, 0
 		}
+		s.activeAttackValid = false
 		w := r.u8()
 		reason := int(r.u8())
 		s.WinReason = reason
@@ -1650,6 +1739,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.Turn++
 		s.TurnPlayer = s.mapPlayer(p)
 		s.Phase = PhaseDraw
+		s.TurnSummons = [2]int{}
+		s.activeAttackValid = false
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
 		s.pendingSummonMethod = ""
@@ -1677,6 +1768,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		prevSub := s.DamageSubStep
 		ph := r.u16()
 		s.Phase = ph
+		s.activeAttackValid = false
 		switch ph {
 		case PhaseDamage:
 			if prevPh == PhaseDamageCal || prevSub == DamageSubCalc {
@@ -1710,6 +1802,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		rawP := r.u8()
 		p := s.mapPlayer(rawP)
 		cnt := r.count(compat)
+		if s.Belief != nil && p == 1 && cnt > 0 {
+			s.Belief.ObserveDraw(true, cnt)
+		}
 		var lastCode uint32
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
@@ -1830,6 +1925,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		card.Loc = uint32(curr.loc)
 		card.Seq = int(curr.seq)
 		card.Pos = curr.pos
+		if prevBaseLoc != LocSZone || currBaseLoc != LocSZone || (curr.pos&PosFaceDown != 0) {
+			card.FlippedFromSet = false
+		}
 		if !s.IsCardVisibleToLocal(pCurr, uint32(curr.loc), int(curr.seq), curr.pos) {
 			card.Code = 0
 			card.ATK = 0
@@ -1924,12 +2022,18 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 			if (prevPos&PosFaceUp != 0) && (newPos&PosFaceDown != 0) {
 				fc.Counters = 0
+				if loc == LocSZone {
+					fc.FlippedFromSet = false
+				}
 				if con == 1 && prevCode != 0 {
 					s.SetKnownZoneCard(con, loc, seq, prevCode)
 				}
 				// Preserve the public card art for the face-up -> face-down flip animation.
 				visCode = prevCode
 			} else if newPos&PosFaceUp != 0 {
+				if loc == LocSZone && (prevPos&PosFaceDown != 0) {
+					fc.FlippedFromSet = true
+				}
 				s.ClearKnownZoneCard(con, loc, seq)
 			}
 			fc.Pos = newPos
@@ -2014,6 +2118,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if con == 1 && code != 0 {
 			s.recordOpponentSeen(code, 1)
 		}
+		if con >= 0 && con <= 1 {
+			s.TurnSummons[con]++
+		}
 		name := s.cardName(code)
 		var cardType uint32
 		var atk int32
@@ -2052,8 +2159,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		wl := r.readLoc(compat)
 		con := s.mapPlayer(wl.con)
 		baseChainLoc := uint32(wl.loc) &^ LocOverlay
+		fromSet := false
 		if (baseChainLoc == LocMZone || baseChainLoc == LocSZone) && code != 0 {
 			if fc := s.getCard(con, baseChainLoc, int(wl.seq)); fc != nil {
+				if baseChainLoc == LocSZone && (!fc.IsFaceUp() || fc.FlippedFromSet) {
+					fromSet = true
+					fc.FlippedFromSet = true
+				}
 				if wl.pos&PosFaceUp != 0 || baseChainLoc == LocSZone {
 					if !fc.IsFaceUp() {
 						fc.Pos = PosFaceUpAttack
@@ -2062,6 +2174,29 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 					fc.Code = code
 					s.fillStats(fc)
 				}
+			}
+		}
+		var chainDesc uint64
+		if compat {
+			if r.rem() >= 7 {
+				_ = r.u8() // triggering controller
+				_ = r.u8() // triggering location
+				_ = r.u8() // triggering sequence
+				chainDesc = r.desc(true)
+			}
+		} else {
+			if r.rem() >= 14 {
+				_ = r.u8()  // triggering controller
+				_ = r.u8()  // triggering location
+				_ = r.u32() // triggering sequence
+				chainDesc = r.desc(false)
+			}
+		}
+		descText := ""
+		if chainDesc != 0 {
+			descText = s.ResolveDescForCard(code, chainDesc)
+			if descText == "" {
+				descText = s.ResolveDesc(chainDesc)
 			}
 		}
 		if con == 1 {
@@ -2076,12 +2211,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		name := s.cardName(code)
 		linkNo := len(s.ChainStack) + 1
 		s.ChainStack = append(s.ChainStack, ChainLink{
-			LinkNo: linkNo,
-			Code:   code,
-			Con:    con,
-			Loc:    uint32(wl.loc) &^ LocOverlay,
-			Seq:    int(wl.seq),
-			Name:   name,
+			LinkNo:   linkNo,
+			Code:     code,
+			Con:      con,
+			Loc:      uint32(wl.loc) &^ LocOverlay,
+			Seq:      int(wl.seq),
+			Name:     name,
+			Desc:     chainDesc,
+			DescText: descText,
+			FromSet:  fromSet,
 		})
 		s.AddLogEvent(LogChain, con, code, fmt.Sprintf("CL%d: %s activated %s", linkNo, s.PlayerNames[con], name))
 		chainSFX := "activate"
@@ -2118,8 +2256,8 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.ChainStack[i].Solved = true
 				if !s.ChainStack[i].Negated && s.ChainStack[i].Code != 0 {
 					s.recordTurnLocks(s.ChainStack[i].Con, s.ChainStack[i].Code)
-					// Track active Infinite Impermanence (10045474) column when resolved from an S/T zone.
-					if s.ChainStack[i].Code == 10045474 && s.ChainStack[i].Loc == LocSZone && s.ChainStack[i].Seq >= 0 && s.ChainStack[i].Seq < 5 {
+					// Track active Infinite Impermanence (10045474 / 10045475) column only when resolved after being Set on the field.
+					if IsImpermanenceCode(s.ChainStack[i].Code) && s.ChainStack[i].Loc == LocSZone && s.ChainStack[i].Seq >= 0 && s.ChainStack[i].Seq < 5 && s.ChainStack[i].FromSet {
 						s.MarkImpermColumn(s.ChainStack[i].Con, s.ChainStack[i].Seq)
 					}
 				}
@@ -2154,6 +2292,30 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.emitAudio("negate", "")
 
 	case MsgChainEnd:
+		if s.Belief != nil && len(s.ChainStack) > 0 {
+			oppChained := false
+			var myLastCode uint32
+			var myLastLoc uint32
+			for _, cl := range s.ChainStack {
+				if cl.Con == 1 {
+					oppChained = true
+					s.Belief.ObserveTimingWindow(TimingWindowEvent{
+						WindowPlayer:     1,
+						PlayerActivated:  true,
+						ActivatedCode:    cl.Code,
+						HadOptionalChain: true,
+						TurnSummonCount:  s.TurnSummons[0],
+						Phase:            s.Phase,
+					})
+				} else if cl.Con == 0 {
+					myLastCode = cl.Code
+					myLastLoc = cl.Loc
+				}
+			}
+			if !oppChained && myLastCode != 0 {
+				s.Belief.ObserveNoResponseOpportunity(myLastCode, myLastLoc, s.TurnSummons[0], false)
+			}
+		}
 		s.ChainStack = nil
 		s.TargetedZones = nil
 		s.ConfirmedZones = nil
@@ -2672,7 +2834,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if def.loc == 0 {
 			atkSFX = "directattack"
 		}
-		s.emitAudio(atkSFX, "")
+		attRef := ZoneRef{Con: pAtt, Loc: uint32(att.loc), Seq: int(att.seq)}
+		if !s.activeAttackValid || s.activeAttackAtt != attRef {
+			s.activeAttackValid = true
+			s.activeAttackAtt = attRef
+			s.emitAudio(atkSFX, "")
+		}
 		s.emitVisual(VisualEvent{
 			Kind: VisualAttack, Code: attCode, CardName: attName,
 			FromCon: pAtt, FromLoc: uint32(att.loc), FromSeq: int(att.seq),
@@ -2680,6 +2847,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		})
 
 	case MsgBattle:
+		s.activeAttackValid = false
 		att := r.readLoc(compat)
 		aATK := int32(r.u32())
 		aDEF := int32(r.u32())
@@ -2713,6 +2881,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		})
 
 	case MsgAttackDisabled:
+		s.activeAttackValid = false
 		s.LastBanner = "Attack negated!"
 		s.AddLogEvent(LogAttackNegated, -1, 0, "Attack was negated!")
 		s.emitAudio("negate", "")
@@ -2797,6 +2966,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.emitAudio("", s.lpMoodHint())
 
 	case MsgSelectIdleCmd:
+		s.activeAttackValid = false
 		rp := int(r.u8())
 		pr := Prompt{
 			Kind:   PromptIdleCmd,
@@ -2827,11 +2997,20 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		// 2: Reposition
 		cnt = r.count(compat)
+		// v11 ocgcore writes a 7-byte reposition entry (u8 seq), while some widened
+		// EDOPro streams use a 10-byte entry (u32 seq). Probe the remaining IdleCmd
+		// frame length so both wire layouts align cleanly.
+		reposWideSeq := !compat
+		if !compat && cnt > 0 && r.off <= len(r.b) {
+			if probeIdleCmdTail(r.b[r.off:], cnt, false) && !probeIdleCmdTail(r.b[r.off:], cnt, true) {
+				reposWideSeq = false
+			}
+		}
 		for i := 0; i < cnt; i++ {
 			code := r.u32()
 			con := s.mapPlayer(r.u8())
 			loc := uint32(r.u8())
-			seq := r.seq(compat)
+			seq := r.seq(!reposWideSeq)
 			pr.Actions = append(pr.Actions, ActionOption{
 				Category: 2, Index: i, Code: code, Con: con, Loc: loc, Seq: seq, Label: "Change Position",
 			})
@@ -2887,6 +3066,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		return true, rp
 
 	case MsgSelectBattleCmd:
+		s.activeAttackValid = false
 		rp := int(r.u8())
 		pr := Prompt{
 			Kind:   PromptBattleCmd,

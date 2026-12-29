@@ -65,6 +65,7 @@ func (a *App) applyActiveAssetPack(packID string) {
 		// Restore user's configured playmat/sleeve or default
 		a.Art.SetSplitPlaymat(a.SetCustomPlaymat.Get(), a.SetCustomPlaymatP2.Get())
 		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
+		a.Art.SetCustomCardBackP2(a.SetCustomCoverP2.Get())
 		a.SetActiveAssetPack.Set("")
 		a.saveSettings()
 		a.ShowToast(a.T("settings.packs_toast_default"))
@@ -89,8 +90,12 @@ func (a *App) applyActiveAssetPack(packID string) {
 	}
 	if pack.SleevePath != "" {
 		a.Art.SetCustomCardBack(pack.SleevePath)
+		if a.SetCustomCoverP2.Get() == "" {
+			a.Art.SetCustomCardBackP2(pack.SleevePath)
+		}
 	} else {
 		a.Art.SetCustomCardBack(a.SetCustomCover.Get())
+		a.Art.SetCustomCardBackP2(a.SetCustomCoverP2.Get())
 	}
 	a.SetActiveAssetPack.Set(pack.ID)
 	a.saveSettings()
@@ -562,7 +567,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 									if covPath != "" {
 										lbl = filepath.Base(covPath)
 									}
-									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Wrap(true)).Children(func() {
 										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
 										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 											go func() {
@@ -577,9 +582,52 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 											}()
 										})
 										if covPath != "" {
+											ui.Button(a.T("settings.apply_both")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												if a.Art.SetCustomCardBackP2(covPath) {
+													a.SetCustomCoverP2.Set(covPath)
+													a.saveSettings()
+												}
+											})
 											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 												a.Art.SetCustomCardBack("")
 												a.SetCustomCover.Set("")
+												a.saveSettings()
+											})
+										}
+									})
+								})
+							})
+							formRow(a.T("settings.custom_sleeve_p2"), func() {
+								ui.Dynamic(func() {
+									covP2 := a.SetCustomCoverP2.Get()
+									lbl := a.T("common.default")
+									if covP2 != "" {
+										lbl = filepath.Base(covP2)
+									}
+									ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2), s.Wrap(true)).Children(func() {
+										ui.Text(lbl).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted), s.MaxWidth(140), s.SingleLine(true))
+										ui.Button(a.T("common.browse")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+											go func() {
+												if p, ok := data.PickImageFile("Select Opponent Card Back", filepath.Join(a.Root, "textures")); ok && p != "" {
+													if a.Art.SetCustomCardBackP2(p) {
+														a.uiDo(func() {
+															a.SetCustomCoverP2.Set(p)
+															a.saveSettings()
+														})
+													}
+												}
+											}()
+										})
+										if covP2 != "" {
+											ui.Button(a.T("settings.apply_both")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												if a.Art.SetCustomCardBack(covP2) {
+													a.SetCustomCover.Set(covP2)
+													a.saveSettings()
+												}
+											})
+											ui.Button(a.T("common.reset")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+												a.Art.SetCustomCardBackP2("")
+												a.SetCustomCoverP2.Set("")
 												a.saveSettings()
 											})
 										}
@@ -890,6 +938,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 							})
 							formRow(a.T("settings.opt_hide_hands_replays"), func() {
 								ui.Switch(a.SetHideHandsInReplays, "")
+							})
+							formRow(a.T("settings.opt_hide_names_replays"), func() {
+								ui.Switch(a.SetHideNamesInReplays, "")
 							})
 							formRow(a.T("settings.opt_ignore_deck_limits"), func() {
 								ui.Switch(a.SetIgnoreDeckLimits, "")
@@ -1312,10 +1363,6 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								ui.Switch(a.SetSuppressHeavyFX, "")
 							})
 
-							formRow(a.T("settings.obs_extra_sleeve"), func() {
-								ui.Switch(a.SetDistinctExtraSleeve, "")
-							})
-
 							formRow(a.T("settings.obs_enable"), func() {
 								ui.Switch(a.SetOBSOverlayEnabled, "")
 							})
@@ -1438,6 +1485,135 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								}
 							})
 						})
+
+						// Section 6: YGOPro / MyCard Deck & Replay Importer
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Background(theme.ColorSurface),
+							s.BorderWidth(1),
+							s.BorderColor(theme.ColorBorder),
+							s.Radius(4),
+							s.Padding(cardPad),
+							s.Gap(theme.Sp3),
+						).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Sp2),
+								s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorBorder),
+								s.Padding(0, 0, theme.Sp3, 0),
+							).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+									ui.Box().Style(s.Width(8), s.Height(8), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+										theme.PaintDiamondEmblem(p, r, theme.ColorAccent)
+									})
+									ui.Text(a.T("settings.legacy_import_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+								})
+								ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+									ui.Button(a.T("settings.legacy_import_detect")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										go func() {
+											paths := data.DetectYGOProPaths()
+											if len(paths) == 0 {
+												a.uiDo(func() {
+													a.LegacyImportStatus.Set(a.T("settings.legacy_import_not_found"))
+												})
+												return
+											}
+											plan, err := data.ScanLegacyYGOPro(a.Root, paths[0])
+											a.uiDo(func() {
+												a.LegacyImportPath.Set(paths[0])
+												if err != nil {
+													a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_failed", err.Error()))
+													return
+												}
+												a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_detected", paths[0], len(plan.NewDecks), len(plan.NewReplays), plan.DuplicateDecks+plan.DuplicateReplays))
+											})
+										}()
+									})
+									ui.Button(a.T("settings.legacy_import_scan")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
+										src := strings.TrimSpace(a.LegacyImportPath.Get())
+										go func() {
+											if src == "" {
+												if paths := data.DetectYGOProPaths(); len(paths) > 0 {
+													src = paths[0]
+												}
+											}
+											if src == "" {
+												a.uiDo(func() {
+													a.LegacyImportStatus.Set(a.T("settings.legacy_import_not_found"))
+												})
+												return
+											}
+											plan, err := data.ScanLegacyYGOPro(a.Root, src)
+											a.uiDo(func() {
+												a.LegacyImportPath.Set(src)
+												if err != nil {
+													a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_failed", err.Error()))
+													return
+												}
+												a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_scanned", len(plan.NewDecks), len(plan.NewReplays), plan.DuplicateDecks+plan.DuplicateReplays))
+											})
+										}()
+									})
+									ui.PrimaryButton(a.T("settings.legacy_import_run")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(func() {
+										incDecks := a.LegacyImportDecks == nil || a.LegacyImportDecks.Get()
+										incReplays := a.LegacyImportReplays == nil || a.LegacyImportReplays.Get()
+										if !incDecks && !incReplays {
+											a.LegacyImportStatus.Set(a.T("settings.legacy_import_none"))
+											return
+										}
+										src := strings.TrimSpace(a.LegacyImportPath.Get())
+										go func() {
+											if src == "" {
+												if paths := data.DetectYGOProPaths(); len(paths) > 0 {
+													src = paths[0]
+												}
+											}
+											if src == "" {
+												a.uiDo(func() {
+													a.LegacyImportStatus.Set(a.T("settings.legacy_import_not_found"))
+												})
+												return
+											}
+											plan, err := data.ScanLegacyYGOPro(a.Root, src)
+											if err != nil {
+												a.uiDo(func() {
+													a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_failed", err.Error()))
+												})
+												return
+											}
+											res, err := data.ImportLegacyYGOPro(a.Root, plan, incDecks, incReplays)
+											a.uiDo(func() {
+												a.LegacyImportPath.Set(src)
+												if err != nil {
+													a.LegacyImportStatus.Set(a.Tf("settings.legacy_import_failed", err.Error()))
+													return
+												}
+												msg := a.Tf("settings.legacy_import_done", res.DecksImported, res.ReplaysImported, res.DuplicatesSkipped)
+												a.LegacyImportStatus.Set(msg)
+												if res.DecksImported > 0 {
+													a.RefreshDeckList("")
+												}
+												if res.ReplaysImported > 0 {
+													a.RefreshReplays()
+												}
+												a.ShowToast(msg)
+											})
+										}()
+									})
+								})
+							})
+
+							ui.Text(a.T("settings.legacy_import_desc")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+								ui.TextInput(a.LegacyImportPath).Placeholder(a.T("settings.legacy_import_placeholder")).Style(s.Grow(1), s.MinWidth(220))
+								ui.Switch(a.LegacyImportDecks, a.T("settings.legacy_import_decks"))
+								ui.Switch(a.LegacyImportReplays, a.T("settings.legacy_import_replays"))
+							})
+							ui.Dynamic(func() {
+								if msg := a.LegacyImportStatus.Get(); msg != "" {
+									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+								}
+							})
+						})
 					})
 				})
 			})
@@ -1524,6 +1700,9 @@ func (a *App) syncReplaySettings() {
 	a.Config.AutoSaveReplay = a.SetAutoSaveReplay.Get()
 	a.Config.AutoSaveReplayLimit = a.autoSaveReplayLimit()
 	a.Config.ReplaySaveFormat = data.NormalizeReplaySaveFormat(a.SetReplaySaveFormat.Get())
+	if a.SetHideNamesInReplays != nil {
+		a.Config.HideNamesInReplays = a.SetHideNamesInReplays.Get()
+	}
 	if a.onReplaySettingsChange != nil {
 		a.onReplaySettingsChange()
 	}
@@ -1579,6 +1758,7 @@ func (a *App) saveSettings() {
 	a.Config.DuelPace = a.SetDuelPace.Get()
 	a.Config.CustomBG = a.SetCustomBG.Get()
 	a.Config.CustomCover = a.SetCustomCover.Get()
+	a.Config.CustomCoverP2 = a.SetCustomCoverP2.Get()
 	a.Config.CustomPlaymat = a.SetCustomPlaymat.Get()
 	a.Config.CustomPlaymatP2 = a.SetCustomPlaymatP2.Get()
 	a.Config.ActiveAssetPack = a.SetActiveAssetPack.Get()
@@ -1594,6 +1774,9 @@ func (a *App) saveSettings() {
 		a.SetUIScale.Set("100")
 	}
 	a.Config.HideHandsInReplays = a.SetHideHandsInReplays.Get()
+	if a.SetHideNamesInReplays != nil {
+		a.Config.HideNamesInReplays = a.SetHideNamesInReplays.Get()
+	}
 	a.Config.IgnoreDeckLimits = a.SetIgnoreDeckLimits.Get()
 	a.Config.NoCheckUpdates = a.SetNoCheckUpdates.Get()
 	a.Config.ConfirmClearDeck = a.SetConfirmClearDeck.Get()

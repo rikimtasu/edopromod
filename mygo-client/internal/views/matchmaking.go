@@ -206,6 +206,11 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 		req.AutoReady = true
 	}
 	req = req.Normalized()
+	if err := data.ValidateDeckFormatMatch("Player", deck, a.GetDB(), req.Format); err != nil {
+		a.QuickMatchStatus.Set(err.Error())
+		a.ShowToast(err.Error())
+		return
+	}
 
 	seq := a.quickMatchSeq
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)

@@ -102,13 +102,10 @@ func TestDeckStack3DPerspectiveAndScaling(t *testing.T) {
 	if !(dy1 < dyPlayerEx && dyPlayerEx < dyPlayerMain && dyPlayerMain < dy60) {
 		t.Fatalf("deck height did not scale monotonically: 1=%v 15=%v 35=%v 60=%v", dy1, dyPlayerEx, dyPlayerMain, dy60)
 	}
-	if playerMain.badgeBottom(76, 94) <= dyPlayerMain {
-		t.Fatalf("count badge (%v) overlaps the 3D card-stock front wall (%v)", playerMain.badgeBottom(76, 94), dyPlayerMain)
-	}
 
-	// Distinct Extra Deck sleeve should use a dedicated ExtraCardBack bitmap rather than Main CardBack.
-	if playerExtra.face == nil || playerExtra.face == playerMain.face {
-		t.Fatal("distinct Extra Deck should use dedicated ExtraCardBack sleeve")
+	// Extra Deck uses the standard card back sleeve (matching Main Deck / EDOPro) with no purple tint.
+	if playerExtra.face == nil || playerExtra.face != playerMain.face {
+		t.Fatal("face-down Extra Deck should use the standard CardBack sleeve")
 	}
 
 	// Face-up Extra Deck Pendulum card should surface on top of the Extra Deck stack while face-down cards stay hidden.

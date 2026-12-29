@@ -79,6 +79,88 @@ func ComputeMillOdds(deckSize, targetCopies, millCount int) MillMathResult {
 	return res
 }
 
+// ReasoningResult holds exact negative-hypergeometric mill statistics for Reasoning / Monster Gate.
+type ReasoningResult struct {
+	DeckRemaining      int
+	SummonableMonsters int
+	NonMonsterCount    int
+	ExpectedMilled     float64 // E[non-monsters sent to GY] = S / (M + 1)
+	ExpectedExcavated  float64 // E[total cards excavated incl. monster] = (S + 1) / (M + 1)
+	ProbMillAtLeast5   float64 // P(at least 5 non-monsters before first monster)
+	ProbMillAtLeast10  float64 // P(at least 10 non-monsters before first monster)
+}
+
+// CountNormalSummonableMonsters estimates how many Main Deck monsters stop Reasoning / Monster Gate.
+func CountNormalSummonableMonsters(d *Deck, db *CardDB) int {
+	if d == nil || db == nil {
+		return 0
+	}
+	cnt := 0
+	for _, cid := range d.Main {
+		c := db.Cards[cid]
+		if c == nil || !c.IsMonster() || c.Type&TypeRitual != 0 {
+			continue
+		}
+		low := strings.ToLower(c.DescEN)
+		if low == "" {
+			low = strings.ToLower(c.Desc)
+		}
+		if strings.Contains(low, "cannot be normal summoned") {
+			continue
+		}
+		cnt++
+	}
+	return cnt
+}
+
+// ComputeReasoningOdds computes exact Reasoning / Monster Gate excavation averages and tail probabilities.
+func ComputeReasoningOdds(deckRemaining, summonableMonsters int) ReasoningResult {
+	if deckRemaining < 1 {
+		deckRemaining = 40
+	}
+	if summonableMonsters < 0 {
+		summonableMonsters = 0
+	}
+	if summonableMonsters > deckRemaining {
+		summonableMonsters = deckRemaining
+	}
+	nonMon := deckRemaining - summonableMonsters
+	res := ReasoningResult{
+		DeckRemaining:      deckRemaining,
+		SummonableMonsters: summonableMonsters,
+		NonMonsterCount:    nonMon,
+	}
+	if summonableMonsters == 0 {
+		res.ExpectedMilled = float64(nonMon)
+		res.ExpectedExcavated = float64(deckRemaining)
+		if nonMon >= 5 {
+			res.ProbMillAtLeast5 = 1
+		}
+		if nonMon >= 10 {
+			res.ProbMillAtLeast10 = 1
+		}
+		return res
+	}
+	res.ExpectedMilled = float64(nonMon) / float64(summonableMonsters+1)
+	res.ExpectedExcavated = float64(nonMon+1) / float64(summonableMonsters+1)
+	probAllNonMon := func(k int) float64 {
+		if k <= 0 {
+			return 1
+		}
+		if k > nonMon || k > deckRemaining {
+			return 0
+		}
+		tot := nChooseK(deckRemaining, k)
+		if tot <= 0 {
+			return 0
+		}
+		return nChooseK(nonMon, k) / tot
+	}
+	res.ProbMillAtLeast5 = probAllNonMon(5)
+	res.ProbMillAtLeast10 = probAllNonMon(10)
+	return res
+}
+
 // HandtrapStressScenario captures survival statistics for one handtrap pressure tier.
 type HandtrapStressScenario struct {
 	ID          string

@@ -210,8 +210,11 @@ type ArtCache struct {
 	inflight         map[cardArtKey]bool
 	failed           map[cardArtKey]time.Time
 	cardBack         *ui.Bitmap
+	defaultCardBack  *ui.Bitmap
+	cardBackP2       *ui.Bitmap
 	extraCardBack    *ui.Bitmap
 	customCardBack   bool
+	customCardBackP2 bool
 	customBG         *ui.Bitmap
 	customPlaymat    *ui.Bitmap
 	customPlaymat3D  *ui.Bitmap
@@ -296,6 +299,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		sem:              make(chan struct{}, 4),
 		fullSem:          make(chan struct{}, 2),
 	}
+	ac.defaultCardBack = ac.cardBack
 	loadDefaults := func() {
 		// Load custom cover if present
 		for _, cand := range []string{
@@ -305,6 +309,7 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 			if raw, err := os.ReadFile(cand); err == nil {
 				if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
 					ac.mu.Lock()
+					ac.defaultCardBack = bm
 					if !ac.customCardBack {
 						ac.cardBack = bm
 					}
@@ -807,6 +812,23 @@ func (ac *ArtCache) CardBack() *ui.Bitmap {
 	return ac.cardBack
 }
 
+// CardBackForPlayer returns the card sleeve back image for player con (0 = local, 1 = opponent).
+// When the opponent has a dedicated custom sleeve set, that sleeve is used; otherwise the opponent
+// uses the default card back so customizing only your own sleeve keeps both decks distinct.
+func (ac *ArtCache) CardBackForPlayer(con int) *ui.Bitmap {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+	if con == 1 {
+		if ac.customCardBackP2 && ac.cardBackP2 != nil {
+			return ac.cardBackP2
+		}
+		if ac.defaultCardBack != nil {
+			return ac.defaultCardBack
+		}
+	}
+	return ac.cardBack
+}
+
 // ExtraCardBack returns the dedicated Extra Deck sleeve bitmap (textures/cover2.* or
 // procedural royal-violet sleeve), or the user's custom card back when overridden,
 // along with whether a user custom card back override is active.
@@ -920,6 +942,32 @@ func (ac *ArtCache) SetCustomCardBack(path string) bool {
 	ac.mu.Lock()
 	ac.cardBack = bm
 	ac.customCardBack = true
+	ac.mu.Unlock()
+	ac.bumpVersion()
+	return true
+}
+
+// SetCustomCardBackP2 overrides the opponent's card sleeve back image (or restores default when path == "").
+func (ac *ArtCache) SetCustomCardBackP2(path string) bool {
+	if path == "" {
+		ac.mu.Lock()
+		ac.cardBackP2 = nil
+		ac.customCardBackP2 = false
+		ac.mu.Unlock()
+		ac.bumpVersion()
+		return true
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	bm, err := decodeBitmapScaled(raw, maxCardBitmapSide)
+	if err != nil {
+		return false
+	}
+	ac.mu.Lock()
+	ac.cardBackP2 = bm
+	ac.customCardBackP2 = true
 	ac.mu.Unlock()
 	ac.bumpVersion()
 	return true

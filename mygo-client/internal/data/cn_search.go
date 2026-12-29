@@ -196,8 +196,15 @@ func (db *CardDB) loadTriStandardCNNames(root string) {
 				c.NameCNMD = names.MD
 			}
 			if len(names.Aliases) > 0 {
-				c.CNAliases = append(c.CNAliases, names.Aliases...)
+				c.CNAliases = appendUniqueAliases(c.CNAliases, names.Aliases)
 			}
+		}
+	}
+
+	// 1b. Merge the 290+ card CN/EN community slang dictionary (duel-atlas)
+	for id, aliases := range CommunityAliases() {
+		if c := db.Cards[id]; c != nil {
+			c.CNAliases = appendUniqueAliases(c.CNAliases, aliases)
 		}
 	}
 

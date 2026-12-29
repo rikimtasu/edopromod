@@ -909,7 +909,7 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 		}
 		p.Fill(cardBox, theme.ColorSurface.Alpha(0.95*fade), 4)
 		if fx.art != nil {
-			bm := fx.art.CardBack()
+			bm := fx.art.CardBackForPlayer(it.ev.ToCon)
 			if !back {
 				bm = fx.art.Get(it.ev.Code)
 			}
@@ -1000,7 +1000,7 @@ func (fx *DuelFX) paintPosChange(p *ui.Painter, r ui.Rect, it fxEvent, t float32
 		p.Fill(ui.Rect{X: box.X + 3*lift*unit, Y: box.Y + shOff, W: box.W, H: box.H}, theme.ColorCanvas.Alpha(0.5*fade), 4)
 		p.Fill(box, theme.ColorSurface.Alpha(0.95*fade), 4)
 		if fx.art != nil {
-			bm := fx.art.CardBack()
+			bm := fx.art.CardBackForPlayer(it.ev.ToCon)
 			if !showBack {
 				bm = fx.art.Get(it.ev.Code)
 			}
@@ -1030,7 +1030,7 @@ func (fx *DuelFX) paintDestroyShatter(p *ui.Painter, r ui.Rect, it fxEvent, t fl
 		return
 	}
 	if fx.art != nil {
-		bm := fx.art.CardBack()
+		bm := fx.art.CardBackForPlayer(it.ev.ToCon)
 		if it.ev.Code != 0 {
 			bm = fx.art.Get(it.ev.Code)
 		}

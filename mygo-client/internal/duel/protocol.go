@@ -760,6 +760,16 @@ func (c *NetClient) SendResponse(resp []byte) error {
 }
 
 func (c *NetClient) Close() {
+	c.closeInternal(true)
+}
+
+// Abort tears down the underlying transport without sending CTOS_LEAVE_GAME,
+// allowing a mid-duel reconnect candidate to reclaim the live server seat safely.
+func (c *NetClient) Abort() {
+	c.closeInternal(false)
+}
+
+func (c *NetClient) closeInternal(sendLeave bool) {
 	c.sendMu.Lock()
 	if c.closed {
 		c.sendMu.Unlock()
@@ -777,7 +787,7 @@ func (c *NetClient) Close() {
 		// Best-effort CTOS_LEAVE_GAME only after joining a room (and if no writer is currently stalled).
 		// Upstream YGOPro/SrvPro servers index players[dp->type] in CTOS_LEAVE_GAME without checking dp->game,
 		// so sending CTOS_LEAVE_GAME before STOC_JOIN_GAME (dp->type == 0xff) triggers an OOB write on the server.
-		if c.joined.Load() && c.writeMu.TryLock() {
+		if sendLeave && c.joined.Load() && c.writeMu.TryLock() {
 			if leaveFrame, err := buildPacketFrame(CTOSLeaveGame, nil); err == nil {
 				_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 				_, _ = conn.Write(leaveFrame)

@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // CardViolation represents a banlist / copy-limit violation for one canonical card.
@@ -31,8 +32,98 @@ func (v *DeckValidation) IssueCount() int {
 	return len(v.SizeIssues) + len(v.CardViolations)
 }
 
+// DeckCardPool counts Rush Duel cards and standard OCG/TCG cards across Main, Extra, and Side.
+func DeckCardPool(d *Deck, db *CardDB) (rushCount, standardCount int) {
+	if d == nil {
+		return 0, 0
+	}
+	countSlice := func(ids []uint32) {
+		for _, id := range ids {
+			if id == 0 {
+				continue
+			}
+			if db != nil {
+				if c := db.Cards[id]; c != nil {
+					if c.IsRush() {
+						rushCount++
+					} else {
+						standardCount++
+					}
+					continue
+				}
+			}
+			if isRushCardID(id) {
+				rushCount++
+			} else {
+				standardCount++
+			}
+		}
+	}
+	countSlice(d.Main)
+	countSlice(d.Extra)
+	countSlice(d.Side)
+	return rushCount, standardCount
+}
+
+// IsRushDeck reports whether d contains Rush Duel cards and no standard OCG/TCG cards.
+func IsRushDeck(d *Deck, db *CardDB) bool {
+	rush, std := DeckCardPool(d, db)
+	return rush > 0 && std == 0
+}
+
+// HasRushCards reports whether d contains any Rush Duel cards.
+func HasRushCards(d *Deck, db *CardDB) bool {
+	rush, _ := DeckCardPool(d, db)
+	return rush > 0
+}
+
+// ValidateDeckFormatMatch verifies that d does not mix Rush Duel and OCG/TCG cards
+// and matches the requested duel format ("rush" vs OCG/TCG/MD/GOAT/Edison).
+func ValidateDeckFormatMatch(side string, d *Deck, db *CardDB, format string) error {
+	if d == nil {
+		return nil
+	}
+	rush, std := DeckCardPool(d, db)
+	if rush == 0 && std == 0 {
+		return nil
+	}
+	if side == "" {
+		side = "Deck"
+	}
+	if rush > 0 && std > 0 {
+		return fmt.Errorf("%s deck mixes Rush Duel (%d) and OCG/TCG (%d) cards — they cannot be combined", side, rush, std)
+	}
+	isRushFormat := strings.EqualFold(strings.TrimSpace(format), "rush")
+	if isRushFormat && std > 0 {
+		return fmt.Errorf("%s deck is a normal OCG/TCG deck and cannot fight in Rush Duel", side)
+	}
+	if !isRushFormat && rush > 0 {
+		return fmt.Errorf("%s deck is a Rush Duel deck and cannot fight normal OCG/TCG decks (switch Format to Rush)", side)
+	}
+	return nil
+}
+
+// ValidateMatchupDecks enforces that neither deck mixes Rush and OCG/TCG cards,
+// both match the selected format, and a Rush deck can never face an OCG/TCG deck.
+func ValidateMatchupDecks(playerDeck, opponentDeck *Deck, db *CardDB, format string) error {
+	if err := ValidateDeckFormatMatch("Player", playerDeck, db, format); err != nil {
+		return err
+	}
+	if opponentDeck != nil {
+		if err := ValidateDeckFormatMatch("Opponent", opponentDeck, db, format); err != nil {
+			return err
+		}
+		pRush, pStd := DeckCardPool(playerDeck, db)
+		oRush, oStd := DeckCardPool(opponentDeck, db)
+		if (pRush > 0 && oStd > 0) || (pStd > 0 && oRush > 0) {
+			return fmt.Errorf("Rush Duel decks cannot fight normal OCG/TCG decks")
+		}
+	}
+	return nil
+}
+
 // ValidateDeck checks Main (40-60), Extra (<=15), Side (<=15), zone placement,
-// disallowed Token/Skill/unknown cards, and combined copy limits against bl.
+// Rush vs OCG/TCG separation, disallowed Token/Skill/unknown cards, and copy limits against bl.
 func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 	res := &DeckValidation{Legal: false}
 	if d == nil {
@@ -169,6 +260,17 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 	}
 	if legendTraps > 1 {
 		res.SizeIssues = append(res.SizeIssues, fmt.Sprintf("Legend Traps %d/1", legendTraps))
+	}
+	rushCount, stdCount := DeckCardPool(d, db)
+	if rushCount > 0 && stdCount > 0 {
+		res.SizeIssues = append(res.SizeIssues, "Cannot mix Rush Duel and OCG/TCG cards in the same deck")
+	} else if bl != nil {
+		rushBanlist := strings.Contains(strings.ToLower(bl.Name), "rush")
+		if rushBanlist && stdCount > 0 {
+			res.SizeIssues = append(res.SizeIssues, "OCG/TCG cards cannot be used under a Rush Duel banlist")
+		} else if !rushBanlist && rushCount > 0 {
+			res.SizeIssues = append(res.SizeIssues, "Rush Duel cards cannot be used under an OCG/TCG banlist")
+		}
 	}
 
 	for _, b := range counts {

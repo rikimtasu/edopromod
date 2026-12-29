@@ -726,6 +726,36 @@ func (a *App) launchSelectedServerRoom(gameID uint32, pass, label string, create
 	if !ok {
 		return
 	}
+	deck := a.CurrentDeck.Get()
+	if deck != nil {
+		db := a.GetDB()
+		var roomFormat string
+		if createRoom != nil {
+			if strings.EqualFold(strings.TrimSpace(createRoom.Rule), "rush") ||
+				strings.Contains(strings.ToLower(createRoom.Banlist), "rush") ||
+				strings.Contains(strings.ToLower(createRoom.AllowedCards), "rush") {
+				roomFormat = "rush"
+			} else {
+				roomFormat = "ocg"
+			}
+		} else {
+			low := strings.ToLower(srv.Name + " " + label + " " + pass)
+			if strings.Contains(low, "rush") {
+				roomFormat = "rush"
+			} else if srv.IsSrvPro() || strings.Contains(low, "ocg") || strings.Contains(low, "tcg") || strings.Contains(low, "goat") || strings.Contains(low, "edison") || strings.Contains(low, "genesys") {
+				roomFormat = "ocg"
+			}
+		}
+		if roomFormat != "" {
+			if err := data.ValidateDeckFormatMatch("Player", deck, db, roomFormat); err != nil {
+				a.ShowToast(err.Error())
+				return
+			}
+		} else if rush, std := data.DeckCardPool(deck, db); rush > 0 && std > 0 {
+			a.ShowToast(fmt.Sprintf("Player deck mixes Rush Duel (%d) and OCG/TCG (%d) cards — they cannot be combined", rush, std))
+			return
+		}
+	}
 	a.LaunchDuel(DuelLaunchConfig{
 		Mode:          "online",
 		Title:         srv.Name + " · " + label,
@@ -948,6 +978,12 @@ func (a *App) startLocalRoom() {
 	if a.GetDBForProfile(data.DBProfileYGOPro).FindBanlist(list) == nil {
 		a.ShowToast(a.T("servers.err_banlist"))
 		return
+	}
+	if deck := a.CurrentDeck.Get(); deck != nil {
+		if err := data.ValidateDeckFormatMatch("Player", deck, a.GetDB(), "ocg"); err != nil {
+			a.ShowToast(err.Error())
+			return
+		}
 	}
 	opts := &duel.HostedRoomOptions{Port: port, Password: a.HostPass.Get(), Banlist: list, Single: a.LocalRoomMode.Get() == "Single (Bo1)", Public: true}
 	a.HostOpen.Set(false)

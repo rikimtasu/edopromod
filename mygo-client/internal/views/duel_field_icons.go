@@ -184,13 +184,13 @@ func paintArenaSky(p *ui.Painter, r ui.Rect) {
 		},
 	}, 0)
 	// Fixed positions keep the sky still during hover and layout updates.
-	for i := 1; i <= 84; i++ {
+	for i := 1; i <= 42; i++ {
 		x := r.X + r.W*float32(i*317%997)/997
 		y := r.Y + r.H*float32(i*i*43%991)/991
 		if i%7 == 0 {
 			paintDiamond(p, x, y, 1.9, s.RGBA(253, 219, 152, 0.64))
 		} else {
-			p.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: 1.5}, s.RGBA(173, 215, 255, 0.44), 0.75)
+			p.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: 1.5}, s.RGBA(173, 215, 255, 0.44), 0)
 		}
 	}
 }

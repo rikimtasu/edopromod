@@ -248,6 +248,69 @@ func (a *App) renderRNGMillMathSection(d *data.Deck) {
 					})
 				}
 			})
+
+			// Reasoning / Monster Gate Excavate Math (auto-filled from Normal-Summonable Monsters)
+			ui.Divider()
+			autoMons := data.CountNormalSummonableMonsters(d, a.GetDB())
+			monCount := autoMons
+			isAuto := true
+			if a.ReasoningMonOverride != nil && a.ReasoningMonOverride.Get() >= 0 {
+				monCount = a.ReasoningMonOverride.Get()
+				isAuto = false
+			}
+			if monCount > deckSize {
+				monCount = deckSize
+			}
+			rRes := data.ComputeReasoningOdds(deckSize, monCount)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+					ui.Column().Style(s.Gap(1)).Children(func() {
+						ui.Text("Reasoning / Monster Gate").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
+						ui.Text(fmt.Sprintf("E[mill] = S/(M+1) · %d non-monsters / %d summonable monsters", rRes.NonMonsterCount, rRes.SummonableMonsters)).Style(s.FontSize(9.5), s.TextColor(theme.InkMuted))
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						ui.Text("Monsters:").Style(s.FontSize(10), s.TextColor(theme.InkMuted))
+						ui.Button("-").Style(s.Padding(2, 7), s.FontSize(10)).OnClick(func() {
+							if a.ReasoningMonOverride != nil && monCount > 0 {
+								a.ReasoningMonOverride.Set(monCount - 1)
+							}
+						})
+						ui.Text(fmt.Sprintf("%d", monCount)).Style(s.MinWidth(22), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Button("+").Style(s.Padding(2, 7), s.FontSize(10)).OnClick(func() {
+							if a.ReasoningMonOverride != nil && monCount < deckSize {
+								a.ReasoningMonOverride.Set(monCount + 1)
+							}
+						})
+						if !isAuto {
+							ui.Button(fmt.Sprintf("Auto (%d)", autoMons)).Style(s.Padding(2, 6), s.FontSize(9.5)).OnClick(func() {
+								if a.ReasoningMonOverride != nil {
+									a.ReasoningMonOverride.Set(-1)
+								}
+							})
+						}
+					})
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Children(func() {
+					for _, m := range []struct {
+						lbl, val string
+						col      s.Color
+					}{
+						{"Avg Milled", fmt.Sprintf("%.2f", rRes.ExpectedMilled), theme.StatusEmerald},
+						{"Avg Excavated", fmt.Sprintf("%.2f", rRes.ExpectedExcavated), theme.ColorAccent},
+						{"Mill ≥ 5", fmt.Sprintf("%.1f%%", rRes.ProbMillAtLeast5*100), s.Hex("#EBCB8B")},
+						{"Mill ≥ 10", fmt.Sprintf("%.1f%%", rRes.ProbMillAtLeast10*100), s.Hex("#B48EAD")},
+					} {
+						item := m
+						ui.Column().Style(
+							s.Grow(1), s.MinWidth(90), s.Padding(5, 8),
+							s.Background(theme.ColorSurface), s.BorderWidth(1), s.BorderColor(theme.ColorBorder), s.Radius(4), s.Gap(2),
+						).Children(func() {
+							ui.Text(item.lbl).Style(s.FontSize(9), s.TextColor(theme.InkMuted))
+							ui.Text(item.val).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(item.col))
+						})
+					}
+				})
+			})
 		})
 	})
 }
