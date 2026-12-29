@@ -368,6 +368,9 @@ func paintSummonAura(p *ui.Painter, c ui.Point, h float32, it fxEvent, t, fade f
 	if it.kindTag == "pendulum" {
 		col, second = s.Hex("#54D5FF"), s.Hex("#FF657B")
 	}
+	if it.kindTag == "maximum" {
+		col, second = s.Hex("#FF8A2B"), s.Hex("#FFE066")
+	}
 	battleGlow(p, c, radius*1.45, it.accent, 0.75*fade)
 
 	// Master Duel-inspired per-mechanic signature geometric sequences (~0 MB procedural GPU FX)
@@ -424,6 +427,22 @@ func paintSummonAura(p *ui.Painter, c ui.Point, h float32, it fxEvent, t, fade f
 		rightPt := ui.Point{X: c.X + radius*0.98, Y: c.Y}
 		battleGlow(p, leftPt, radius*0.42, col, 0.72*fade)
 		battleGlow(p, rightPt, radius*0.42, second, 0.72*fade)
+	case "maximum":
+		// 3-zone [L] · [C] · [R] convergence pillars + blazing Maximum hex-lock corona
+		spread := radius * (1.28 - 0.34*easeSnappy(clamp01(t*2.1)))
+		for _, off := range []float32{-spread, 0, spread} {
+			pillarX := c.X + off
+			var beam ui.Path
+			beam.MoveTo(pillarX, c.Y-radius*1.25).LineTo(pillarX, c.Y+radius*1.25)
+			p.StrokePath(&beam, 12*fade+2, col.Alpha(0.24*fade))
+			p.StrokePath(&beam, 3.2, second.Alpha(0.86*fade))
+			battleGlow(p, ui.Point{X: pillarX, Y: c.Y}, radius*0.52, col, 0.62*fade)
+		}
+		var bar ui.Path
+		bar.MoveTo(c.X-spread*1.12, c.Y).LineTo(c.X+spread*1.12, c.Y)
+		p.StrokePath(&bar, 8, col.Alpha(0.32*fade))
+		p.StrokePath(&bar, 2.6, second.Alpha(0.95*fade))
+		p.StrokePath(polygonPath(c.X, c.Y, radius*1.12, 6, float64(t)*1.8), 2.5, second.Alpha(0.88*fade))
 	}
 
 	for i := 0; i < 2; i++ {
@@ -479,6 +498,19 @@ func paintSummonLanding(p *ui.Painter, r ui.Rect, c ui.Point, it fxEvent, t floa
 	}
 	battleGlow(p, c, 92*unit, accent, 0.80*fade)
 	p.StrokePath(circlePath(c.X, c.Y, (32+rise*54)*unit), unit*(1+2*fade), accent.Alpha(0.85*fade))
+	if it.kindTag == "maximum" {
+		// 3-zone Maximum Mode shockwave spanning [L], Center, and [R] Monster Zones.
+		zoneSpan := 94 * unit
+		var lockBar ui.Path
+		lockBar.MoveTo(c.X-zoneSpan*(0.65+0.55*rise), c.Y).LineTo(c.X+zoneSpan*(0.65+0.55*rise), c.Y)
+		p.StrokePath(&lockBar, unit*(8*fade+2), accent.Alpha(0.42*fade))
+		p.StrokePath(&lockBar, unit*(2.6*fade+1), s.Hex("#FFE066").Alpha(0.92*fade))
+		for _, off := range []float32{-zoneSpan, zoneSpan} {
+			sidePt := ui.Point{X: c.X + off, Y: c.Y}
+			battleGlow(p, sidePt, 62*unit, accent, 0.65*fade)
+			p.StrokePath(circlePath(sidePt.X, sidePt.Y, (22+rise*38)*unit), unit*(0.9+1.6*fade), s.Hex("#FFE066").Alpha(0.80*fade))
+		}
+	}
 	for i := 0; i < count; i++ {
 		sin, cos := math.Sincos(float64(i) * 2.39996)
 		dx, dy := float32(cos), float32(sin)

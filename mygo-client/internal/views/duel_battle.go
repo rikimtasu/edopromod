@@ -16,7 +16,7 @@ type battlePath struct {
 	unit              float32
 }
 
-const battleContact = 0.24
+const battleContact = 0.32
 
 func battleTrajectory(r ui.Rect, ev duel.VisualEvent, anchor func(int, uint32, int) (float32, float32)) battlePath {
 	sx, sy := anchor(ev.FromCon, ev.FromLoc, ev.FromSeq)
@@ -49,7 +49,7 @@ func paintCardFragments(p *ui.Painter, bm *ui.Bitmap, cx, cy, unit, t float32) {
 	const cols, rows = 3, 4
 	w, h := float32(iw)/cols, float32(ih)/rows
 	drift := t * (2 - t)
-	alpha := clamp01((0.88 - t) / 0.55)
+	alpha := clamp01((0.94 - t) / 0.50)
 	if alpha <= 0 {
 		return
 	}
@@ -76,10 +76,10 @@ func paintLPBurst(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce, letha
 	} else if lethal {
 		col = theme.MillenniumGoldBright
 	}
-	alpha := clamp01(t/0.14) * clamp01((1-t)/0.28)
+	alpha := clamp01(t/0.16) * clamp01((1-t)/0.24)
 	cx, cy := anchor(it.ev.ToCon, duel.LocSZone, 2)
 	if !reduce {
-		cy += unit * (46 - 31*easeSnappy(t) - 26*t)
+		cy += unit * (42 - 28*easeSnappy(t) - 22*t)
 	}
 	cy = clampFloat(cy, r.Y+44, r.Y+r.H-36)
 	font := clampFloat(32*unit, 20, 44)
@@ -201,13 +201,13 @@ func paintBattle(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, a
 	}
 	if it.ev.Kind == duel.VisualAttack {
 		// Lock on without suggesting that damage has already been dealt.
-		alpha := clamp01(t/0.10) * clamp01((1-t)/0.22)
-		head := 0.9 * easeSnappy(clamp01(t/0.42))
+		alpha := clamp01(t/0.12) * clamp01((1-t)/0.24)
+		head := 0.9 * easeSnappy(clamp01(t/0.48))
 		battleGlow(p, b.from, 64*unit, col, 0.40*alpha)
 		b.ribbon(p, 0.04, head, 6*unit, 0, col.Alpha(0.36*alpha))
 		b.ribbon(p, 0.04, head, 1.8*unit, 0, col.Alpha(0.94*alpha))
 		for i := 0; i < 4; i++ {
-			phase := float32(math.Mod(float64(t)*1.45+float64(i)/4, 1))
+			phase := float32(math.Mod(float64(t)*1.15+float64(i)/4, 1))
 			u := 0.10 + phase*0.78
 			if u > head {
 				continue
@@ -224,7 +224,7 @@ func paintBattle(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, a
 		if it.ev.ToLoc == 0 {
 			return
 		}
-		lock := easeSnappy(clamp01(t / 0.38))
+		lock := easeSnappy(clamp01(t / 0.44))
 		for _, sx := range []float32{-1, 1} {
 			for _, sy := range []float32{-1, 1} {
 				x := b.to.X + sx*unit*(48-16*lock)
@@ -238,14 +238,14 @@ func paintBattle(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, a
 		return
 	}
 
-	// Resolve the strike at 180 ms on normal speed, matching the minimum gap
-	// between battle and damage events in the burst scheduler.
+	// Resolve the strike at ~368 ms on normal speed (1150ms * 0.32), so the lunge
+	// reads clearly across the board before the impact slash and LP burst fire.
 	strength := clampFloat(float32(it.ev.ATK)/3000, 0, 1)
-	if t < battleContact+0.18 {
+	if t < battleContact+0.20 {
 		u := clamp01(t / battleContact)
-		head := u * (0.38 + 0.62*u)
-		tail := clamp01((t - 0.09) / (battleContact + 0.09))
-		fade := clamp01((battleContact + 0.18 - t) / 0.18)
+		head := u * (0.34 + 0.66*u)
+		tail := clamp01((t - 0.11) / (battleContact + 0.11))
+		fade := clamp01((battleContact + 0.20 - t) / 0.20)
 		w := unit * (13 + 5*strength)
 		b.ribbon(p, tail, head, w*1.7, 0, col.Alpha(0.19*fade))
 		b.ribbon(p, tail, head, w, 0, col.Alpha(0.86*fade))
@@ -271,13 +271,13 @@ func paintImpact(p *ui.Painter, c ui.Point, dx, dy, unit, u float32, col s.Color
 	light := s.Hex("#FFFAEA")
 	battleGlow(p, c, 100*unit, col, 0.83*fade)
 	battleGlow(p, c, 42*unit, light, clamp01(1-u*3))
-	if u < 0.68 {
-		v := u / 0.68
+	if u < 0.78 {
+		v := u / 0.78
 		radius := (10 + 64*v*(2-v)) * unit
 		p.StrokePath(circlePath(c.X, c.Y, radius), 3*unit*(1-v)+0.6, col.Alpha(0.72*(1-v)))
 	}
-	if u < 0.58 {
-		v := u / 0.58
+	if u < 0.66 {
+		v := u / 0.66
 		// Two quadratic edges give the slash a curved, pointed silhouette.
 		ax, ay := dx*0.78-dy*0.625, dy*0.78+dx*0.625
 		length := unit * 105

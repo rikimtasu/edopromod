@@ -31,6 +31,7 @@ const (
 	TypeTuner      uint32 = 0x1000
 	TypeSynchro    uint32 = 0x2000
 	TypeToken      uint32 = 0x4000
+	TypeMaximum    uint32 = 0x8000
 	TypeQuickPlay  uint32 = 0x10000
 	TypeContinuous uint32 = 0x20000
 	TypeEquip      uint32 = 0x40000
@@ -42,6 +43,10 @@ const (
 	TypePendulum   uint32 = 0x1000000
 	TypeSpecialSum uint32 = 0x2000000
 	TypeLink       uint32 = 0x4000000
+
+	// Scope / OT flags (EDOPro / BabelCDB)
+	ScopeRush   uint32 = 0x200
+	ScopeLegend uint32 = 0x400
 )
 
 // Attribute constants.
@@ -261,6 +266,9 @@ func (c *Card) TypeBadges() []string {
 	if c.Type&TypePendulum != 0 {
 		out = append(out, "Pendulum")
 	}
+	if c.Type&TypeMaximum != 0 {
+		out = append(out, "Maximum")
+	}
 	if c.Type&TypeTuner != 0 {
 		out = append(out, "Tuner")
 	}
@@ -422,8 +430,62 @@ func (c *Card) CompactRowStats() string {
 	return base
 }
 
-// ScopeLabel returns OCG / TCG / OCG·TCG / Prerelease tag.
+// IsRush reports whether the card belongs to Rush Duel (OT bit 0x200 or 160xxxxxx passcode).
+func (c *Card) IsRush() bool {
+	return c != nil && (c.OT&ScopeRush != 0 || (c.ID >= 160_000_000 && c.ID < 170_000_000))
+}
+
+// IsLegend reports whether the card is a Rush Duel Legend card (OT bit 0x400).
+func (c *Card) IsLegend() bool {
+	return c != nil && c.OT&ScopeLegend != 0
+}
+
+// IsMaximum reports whether the card is a Rush Duel Maximum Monster piece (Type bit 0x8000).
+func (c *Card) IsMaximum() bool {
+	return c != nil && c.Type&TypeMaximum != 0
+}
+
+// MaximumPart returns "L" (left), "R" (right), "C" (center) for a Rush Duel Maximum Monster, or "".
+func (c *Card) MaximumPart() string {
+	if !c.IsMaximum() {
+		return ""
+	}
+	name := strings.TrimSpace(c.NameEN)
+	if name == "" {
+		name = strings.TrimSpace(c.Name)
+	}
+	switch {
+	case strings.HasSuffix(name, "[L]") || strings.HasSuffix(name, "［L］"):
+		return "L"
+	case strings.HasSuffix(name, "[R]") || strings.HasSuffix(name, "［R］"):
+		return "R"
+	default:
+		return "C"
+	}
+}
+
+// MaximumFamily returns the canonical trio name shared by [L], Center, and [R] pieces of a Maximum Monster.
+func (c *Card) MaximumFamily() string {
+	if !c.IsMaximum() {
+		return ""
+	}
+	name := strings.TrimSpace(c.NameEN)
+	if name == "" {
+		name = strings.TrimSpace(c.Name)
+	}
+	for _, suf := range []string{" [L]", " [R]", "[L]", "[R]", "［L］", "［R］"} {
+		if strings.HasSuffix(name, suf) {
+			return strings.TrimSpace(strings.TrimSuffix(name, suf))
+		}
+	}
+	return name
+}
+
+// ScopeLabel returns OCG / TCG / OCG·TCG / Rush / Prerelease tag.
 func (c *Card) ScopeLabel() string {
+	if c.IsRush() {
+		return "Rush"
+	}
 	switch c.OT & 0x7 {
 	case 1:
 		return "OCG"
@@ -735,6 +797,7 @@ type SearchFilter struct {
 	LimitOnly   int    // -1=All, 0=Forbidden, 1=Limited, 2=Semi-Limited, 3=Unlimited
 	LinkMarkers uint32 // bitmask of required Link arrows (0=Any)
 	EffectMask  uint32 // bitmask of required Effect Category bits (0=Any)
+	IncludeRush bool   // true to include Rush Duel cards in non-"Rush" category searches
 	CNStandard  string // "all" (default), "nw", "official", "md"
 }
 
@@ -897,11 +960,15 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		if fileExists(baseCDB) {
 			cdbFiles = append(cdbFiles, baseCDB)
 		}
+		rushCDB := filepath.Join(root, "expansions", "cards-rush.cdb")
+		if fileExists(rushCDB) {
+			cdbFiles = append(cdbFiles, rushCDB)
+		}
 		if delta, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "*.cdb")); err == nil {
 			sort.Strings(delta)
 			for _, p := range delta {
 				low := strings.ToLower(filepath.Base(p))
-				if strings.Contains(low, "rush") || strings.Contains(low, "skill") || strings.Contains(low, "unofficial") {
+				if strings.Contains(low, "skill") || strings.Contains(low, "unofficial") {
 					continue
 				}
 				cdbFiles = append(cdbFiles, p)
@@ -1804,6 +1871,14 @@ func (db *CardDB) fuzzyCandidates(tokens []string) []uint16 {
 }
 
 func matchesNonTextFilters(c *Card, f SearchFilter, ops ParsedSearchOperators) bool {
+	rushBanlist := f.Banlist != nil && strings.Contains(strings.ToLower(f.Banlist.Name), "rush")
+	if f.Category == "Rush" {
+		if !c.IsRush() {
+			return false
+		}
+	} else if !f.IncludeRush && !rushBanlist && c.IsRush() {
+		return false
+	}
 	switch f.Category {
 	case "Monster":
 		if !c.IsMonster() || c.IsExtra() {

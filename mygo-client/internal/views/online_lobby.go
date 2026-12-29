@@ -70,6 +70,24 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 		).Children(func() {
 			// Left / Top: Room Title, Player Slots, Deck Selector & Controls
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
+				slotCount := lb.PlayerCount
+				if slotCount <= 0 {
+					slotCount = 2
+				}
+				if slotCount > len(lb.Players) {
+					slotCount = len(lb.Players)
+				}
+				isSelfDuelist := lb.SelfSlot >= 0 && lb.SelfSlot < slotCount
+				selfReady := isSelfDuelist && lb.Ready[lb.SelfSlot]
+				canSwitchSlot := isSelfDuelist && slotCount > 2 && !selfReady
+				hasOpenSlot := false
+				for i := 0; i < slotCount; i++ {
+					if lb.Players[i] == "" {
+						hasOpenSlot = true
+						break
+					}
+				}
+				team1Count, _ := lb.TeamCounts()
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
@@ -125,13 +143,6 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 							})
 						})
 
-						slotCount := lb.PlayerCount
-						if slotCount <= 0 {
-							slotCount = 2
-						}
-						if slotCount > len(lb.Players) {
-							slotCount = len(lb.Players)
-						}
 						if lb.WaitingSide {
 							ui.Column().Style(
 								s.Width(s.Fill),
@@ -166,6 +177,23 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 								for i := 0; i < slotCount; i++ {
 									slotIdx := i
+									if slotCount > 2 && (slotIdx == 0 || slotIdx == team1Count) {
+										teamNum := 1
+										if slotIdx >= team1Count {
+											teamNum = 2
+										}
+										padTop := float32(0)
+										if teamNum == 2 {
+											padTop = theme.Sp1
+										}
+										ui.Box().Style(s.Padding(padTop, 0, 0, 2)).Children(func() {
+											ui.Text(dc.App.Tf("lobby.team_fmt", teamNum)).Style(
+												s.FontSize(10.5),
+												s.FontWeight(s.Bold),
+												s.TextColor(theme.InkMuted),
+											)
+										})
+									}
 									name := lb.Players[i]
 									occupied := name != ""
 									if !occupied {
@@ -173,6 +201,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									}
 									ready := lb.Ready[i]
 									isSelf := lb.SelfSlot == i
+									canTakeSlot := !occupied && (lb.SelfSlot == 7 || canSwitchSlot)
 									border := theme.BorderSubtle
 									bg := theme.ColorSurfaceRaised
 									if ready {
@@ -180,7 +209,7 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 									} else if isSelf {
 										border = theme.AccentBorder
 									}
-									ui.Row().Style(
+									rowStyles := []s.Attr{
 										s.Width(s.Fill),
 										s.Padding(12, 16),
 										s.Radius(10),
@@ -190,7 +219,20 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 										s.Align(s.Center),
 										s.Justify(s.SpaceBetween),
 										s.Gap(theme.Sp3),
-									).Children(func() {
+									}
+									if canTakeSlot {
+										rowStyles = append(rowStyles,
+											s.Cursor(s.CursorPointer),
+											s.Hover(s.BorderColor(theme.ColorAccent), s.Background(theme.AccentSubtle.Alpha(0.35))),
+										)
+									}
+									slotRow := ui.Row().Style(rowStyles...)
+									if canTakeSlot {
+										slotRow.OnClick(func() {
+											sess.LobbyMoveToSlot(slotIdx)
+										})
+									}
+									slotRow.Children(func() {
 										ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp3)).Children(func() {
 											avatarBg := theme.ColorCanvas
 											avatarFg := theme.InkMuted
@@ -227,6 +269,14 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 													} else {
 														subTxt = "Duelist connected"
 													}
+												} else if canTakeSlot {
+													if lb.SelfSlot == 7 {
+														subTxt = dc.App.T("lobby.click_to_join")
+													} else {
+														subTxt = dc.App.T("lobby.click_to_move")
+													}
+												} else if isSelfDuelist && slotCount > 2 && selfReady {
+													subTxt = dc.App.T("lobby.unready_to_move")
 												}
 												ui.Text(subTxt).Style(s.FontSize(11.5), s.TextColor(theme.InkMuted))
 											})
@@ -249,6 +299,18 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 														sess.LobbyKick(uint8(slotIdx))
 													})
 												}
+											} else if canTakeSlot {
+												pillLbl := dc.App.T("lobby.move_here")
+												if lb.SelfSlot == 7 {
+													pillLbl = dc.App.T("lobby.join_slot")
+												}
+												ui.Box().Style(
+													s.Padding(4, 10), s.Radius(6),
+													s.Background(theme.AccentSubtle),
+													s.BorderWidth(1), s.BorderColor(theme.AccentBorder),
+												).Children(func() {
+													ui.Text(pillLbl).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+												})
 											}
 										})
 									})
@@ -337,13 +399,25 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 					ui.Row().Style(s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
 						if !lb.WaitingSide {
 							if lb.SelfSlot == 7 {
-								ui.Button(dc.App.T("lobby.join_duelist")).OnClick(func() { sess.LobbyToDuelist() })
+								joinBtn := ui.Button(dc.App.T("lobby.join_duelist")).Disabled(!hasOpenSlot).OnClick(func() { sess.LobbyToDuelist() })
+								if !hasOpenSlot {
+									joinBtn.Tooltip(dc.App.T("lobby.move_full_tip"))
+								}
 							} else {
-								isReady := lb.SelfSlot >= 0 && lb.SelfSlot < len(lb.Ready) && lb.Ready[lb.SelfSlot]
-								if isReady {
+								if selfReady {
 									ui.Button(dc.App.T("lobby.btn_not_ready")).OnClick(func() { sess.LobbySetReady(false) })
 								} else {
 									ui.PrimaryButton(dc.App.T("lobby.btn_ready")).OnClick(func() { sess.LobbySetReady(true) })
+								}
+								if slotCount > 2 {
+									moveBtn := ui.Button(dc.App.T("lobby.move_slot")).Disabled(selfReady || !hasOpenSlot).OnClick(func() {
+										sess.LobbyToDuelist()
+									})
+									if selfReady {
+										moveBtn.Tooltip(dc.App.T("lobby.move_unready_tip"))
+									} else if !hasOpenSlot {
+										moveBtn.Tooltip(dc.App.T("lobby.move_full_tip"))
+									}
 								}
 								ui.Button(dc.App.T("lobby.spectate")).OnClick(func() { sess.LobbyToObserver() })
 							}
@@ -576,7 +650,7 @@ func (dc *DuelController) renderSideDeckOverlay() {
 					dc.renderSideSection(dc.App.T("deck.side_deck"), deck.Side, func(idx int, code uint32) {
 						deck.RemoveAt("side", idx)
 						if db != nil {
-							if c := db.Cards[code]; c != nil && c.IsExtra() {
+							if c := db.Cards[code]; c != nil && (c.IsExtra() || (lb.DuelFlags&data.DuelFlagExtraDeckRitual() != 0 && c.Type&data.TypeRitual != 0)) {
 								deck.Extra = append(deck.Extra, code)
 								dc.bump()
 								return

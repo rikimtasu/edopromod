@@ -2585,15 +2585,21 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 							s.Align(s.Center),
 							s.Justify(s.Center),
 						).Children(func() {
-							// Row 1: Opponent Backrow (Deck | [MR3 P-R] | S4..S0 | [MR3 P-L] | Extra Deck)
-							oppHasMR3PZone := st.SZone[1][6] != nil || st.SZone[1][7] != nil ||
-								st.IsZoneSelectable(1, duel.LocSZone, 6) || st.IsZoneSelectable(1, duel.LocSZone, 7)
+							threeCol := st.IsThreeColumnField()
+							hasEMZ := st.HasEMZone()
+							minSeq, maxSeq := 0, 4
+							if threeCol {
+								minSeq, maxSeq = 1, 3
+							}
+							// Row 1: Opponent Backrow (Deck | [MR3 P-R] | S4..S0 (or S3..S1 in Speed/Rush) | [MR3 P-L] | Extra Deck)
+							oppHasMR3PZone := !threeCol && (st.SZone[1][6] != nil || st.SZone[1][7] != nil ||
+								st.IsZoneSelectable(1, duel.LocSZone, 6) || st.IsZoneSelectable(1, duel.LocSZone, 7))
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(slotGap)).Children(func() {
 								dc.renderPileZoneScaled(st, "DECK", st.DeckCount[1], nil, theme.MillenniumGoldBright, nil, 1, "", compact, sc, field3D)
 								if oppHasMR3PZone {
 									dc.renderBoardSlotScaled(st, 1, duel.LocSZone, 7, "P-R", compact, sc*0.86, field3D)
 								}
-								for seq := 4; seq >= 0; seq-- {
+								for seq := maxSeq; seq >= minSeq; seq-- {
 									dc.renderBoardSlotScaled(st, 1, duel.LocSZone, seq, "S/T", compact, sc, field3D)
 								}
 								if oppHasMR3PZone {
@@ -2602,20 +2608,26 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 								dc.renderPileZoneScaled(st, "EX", st.ExtraCount[1], nil, theme.MillenniumGoldBright, st.Extra[1], 1, duel.PileZoneExtra, compact, sc, field3D)
 							})
 
-							// Row 2: Opponent Monster Row (GY | M4..M0 | Field Spell)
+							// Row 2: Opponent Monster Row (GY | M4..M0 (or M3..M1 in Speed/Rush) | Field Spell)
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(slotGap)).Children(func() {
 								dc.renderPileZoneScaled(st, "GY", len(st.Grave[1]), topCard(st.Grave[1]), theme.InkSecondary, st.Grave[1], 1, duel.PileZoneGrave, compact, sc, field3D)
-								for seq := 4; seq >= 0; seq-- {
+								for seq := maxSeq; seq >= minSeq; seq-- {
 									dc.renderBoardSlotScaled(st, 1, duel.LocMZone, seq, "MON", compact, sc, field3D)
 								}
 								dc.renderBoardSlotScaled(st, 1, duel.LocSZone, 5, "FLD", compact, sc, field3D)
 							})
 
-							// Row 3: Center EMZ Bridge (Opp BAN | Col1 Spacer | Left EMZ [Col 2: Opp M3 <-> Player M1] | Center [Col 3] | Right EMZ [Col 4: Opp M1 <-> Player M3] | Col5 Spacer | Player BAN)
+							// Row 3: Center EMZ Bridge (omits EMZ slots on 3-column Rush/Speed mats when DUEL_EMZONE is unset)
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(slotGap), s.Height(bridgeH)).Children(func() {
 								dc.renderPileZoneScaled(st, "BAN", len(st.Removed[1]), topVisibleCard(st, st.Removed[1]), theme.InkMuted, st.Removed[1], 1, duel.PileZoneRemoved, compact, sc, field3D)
-								ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
-								dc.renderEMZSlotScaled(st, true, compact, sc, field3D)
+								if threeCol && !hasEMZ {
+									ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
+								} else {
+									if !threeCol {
+										ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
+									}
+									dc.renderEMZSlotScaled(st, true, compact, sc, field3D)
+								}
 								ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 									if st.ActivePrompt.Kind == duel.PromptSelectPlace {
 										rem := st.ActivePrompt.Min - len(dc.SelectedPlaces)
@@ -2644,29 +2656,35 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 										})
 									}
 								})
-								dc.renderEMZSlotScaled(st, false, compact, sc, field3D)
-								ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
+								if threeCol && !hasEMZ {
+									ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
+								} else {
+									dc.renderEMZSlotScaled(st, false, compact, sc, field3D)
+									if !threeCol {
+										ui.Box().Style(s.Width(bridgeColW), s.Height(bridgeH))
+									}
+								}
 								dc.renderPileZoneScaled(st, "BAN", len(st.Removed[0]), topVisibleCard(st, st.Removed[0]), theme.ColorAccent, st.Removed[0], 0, duel.PileZoneRemoved, compact, sc, field3D)
 							})
 
-							// Row 4: Player Monster Row (Field Spell | M0..M4 | GY)
+							// Row 4: Player Monster Row (Field Spell | M0..M4 (or M1..M3 in Speed/Rush) | GY)
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(slotGap)).Children(func() {
 								dc.renderBoardSlotScaled(st, 0, duel.LocSZone, 5, "FLD", compact, sc, field3D)
-								for seq := 0; seq < 5; seq++ {
+								for seq := minSeq; seq <= maxSeq; seq++ {
 									dc.renderBoardSlotScaled(st, 0, duel.LocMZone, seq, "MON", compact, sc, field3D)
 								}
 								dc.renderPileZoneScaled(st, "GY", len(st.Grave[0]), topCard(st.Grave[0]), theme.MillenniumGoldBright, st.Grave[0], 0, duel.PileZoneGrave, compact, sc, field3D)
 							})
 
-							// Row 5: Player Backrow (Extra Deck | [MR3 P-L] | S0..S4 | [MR3 P-R] | Deck)
-							myHasMR3PZone := st.SZone[0][6] != nil || st.SZone[0][7] != nil ||
-								st.IsZoneSelectable(0, duel.LocSZone, 6) || st.IsZoneSelectable(0, duel.LocSZone, 7)
+							// Row 5: Player Backrow (Extra Deck | [MR3 P-L] | S0..S4 (or S1..S3 in Speed/Rush) | [MR3 P-R] | Deck)
+							myHasMR3PZone := !threeCol && (st.SZone[0][6] != nil || st.SZone[0][7] != nil ||
+								st.IsZoneSelectable(0, duel.LocSZone, 6) || st.IsZoneSelectable(0, duel.LocSZone, 7))
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(slotGap)).Children(func() {
 								dc.renderPileZoneScaled(st, "EX", st.ExtraCount[0], nil, theme.MillenniumGoldBright, st.Extra[0], 0, duel.PileZoneExtra, compact, sc, field3D)
 								if myHasMR3PZone {
 									dc.renderBoardSlotScaled(st, 0, duel.LocSZone, 6, "P-L", compact, sc*0.86, field3D)
 								}
-								for seq := 0; seq < 5; seq++ {
+								for seq := minSeq; seq <= maxSeq; seq++ {
 									dc.renderBoardSlotScaled(st, 0, duel.LocSZone, seq, "S/T", compact, sc, field3D)
 								}
 								if myHasMR3PZone {
@@ -7020,7 +7038,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						if dc.Session != nil && dc.Session.Mode == "puzzle" {
 							ui.Button(dc.App.T("duel.restart_puzzle")).OnClick(func() { dc.Start(dc.LastConfig) })
 						}
-						if dc.Session != nil && dc.Session.Mode == "online" && dc.LastConfig.QuickMatch != nil {
+						if dc.Session != nil && dc.Session.Mode == "online" && dc.LastConfig.QuickMatch != nil && (!dc.Session.Lobby.IsMatch || dc.Session.Lobby.MatchEnded) {
 							qmReq := *dc.LastConfig.QuickMatch
 							ui.PrimaryButton(dc.App.T("qm.next_match")).OnClick(func() {
 								dc.Leave()

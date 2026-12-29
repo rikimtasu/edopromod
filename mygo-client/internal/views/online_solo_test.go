@@ -257,3 +257,91 @@ func TestRoomRefreshIgnoresLateResult(t *testing.T) {
 		t.Fatalf("old response replaced selected server: %+v", rooms)
 	}
 }
+
+func TestOnlineLobby3v3MoveSlotControls(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	a.Art.SetAllowNetwork(false)
+	dc := AttachDuelController(a)
+	st := duel.NewDuelState(nil, "EU Central (Casual) · [3vs3]", "Player", "Opponent", 8000)
+	dc.Session = &duel.Session{
+		Mode:  "online",
+		State: st,
+		Lobby: duel.LobbyState{
+			InLobby:     true,
+			PlayerCount: 6,
+			Team1:       3,
+			Team2:       3,
+			SelfSlot:    3,
+			Players:     [6]string{"P1", "P2", "P3", "Player", "", "July"},
+			Ready:       [6]bool{true, true, true, false, false, true},
+			StatusText:  "Joined room — waiting in lobby",
+		},
+	}
+
+	tr := ui.NewTester(dc.Render, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+
+	if !tr.HasExactText("Move Slot") {
+		t.Fatal("expected Move Slot button in 3vs3 lobby")
+	}
+	if !tr.HasExactText("Move Here") {
+		t.Fatal("expected Move Here indicator on open P5 slot")
+	}
+	if !tr.HasExactText("TEAM 1") || !tr.HasExactText("TEAM 2") {
+		t.Fatal("expected TEAM 1 and TEAM 2 labels in 3vs3 lobby")
+	}
+
+	// Clicking Move Slot or Move Here should not panic even without a live server.
+	if err := tr.Click("Move Slot"); err != nil {
+		t.Fatalf("click Move Slot failed: %v", err)
+	}
+	if err := tr.Click("Move Here"); err != nil {
+		t.Fatalf("click Move Here failed: %v", err)
+	}
+
+	// When the player readies up, open slots should prompt to unready instead of showing Move Here.
+	dc.Session.Lobby.Ready[3] = true
+	dc.Version.Set(dc.Version.Get() + 1)
+	tr.Frame()
+	if tr.HasExactText("Move Here") {
+		t.Fatal("Move Here should not be offered while player is ready")
+	}
+	if !tr.HasExactText("Unready first to move here") {
+		t.Fatal("expected unready hint on open slot when player is ready")
+	}
+}
+
+func TestRushDuelCoreRoutingAndThreeColumnBoardRender(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	a.Art.SetAllowNetwork(false)
+	a.SoloCore.Set(soloCoreYGO)
+	if got := a.coreForDuel(DuelLaunchConfig{Mode: "solo", Format: "rush"}); got != duel.CoreEDOPro {
+		t.Fatalf("coreForDuel(rush) = %s, want EDOPro", got)
+	}
+
+	dc := AttachDuelController(a)
+	flags, _ := data.HostMasterRuleFlags("Rush")
+	st := duel.NewDuelState(nil, "Rush Duel", "Player", "CPU", 8000)
+	st.DuelFlags = flags
+	dc.Session = &duel.Session{Mode: "solo", State: st}
+
+	tr := ui.NewTester(dc.Render, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+
+	// 3-column Rush Duel mat renders without EMZ and without panicking.
+	if st.HasEMZone() || !st.IsThreeColumnField() {
+		t.Fatal("expected 3-column Rush mat without EMZ")
+	}
+
+	// Maximum Summon cut-in metadata & FX lifetime.
+	_, tag, kindTag, isBoss := summonMeta(duel.VisualEvent{
+		Kind:     duel.VisualSpSummon,
+		CardType: data.TypeMonster | data.TypeEffect | data.TypeMaximum,
+		ATK:      4000,
+	}, "en")
+	if tag != "MAXIMUM SUMMON" || kindTag != "maximum" || !isBoss {
+		t.Fatalf("summonMeta(Maximum) = (%q, %q, %v)", tag, kindTag, isBoss)
+	}
+}

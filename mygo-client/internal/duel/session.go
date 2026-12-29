@@ -376,6 +376,9 @@ func SoloFormatDuelRules(format string) (uint64, uint32, uint8) {
 	case "edison":
 		f, forb := data.HostMasterRuleFlags("Edison")
 		return f, forb, 1
+	case "rush":
+		f, forb := data.HostMasterRuleFlags("Rush")
+		return f, forb, 6
 	default:
 		return DUEL_MODE_MR5, 0, 5
 	}
@@ -407,7 +410,11 @@ func StartLocalSoloWithOptions(
 	}
 	startHand := opts.StartHand
 	if startHand <= 0 {
-		startHand = 5
+		if strings.EqualFold(strings.TrimSpace(opts.Format), "rush") {
+			startHand = 4
+		} else {
+			startHand = 5
+		}
 	}
 	if startHand > 7 {
 		startHand = 7
@@ -514,7 +521,16 @@ func StartLocalSoloWithOptions(
 
 	playerDisplayName := opts.PlayerName
 	botDisplayName := "EDOPBot"
-	useEDOPBot := opts.BotEngine != "builtin"
+	isRushSolo := strings.EqualFold(strings.TrimSpace(opts.Format), "rush")
+	useEDOPBot := opts.BotEngine != "builtin" && !isRushSolo
+	if isRushSolo && botDeck == nil {
+		playerName := ""
+		if playerDeck != nil {
+			playerName = playerDeck.Name
+		}
+		botDeck = data.DefaultRushBotDeck(playerName)
+		botArch = ""
+	}
 	if opts.CPUvsCPU {
 		if useEDOPBot {
 			playerDisplayName = "EDOPBot P1"
@@ -558,6 +574,7 @@ func StartLocalSoloWithOptions(
 	if opts.NoShuffle || hasCustomHands {
 		flags |= DUEL_PSEUDO_SHUFFLE
 	}
+	st.DuelFlags = flags
 	st.PeekOpponentHand = opts.PeekOpponentHand
 	st.TakeOverOpponent = opts.TakeOverOpponent
 	st.DualControl = opts.DualControl
@@ -941,6 +958,7 @@ func StartHandTestWithPracticeOptions(
 		startHand = 5
 	}
 	st := NewDuelState(db, "Test Hand · "+deck.Name, opts.PlayerName, "Training Dummy", startLP)
+	st.DuelFlags = flags
 	st.PeekOpponentHand = opts.PeekOpponentHand
 	st.TakeOverOpponent = opts.TakeOverOpponent
 	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
@@ -1668,9 +1686,10 @@ func (s *Session) SaveReplayWithFormat(name, format string) (string, error) {
 }
 
 type queuedGameMsg struct {
-	msgType uint8
-	payload []byte
-	compat  bool
+	msgType    uint8
+	payload    []byte
+	compat     bool
+	catchingUp bool
 }
 
 // isCoalescibleOnlineMsg identifies non-interactive bulk state-sync opcodes that
@@ -1801,7 +1820,8 @@ func StartOnlineWithDispatch(
 	// games in a match don't inherit a win from the turn-order prompt.
 	var playedRPS, wonRPS bool
 	gameMsgCh := make(chan queuedGameMsg, 1024)
-	cli := &NetClient{
+	var cli *NetClient
+	cli = &NetClient{
 		Root:          sess.Root,
 		Host:          host,
 		Port:          port,
@@ -1869,6 +1889,12 @@ func StartOnlineWithDispatch(
 			runOnUI(func() {
 				sess.mu.Lock()
 				fn(&sess.Lobby)
+				if sess.Lobby.DuelFlags != 0 {
+					st.DuelFlags = sess.Lobby.DuelFlags
+				}
+				if sess.Lobby.InLobby || sess.Lobby.RematchPending {
+					sess.BaseDeck = nil
+				}
 				syncOnlinePlayerNames(st, &sess.Lobby, playerName)
 				// Clear previous game's GameOver prompt when transitioning into Bo-3 Side Decking or next-game DuelStart.
 				if sess.Lobby.SideDecking || sess.Lobby.WaitingSide || (!sess.Lobby.MatchEnded && sess.Lobby.StatusText == "Duel Started!") {
@@ -1926,6 +1952,17 @@ func StartOnlineWithDispatch(
 				st.emitAudio("playerenter", "")
 				sess.mu.Unlock()
 			})
+		},
+		OnTeammateSurrender: func() {
+			runOnUI(func() {
+				sess.mu.Lock()
+				st.LastBanner = "Teammate requested surrender — surrender too to end the duel."
+				st.AddLogEvent(LogSystem, 0, 0, st.LastBanner)
+				sess.mu.Unlock()
+			})
+			if onChange != nil {
+				onChange()
+			}
 		},
 		OnTimeLimit: func(player uint8, leftSec int) bool {
 			// Update timer directly under sess.mu without blocking readLoop on UI dispatch
@@ -2087,9 +2124,10 @@ func StartOnlineWithDispatch(
 			// Enqueue immediately so NetClient.readLoop never blocks on UI dispatch
 			// or visual pacing sleeps (keeping STOC_TIME_LIMIT, chat, and WS pings instant).
 			item := queuedGameMsg{
-				msgType: msgType,
-				payload: append([]byte(nil), payload...),
-				compat:  compat,
+				msgType:    msgType,
+				payload:    append([]byte(nil), payload...),
+				compat:     compat,
+				catchingUp: cli.catchingUp.Load(),
 			}
 			select {
 			case gameMsgCh <- item:
@@ -2344,7 +2382,7 @@ func (sess *Session) runOnlinePresentation(
 				}
 				return
 			}
-			if sess.openingDone && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
+			if sess.openingDone && !first.catchingUp && sess.paceScale > 0 && !needs && st.ActivePrompt.Kind == PromptNone {
 				base := packetActionDelay(RawPacket{Type: msgType, Data: payload}, nil, st)
 				if base > 0 {
 					// Online duels use slightly brisker pacing (0.72x, capped at 900ms) and adaptively
@@ -3450,40 +3488,29 @@ func (s *Session) LobbyUpdateDeck(d *data.Deck) {
 	}
 }
 
-// syncOnlinePlayerNames maps raw lobby seats (Players[0..3]) into perspective-relative
-// DuelState.PlayerNames ([0]=bottom/local player, [1]=top/opponent) accounting for SelfSlot and Tag mode.
+// syncOnlinePlayerNames maps raw lobby seats (Players[0..5]) into perspective-relative
+// DuelState.PlayerNames ([0]=bottom/local player, [1]=top/opponent) accounting for SelfSlot and team sizes.
 func syncOnlinePlayerNames(st *DuelState, lobby *LobbyState, selfName string) {
 	if st == nil || lobby == nil {
 		return
 	}
-	joinTeam := func(a, b string) string {
-		a = strings.TrimSpace(a)
-		b = strings.TrimSpace(b)
-		switch {
-		case a != "" && b != "":
-			return a + " & " + b
-		case a != "":
-			return a
-		default:
-			return b
+	joinTeam := func(names []string) string {
+		var parts []string
+		for _, n := range names {
+			if trimmed := strings.TrimSpace(n); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
 		}
+		return strings.Join(parts, " & ")
 	}
-	var team0, team1 string
-	if lobby.IsTag {
-		team0 = joinTeam(lobby.Players[0], lobby.Players[1])
-		team1 = joinTeam(lobby.Players[2], lobby.Players[3])
-	} else {
-		team0 = strings.TrimSpace(lobby.Players[0])
-		team1 = strings.TrimSpace(lobby.Players[1])
+	t1, t2 := lobby.TeamCounts()
+	total := t1 + t2
+	if total > len(lobby.Players) {
+		total = len(lobby.Players)
 	}
-	localIsTeam1 := false
-	if lobby.SelfSlot < 4 {
-		if lobby.IsTag {
-			localIsTeam1 = lobby.SelfSlot >= 2
-		} else {
-			localIsTeam1 = lobby.SelfSlot == 1
-		}
-	}
+	team0 := joinTeam(lobby.Players[:t1])
+	team1 := joinTeam(lobby.Players[t1:total])
+	localIsTeam1 := lobby.SelfSlot >= t1 && lobby.SelfSlot < total
 	if localIsTeam1 {
 		if team1 != "" {
 			st.PlayerNames[0] = team1
@@ -3498,7 +3525,7 @@ func syncOnlinePlayerNames(st *DuelState, lobby *LobbyState, selfName string) {
 	} else {
 		if team0 != "" {
 			st.PlayerNames[0] = team0
-		} else if lobby.SelfSlot < 4 && selfName != "" {
+		} else if lobby.SelfSlot >= 0 && lobby.SelfSlot < total && selfName != "" {
 			st.PlayerNames[0] = selfName
 		}
 		if team1 != "" {
@@ -3534,6 +3561,78 @@ func (s *Session) LobbyToDuelist() {
 	s.mu.Unlock()
 	if cli != nil {
 		_ = cli.SendToDuelistAsync()
+	}
+}
+
+// LobbyMoveSteps returns how many CTOS_HS_TODUELIST packets are required to move from
+// the player's current lobby position into targetSlot following standard YGOPro/EDOPro
+// slot-cycling semantics (lowest empty slot for observers; next empty slot wrapping
+// modulo PlayerCount for unready duelists in rooms with >2 slots). Returns 0 if the
+// move is not currently possible.
+func LobbyMoveSteps(lb LobbyState, targetSlot int) int {
+	slotCount := lb.PlayerCount
+	if slotCount <= 0 {
+		slotCount = 2
+	}
+	if slotCount > len(lb.Players) {
+		slotCount = len(lb.Players)
+	}
+	if targetSlot < 0 || targetSlot >= slotCount || lb.Players[targetSlot] != "" {
+		return 0
+	}
+	if lb.SelfSlot == 7 {
+		firstOpen := -1
+		for i := 0; i < slotCount; i++ {
+			if lb.Players[i] == "" {
+				firstOpen = i
+				break
+			}
+		}
+		if firstOpen < 0 {
+			return 0
+		}
+		if slotCount <= 2 || targetSlot == firstOpen {
+			return 1
+		}
+		steps := 1
+		for i := firstOpen + 1; i <= targetSlot; i++ {
+			if lb.Players[i] == "" {
+				steps++
+			}
+		}
+		return steps
+	}
+	if lb.SelfSlot < 0 || lb.SelfSlot >= slotCount || slotCount <= 2 || lb.Ready[lb.SelfSlot] || targetSlot == lb.SelfSlot {
+		return 0
+	}
+	steps := 0
+	cur := lb.SelfSlot
+	for i := 0; i < slotCount; i++ {
+		cur = (cur + 1) % slotCount
+		if lb.Players[cur] == "" {
+			steps++
+			if cur == targetSlot {
+				return steps
+			}
+		}
+	}
+	return 0
+}
+
+// LobbyMoveToSlot sends the required CTOS_HS_TODUELIST packet(s) in strict FIFO order
+// to move the local player into targetSlot.
+func (s *Session) LobbyMoveToSlot(targetSlot int) {
+	s.mu.Lock()
+	cli := s.netCli
+	steps := LobbyMoveSteps(s.Lobby, targetSlot)
+	s.mu.Unlock()
+	if cli == nil || steps <= 0 {
+		return
+	}
+	for i := 0; i < steps; i++ {
+		if err := cli.SendToDuelistAsync(); err != nil {
+			return
+		}
 	}
 }
 
@@ -3977,11 +4076,13 @@ func packetActionDelay(pkt RawPacket, nextPkt *RawPacket, st *DuelState) time.Du
 	case MsgBecomeTarget, MsgEquip, MsgCardTarget:
 		base = 700 * time.Millisecond
 	case MsgAttack:
-		base = 1000 * time.Millisecond
+		base = 1050 * time.Millisecond
+	case MsgBattle:
+		base = 880 * time.Millisecond
 	case MsgAttackDisabled:
-		base = 800 * time.Millisecond
+		base = 900 * time.Millisecond
 	case MsgDamage, MsgRecover, MsgPayLPCost:
-		base = 800 * time.Millisecond
+		base = 920 * time.Millisecond
 	case MsgSet:
 		base = 700 * time.Millisecond
 	case MsgPosChange:
@@ -3990,7 +4091,7 @@ func packetActionDelay(pkt RawPacket, nextPkt *RawPacket, st *DuelState) time.Du
 		base = 620 * time.Millisecond
 	case MsgMove:
 		if st.LastVisual == VisualDestroy {
-			base = 900 * time.Millisecond
+			base = 980 * time.Millisecond
 		} else if st.LastVisual == VisualMove {
 			// If immediately followed in the same ocgcore step by a Summon or Set packet,
 			// keep the slide beat short so the Summon/Set slam follows seamlessly.
@@ -4401,6 +4502,51 @@ func computePassDummyResponse(st *DuelState) []byte {
 	}
 }
 
+// rushMaximumHandAnalysis scans me's hand for Rush Duel Maximum Monster trios ([L], Center, [R]),
+// returning families with all 3 parts ready (complete) and families with 2 of 3 parts held (partial).
+func rushMaximumHandAnalysis(st *DuelState, me int) (complete map[string]bool, partial map[string]bool) {
+	if st == nil || st.DB == nil || me < 0 || me >= len(st.Hand) {
+		return nil, nil
+	}
+	parts := make(map[string]uint8)
+	for _, hc := range st.Hand[me] {
+		if hc == nil {
+			continue
+		}
+		c := st.DB.Cards[hc.Code]
+		if c == nil || !c.IsMaximum() {
+			continue
+		}
+		fam := c.MaximumFamily()
+		if fam == "" {
+			continue
+		}
+		switch c.MaximumPart() {
+		case "L":
+			parts[fam] |= 1
+		case "C":
+			parts[fam] |= 2
+		case "R":
+			parts[fam] |= 4
+		}
+	}
+	for fam, mask := range parts {
+		switch mask {
+		case 7:
+			if complete == nil {
+				complete = make(map[string]bool)
+			}
+			complete[fam] = true
+		case 3, 5, 6:
+			if partial == nil {
+				partial = make(map[string]bool)
+			}
+			partial[fam] = true
+		}
+	}
+	return complete, partial
+}
+
 // computeBotResponse chooses strong legal MR5 moves for the local AI opponent.
 func computeBotResponse(st *DuelState, loopStep int) []byte {
 	pr := st.ActivePrompt
@@ -4421,6 +4567,20 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 			return intResp(7)
 		}
 		myMonsterCount, maxMyATK := botFieldMonsterSummary(st, me)
+		isRush := st.IsRushDuel()
+		rushHasTributeBoss := false
+		var rushMaxComplete, rushMaxPartial map[string]bool
+		if isRush && st.DB != nil {
+			rushMaxComplete, rushMaxPartial = rushMaximumHandAnalysis(st, me)
+			for _, hc := range st.Hand[me] {
+				if hc != nil {
+					if c := st.DB.Cards[hc.Code]; c != nil && c.IsMonster() && c.Level() >= 5 && !rushMaxComplete[c.MaximumFamily()] {
+						rushHasTributeBoss = true
+						break
+					}
+				}
+			}
+		}
 		opp := 1 - (me & 0x1)
 		oppMonsterCount, _ := botFieldMonsterSummary(st, opp)
 		oppSTCount := 0
@@ -4450,7 +4610,12 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 				if a.Loc == LocExtra && atk <= 500 && myMonsterCount == 1 && maxMyATK >= atk+1000 && !botCardHasSummonValue(st, a.Code) {
 					continue
 				}
-				score += 5000
+				if isRush && card != nil && card.IsMaximum() {
+					// Always prioritize Maximum Summon when all 3 [L]/[C]/[R] pieces are assembled!
+					score += 9200
+				} else {
+					score += 5000
+				}
 				if botCardHasSummonValue(st, a.Code) {
 					score += 450
 				}
@@ -4486,15 +4651,36 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 					score = 800 + atk
 				} else {
 					score += 4000
+					if isRush && card != nil {
+						fam := card.MaximumFamily()
+						if fam != "" && rushMaxComplete[fam] {
+							// Never waste a piece of a complete Maximum trio via individual Normal Summon.
+							continue
+						}
+						if fam != "" && rushMaxPartial[fam] && myMonsterCount > 0 {
+							// Hold 2-of-3 Maximum pieces when we already have board presence.
+							score = 600 + atk/2
+						} else if card.Level() >= 5 {
+							// In Rush Duel (unlimited Normal Summons + draw until 5):
+							// prioritize Tribute Summoning Level 5+ bosses when ready, or playing
+							// Level 1-4 monsters as tribute fodder / board pressure.
+							score += 1100
+						} else if rushHasTributeBoss && myMonsterCount < 2 {
+							score += 650
+						}
+					}
 				}
 			case 4: // Set Spell/Trap
-				// Prefer setting Traps & Quick-Play Spells; avoid clogging S/T zones with dead Normal Spells.
+				// Prefer setting Traps & Quick-Play Spells; avoid clogging S/T zones with dead Normal Spells
+				// except in Rush Duel where emptying the hand lets you draw up to 5 cards next turn.
 				if st.DB != nil {
 					if c := st.DB.Cards[a.Code]; c != nil {
 						if c.IsTrap() {
 							score += 1800
 						} else if c.IsSpell() && c.Type&data.TypeQuickPlay != 0 {
 							score += 1500
+						} else if isRush {
+							score += 900
 						} else {
 							// Keep Normal/Continuous Spells in hand unless hand size would force discard.
 							if len(st.Hand[me]) <= 6 {
@@ -4526,7 +4712,20 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 				if isKeepInHandHandtrap(a.Code) {
 					continue
 				}
+				if isRush && card != nil {
+					fam := card.MaximumFamily()
+					if fam != "" && rushMaxComplete[fam] {
+						continue
+					}
+					if fam != "" && rushMaxPartial[fam] && myMonsterCount > 0 {
+						continue
+					}
+				}
 				score += 500
+				if isRush && !pr.CanBP && card != nil && card.DEF > card.ATK && !rushHasTributeBoss {
+					// On Turn 1 in Rush Duel, setting high-DEF low-level walls protects LP while cycling hand.
+					score = 4100 + card.DEF
+				}
 			default:
 				continue
 			}

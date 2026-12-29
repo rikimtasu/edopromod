@@ -49,6 +49,27 @@ func TestBattleNegationAndPace(t *testing.T) {
 		t.Fatal("attack still visible after negation")
 	}
 	fx.Clear()
+	fx.Push(duel.VisualEvent{Kind: duel.VisualBattle})
+	fx.Push(duel.VisualEvent{Kind: duel.VisualDestroy})
+	fx.Push(duel.VisualEvent{Kind: duel.VisualDamage, Amount: 2500})
+	if fx.events[0].duration < 1050*time.Millisecond {
+		t.Fatalf("battle duration too fast: %v", fx.events[0].duration)
+	}
+	if fx.events[1].duration < 900*time.Millisecond {
+		t.Fatalf("destroy duration too fast: %v", fx.events[1].duration)
+	}
+	if fx.events[2].duration < 1250*time.Millisecond {
+		t.Fatalf("damage duration too fast: %v", fx.events[2].duration)
+	}
+	contact := time.Duration(float64(fx.events[0].duration) * battleContact)
+	if contact < 300*time.Millisecond {
+		t.Fatalf("battle contact arrived too quickly: %v", contact)
+	}
+	if fx.events[1].start.Sub(fx.events[0].start) < contact || fx.events[2].start.Sub(fx.events[0].start) < contact {
+		t.Fatal("destroy/damage preceded battle contact at normal pace")
+	}
+
+	fx.Clear()
 	fx.SetPaceProvider(func() float64 { return duel.PaceScaleForMode(duel.DuelPaceSlow) })
 	fx.Push(duel.VisualEvent{Kind: duel.VisualBattle})
 	fx.Push(duel.VisualEvent{Kind: duel.VisualDamage, Amount: 2500})

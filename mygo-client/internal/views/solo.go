@@ -364,7 +364,7 @@ func (a *App) renderSoloBotOptions() {
 							formRow(a.T("solo.format_order"), func() {
 								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-										ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md", "goat", "edison"}).Style(s.Grow(1), s.MinWidth(0))
+										ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md", "goat", "edison", "rush"}).Style(s.Grow(1), s.MinWidth(0))
 										ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
 									})
 									ui.Dynamic(func() {
@@ -391,6 +391,28 @@ func (a *App) renderSoloBotOptions() {
 											ui.Text(a.T("solo.goat_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
 										case "edison":
 											ui.Text(a.T("solo.edison_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+										case "rush":
+											ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+												ui.Text(a.T("solo.rush_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkMuted))
+												ui.Row().Style(s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
+													ui.Button(a.T("solo.install_rush_starters")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+														n, err := data.EnsureRushStarterDecks(a.Root)
+														if err != nil {
+															a.ShowToast(err.Error())
+															return
+														}
+														a.RefreshDeckList("[Rush Starter] Sevens Road Spellcasters")
+														a.SoloPlayerDeck.Set("[Rush Starter] Sevens Road Spellcasters")
+														a.SoloBotMode.Set("Deck File")
+														a.SoloBotDeck.Set("[Rush Starter] Dragias Dragons")
+														if n > 0 {
+															a.ShowToast(a.Tf("solo.rush_starters_installed", n))
+														} else {
+															a.ShowToast(a.T("solo.rush_starters_ready"))
+														}
+													})
+												})
+											})
 										}
 									})
 								})

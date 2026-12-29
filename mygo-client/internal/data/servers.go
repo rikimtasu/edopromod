@@ -410,6 +410,21 @@ func DuelFlagRelay() uint64 { return duelRelay }
 // DuelFlagTCGSegoc returns the EDOPro DUEL_TCG_SEGOC_NONPUBLIC bitmask.
 func DuelFlagTCGSegoc() uint64 { return duelTCGSegocNonPublic }
 
+// DuelFlag3Columns returns the EDOPro DUEL_3_COLUMNS_FIELD bitmask (Speed / Rush Duel).
+func DuelFlag3Columns() uint64 { return duel3ColumnsField }
+
+// DuelFlagEMZone returns the EDOPro DUEL_EMZONE bitmask.
+func DuelFlagEMZone() uint64 { return duelEMZone }
+
+// DuelFlagDrawUntil5 returns the EDOPro DUEL_DRAW_UNTIL_5 bitmask (Rush Duel).
+func DuelFlagDrawUntil5() uint64 { return duelDrawUntil5 }
+
+// DuelFlagUnlimitedSummons returns the EDOPro DUEL_UNLIMITED_SUMMONS bitmask (Rush Duel).
+func DuelFlagUnlimitedSummons() uint64 { return duelUnlimitedSummons }
+
+// DuelFlagExtraDeckRitual returns the EDOPro DUEL_EXTRA_DECK_RITUAL bitmask (Rush Duel / Custom).
+func DuelFlagExtraDeckRitual() uint64 { return duelExtraDeckRitual }
+
 // RoomCodeChip represents a single server-scoped room-code toggle chip.
 type RoomCodeChip struct {
 	Code  string

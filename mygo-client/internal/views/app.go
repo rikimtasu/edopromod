@@ -2148,6 +2148,10 @@ func (a *App) coreForDuel(cfg DuelLaunchConfig) duel.CoreKind {
 		// Puzzle scripts and legacy replay simulation require the v11 API.
 		return duel.CoreEDOPro
 	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Format), "rush") {
+		// Rush Duel flags & card scripts require the EDOPro v11 core.
+		return duel.CoreEDOPro
+	}
 	if cfg.Core != "" {
 		return duel.NormalizeCoreKind(cfg.Core)
 	}

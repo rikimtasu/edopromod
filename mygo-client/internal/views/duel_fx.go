@@ -154,9 +154,9 @@ func (fx *DuelFX) Push(ev duel.VisualEvent) {
 	// Stagger burst events emitted in the same millisecond by ocgcore so combo steps play out
 	// in a readable, unhurried sequence instead of flashing on top of each other.
 	if !isDuelNotice(ev.Kind) {
-		if !fx.lastBurstAt.IsZero() && fx.lastBurstAt.After(now.Add(-150*time.Millisecond)) {
-			nextStart := fx.lastBurstAt.Add(180 * time.Millisecond)
-			maxLead := now.Add(900 * time.Millisecond)
+		if !fx.lastBurstAt.IsZero() && fx.lastBurstAt.After(now.Add(-180*time.Millisecond)) {
+			nextStart := fx.lastBurstAt.Add(220 * time.Millisecond)
+			maxLead := now.Add(1100 * time.Millisecond)
 			if nextStart.After(maxLead) {
 				nextStart = maxLead
 			}
@@ -208,22 +208,24 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 	switch ev.Kind {
 	case duel.VisualSummon, duel.VisualSpSummon, duel.VisualFlipSummon:
 		accent, tag, kindTag, isBoss = summonMeta(ev, lang)
-		if isBoss {
+		if kindTag == "maximum" {
+			dur = 1850 * time.Millisecond
+		} else if isBoss {
 			dur = 1600 * time.Millisecond
 		} else {
 			dur = 1250 * time.Millisecond
 		}
 	case duel.VisualAttack, duel.VisualBattle:
-		dur = 1050 * time.Millisecond
+		dur = 1250 * time.Millisecond
 		if ev.Kind == duel.VisualBattle {
-			dur = 740 * time.Millisecond
+			dur = 1150 * time.Millisecond
 		}
 		accent = s.Hex("#FFBD54")
 		if ev.FromCon == 1 {
 			accent = s.Hex("#FF526E")
 		}
 	case duel.VisualAttackDisabled:
-		dur = 850 * time.Millisecond
+		dur = 1100 * time.Millisecond
 		accent = theme.DuelCrimson
 	case duel.VisualChain:
 		dur = 1550 * time.Millisecond
@@ -248,10 +250,10 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 			accent = theme.DuelCrimson
 		}
 	case duel.VisualDestroy:
-		dur = 660 * time.Millisecond
+		dur = 960 * time.Millisecond
 		accent = theme.ColorInk
 	case duel.VisualDamage, duel.VisualRecover:
-		dur = 1000 * time.Millisecond
+		dur = 1350 * time.Millisecond
 	case duel.VisualTurn:
 		dur = 1100 * time.Millisecond
 		if ev.ToCon == 1 {
@@ -1261,6 +1263,8 @@ func summonMeta(ev duel.VisualEvent, lang string) (s.Color, string, string, bool
 		return s.Hex("#54DAFF"), i18n.T(lang, "duel.summon_link"), "link", true
 	case t&data.TypeRitual != 0:
 		return s.Hex("#9FAFFF"), i18n.T(lang, "duel.summon_ritual"), "ritual", true
+	case t&data.TypeMaximum != 0 && ev.Kind == duel.VisualSpSummon:
+		return s.Hex("#FF8A2B"), i18n.T(lang, "duel.summon_maximum"), "maximum", true
 	case t&data.TypePendulum != 0 && ev.Kind == duel.VisualSpSummon:
 		return s.Hex("#34D399"), i18n.T(lang, "duel.summon_pendulum"), "pendulum", isBoss
 	case ev.Kind == duel.VisualSpSummon:

@@ -67,6 +67,9 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 	counts := make(map[uint32]cardBucket, len(d.Main)+len(d.Extra)+len(d.Side))
 	extraInMain := 0
 	mainInExtra := 0
+	legendMonsters := 0
+	legendSpells := 0
+	legendTraps := 0
 
 	tally := func(ids []uint32, zone string) {
 		for _, id := range ids {
@@ -76,6 +79,15 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 				c = db.Cards[id]
 				if c != nil {
 					canon = c.CanonicalID()
+					if c.IsLegend() {
+						if (zone == "main" || zone == "extra") && c.IsMonster() {
+							legendMonsters++
+						} else if zone == "main" && c.IsSpell() {
+							legendSpells++
+						} else if zone == "main" && c.IsTrap() {
+							legendTraps++
+						}
+					}
 				}
 			}
 			b, ok := counts[canon]
@@ -85,6 +97,9 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 						extraInMain++
 					} else if zone == "extra" && !c.IsExtra() {
 						mainInExtra++
+					}
+					if c.IsLegend() && b.limit > 1 {
+						b.limit = 1
 					}
 					if bl != nil {
 						if lim := bl.LimitOf(c); lim < b.limit {
@@ -120,8 +135,13 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 						} else if zone == "extra" && !c.IsExtra() {
 							mainInExtra++
 						}
+						if c.IsLegend() {
+							lim = 1
+						}
 						if bl != nil {
-							lim = bl.LimitOf(c)
+							if blLim := bl.LimitOf(c); blLim < lim {
+								lim = blLim
+							}
 						}
 					}
 				}
@@ -140,6 +160,15 @@ func ValidateDeck(d *Deck, db *CardDB, bl *Banlist) *DeckValidation {
 	}
 	if mainInExtra > 0 {
 		res.SizeIssues = append(res.SizeIssues, fmt.Sprintf("%d Main Deck card(s) in Extra Deck", mainInExtra))
+	}
+	if legendMonsters > 1 {
+		res.SizeIssues = append(res.SizeIssues, fmt.Sprintf("Legend Monsters %d/1", legendMonsters))
+	}
+	if legendSpells > 1 {
+		res.SizeIssues = append(res.SizeIssues, fmt.Sprintf("Legend Spells %d/1", legendSpells))
+	}
+	if legendTraps > 1 {
+		res.SizeIssues = append(res.SizeIssues, fmt.Sprintf("Legend Traps %d/1", legendTraps))
 	}
 
 	for _, b := range counts {
@@ -172,44 +201,72 @@ func TrimBanlistViolations(d *Deck, db *CardDB, bl *Banlist) int {
 	}
 	const typeSkill uint32 = 0x8000000
 	hasDB := db != nil && len(db.Cards) > 0
-	canonAndLimit := func(id uint32) (uint32, int) {
+	canonAndLimit := func(id uint32) (uint32, int, *Card) {
 		canon := id
 		lim := 3
+		var c *Card
 		if hasDB {
-			c := db.Cards[id]
+			c = db.Cards[id]
 			if c == nil {
-				return canon, 0
+				return canon, 0, nil
 			}
 			canon = c.CanonicalID()
 			if c.Type&TypeToken != 0 || c.Type&typeSkill != 0 {
-				return canon, 0
+				return canon, 0, c
+			}
+			if c.IsLegend() {
+				lim = 1
 			}
 			if bl != nil {
-				lim = bl.LimitOf(c)
+				if blLim := bl.LimitOf(c); blLim < lim {
+					lim = blLim
+				}
 			}
 		}
-		return canon, lim
+		return canon, lim, c
 	}
 
 	seen := make(map[uint32]int)
+	legendMon, legendSpell, legendTrap := 0, 0, 0
 	removed := 0
-	filterSlice := func(in []uint32) []uint32 {
+	filterSlice := func(in []uint32, checkLegend bool) []uint32 {
 		out := make([]uint32, 0, len(in))
 		for _, id := range in {
-			canon, lim := canonAndLimit(id)
-			if seen[canon] < lim {
-				seen[canon]++
-				out = append(out, id)
-			} else {
+			canon, lim, c := canonAndLimit(id)
+			if seen[canon] >= lim {
 				removed++
+				continue
 			}
+			if checkLegend && c != nil && c.IsLegend() {
+				if c.IsMonster() {
+					if legendMon >= 1 {
+						removed++
+						continue
+					}
+					legendMon++
+				} else if c.IsSpell() {
+					if legendSpell >= 1 {
+						removed++
+						continue
+					}
+					legendSpell++
+				} else if c.IsTrap() {
+					if legendTrap >= 1 {
+						removed++
+						continue
+					}
+					legendTrap++
+				}
+			}
+			seen[canon]++
+			out = append(out, id)
 		}
 		return out
 	}
 
 	// Preserve Main & Extra first, then Side
-	d.Main = filterSlice(d.Main)
-	d.Extra = filterSlice(d.Extra)
-	d.Side = filterSlice(d.Side)
+	d.Main = filterSlice(d.Main, true)
+	d.Extra = filterSlice(d.Extra, true)
+	d.Side = filterSlice(d.Side, false)
 	return removed
 }

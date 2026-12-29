@@ -1378,6 +1378,11 @@ func isSyntheticCardID(id uint32) bool {
 	return id >= 100_000_000
 }
 
+// isRushCardID reports whether id uses the EDOPro Rush Duel passcode range (160xxxxxx).
+func isRushCardID(id uint32) bool {
+	return id >= 160_000_000 && id < 170_000_000
+}
+
 func (ac *ArtCache) downloadTargets(id uint32, style CardArtStyle) []artDownloadTarget {
 	return ac.downloadTargetsFor(id, style, ac.ArtQuality())
 }
@@ -1398,8 +1403,16 @@ func (ac *ArtCache) downloadTargetsFor(id uint32, style CardArtStyle, quality Ca
 		dest:          filepath.Join(ac.root, "pics", fmt.Sprintf("%d.jpg", id)),
 		notFoundGroup: "tcg",
 	}
+	rushPngHD := artDownloadTarget{
+		url:           fmt.Sprintf("https://raw.githubusercontent.com/Yoshi80/Rush-HD-Pictures/master/pics/%d.png", id),
+		dest:          filepath.Join(ac.root, "pics", fmt.Sprintf("%d.png", id)),
+		notFoundGroup: "rush",
+	}
 
 	if quality != ArtQualityHD {
+		if isRushCardID(id) {
+			return []artDownloadTarget{tcgJpgSD, rushPngHD}
+		}
 		if isSyntheticCardID(id) {
 			return []artDownloadTarget{tcgJpgSD}
 		}
@@ -1421,6 +1434,9 @@ func (ac *ArtCache) downloadTargetsFor(id uint32, style CardArtStyle, quality Ca
 		notFoundGroup: "tcg",
 	}
 
+	if isRushCardID(id) {
+		return []artDownloadTarget{rushPngHD, tcgJpgHD, tcgJpgSD}
+	}
 	if isSyntheticCardID(id) {
 		return []artDownloadTarget{tcgJpgHD, tcgJpgSD}
 	}

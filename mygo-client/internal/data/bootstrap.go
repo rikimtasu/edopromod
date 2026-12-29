@@ -255,6 +255,7 @@ func BootstrapRuntimeAssets(ctx context.Context, root string, opts BootstrapOpti
 			})
 		}
 	}
+	_, _ = EnsureRushStarterDecks(root)
 
 	var stage1Mu sync.Mutex
 	runParallel(ctx, 4, len(stage1Files), func(i int) {

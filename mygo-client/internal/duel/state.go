@@ -129,6 +129,7 @@ const (
 	MsgAnnounceAttrib    uint8 = 141
 	MsgAnnounceCard      uint8 = 142
 	MsgAnnounceNumber    uint8 = 143
+	MsgTagSwap           uint8 = 161
 	MsgReloadField       uint8 = 162
 	MsgAIName            uint8 = 163
 	MsgShowHint          uint8 = 164
@@ -395,6 +396,7 @@ type DuelState struct {
 	CPUvsCPU              bool // Solo mode: watch CPU vs CPU (EDOPBot vs EDOPBot / built-in AI)
 	AutoPilot             bool // Live CPU Take Over mode (online/solo): AI automatically plays local player's prompts
 	CompatMode            bool
+	DuelFlags             uint64
 	IsSrvPro              bool
 	SrvProVersion         uint16
 	NetRTTMs              int    // latest smoothed online round-trip latency in ms (0 = unknown)
@@ -704,6 +706,32 @@ func ZoneShortLabel(loc uint32) string {
 	default:
 		return ""
 	}
+}
+
+// IsThreeColumnField reports whether the duel uses a 3-column Speed / Rush Duel board (zones 1..3).
+func (s *DuelState) IsThreeColumnField() bool {
+	return s != nil && s.DuelFlags&data.DuelFlag3Columns() != 0
+}
+
+// IsRushDuel reports whether the duel uses Rush Duel rules (draw until 5 / unlimited normal summons).
+func (s *DuelState) IsRushDuel() bool {
+	return s != nil && s.DuelFlags&(data.DuelFlagDrawUntil5()|data.DuelFlagUnlimitedSummons()) != 0
+}
+
+// HasEMZone reports whether Extra Monster Zones should be rendered on the duel mat.
+func (s *DuelState) HasEMZone() bool {
+	if s == nil {
+		return true
+	}
+	if s.IsThreeColumnField() && s.DuelFlags&data.DuelFlagEMZone() == 0 {
+		return false
+	}
+	return true
+}
+
+// HasExtraDeckRitual reports whether Ritual Monsters belong in the Extra Deck under the active duel flags.
+func (s *DuelState) HasExtraDeckRitual() bool {
+	return s != nil && s.DuelFlags&data.DuelFlagExtraDeckRitual() != 0
 }
 
 // IsZoneDisabled reports whether (con, loc, seq) is blocked by MSG_FIELD_DISABLED.
@@ -2429,6 +2457,78 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.AddLog("[Hint] " + txt)
 			}
 		}
+
+	case MsgTagSwap:
+		if r.rem() < 9 {
+			break
+		}
+		p := s.mapPlayer(r.u8())
+		readTagCount := func() int {
+			var v uint32
+			if compat {
+				v = uint32(r.u8())
+			} else {
+				v = r.u32()
+			}
+			if v > 255 {
+				v = 255
+			}
+			return int(v)
+		}
+		mCount := readTagCount()
+		eCount := readTagCount()
+		pCount := readTagCount()
+		hCount := readTagCount()
+		_ = r.u32() // topcode of Main Deck
+		s.DeckCount[p] = mCount
+		s.ExtraCount[p] = eCount
+		s.Hand[p] = make([]*FieldCard, hCount)
+		for i := 0; i < hCount; i++ {
+			var code, pos uint32
+			if !compat {
+				code = r.u32()
+				pos = r.u32()
+			} else {
+				flag := r.u32()
+				code = flag & 0x7fffffff
+				if flag&0x80000000 != 0 {
+					pos = PosFaceUpAttack
+				} else {
+					pos = PosFaceDownAttack
+				}
+			}
+			if pos == 0 {
+				if p == 0 || code != 0 {
+					pos = PosFaceUpAttack
+				} else {
+					pos = PosFaceDownAttack
+				}
+			}
+			s.Hand[p][i] = &FieldCard{Con: p, Loc: LocHand, Seq: i, Code: code, Pos: pos}
+		}
+		s.Extra[p] = make([]*FieldCard, eCount)
+		for i := 0; i < eCount; i++ {
+			var code, pos uint32
+			if !compat {
+				code = r.u32()
+				pos = r.u32()
+			} else {
+				flag := r.u32()
+				code = flag & 0x7fffffff
+				if flag&0x80000000 != 0 {
+					pos = PosFaceUpAttack
+				} else {
+					pos = PosFaceDownAttack
+				}
+			}
+			if pCount > 0 && i >= eCount-pCount && pos&PosFaceUp == 0 {
+				pos = PosFaceUpAttack
+			}
+			s.Extra[p][i] = &FieldCard{Con: p, Loc: LocExtra, Seq: i, Code: code, Pos: pos}
+		}
+		s.ClearKnownLocCards(p, LocHand)
+		s.ClearKnownLocCards(p, LocExtra)
+		s.AddLogEvent(LogSystem, p, 0, fmt.Sprintf("%s tagged in", s.PlayerNames[p]))
 
 	case MsgReloadField:
 		s.ReplayMissingSetup = false

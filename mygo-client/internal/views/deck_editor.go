@@ -683,6 +683,26 @@ func (a *App) renderDeckSection(
 							renderBanBadge(lim, 17)
 						})
 					}
+					if cardObj != nil && cardObj.IsLegend() {
+						ui.Box().Style(
+							s.Position(s.Absolute), s.Left(2), s.Bottom(2),
+							s.Padding(1, 4), s.Radius(3),
+							s.Background(s.RGBA(20, 14, 4, 0.92)),
+							s.BorderWidth(1), s.BorderColor(theme.MillenniumGold),
+						).Children(func() {
+							ui.Text("LEGEND").Style(s.FontSize(7.5), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+						})
+					} else if cardObj != nil && cardObj.IsMaximum() {
+						maxCol := s.Hex("#FF8A2B")
+						ui.Box().Style(
+							s.Position(s.Absolute), s.Left(2), s.Bottom(2),
+							s.Padding(1, 4), s.Radius(3),
+							s.Background(s.RGBA(28, 12, 6, 0.92)),
+							s.BorderWidth(1), s.BorderColor(maxCol),
+						).Children(func() {
+							ui.Text("MAX").Style(s.FontSize(7.5), s.FontWeight(s.Bold), s.TextColor(maxCol))
+						})
+					}
 				})
 			}
 		})
@@ -824,7 +844,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 				})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(2)).Children(func() {
-				cats := []string{"All", "Monster", "Extra", "Spell", "Trap"}
+				cats := []string{"All", "Monster", "Extra", "Spell", "Trap", "Rush"}
 				for _, cat := range cats {
 					c := cat
 					ui.Dynamic(func() {
@@ -1127,6 +1147,26 @@ func (a *App) renderCardPool(fullWidth bool) {
 									_ = a.Art.Version.Get()
 									return a.Art.Get(card.ID)
 								}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								if card.IsLegend() {
+									ui.Box().Style(
+										s.Position(s.Absolute), s.Left(3), s.Bottom(3),
+										s.Padding(1, 4), s.Radius(3),
+										s.Background(s.RGBA(20, 14, 4, 0.92)),
+										s.BorderWidth(1), s.BorderColor(theme.MillenniumGold),
+									).Children(func() {
+										ui.Text("LEGEND").Style(s.FontSize(8), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+									})
+								} else if card.IsMaximum() {
+									maxCol := s.Hex("#FF8A2B")
+									ui.Box().Style(
+										s.Position(s.Absolute), s.Left(3), s.Bottom(3),
+										s.Padding(1, 4), s.Radius(3),
+										s.Background(s.RGBA(28, 12, 6, 0.92)),
+										s.BorderWidth(1), s.BorderColor(maxCol),
+									).Children(func() {
+										ui.Text("MAX").Style(s.FontSize(8), s.FontWeight(s.Bold), s.TextColor(maxCol))
+									})
+								}
 								ui.Dynamic(func() {
 									_ = a.DeckVersion.Get()
 									if d := a.CurrentDeck.Get(); d != nil {

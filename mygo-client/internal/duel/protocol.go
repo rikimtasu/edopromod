@@ -55,13 +55,15 @@ const (
 	STOCReplay         uint8 = 0x17
 	STOCTimeLimit      uint8 = 0x18
 	STOCChat           uint8 = 0x19
-	STOCHSPlayerEnter  uint8 = 0x20
-	STOCHSPlayerChange uint8 = 0x21
-	STOCHSWatchChange  uint8 = 0x22
-	STOCRematch        uint8 = 0xf1
-	STOCWaitingRematch uint8 = 0xf2
-	STOCChat2          uint8 = 0xf3
-	STOCNewReplay      uint8 = 0x30
+	STOCHSPlayerEnter     uint8 = 0x20
+	STOCHSPlayerChange    uint8 = 0x21
+	STOCHSWatchChange     uint8 = 0x22
+	STOCTeammateSurrender uint8 = 0x23
+	STOCCatchup           uint8 = 0xf0
+	STOCRematch           uint8 = 0xf1
+	STOCWaitingRematch    uint8 = 0xf2
+	STOCChat2             uint8 = 0xf3
+	STOCNewReplay         uint8 = 0x30
 
 	PlayerChangeObserve  uint8 = 0x08
 	PlayerChangeReady    uint8 = 0x09
@@ -82,10 +84,15 @@ type LobbyState struct {
 	SelfSlot       int // 0..5 for duelist, 7 for spectator
 	IsMatch        bool
 	IsTag          bool
+	BestOf         int    // Best-of-N match length (1=Single, 3=Bo3, etc.)
+	DuelFlags      uint64 // EDOPro HostInfo duel flags (3-column, Rush, Speed, ExtraDeckRitual, etc.)
+	CatchingUp     bool   // true while server is fast-forwarding an in-progress duel via STOC_CATCHUP
 	MatchGame      int    // 1-based game number in Bo-3 match
 	MatchScore     [2]int // [0]=local wins, [1]=opponent wins
 	MatchEnded     bool
 	PlayerCount    int
+	Team1          int
+	Team2          int
 	RoomID         uint32
 	Players        [6]string
 	Ready          [6]bool
@@ -97,6 +104,28 @@ type LobbyState struct {
 	StatusText     string
 	DeckError      string
 	DeckErrorCard  uint32
+}
+
+// TeamCounts returns the normalized (team1, team2) slot counts summing to the active lobby slot count.
+func (ls LobbyState) TeamCounts() (int, int) {
+	limit := ls.PlayerCount
+	if limit <= 0 {
+		limit = 2
+	}
+	if limit > len(ls.Players) {
+		limit = len(ls.Players)
+	}
+	if ls.Team1 > 0 && ls.Team2 > 0 && ls.Team1+ls.Team2 == limit {
+		return ls.Team1, ls.Team2
+	}
+	if ls.IsTag && limit >= 4 {
+		return 2, limit - 2
+	}
+	t1 := limit / 2
+	if t1 < 1 {
+		t1 = 1
+	}
+	return t1, limit - t1
 }
 
 type queuedPacket struct {
@@ -132,6 +161,7 @@ type NetClient struct {
 	lobbyDirty     atomic.Bool
 	isSpectator    atomic.Bool
 	inDuel         atomic.Bool
+	catchingUp     atomic.Bool
 	startTime      time.Time
 	rttMs          atomic.Int64
 	jitterMs       atomic.Int64
@@ -149,8 +179,9 @@ type NetClient struct {
 	OnError        func(err error)
 	OnLobby        func(fn func(*LobbyState))
 	OnTimeLimit    func(player uint8, leftSec int) (confirm bool)
-	OnPlayerJoin   func()
-	OnServerReplay func(payload []byte)
+	OnPlayerJoin        func()
+	OnTeammateSurrender func()
+	OnServerReplay      func(payload []byte)
 	OnRTT          func(rttMs int, transport string)
 	OnNetHealth    func(rttMs, jitterMs int, quality, transport string)
 	OnStall        func(stalled bool, stallSec int)
@@ -1094,13 +1125,21 @@ func (c *NetClient) readLoop() {
 			}
 			isMatch := len(payload) >= 6 && payload[5] == 1
 			isTag := len(payload) >= 6 && payload[5] == 2
+			bestOf := 1
+			if isMatch {
+				bestOf = 3
+			}
+			var duelFlags uint64
 			playerCount := 2
+			team1Count, team2Count := 1, 1
 			if len(payload) >= 6 {
 				switch payload[5] {
 				case 2:
 					playerCount = 4
+					team1Count, team2Count = 2, 2
 				case 3:
 					playerCount = 6
+					team1Count, team2Count = 3, 3
 				}
 			}
 			if len(payload) >= 40 {
@@ -1113,8 +1152,33 @@ func (c *NetClient) readLoop() {
 					team2 = 6
 				}
 				if total := int(team1 + team2); total > 0 {
+					if total > 6 {
+						total = 6
+						if team1 > 3 && team2 > 3 {
+							team1, team2 = 3, 3
+						} else if team1 > 6 {
+							team1, team2 = 6, 0
+						} else {
+							team2 = uint32(6 - int(team1))
+						}
+					}
 					playerCount = total
+					team1Count = int(team1)
+					team2Count = int(team2)
 				}
+			}
+			if !c.IsSrvPro && len(payload) >= 44 {
+				if bo := int(binary.LittleEndian.Uint32(payload[40:44])); bo > 0 {
+					bestOf = bo
+					if bo > 1 {
+						isMatch = true
+					}
+				}
+			}
+			if !c.IsSrvPro && len(payload) >= 48 {
+				high := uint64(binary.LittleEndian.Uint32(payload[20:24]))
+				low := uint64(binary.LittleEndian.Uint32(payload[44:48]))
+				duelFlags = (high << 32) | low
 			}
 			if playerCount > 6 {
 				playerCount = 6
@@ -1123,10 +1187,15 @@ func (c *NetClient) readLoop() {
 				ls.InLobby = true
 				ls.IsMatch = isMatch
 				ls.IsTag = isTag
+				ls.BestOf = bestOf
+				ls.DuelFlags = duelFlags
+				ls.CatchingUp = false
 				ls.MatchGame = 1
 				ls.MatchScore = [2]int{}
 				ls.MatchEnded = false
 				ls.PlayerCount = playerCount
+				ls.Team1 = team1Count
+				ls.Team2 = team2Count
 				ls.SideDecking = false
 				ls.WaitingSide = false
 				ls.StatusText = "In Waiting Room — Ready up when prepared"
@@ -1192,10 +1261,15 @@ func (c *NetClient) readLoop() {
 						default:
 							if int(state) < len(ls.Players) {
 								dst := int(state)
-								ls.Players[dst] = ls.Players[pos]
-								ls.Ready[dst] = false
-								ls.Players[pos] = ""
-								ls.Ready[pos] = false
+								if dst != pos {
+									ls.Players[dst] = ls.Players[pos]
+									ls.Ready[dst] = false
+									ls.Players[pos] = ""
+									ls.Ready[pos] = false
+									if ls.SelfSlot == pos {
+										ls.SelfSlot = dst
+									}
+								}
 							}
 						}
 					})
@@ -1209,6 +1283,21 @@ func (c *NetClient) readLoop() {
 					ls.Observers = cnt
 				})
 			}
+
+		case STOCTeammateSurrender:
+			c.emitChat("System", "Your teammate has requested to surrender.")
+			if c.OnTeammateSurrender != nil {
+				c.OnTeammateSurrender()
+			} else if c.OnStatus != nil {
+				c.OnStatus("Teammate requested surrender")
+			}
+
+		case STOCCatchup:
+			catching := len(payload) >= 1 && payload[0] != 0
+			c.catchingUp.Store(catching)
+			c.updateLobby(func(ls *LobbyState) {
+				ls.CatchingUp = catching
+			})
 
 		case STOCChangeSide:
 			c.lobbyDirty.Store(true)

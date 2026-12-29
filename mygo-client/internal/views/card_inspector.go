@@ -311,6 +311,13 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 								if card.IsPendulum() {
 									renderSmallPill(fmt.Sprintf("%s %d/%d", a.T("card.scale"), card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.7))
 								}
+								if card.IsLegend() {
+									renderSmallPill("LEGEND", theme.MillenniumGoldBright, s.RGBA(229, 188, 97, 0.22), theme.MillenniumGold)
+								}
+								if card.IsMaximum() {
+									maxCol := s.Hex("#FF8A2B")
+									renderSmallPill("MAXIMUM", maxCol, maxCol.Alpha(0.18), maxCol.Alpha(0.72))
+								}
 								if lim < 3 {
 									banLabel := a.T("card.ban_semi")
 									if lim == 0 {
@@ -1071,6 +1078,13 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 					}
 					if card.IsPendulum() {
 						renderSmallPill(fmt.Sprintf("Scale %d/%d", card.LScale(), card.RScale()), framePendulum, framePendulum.Alpha(0.16), framePendulum.Alpha(0.6))
+					}
+					if card.IsLegend() {
+						renderSmallPill("LEGEND", theme.MillenniumGoldBright, s.RGBA(229, 188, 97, 0.22), theme.MillenniumGold)
+					}
+					if card.IsMaximum() {
+						maxCol := s.Hex("#FF8A2B")
+						renderSmallPill("MAXIMUM", maxCol, maxCol.Alpha(0.18), maxCol.Alpha(0.72))
 					}
 				})
 
