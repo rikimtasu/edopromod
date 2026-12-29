@@ -18,10 +18,6 @@ import (
 )
 
 func main() {
-	// Keep Go heap compact without triggering soft-memory-limit GC CPU thrashing.
-	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(60)
-	}
 	root := data.ResolveRuntimeRoot()
 	crashLogPath := filepath.Join(root, "client-crash.log")
 	if info, err := os.Stat(crashLogPath); err == nil && info.Size() > 0 {
@@ -39,7 +35,7 @@ func main() {
 		}
 		_ = os.WriteFile(tracePath, nil, 0o644)
 	}
-	theme.RegisterFonts()
+	theme.RegisterFontsForRoot(root)
 	if handedOff, err := data.StartPendingClientUpdate(root); err != nil {
 		// Keep the current client available if the staged restart helper cannot start.
 	} else if handedOff {

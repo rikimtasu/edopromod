@@ -226,6 +226,15 @@ func (db *CardDB) loadTriStandardCNNames(root string) {
 	}
 
 	// 3. Apply optional localized .cdb overlays under config/languages/{zh-CN,zh-TW,cn_nw,cn_official,cn_md}/
+	// Reuse already-loaded c.NameZH from config/languages/zh-CN/cards.cdb instead of re-opening SQLite.
+	zhPrimaryCDB := filepath.Clean(filepath.Join(root, "config", "languages", "zh-CN", "cards.cdb"))
+	if fileExists(zhPrimaryCDB) {
+		for _, c := range db.Cards {
+			if c != nil && c.NameZH != "" {
+				c.NameCNNw = c.NameZH
+			}
+		}
+	}
 	overlayDirs := []struct {
 		dir string
 		std string
@@ -239,6 +248,9 @@ func (db *CardDB) loadTriStandardCNNames(root string) {
 	for _, ov := range overlayDirs {
 		if matches, err := filepath.Glob(filepath.Join(ov.dir, "*.cdb")); err == nil {
 			for _, m := range matches {
+				if filepath.Clean(m) == zhPrimaryCDB {
+					continue
+				}
 				_ = db.loadCNOverlayCDB(m, ov.std)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"container/list"
 	"context"
 	"fmt"
+	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,18 +108,20 @@ func AllCardArtQualities() []CardArtQuality {
 
 const (
 	defaultArtCacheCap      = 160      // hard entry cap (full 60+15+15 deck + search viewport + duel board)
-	defaultArtCacheMaxBytes = 48 << 20 // 48 MB RGBA budget (~170 crisp 220x320 HD bitmaps; CPU pixels released after GPU upload)
-	maxFullCardCap          = 6        // crisp HD previews in lightbox / card inspector / showcase
+	defaultArtCacheMaxBytes = 64 << 20 // 64 MB RGBA budget (~160 crisp 261x380 thumbnails; CPU pixels released after GPU upload)
+	maxFullCardCap          = 12       // crisp HD previews in lightbox / duel portrait / showcase
 	maxFullArtCap           = 6
 	maxFieldArtCap          = 4
 	maxCutInArtCap          = 4
-	maxCardBitmapSide       = 320  // ~220x320 for deck/board thumbnails
+	maxCardBitmapSide       = 380  // ~261x380 for sharp deck/board thumbnails across 1080p/1440p/HiDPI
 	maxFullCardSide         = 1024 // full native 680x986 OCG HD & sharp 703x1024 TCG HD previews
 	maxFullArtSide          = 640  // crisp lightbox illustration / field spell backdrop
 	maxCutInArtSide         = 512
 	maxBackgroundSide       = 960 // ~960x540 (~2.0 MB RGBA vs 10.5 MB unscaled 1080p+raw)
 	artFailedRetryTTL       = 60 * time.Second
-	artBumpDebounce         = 32 * time.Millisecond
+	artBumpDebounce         = 65 * time.Millisecond
+	artPixelReleaseDelay    = 2000 * time.Millisecond
+	maxThumbQueueLen        = 96
 )
 
 // newArtHTTPClient returns a high-concurrency pooled HTTP/2 client so bulk OCG/TCG art downloads
@@ -162,6 +166,14 @@ type pendingPixelRelease struct {
 	bm      weak.Pointer[ui.Bitmap]
 	path    string
 	maxSide int
+	readyAt time.Time
+}
+
+type thumbJob struct {
+	id       uint32
+	key      cardArtKey
+	framed   bool
+	allowNet bool
 }
 
 // ArtCache asynchronously loads & caches card artwork bitmaps using a unified CardArtStyle
@@ -202,14 +214,25 @@ type ArtCache struct {
 	playerAvatar     *ui.Bitmap
 	bumpPending      bool
 	bumpTimer        *time.Timer
+	fullBumpPending  bool
+	fullBumpTimer    *time.Timer
 	pendingRelease   []pendingPixelRelease
 	releaseTimer     *time.Timer
+	thumbQueue       []thumbJob
+	thumbWorkers     int
+	maxThumbWorkers  int
 
-	// Version bumps whenever decoded bitmaps arrive so reactive views refresh smoothly.
-	Version          *ui.Signal[int]
+	// Version bumps whenever decoded thumbnail bitmaps arrive so reactive views refresh smoothly.
+	Version *ui.Signal[int]
+	// FullVersion bumps when full-resolution lightbox/showcase/full-art bitmaps arrive,
+	// avoiding re-evaluating 100+ deck/search thumbnails when a single full-res preview loads.
+	FullVersion *ui.Signal[int]
+	// BGVersion bumps only when custom background or cache clear changes, avoiding full-shell redraws per card.
+	BGVersion        *ui.Signal[int]
 	dispatch         func(func())
 	fallbackResolver func(uint32) uint32
 	sem              chan struct{}
+	fullSem          chan struct{}
 }
 
 // NewArtCache initializes a card art cache rooted at the EDOProMod asset root.
@@ -226,21 +249,28 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 	normStyle := ParseCardArtStyle(string(style))
 	eff := ResolveCardArtStyle(normStyle, cardLang)
 	defaultHTTP := newArtHTTPClient()
+	thumbWorkers := runtime.NumCPU() / 2
+	if thumbWorkers < 2 {
+		thumbWorkers = 2
+	}
+	if thumbWorkers > 4 {
+		thumbWorkers = 4
+	}
 	ac := &ArtCache{
-		root:            root,
-		preferOCG:       eff == ArtStyleOCG,
-		artStyle:        normStyle,
-		effectiveStyle:  eff,
-		artQuality:      ArtQualitySD,
-		cardLang:        cardLang,
-		allowNetwork:    true,
-		client:          defaultHTTP,
-		defaultClient:   defaultHTTP,
-		maxEntries:      defaultArtCacheCap,
-		maxBytes:        defaultArtCacheMaxBytes,
-		bitmaps:         make(map[cardArtKey]*ui.Bitmap, defaultArtCacheCap),
-		lruOrder:        list.New(),
-		lruNodes:        make(map[cardArtKey]*list.Element, defaultArtCacheCap),
+		root:             root,
+		preferOCG:        eff == ArtStyleOCG,
+		artStyle:         normStyle,
+		effectiveStyle:   eff,
+		artQuality:       ArtQualitySD,
+		cardLang:         cardLang,
+		allowNetwork:     true,
+		client:           defaultHTTP,
+		defaultClient:    defaultHTTP,
+		maxEntries:       defaultArtCacheCap,
+		maxBytes:         defaultArtCacheMaxBytes,
+		bitmaps:          make(map[cardArtKey]*ui.Bitmap, defaultArtCacheCap),
+		lruOrder:         list.New(),
+		lruNodes:         make(map[cardArtKey]*list.Element, defaultArtCacheCap),
 		textures:         make(map[string]*ui.Bitmap, 16),
 		fieldArt:         make(map[uint32]*ui.Bitmap, maxFieldArtCap),
 		fullCard:         make(map[cardArtKey]*ui.Bitmap, maxFullCardCap),
@@ -248,36 +278,53 @@ func NewArtCacheWithStyle(root string, style CardArtStyle, cardLang string, disp
 		fullArt:          make(map[uint32]*ui.Bitmap, maxFullArtCap),
 		cutInArt:         make(map[uint32]*ui.Bitmap, maxCutInArtCap),
 		fullArtInflight:  make(map[uint32]bool),
-		inflight:        make(map[cardArtKey]bool),
-		failed:          make(map[cardArtKey]time.Time),
-		cardBack:        makeCardBackBitmap(),
-		Version:         ui.NewSignal(0),
-		dispatch:        dispatch,
-		sem:             make(chan struct{}, 4),
+		inflight:         make(map[cardArtKey]bool),
+		failed:           make(map[cardArtKey]time.Time),
+		cardBack:         makeCardBackBitmap(),
+		maxThumbWorkers:  thumbWorkers,
+		Version:          ui.NewSignal(0),
+		FullVersion:      ui.NewSignal(0),
+		BGVersion:        ui.NewSignal(0),
+		dispatch:         dispatch,
+		sem:              make(chan struct{}, 4),
+		fullSem:          make(chan struct{}, 2),
 	}
-	// Load custom cover if present
-	for _, cand := range []string{
-		filepath.Join(root, "textures", "cover.jpg"),
-		filepath.Join(root, "textures", "cover.png"),
-	} {
-		if raw, err := os.ReadFile(cand); err == nil {
-			if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
-				ac.cardBack = bm
-				ac.schedulePixelRelease(bm, cand, maxCardBitmapSide)
+	loadDefaults := func() {
+		// Load custom cover if present
+		for _, cand := range []string{
+			filepath.Join(root, "textures", "cover.jpg"),
+			filepath.Join(root, "textures", "cover.png"),
+		} {
+			if raw, err := os.ReadFile(cand); err == nil {
+				if bm, err := decodeBitmapScaled(raw, maxCardBitmapSide); err == nil {
+					ac.mu.Lock()
+					ac.cardBack = bm
+					ac.mu.Unlock()
+					ac.schedulePixelRelease(bm, cand, maxCardBitmapSide)
+					if dispatch != nil {
+						ac.scheduleBumpVersion()
+					}
+					break
+				}
+			}
+		}
+		// Auto-load default custom playmat from textures/ if present.
+		// Intentionally skip legacy field.png/field2.png which contain baked-in zone outlines
+		// that conflict with our interactive 7-column duel board.
+		for _, cand := range []string{
+			filepath.Join(root, "textures", "playmat.png"),
+			filepath.Join(root, "textures", "playmat.jpg"),
+		} {
+			if ac.SetCustomPlaymat(cand) {
 				break
 			}
 		}
 	}
-	// Auto-load default custom playmat from textures/ if present.
-	// Intentionally skip legacy field.png/field2.png which contain baked-in zone outlines
-	// that conflict with our interactive 7-column duel board.
-	for _, cand := range []string{
-		filepath.Join(root, "textures", "playmat.png"),
-		filepath.Join(root, "textures", "playmat.jpg"),
-	} {
-		if ac.SetCustomPlaymat(cand) {
-			break
-		}
+	if dispatch != nil {
+		// Avoid blocking cold window launch on cover/playmat PNG decoding (~90ms+).
+		go loadDefaults()
+	} else {
+		loadDefaults()
 	}
 	return ac
 }
@@ -360,7 +407,7 @@ func (ac *ArtCache) evictOverflowLocked() {
 	if maxB <= 0 {
 		maxB = defaultArtCacheMaxBytes
 	}
-	for len(ac.bitmaps) > capN || (ac.curBytes > maxB && len(ac.bitmaps) > 16) {
+	for len(ac.bitmaps) > capN || (ac.curBytes > maxB && len(ac.bitmaps) > 1) {
 		back := ac.lruOrder.Back()
 		if back == nil {
 			break
@@ -465,6 +512,7 @@ func (ac *ArtCache) SetArtStyle(style CardArtStyle, cardLang string) {
 	}
 	ac.mu.Unlock()
 	if changed {
+		ac.bumpFullVersion()
 		ac.bumpVersion()
 	}
 }
@@ -581,8 +629,8 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 
 	if !alreadyInflight {
 		go func() {
-			ac.sem <- struct{}{}
-			defer func() { <-ac.sem }()
+			ac.fullSem <- struct{}{}
+			defer func() { <-ac.fullSem }()
 
 			bm := ac.loadFullArtBitmap(id, effStyle, allowNet)
 
@@ -597,7 +645,7 @@ func (ac *ArtCache) GetFullArt(id uint32) *ui.Bitmap {
 			ac.mu.Unlock()
 
 			if bm != nil {
-				ac.scheduleBumpVersion()
+				ac.scheduleBumpFullVersion()
 			}
 		}()
 	}
@@ -770,6 +818,7 @@ func (ac *ArtCache) SetCustomBackground(path string) bool {
 		ac.mu.Lock()
 		ac.customBG = nil
 		ac.mu.Unlock()
+		ac.bumpBGVersion()
 		ac.bumpVersion()
 		return true
 	}
@@ -785,6 +834,7 @@ func (ac *ArtCache) SetCustomBackground(path string) bool {
 	ac.mu.Lock()
 	ac.customBG = bm
 	ac.mu.Unlock()
+	ac.bumpBGVersion()
 	ac.bumpVersion()
 	return true
 }
@@ -1132,10 +1182,10 @@ func (ac *ArtCache) GetFullCard(id uint32) *ui.Bitmap {
 		return ac.CardBack()
 	}
 	go func() {
-		ac.sem <- struct{}{}
-		defer func() { <-ac.sem }()
+		ac.fullSem <- struct{}{}
+		defer func() { <-ac.fullSem }()
 		if load() != nil {
-			ac.scheduleBumpVersion()
+			ac.scheduleBumpFullVersion()
 		}
 	}()
 	return ac.Get(id)
@@ -1165,43 +1215,89 @@ func (ac *ArtCache) getCard(id uint32, framed, async bool) *ui.Bitmap {
 		ac.inflight[key] = true
 	}
 	allowNet := async && ac.allowNetwork
-	ac.mu.Unlock()
-
-	load := func() *ui.Bitmap {
+	if !async {
+		ac.mu.Unlock()
 		bm := ac.loadCardBitmap(id, key.style, allowNet)
-		if bm == nil && !allowNet {
+		if bm == nil {
 			if fb := ac.resolveArtFallbackID(id); fb != 0 {
 				bm = ac.loadCardBitmap(fb, key.style, false)
 			}
 		}
 		ac.mu.Lock()
-		if async {
-			delete(ac.inflight, key)
-		}
-		if ac.cardKeyLocked(id, framed) == key {
-			if bm != nil {
-				ac.putBitmapLocked(key, bm)
-			} else if async {
-				ac.failed[key] = time.Now()
-			}
+		if ac.cardKeyLocked(id, framed) == key && bm != nil {
+			ac.putBitmapLocked(key, bm)
 		}
 		ac.mu.Unlock()
-		return bm
-	}
-	if !async {
-		if bm := load(); bm != nil {
+		if bm != nil {
 			return bm
 		}
 		return cb
 	}
-	go func() {
-		ac.sem <- struct{}{}
-		defer func() { <-ac.sem }()
-		if load() != nil {
+	ac.enqueueThumbLocked(thumbJob{id: id, key: key, framed: framed, allowNet: allowNet})
+	ac.mu.Unlock()
+	return cb
+}
+
+// enqueueThumbLocked pushes a thumbnail decode job onto a LIFO stack so the most recently
+// requested visible cards (e.g. current scroll viewport) decode before scrolled-past cards.
+func (ac *ArtCache) enqueueThumbLocked(job thumbJob) {
+	ac.thumbQueue = append(ac.thumbQueue, job)
+	if len(ac.thumbQueue) > maxThumbQueueLen {
+		dropped := ac.thumbQueue[0]
+		copy(ac.thumbQueue, ac.thumbQueue[1:])
+		ac.thumbQueue = ac.thumbQueue[:len(ac.thumbQueue)-1]
+		delete(ac.inflight, dropped.key)
+	}
+	maxW := ac.maxThumbWorkers
+	if maxW <= 0 {
+		maxW = 2
+	}
+	if ac.thumbWorkers < maxW {
+		ac.thumbWorkers++
+		go ac.runThumbWorker()
+	}
+}
+
+func (ac *ArtCache) runThumbWorker() {
+	for {
+		ac.mu.Lock()
+		n := len(ac.thumbQueue)
+		if n == 0 {
+			ac.thumbWorkers--
+			ac.mu.Unlock()
+			return
+		}
+		job := ac.thumbQueue[n-1]
+		ac.thumbQueue = ac.thumbQueue[:n-1]
+		// Skip stale jobs if the active art style switched while queued.
+		if ac.cardKeyLocked(job.id, job.framed) != job.key {
+			delete(ac.inflight, job.key)
+			ac.mu.Unlock()
+			continue
+		}
+		ac.mu.Unlock()
+
+		bm := ac.loadCardBitmap(job.id, job.key.style, job.allowNet)
+		if bm == nil && !job.allowNet {
+			if fb := ac.resolveArtFallbackID(job.id); fb != 0 {
+				bm = ac.loadCardBitmap(fb, job.key.style, false)
+			}
+		}
+
+		ac.mu.Lock()
+		delete(ac.inflight, job.key)
+		if ac.cardKeyLocked(job.id, job.framed) == job.key {
+			if bm != nil {
+				ac.putBitmapLocked(job.key, bm)
+			} else {
+				ac.failed[job.key] = time.Now()
+			}
+		}
+		ac.mu.Unlock()
+		if bm != nil {
 			ac.scheduleBumpVersion()
 		}
-	}()
-	return cb
+	}
 }
 
 func (ac *ArtCache) loadCardBitmap(id uint32, style CardArtStyle, allowNet bool) *ui.Bitmap {
@@ -1252,6 +1348,49 @@ func (ac *ArtCache) bumpVersion() {
 	}
 }
 
+func (ac *ArtCache) scheduleBumpFullVersion() {
+	ac.mu.Lock()
+	if ac.fullBumpPending {
+		ac.mu.Unlock()
+		return
+	}
+	ac.fullBumpPending = true
+	ac.fullBumpTimer = time.AfterFunc(24*time.Millisecond, func() {
+		ac.mu.Lock()
+		ac.fullBumpPending = false
+		ac.fullBumpTimer = nil
+		ac.mu.Unlock()
+		ac.bumpFullVersion()
+	})
+	ac.mu.Unlock()
+}
+
+func (ac *ArtCache) bumpFullVersion() {
+	if ac.FullVersion == nil {
+		return
+	}
+	if ac.dispatch != nil {
+		ac.dispatch(func() {
+			ac.FullVersion.Set(ac.FullVersion.Get() + 1)
+		})
+	} else {
+		ac.FullVersion.Set(ac.FullVersion.Get() + 1)
+	}
+}
+
+func (ac *ArtCache) bumpBGVersion() {
+	if ac.BGVersion == nil {
+		return
+	}
+	if ac.dispatch != nil {
+		ac.dispatch(func() {
+			ac.BGVersion.Set(ac.BGVersion.Get() + 1)
+		})
+	} else {
+		ac.BGVersion.Set(ac.BGVersion.Get() + 1)
+	}
+}
+
 // ClearCache drops cached card art and textures so toggling a mod overlay takes effect immediately.
 func (ac *ArtCache) ClearCache() {
 	ac.mu.Lock()
@@ -1267,6 +1406,8 @@ func (ac *ArtCache) ClearCache() {
 	clear(ac.lruNodes)
 	clear(ac.failed)
 	ac.mu.Unlock()
+	ac.bumpBGVersion()
+	ac.bumpFullVersion()
 	ac.bumpVersion()
 }
 
@@ -1358,7 +1499,13 @@ func (ac *ArtCache) loadLocalFromPaths(paths []string, maxSide int) *ui.Bitmap {
 			continue
 		}
 		if bm, err := decodeBitmapScaled(raw, maxSide); err == nil {
-			ac.schedulePixelRelease(bm, p, maxSide)
+			// Only release CPU pixels for large full-res/backdrop bitmaps. Compact card thumbnails
+			// stay resident (bounded by defaultArtCacheMaxBytes) because Deck/Search grids paint
+			// their halved mipmap level while clicking a card into Inspector needs the base image;
+			// releasing thumbnails caused synchronous HD disk re-decodes on the UI thread per click.
+			if maxSide > maxCardBitmapSide {
+				ac.schedulePixelRelease(bm, p, maxSide)
+			}
 			return bm
 		}
 	}
@@ -1685,7 +1832,9 @@ func (ac *ArtCache) downloadAndSaveMaxSide(id uint32, style CardArtStyle, maxSid
 	if err != nil {
 		return nil
 	}
-	ac.schedulePixelRelease(bm, dest, maxSide)
+	if maxSide > maxCardBitmapSide {
+		ac.schedulePixelRelease(bm, dest, maxSide)
+	}
 	return bm
 }
 
@@ -2158,37 +2307,56 @@ enqueueLoop:
 	}
 }
 
-// schedulePixelRelease drops CPU RGBA pixels (+ mipmaps) on the UI thread shortly after
-// the GPU renderer uploads the texture, reclaiming nearly 100% of Go heap bitmap RAM while
-// retaining lossless on-demand disk restore if the GPU device ever resets.
+// schedulePixelRelease drops CPU RGBA pixels (+ mipmaps) on the UI thread once the GPU
+// renderer has had time to upload the texture, reclaiming nearly 100% of Go heap bitmap RAM
+// without prematurely triggering synchronous main-thread re-decodes during burst loads.
 func (ac *ArtCache) schedulePixelRelease(bm *ui.Bitmap, path string, maxSide int) {
 	if ac == nil || ac.dispatch == nil || bm == nil || path == "" {
 		return
 	}
+	readyAt := time.Now().Add(artPixelReleaseDelay)
 	ac.mu.Lock()
 	ac.pendingRelease = append(ac.pendingRelease, pendingPixelRelease{
 		bm:      weak.Make(bm),
 		path:    path,
 		maxSide: maxSide,
+		readyAt: readyAt,
 	})
 	if ac.releaseTimer == nil {
-		ac.releaseTimer = time.AfterFunc(450*time.Millisecond, ac.flushPixelReleases)
+		ac.releaseTimer = time.AfterFunc(artPixelReleaseDelay, ac.flushPixelReleases)
 	}
 	ac.mu.Unlock()
 }
 
 func (ac *ArtCache) flushPixelReleases() {
+	now := time.Now()
 	ac.mu.Lock()
-	batch := ac.pendingRelease
-	ac.pendingRelease = nil
-	ac.releaseTimer = nil
+	var due []pendingPixelRelease
+	var keep []pendingPixelRelease
+	for _, item := range ac.pendingRelease {
+		if !now.Before(item.readyAt) {
+			due = append(due, item)
+		} else {
+			keep = append(keep, item)
+		}
+	}
+	ac.pendingRelease = keep
+	if len(keep) > 0 {
+		wait := keep[0].readyAt.Sub(now)
+		if wait < 100*time.Millisecond {
+			wait = 100 * time.Millisecond
+		}
+		ac.releaseTimer = time.AfterFunc(wait, ac.flushPixelReleases)
+	} else {
+		ac.releaseTimer = nil
+	}
 	dispatch := ac.dispatch
 	ac.mu.Unlock()
-	if len(batch) == 0 || dispatch == nil {
+	if len(due) == 0 || dispatch == nil {
 		return
 	}
 	dispatch(func() {
-		for _, item := range batch {
+		for _, item := range due {
 			bm := item.bm.Value()
 			if bm == nil {
 				continue
@@ -2215,8 +2383,9 @@ func decodeBitmapScaled(raw []byte, maxSide int) (*ui.Bitmap, error) {
 	return decodeBitmapBytes(raw)
 }
 
-// decodeImageDownscaled decodes raw bytes and directly box-filters into a compact target RGBA
-// without allocating a full-resolution intermediate RGBA buffer (saves ~3.85 MB transient per HD card).
+// decodeImageDownscaled decodes raw bytes and resamples with a proper 2-pass separable
+// tent filter (golang.org/x/image/draw.BiLinear) plus subtle crispness enhancement for
+// card thumbnails so deck/search tiles stay sharp without integer-box stepping artifacts.
 func decodeImageDownscaled(raw []byte, maxSide int) (image.Image, error) {
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -2237,152 +2406,48 @@ func decodeImageDownscaled(raw []byte, maxSide int) (image.Image, error) {
 		dw = max(sw*maxSide/sh, 1)
 	}
 	out := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	xdraw.BiLinear.Scale(out, out.Bounds(), img, b, xdraw.Src, nil)
+	// Apply subtle unsharp crispness to downscaled card thumbnails so small card text & borders
+	// remain sharp even after GPU/mipmap sampling.
+	if maxSide <= maxCardBitmapSide && (sw*2 >= dw*3 || sh*2 >= dh*3) {
+		sharpenThumbRGBA(out)
+	}
+	return out, nil
+}
 
-	switch src := img.(type) {
-	case *image.YCbCr:
-		ox, oy := b.Min.X, b.Min.Y
-		for y := 0; y < dh; y++ {
-			y0 := oy + y*sh/dh
-			y1 := oy + (y+1)*sh/dh
-			if y1 <= y0 {
-				y1 = y0 + 1
-			}
-			rowOff := y * out.Stride
-			for x := 0; x < dw; x++ {
-				x0 := ox + x*sw/dw
-				x1 := ox + (x+1)*sw/dw
-				if x1 <= x0 {
-					x1 = x0 + 1
+// sharpenThumbRGBA applies a fast, subtle 5-tap unsharp mask (~25% strength) in-place on a
+// compact thumbnail RGBA image (~0.3ms for 261x380), keeping edges crisp without halo ringing.
+func sharpenThumbRGBA(img *image.RGBA) {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if w < 3 || h < 3 {
+		return
+	}
+	stride := img.Stride
+	src := make([]byte, len(img.Pix))
+	copy(src, img.Pix)
+	dst := img.Pix
+	for y := 1; y < h-1; y++ {
+		row := y * stride
+		up := row - stride
+		dn := row + stride
+		for x := 1; x < w-1; x++ {
+			p := row + x*4
+			pl := p - 4
+			pr := p + 4
+			pu := up + x*4
+			pd := dn + x*4
+			for c := 0; c < 3; c++ {
+				center := int(src[p+c])
+				lap := 4*center - int(src[pl+c]) - int(src[pr+c]) - int(src[pu+c]) - int(src[pd+c])
+				v := center + (lap >> 4)
+				if v < 0 {
+					v = 0
+				} else if v > 255 {
+					v = 255
 				}
-				var sr, sg, sb int
-				for sy := y0; sy < y1; sy++ {
-					for sx := x0; sx < x1; sx++ {
-						yi := src.YOffset(sx, sy)
-						ci := src.COffset(sx, sy)
-						r, g, bVal := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
-						sr += int(r)
-						sg += int(g)
-						sb += int(bVal)
-					}
-				}
-				n := (x1 - x0) * (y1 - y0)
-				half := n / 2
-				p := rowOff + x*4
-				out.Pix[p] = byte((sr + half) / n)
-				out.Pix[p+1] = byte((sg + half) / n)
-				out.Pix[p+2] = byte((sb + half) / n)
-				out.Pix[p+3] = 255
+				dst[p+c] = byte(v)
 			}
 		}
-		return out, nil
-	case *image.RGBA:
-		ox, oy := b.Min.X, b.Min.Y
-		for y := 0; y < dh; y++ {
-			y0 := oy + y*sh/dh
-			y1 := oy + (y+1)*sh/dh
-			if y1 <= y0 {
-				y1 = y0 + 1
-			}
-			rowOff := y * out.Stride
-			for x := 0; x < dw; x++ {
-				x0 := ox + x*sw/dw
-				x1 := ox + (x+1)*sw/dw
-				if x1 <= x0 {
-					x1 = x0 + 1
-				}
-				var sr, sg, sb, sa int
-				for sy := y0; sy < y1; sy++ {
-					sRow := (sy - src.Rect.Min.Y) * src.Stride
-					for sx := x0; sx < x1; sx++ {
-						sp := sRow + (sx-src.Rect.Min.X)*4
-						sr += int(src.Pix[sp])
-						sg += int(src.Pix[sp+1])
-						sb += int(src.Pix[sp+2])
-						sa += int(src.Pix[sp+3])
-					}
-				}
-				n := (x1 - x0) * (y1 - y0)
-				half := n / 2
-				p := rowOff + x*4
-				out.Pix[p] = byte((sr + half) / n)
-				out.Pix[p+1] = byte((sg + half) / n)
-				out.Pix[p+2] = byte((sb + half) / n)
-				out.Pix[p+3] = byte((sa + half) / n)
-			}
-		}
-		return out, nil
-	case *image.NRGBA:
-		ox, oy := b.Min.X, b.Min.Y
-		for y := 0; y < dh; y++ {
-			y0 := oy + y*sh/dh
-			y1 := oy + (y+1)*sh/dh
-			if y1 <= y0 {
-				y1 = y0 + 1
-			}
-			rowOff := y * out.Stride
-			for x := 0; x < dw; x++ {
-				x0 := ox + x*sw/dw
-				x1 := ox + (x+1)*sw/dw
-				if x1 <= x0 {
-					x1 = x0 + 1
-				}
-				var sr, sg, sb, sa int
-				for sy := y0; sy < y1; sy++ {
-					sRow := (sy - src.Rect.Min.Y) * src.Stride
-					for sx := x0; sx < x1; sx++ {
-						sp := sRow + (sx-src.Rect.Min.X)*4
-						a := int(src.Pix[sp+3])
-						sr += (int(src.Pix[sp])*a + 127) / 255
-						sg += (int(src.Pix[sp+1])*a + 127) / 255
-						sb += (int(src.Pix[sp+2])*a + 127) / 255
-						sa += a
-					}
-				}
-				n := (x1 - x0) * (y1 - y0)
-				half := n / 2
-				p := rowOff + x*4
-				out.Pix[p] = byte((sr + half) / n)
-				out.Pix[p+1] = byte((sg + half) / n)
-				out.Pix[p+2] = byte((sb + half) / n)
-				out.Pix[p+3] = byte((sa + half) / n)
-			}
-		}
-		return out, nil
-	default:
-		ox, oy := b.Min.X, b.Min.Y
-		for y := 0; y < dh; y++ {
-			y0 := oy + y*sh/dh
-			y1 := oy + (y+1)*sh/dh
-			if y1 <= y0 {
-				y1 = y0 + 1
-			}
-			rowOff := y * out.Stride
-			for x := 0; x < dw; x++ {
-				x0 := ox + x*sw/dw
-				x1 := ox + (x+1)*sw/dw
-				if x1 <= x0 {
-					x1 = x0 + 1
-				}
-				var sr, sg, sb, sa int
-				for sy := y0; sy < y1; sy++ {
-					for sx := x0; sx < x1; sx++ {
-						r, g, bVal, a := img.At(sx, sy).RGBA()
-						sr += int(r >> 8)
-						sg += int(g >> 8)
-						sb += int(bVal >> 8)
-						sa += int(a >> 8)
-					}
-				}
-				n := (x1 - x0) * (y1 - y0)
-				half := n / 2
-				p := rowOff + x*4
-				out.Pix[p] = byte((sr + half) / n)
-				out.Pix[p+1] = byte((sg + half) / n)
-				out.Pix[p+2] = byte((sb + half) / n)
-				out.Pix[p+3] = byte((sa + half) / n)
-			}
-		}
-		return out, nil
 	}
 }
 

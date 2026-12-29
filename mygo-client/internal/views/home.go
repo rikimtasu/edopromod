@@ -253,6 +253,9 @@ func (a *App) renderHomeDeckCard(compact bool) {
 				s.Hover(s.BorderColor(theme.ColorAccent))).OnClick(open).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.Art.Version.Get()
+					if a.Art.FullVersion != nil {
+						_ = a.Art.FullVersion.Get()
+					}
 					ui.Image(a.Art.GetFullCard(key)).Fit(ui.Contain).Style(s.Width(cardWidth), s.Height(cardWidth*1.45), s.Radius(4))
 				})
 			})

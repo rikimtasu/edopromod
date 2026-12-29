@@ -21,6 +21,7 @@ type SystemConfig struct {
 	Nickname            string
 	LastDeck            string
 	LastServer          string
+	OnlineCore          string // "auto", "ygopro", "edopro"
 	PreferOCGArt        bool
 	CardArtStyle        CardArtStyle
 	CardArtQuality      CardArtQuality
@@ -99,6 +100,19 @@ type SystemConfig struct {
 	keyToLineIdx          map[string]int
 }
 
+// NormalizeOnlineCore normalizes the online server YGO core preference to "auto", "ygopro", or "edopro".
+func NormalizeOnlineCore(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case s == "edopro" || s == "ignis" || strings.Contains(s, "ocgcore64") || strings.Contains(s, "edopro"):
+		return "edopro"
+	case s == "ygopro" || strings.Contains(s, "fluorohydride") || strings.Contains(s, "ygopro") || s == "srvpro":
+		return "ygopro"
+	default:
+		return "auto"
+	}
+}
+
 // NormalizeReplaySaveFormat normalizes a replay save format string to "yrpX" or "yrp3d".
 func NormalizeReplaySaveFormat(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
@@ -123,6 +137,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		Nickname:              "Player",
 		LastDeck:              "",
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
+		OnlineCore:            "auto",
 		PreferOCGArt:          true,
 		CardArtStyle:          ArtStyleOCG,
 		CardArtQuality:        ArtQualitySD,
@@ -197,6 +212,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.LastDeck = v
 		case "lastServer":
 			cfg.LastServer = v
+		case "online_core":
+			cfg.OnlineCore = NormalizeOnlineCore(v)
 		case "prefer_ocg_art":
 			cfg.PreferOCGArt = v == "1" || strings.EqualFold(v, "true")
 			preferOCGExplicit = true
@@ -424,6 +441,8 @@ func (c *SystemConfig) Save() error {
 	set("nickname", c.Nickname)
 	set("lastdeck", c.LastDeck)
 	set("lastServer", c.LastServer)
+	c.OnlineCore = NormalizeOnlineCore(c.OnlineCore)
+	set("online_core", c.OnlineCore)
 	c.CardArtStyle = ParseCardArtStyle(string(c.CardArtStyle))
 	c.CardArtQuality = ParseCardArtQuality(string(c.CardArtQuality))
 	c.PreferOCGArt = c.EffectiveArtStyle() == ArtStyleOCG

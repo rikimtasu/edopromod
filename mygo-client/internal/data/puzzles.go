@@ -23,7 +23,10 @@ func ListPuzzles(root string) []PuzzleEntry {
 	seen := make(map[string]bool)
 
 	for _, baseName := range []string{"puzzles", "single"} {
-		baseDir := filepath.Join(root, baseName)
+		baseDir, err := filepath.Abs(filepath.Join(root, baseName))
+		if err != nil {
+			baseDir = filepath.Join(root, baseName)
+		}
 		_ = filepath.WalkDir(baseDir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				if d != nil && d.IsDir() && strings.HasPrefix(d.Name(), ".") {
@@ -38,11 +41,10 @@ func ListPuzzles(root string) []PuzzleEntry {
 			if lowName == "puzzle creator.lua" || lowName == "constant.lua" || lowName == "utility.lua" {
 				return nil
 			}
-			abs, _ := filepath.Abs(path)
-			if seen[abs] {
+			if seen[path] {
 				return nil
 			}
-			seen[abs] = true
+			seen[path] = true
 
 			rel, _ := filepath.Rel(baseDir, path)
 			cat := filepath.Dir(rel)
@@ -75,11 +77,17 @@ func ListPuzzles(root string) []PuzzleEntry {
 }
 
 func extractPuzzleMessage(path string) string {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	s := string(raw)
+	var buf [4096]byte
+	n, _ := f.Read(buf[:])
+	_ = f.Close()
+	if n <= 0 {
+		return ""
+	}
+	s := string(buf[:n])
 	start := strings.Index(s, "--[[message")
 	if start < 0 {
 		start = strings.Index(s, "--[[")

@@ -654,6 +654,10 @@ type CardDB struct {
 	indexBuiltLen  int
 	altArtIndex    map[uint32][]*Card // canonical ID -> [base, alt1, alt2, ...]
 	altArtBuiltLen int
+	exactNameIndex map[string]*Card   // lowercase Name/NameEN/NameJA -> first Card in Sorted
+	exactNameLen   int
+	archCountCache map[string]int     // lowercase archetype name -> card count in Sorted
+	archCountLen   int
 
 	artFallbackMu   sync.Mutex
 	releasedByName  map[string]uint32 // lowercase card name -> lowest released passcode (<100000000)
@@ -975,20 +979,8 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 			}
 		}
 	}
-	for _, p := range cdbFiles {
-		_ = db.loadCDB(p, false)
-	}
-
-	// Preserve English card names and card text before applying any language overlay,
-	// so searching with English names/effect text still works when displaying Japanese (or other) cards.
-	for _, c := range db.Cards {
-		c.NameEN = c.Name
-		c.DescEN = c.Desc
-	}
-
-	// 3. Overlay optional Japanese and Chinese names for bidirectional EN/JP/CN search.
-	// Load localized card descriptions only for the active display language so inactive
-	// language texts (~11.5 MB across 15k cards) do not sit unused in RAM.
+	// 3. Prepare optional Japanese and Chinese language overlay files and read them
+	// in parallel with the primary .cdb files to cut cold CardDB startup latency nearly in half.
 	wantJA := IsJapaneseLang(lang)
 	wantZH := IsChineseLang(lang)
 	var jaFiles []string
@@ -999,9 +991,6 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	if matches, err := filepath.Glob(filepath.Join(root, "config", "languages", "ja", "locales", "ja-JP", "*.cdb")); err == nil {
 		sort.Strings(matches)
 		jaFiles = append(jaFiles, matches...)
-	}
-	for _, jf := range jaFiles {
-		_ = db.loadCDBOverlay(jf, "ja", wantJA)
 	}
 
 	var zhFiles []string
@@ -1017,8 +1006,58 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		sort.Strings(matches)
 		zhFiles = append(zhFiles, matches...)
 	}
-	for _, zf := range zhFiles {
-		_ = db.loadCDBOverlay(zf, "zh", wantZH)
+
+	var (
+		jaNames, jaDescs map[uint32]string
+		zhNames, zhDescs map[uint32]string
+		overlayWG        sync.WaitGroup
+	)
+	if len(jaFiles) > 0 {
+		overlayWG.Add(1)
+		go func() {
+			defer overlayWG.Done()
+			jaNames, jaDescs = readCDBOverlayFiles(jaFiles, wantJA)
+		}()
+	}
+	if len(zhFiles) > 0 {
+		overlayWG.Add(1)
+		go func() {
+			defer overlayWG.Done()
+			zhNames, zhDescs = readCDBOverlayFiles(zhFiles, wantZH)
+		}()
+	}
+
+	for _, p := range cdbFiles {
+		_ = db.loadCDB(p, false)
+	}
+
+	// Preserve English card names and card text before applying any language overlay,
+	// so searching with English names/effect text still works when displaying Japanese (or other) cards.
+	for _, c := range db.Cards {
+		c.NameEN = c.Name
+		c.DescEN = c.Desc
+	}
+
+	overlayWG.Wait()
+	for id, name := range jaNames {
+		if c, ok := db.Cards[id]; ok {
+			c.NameJA = name
+		}
+	}
+	for id, desc := range jaDescs {
+		if c, ok := db.Cards[id]; ok {
+			c.DescJA = desc
+		}
+	}
+	for id, name := range zhNames {
+		if c, ok := db.Cards[id]; ok {
+			c.NameZH = name
+		}
+	}
+	for id, desc := range zhDescs {
+		if c, ok := db.Cards[id]; ok {
+			c.DescZH = desc
+		}
 	}
 
 	if wantJA {
@@ -1097,6 +1136,51 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	db.BanlistsByHash[0] = naList
 
 	return db, nil
+}
+
+func readCDBOverlayFiles(paths []string, loadDesc bool) (names map[uint32]string, descs map[uint32]string) {
+	names = make(map[uint32]string, 16000)
+	if loadDesc {
+		descs = make(map[uint32]string, 16000)
+	}
+	for _, path := range paths {
+		conn, err := sql.Open("sqlite", path+"?mode=ro&_pragma=busy_timeout(2000)")
+		if err != nil {
+			continue
+		}
+		if !loadDesc {
+			rows, err := conn.Query(`SELECT id, COALESCE(name, '') FROM texts`)
+			if err == nil {
+				for rows.Next() {
+					var id uint32
+					var name string
+					if err := rows.Scan(&id, &name); err == nil && name != "" {
+						names[id] = name
+					}
+				}
+				rows.Close()
+			}
+		} else {
+			rows, err := conn.Query(`SELECT id, COALESCE(name, ''), COALESCE(desc, '') FROM texts`)
+			if err == nil {
+				for rows.Next() {
+					var id uint32
+					var name, desc string
+					if err := rows.Scan(&id, &name, &desc); err == nil {
+						if name != "" {
+							names[id] = name
+						}
+						if desc != "" {
+							descs[id] = desc
+						}
+					}
+				}
+				rows.Close()
+			}
+		}
+		conn.Close()
+	}
+	return names, descs
 }
 
 func (db *CardDB) loadCDBOverlay(path, targetLang string, loadDesc bool) error {

@@ -196,9 +196,46 @@ func (a *App) renderCompactServerBar() {
 	})
 }
 
+const (
+	onlineCoreAuto = "Auto (Server)"
+	onlineCoreYGO  = "Fluorohydride (YGOPro)"
+	onlineCoreEDO  = "EDOPro (ocgcore64)"
+)
+
+func onlineCoreOptions() []string {
+	return []string{onlineCoreAuto, onlineCoreYGO, onlineCoreEDO}
+}
+
+func onlineCoreLabel(raw string) string {
+	switch data.NormalizeOnlineCore(raw) {
+	case "edopro":
+		return onlineCoreEDO
+	case "ygopro":
+		return onlineCoreYGO
+	default:
+		return onlineCoreAuto
+	}
+}
+
+func onlineCoreConfigKey(label string) string {
+	return data.NormalizeOnlineCore(label)
+}
+
+func (a *App) onlineCoreKind(isSrvPro bool) duel.CoreKind {
+	if a != nil && a.OnlineCore != nil {
+		switch data.NormalizeOnlineCore(a.OnlineCore.Get()) {
+		case "edopro":
+			return duel.CoreEDOPro
+		case "ygopro":
+			return duel.CoreYGOPro
+		}
+	}
+	return duel.ServerCore(isSrvPro)
+}
+
 func (a *App) serverDB() *data.CardDB {
 	srv, _ := a.selectedServerConfig()
-	return a.GetDBForProfile(duel.ServerCore(srv.IsSrvPro()).DBProfile())
+	return a.GetDBForProfile(a.onlineCoreKind(srv.IsSrvPro()).DBProfile())
 }
 
 func (a *App) serverBanlists() []string {
@@ -385,6 +422,11 @@ func (a *App) renderRoomsToolbar(compact bool) {
 						banOpts = append(banOpts, bn)
 					}
 					ui.Select(a.RoomBanlistFilter, banOpts).Style(s.Width(176))
+				})
+
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Tooltip(a.T("servers.core_override_hint")).Children(func() {
+					ui.Text(a.T("servers.core")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.Shrink(0))
+					ui.Select(a.OnlineCore, onlineCoreOptions()).Style(s.Width(176))
 				})
 
 				ui.Dynamic(func() {
@@ -1229,6 +1271,9 @@ func (a *App) renderHostRoomModal() {
 
 							default:
 								// EDOPro Duel tab
+								formRow(a.T("servers.core"), func() {
+									ui.Select(a.OnlineCore, onlineCoreOptions()).Tooltip(a.T("servers.core_override_hint")).Style(ctrlW)
+								})
 								formRow(a.T("host.banlist"), func() {
 									ui.Dynamic(func() {
 										lists := a.serverBanlists()
@@ -1584,6 +1629,9 @@ func (a *App) renderDirectConnectModal() {
 				})
 				formRow(a.T("direct.srvpro"), func() {
 					ui.Switch(a.DirectCompat, "")
+				})
+				formRow(a.T("servers.core"), func() {
+					ui.Select(a.OnlineCore, onlineCoreOptions()).Tooltip(a.T("servers.core_override_hint")).Style(s.Width(210))
 				})
 
 				// Save Bookmark row

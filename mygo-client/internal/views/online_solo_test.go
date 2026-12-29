@@ -345,3 +345,60 @@ func TestRushDuelCoreRoutingAndThreeColumnBoardRender(t *testing.T) {
 		t.Fatalf("summonMeta(Maximum) = (%q, %q, %v)", tag, kindTag, isBoss)
 	}
 }
+
+func TestOnlineCoreSelectorOverrideAndStartupLazyDB(t *testing.T) {
+	root := t.TempDir()
+	a := NewApp(root, nil)
+	a.DB = &data.CardDB{Profile: data.DBProfileEDOPro, BanlistNames: []string{"Ignis"}}
+	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
+	a.Servers.Set([]data.ServerConfig{
+		{Name: "EDO", Protocol: "edopro"},
+		{Name: "Srv", Protocol: "srvpro"},
+	})
+
+	var cfg DuelLaunchConfig
+	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
+
+	// Override to Fluorohydride (YGOPro) even when an EDOPro server is selected.
+	a.SelectedServer.Set(0)
+	a.OnlineCore.Set(onlineCoreYGO)
+	a.launchSelectedServerRoom(1, "", "override-ygo", nil)
+	if cfg.Core != duel.CoreYGOPro || a.serverDB() != a.YGOProDB || a.serverBanlists()[0] != "Classic" {
+		t.Fatalf("expected YGOPro override on EDOPro server, got core=%v banlists=%v", cfg.Core, a.serverBanlists())
+	}
+
+	// Override to EDOPro (ocgcore64) even when a SrvPro server is selected.
+	a.SelectedServer.Set(1)
+	a.OnlineCore.Set(onlineCoreEDO)
+	a.launchSelectedServerRoom(0, "M#123", "override-edo", nil)
+	if cfg.Core != duel.CoreEDOPro || a.serverDB() != a.DB || a.serverBanlists()[0] != "Ignis" {
+		t.Fatalf("expected EDOPro override on SrvPro server, got core=%v banlists=%v", cfg.Core, a.serverBanlists())
+	}
+
+	// Local hosted room (ygopro-room.exe) still uses CoreYGOPro regardless of remote override.
+	a.YGOProDB.Banlists = []*data.Banlist{{Name: data.January2027OCG}}
+	a.startLocalRoom()
+	if cfg.Core != duel.CoreYGOPro || cfg.LocalRoom == nil {
+		t.Fatalf("local hosted room must remain CoreYGOPro, got %+v", cfg)
+	}
+
+	// Persist online_core in system.conf and verify round-trip.
+	a.Config.OnlineCore = onlineCoreConfigKey(onlineCoreEDO)
+	if err := a.Config.Save(); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	reloaded := data.LoadSystemConfig(root)
+	if reloaded.OnlineCore != "edopro" {
+		t.Fatalf("reloaded OnlineCore = %q, want edopro", reloaded.OnlineCore)
+	}
+
+	// Startup regression guard: applyLoadedDB with SrvPro preset rooms must not trigger a synchronous YGOProDB load.
+	a.OnlineCore.Set(onlineCoreAuto)
+	a.SelectedServer.Set(1)
+	a.YGOProDB = nil
+	a.Rooms.Set([]data.RoomInfo{{IsPreset: true, Mode: "Match", Banlist: "Standard"}})
+	a.applyLoadedDB(a.DB)
+	if a.YGOProDB != nil {
+		t.Fatal("applyLoadedDB unexpectedly loaded YGOProDB synchronously for SrvPro preset rooms")
+	}
+}

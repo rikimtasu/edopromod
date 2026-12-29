@@ -269,7 +269,11 @@ func (a *App) renderAlternateArtsStrip(card *data.Card, inLightbox bool) {
 					}
 				}).Children(func() {
 					_ = idx
-					ui.Image(a.Art.Get(altCard.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(2))
+					altID := altCard.ID
+					ui.Image(func() ui.ImageSource {
+						_ = a.Art.Version.Get()
+						return a.Art.Get(altID)
+					}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(2))
 				})
 			}
 		})

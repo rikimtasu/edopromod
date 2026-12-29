@@ -376,6 +376,8 @@ func init() {
 		"home.streaming_badge":         "Streaming · Playmaker",
 
 		// Servers & Online Lobby
+		"servers.core":                 "YGO Core",
+		"servers.core_override_hint":   "Choose which YGO core profile (card DB & banlists) to use for online servers",
 		"servers.offline":              "Offline",
 		"servers.filters":              "Filters",
 		"servers.load_error":           "Could not load rooms",
@@ -903,6 +905,8 @@ func init() {
 		"home.streaming_badge":         "配信モード · 匿名表示",
 
 		// Servers & Online Lobby
+		"servers.core":                 "YGO コア",
+		"servers.core_override_hint":   "オンラインサーバーで使用する YGO コアプロファイル（カードDB・制限表）を選択します",
 		"servers.offline":              "オフライン",
 		"servers.filters":              "フィルター",
 		"servers.load_error":           "ルーム一覧を取得できませんでした",
@@ -1430,6 +1434,8 @@ func init() {
 		"home.streaming_badge":         "直播模式 · 匿名显示",
 
 		// Servers & Online Lobby
+		"servers.core":                 "YGO 内核",
+		"servers.core_override_hint":   "选择联机服务器使用的 YGO 内核配置（卡片数据库与禁限卡表）",
 		"servers.offline":              "离线",
 		"servers.filters":              "筛选",
 		"servers.load_error":           "无法加载房间列表",

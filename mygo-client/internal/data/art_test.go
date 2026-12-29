@@ -670,3 +670,45 @@ func TestArtCacheHoldsFullDeckAndSearchViewportInHDWithoutThrashing(t *testing.T
 		t.Fatalf("expected all %d visible HD cards to stay cached without LRU thrashing, got %d", visibleCards, got)
 	}
 }
+
+func TestArtCacheCrispThumbnailsAndNonPrematurePixelRelease(t *testing.T) {
+	root := t.TempDir()
+	ocgDir := filepath.Join(root, "pics", "ocg")
+	if err := os.MkdirAll(ocgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hdImg := makeTestPNGBytes(t, 680, 986, color.RGBA{R: 150, G: 90, B: 190, A: 255})
+	cardPath := filepath.Join(ocgDir, "80001.png")
+	if err := os.WriteFile(cardPath, hdImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ac := NewArtCacheWithStyle(root, ArtStyleOCG, "Japanese", nil)
+	bgBefore := ac.BGVersion.Get()
+	thumb := ac.GetSync(80001)
+	if thumb == nil || thumb == ac.CardBack() {
+		t.Fatal("failed to load thumbnail")
+	}
+	w, h := thumb.Size()
+	if h != maxCardBitmapSide || w < 250 || w > maxCardBitmapSide {
+		t.Fatalf("expected crisp thumbnail height=%d and width ~262, got %dx%d", maxCardBitmapSide, w, h)
+	}
+	if ac.BGVersion.Get() != bgBefore {
+		t.Fatal("card thumbnail load must not bump BGVersion")
+	}
+
+	// Verify flushPixelReleases does not prematurely flush freshly queued items before readyAt.
+	ac.dispatch = func(fn func()) { fn() }
+	ac.schedulePixelRelease(thumb, cardPath, maxCardBitmapSide)
+	ac.flushPixelReleases()
+	ac.mu.Lock()
+	remaining := len(ac.pendingRelease)
+	if ac.releaseTimer != nil {
+		ac.releaseTimer.Stop()
+		ac.releaseTimer = nil
+	}
+	ac.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("expected freshly scheduled bitmap to remain pending until readyAt, remaining=%d", remaining)
+	}
+}

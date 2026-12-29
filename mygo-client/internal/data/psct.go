@@ -35,12 +35,29 @@ func (db *CardDB) FindByName(name string) *Card {
 	if q == "" {
 		return nil
 	}
-	for _, c := range db.Sorted {
-		if strings.ToLower(c.Name) == q || strings.ToLower(c.NameEN) == q || strings.ToLower(c.NameJA) == q {
-			return c
+	db.searchMu.Lock()
+	if db.exactNameIndex == nil || db.exactNameLen != len(db.Sorted) {
+		idx := make(map[string]*Card, len(db.Sorted)*2)
+		for _, c := range db.Sorted {
+			if c == nil {
+				continue
+			}
+			for _, raw := range [3]string{c.Name, c.NameEN, c.NameJA} {
+				if raw == "" {
+					continue
+				}
+				k := strings.ToLower(raw)
+				if _, exists := idx[k]; !exists {
+					idx[k] = c
+				}
+			}
 		}
+		db.exactNameIndex = idx
+		db.exactNameLen = len(db.Sorted)
 	}
-	return nil
+	found := db.exactNameIndex[q]
+	db.searchMu.Unlock()
+	return found
 }
 
 // ArchetypeCardCount returns how many cards in the database belong to the named archetype.
@@ -48,37 +65,57 @@ func (db *CardDB) ArchetypeCardCount(archName string) int {
 	if db == nil || archName == "" {
 		return 0
 	}
+	key := strings.ToLower(strings.TrimSpace(archName))
+	if key == "" {
+		return 0
+	}
+	db.searchMu.Lock()
+	if db.archCountCache != nil && db.archCountLen == len(db.Sorted) {
+		if cnt, ok := db.archCountCache[key]; ok {
+			db.searchMu.Unlock()
+			return cnt
+		}
+	}
+	db.searchMu.Unlock()
+
 	var codes []uint16
 	for code, name := range db.Setnames {
 		if strings.EqualFold(name, archName) {
 			codes = append(codes, code)
 		}
 	}
-	if len(codes) == 0 {
-		return 0
-	}
 	count := 0
-	for _, c := range db.Sorted {
-		if c.Setcode == 0 {
-			continue
-		}
-		matched := false
-		for shift := 0; shift < 64 && !matched; shift += 16 {
-			part := uint16((c.Setcode >> shift) & 0xffff)
-			if part == 0 {
+	if len(codes) > 0 {
+		for _, c := range db.Sorted {
+			if c.Setcode == 0 {
 				continue
 			}
-			for _, want := range codes {
-				if part == want || (want <= 0x0fff && (part&0x0fff) == want) {
-					matched = true
-					break
+			matched := false
+			for shift := 0; shift < 64 && !matched; shift += 16 {
+				part := uint16((c.Setcode >> shift) & 0xffff)
+				if part == 0 {
+					continue
+				}
+				for _, want := range codes {
+					if part == want || (want <= 0x0fff && (part&0x0fff) == want) {
+						matched = true
+						break
+					}
 				}
 			}
-		}
-		if matched {
-			count++
+			if matched {
+				count++
+			}
 		}
 	}
+
+	db.searchMu.Lock()
+	if db.archCountCache == nil || db.archCountLen != len(db.Sorted) {
+		db.archCountCache = make(map[string]int, 128)
+		db.archCountLen = len(db.Sorted)
+	}
+	db.archCountCache[key] = count
+	db.searchMu.Unlock()
 	return count
 }
 

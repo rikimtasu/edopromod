@@ -201,7 +201,6 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 		s.Gap(0),
 	).Children(func() {
 		ui.Dynamic(func() {
-			_ = a.Art.Version.Get()
 			_ = a.SetUILang.Get()
 			psctMode := a.InspectorPSCT.Get()
 			readerMode := a.InspectorReader != nil && a.InspectorReader.Get()
@@ -217,7 +216,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 			}
 
 			frameCol := cardFrameAccent(card.Type)
-			bm := a.Art.Get(card.ID)
+			cardID := card.ID
 			db := a.GetDB()
 			lim := 3
 			if db != nil {
@@ -251,9 +250,15 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 								s.Cursor(s.CursorPointer),
 								s.Hover(s.BorderColor(theme.ColorAccent)),
 							).OnClick(func() {
-								a.OpenCardArtLightbox(card.ID)
+								a.OpenCardArtLightbox(cardID)
 							}).Children(func() {
-								ui.Image(bm).Fit(a.cardArtFit()).Style(s.Width(artWidth), s.Height(artWidth*86/59), s.Radius(4))
+								// Reuse the already-cached crisp 261x380 card bitmap for the 144x210
+								// inspector preview (instant click, zero HD re-decode or UI mipmap halving);
+								// clicking opens the 1024px HD lightbox.
+								ui.Image(func() ui.ImageSource {
+									_ = a.Art.Version.Get()
+									return a.Art.Get(cardID)
+								}).Fit(a.cardArtFit()).Style(s.Width(artWidth), s.Height(artWidth*86/59), s.Radius(4))
 							})
 							if lim < 3 {
 								ui.Box().Style(s.Position(s.Absolute), s.Left(5), s.Top(5)).Children(func() {
@@ -772,7 +777,11 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 											a.InspectedCard.Set(rCard)
 										}).Children(func() {
 											ui.Box().Style(s.Width(24), s.Height(35), s.Radius(2), s.Overflow(s.Clip), s.Shrink(0)).Children(func() {
-												ui.Image(a.Art.Get(rCard.ID)).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+												relID := rCard.ID
+												ui.Image(func() ui.ImageSource {
+													_ = a.Art.Version.Get()
+													return a.Art.Get(relID)
+												}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 											})
 											ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 												ui.Text(rCard.Name).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk), s.SingleLine(true))
@@ -1006,6 +1015,9 @@ func (dc *DuelController) renderDuelCardHero(card *data.Card, scale float32) {
 	if card != nil {
 		frameCol = cardFrameAccent(card.Type)
 		if portrait {
+			if a.Art.FullVersion != nil {
+				_ = a.Art.FullVersion.Get()
+			}
 			bm = a.Art.GetFullCard(card.ID)
 		} else {
 			bm, fit = a.Art.Get(card.ID), a.cardArtFit()

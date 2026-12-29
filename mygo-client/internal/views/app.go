@@ -3,7 +3,9 @@ package views
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +108,7 @@ type App struct {
 	// Servers & Rooms
 	Servers           *ui.Signal[[]data.ServerConfig]
 	SelectedServer    *ui.Signal[int]
+	OnlineCore        *ui.Signal[string]
 	Rooms             *ui.Signal[[]data.RoomInfo]
 	RoomFilter        *ui.Signal[string]
 	RoomAllowedFilter *ui.Signal[string]
@@ -565,10 +568,14 @@ type App struct {
 
 func NewApp(root string, dispatch func(func())) *App {
 	cfg := data.LoadSystemConfig(root)
-	if strings.TrimSpace(cfg.DisplayResolution) == "" {
-		cfg.DisplayResolution = data.DefaultDisplayMode()
-	}
 	displayModes := data.DisplayModes()
+	defaultDisplay := "1280x720"
+	if len(displayModes) > 0 {
+		defaultDisplay = displayModes[0]
+	}
+	if strings.TrimSpace(cfg.DisplayResolution) == "" {
+		cfg.DisplayResolution = defaultDisplay
+	}
 	if len(displayModes) > 0 {
 		valid := false
 		for _, mode := range displayModes {
@@ -578,7 +585,7 @@ func NewApp(root string, dispatch func(func())) *App {
 			}
 		}
 		if !valid {
-			cfg.DisplayResolution = data.DefaultDisplayMode()
+			cfg.DisplayResolution = defaultDisplay
 		}
 	}
 	servers := data.LoadServers(root)
@@ -634,6 +641,12 @@ func NewApp(root string, dispatch func(func())) *App {
 	}
 
 	botMeta, _, botOK := data.LoadInstalledBotVersion(root)
+	var initialReplays []duel.ReplayEntry
+	var initialRepos []data.RepoInfo
+	if dispatch == nil {
+		initialReplays = duel.ListReplays(root)
+		initialRepos = data.LoadRepos(root)
+	}
 	botVer := botMeta.Version
 	if botVer == "" && botOK {
 		botVer = "bundled"
@@ -659,6 +672,7 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		Servers:           newSliceSignal(servers),
 		SelectedServer:    ui.NewSignal(0),
+		OnlineCore:        ui.NewSignal(onlineCoreLabel(cfg.OnlineCore)),
 		Rooms:             newSliceSignal(initialRooms),
 		RoomFilter:        ui.NewSignal(""),
 		RoomAllowedFilter: ui.NewSignal("All Cards"),
@@ -877,7 +891,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SolvedPuzzles:       ui.NewSignalFunc(data.LoadSolvedPuzzles(root), func(_, _ map[string]bool) bool { return false }),
 		HideSolvedPuzzles:   ui.NewSignal(false),
 
-		Replays:             newSliceSignal(duel.ListReplays(root)),
+		Replays:             newSliceSignal(initialReplays),
 		QuickMatchFormat:    ui.NewSignal(data.MatchFormatOCG),
 		QuickMatchMode:      ui.NewSignal(data.MatchModeBo3),
 		QuickMatchServer:    ui.NewSignal(data.MatchServerAny),
@@ -1032,7 +1046,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		ClientUpdating:          ui.NewSignal(false),
 		ClientUpdateStatus:      ui.NewSignal(""),
 		ClientUpdateAvailable:   ui.NewSignal(false),
-		Repos:                   newSliceSignal(data.LoadRepos(root)),
+		Repos:                   newSliceSignal(initialRepos),
 		ReposSyncing:            ui.NewSignal(false),
 		ReposStatus:             ui.NewSignal(""),
 		YGOProStatus:            ui.NewSignal(""),
@@ -1057,39 +1071,48 @@ func NewApp(root string, dispatch func(func())) *App {
 		DuelSummary: ui.NewSignal(""),
 	}
 	a.Art.SetArtQuality(cfg.CardArtQuality)
-	if cfg.CustomBG != "" {
-		a.Art.SetCustomBackground(cfg.CustomBG)
-	}
-	if cfg.CustomCover != "" {
-		a.Art.SetCustomCardBack(cfg.CustomCover)
-	}
-	if cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
-		a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2)
-	} else if cfg.CustomPlaymat != "" {
-		a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
-	} else if cfg.DisableAutoPlaymat && a.Art.Playmat() != nil {
-		a.Art.SetCustomPlaymat("")
-	}
-	if cfg.ActiveAssetPack != "" {
-		if pack, ok := data.FindAssetPack(root, cfg.ActiveAssetPack); ok {
-			if a.Audio != nil {
-				a.Audio.SetAssetPack(pack.Dir)
-			}
-			a.Art.SetAssetPackDir(pack.Dir)
-			if cfg.CustomPlaymat == "" && cfg.CustomPlaymatP2 == "" {
-				if pack.HasSplitField() {
-					a.Art.SetSplitPlaymat(pack.FieldP1Path, pack.FieldP2Path)
-				} else if pack.PlaymatPath != "" {
-					a.Art.SetCustomPlaymat(pack.PlaymatPath)
+	applyVisualAssets := func() {
+		if cfg.CustomBG != "" {
+			a.Art.SetCustomBackground(cfg.CustomBG)
+		}
+		if cfg.CustomCover != "" {
+			a.Art.SetCustomCardBack(cfg.CustomCover)
+		}
+		if cfg.CustomPlaymat != "" && cfg.CustomPlaymatP2 != "" {
+			a.Art.SetSplitPlaymat(cfg.CustomPlaymat, cfg.CustomPlaymatP2)
+		} else if cfg.CustomPlaymat != "" {
+			a.Art.SetCustomPlaymat(cfg.CustomPlaymat)
+		} else if cfg.DisableAutoPlaymat && a.Art.Playmat() != nil {
+			a.Art.SetCustomPlaymat("")
+		}
+		if cfg.ActiveAssetPack != "" {
+			if pack, ok := data.FindAssetPack(root, cfg.ActiveAssetPack); ok {
+				if a.Audio != nil {
+					a.Audio.SetAssetPack(pack.Dir)
+				}
+				a.Art.SetAssetPackDir(pack.Dir)
+				if cfg.CustomPlaymat == "" && cfg.CustomPlaymatP2 == "" {
+					if pack.HasSplitField() {
+						a.Art.SetSplitPlaymat(pack.FieldP1Path, pack.FieldP2Path)
+					} else if pack.PlaymatPath != "" {
+						a.Art.SetCustomPlaymat(pack.PlaymatPath)
+					}
+				}
+				if cfg.CustomCover == "" && pack.SleevePath != "" {
+					a.Art.SetCustomCardBack(pack.SleevePath)
 				}
 			}
-			if cfg.CustomCover == "" && pack.SleevePath != "" {
-				a.Art.SetCustomCardBack(pack.SleevePath)
-			}
+		}
+		if cfg.PlayerAvatar != "" {
+			a.Art.SetCustomPlayerAvatar(cfg.PlayerAvatar)
 		}
 	}
-	if cfg.PlayerAvatar != "" {
-		a.Art.SetCustomPlayerAvatar(cfg.PlayerAvatar)
+	if dispatch != nil {
+		// Decode custom backgrounds, playmats, sleeves, and avatars off the launch path
+		// so the native window opens immediately.
+		go applyVisualAssets()
+	} else {
+		applyVisualAssets()
 	}
 
 	if defaultDeck != "" {
@@ -1099,9 +1122,6 @@ func NewApp(root string, dispatch func(func())) *App {
 	a.syncOBSCache()
 	if dispatch != nil && cfg.OBSOverlayEnabled {
 		a.SyncOBSOverlay()
-	}
-	if dispatch != nil && a.Audio != nil {
-		a.Audio.PlayBGM(audio.BGMMenu)
 	}
 	if dispatch != nil {
 		go func() {
@@ -1242,6 +1262,9 @@ func (a *App) syncYGOPro() {
 }
 
 func (a *App) StartAsync() {
+	if a.Audio != nil {
+		go a.Audio.PlayBGM(audio.BGMMenu)
+	}
 	// Check the profile before preloading a DLL that Windows would then lock.
 	if !a.Config.NoCheckUpdates {
 		a.syncYGOPro()
@@ -1250,6 +1273,11 @@ func (a *App) StartAsync() {
 
 	go func() {
 		a.reloadLocalState(a.Config.Language, false)
+		// Tighten Go heap target after initial startup allocations finish so cold launch stays fast
+		// while idle RAM remains compact.
+		if os.Getenv("GOGC") == "" {
+			debug.SetGCPercent(60)
+		}
 		// Auto-sync card databases, banlists, Lua scripts, puzzles, starter decks, and audio on launch.
 		if data.ShouldBackgroundSync(a.Root, 6*time.Hour) {
 			a.runAutoBootstrap(false)
@@ -1297,43 +1325,62 @@ func (a *App) reloadLocalState(lang string, showToast bool) {
 	a.DB = db
 	a.YGOProDB = nil
 	a.mu.Unlock()
-	data.ReleaseUnusedMemory()
 
-	arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
-	puzzles := data.ListPuzzles(a.Root)
-	replays := duel.ListReplays(a.Root)
-	repos := data.LoadRepos(a.Root)
-	decks := data.ListDecks(a.Root)
-	langs := data.ListLanguages(a.Root)
+	// Immediately make the card database, banlists, and deck showcase interactive on the UI thread
+	// before slower background scans (450+ puzzle .lua files, deckopt.exe archetype listing, etc.).
 	a.uiDo(func() {
 		a.applyLoadedDB(db)
-		if len(arches) > 0 {
-			a.DeckAIArchetype.Set(arches)
-		}
-		a.applyPuzzles(puzzles)
-		a.Replays.Set(replays)
-		a.Repos.Set(repos)
-		a.Languages.Set(langs)
-		if len(decks) > 0 {
-			a.DeckNames.Set(decks)
-			if cur := a.CurrentDeck.Get(); cur == nil || (len(cur.Main) == 0 && len(cur.Extra) == 0) {
-				pick := decks[0]
-				if a.Config != nil && a.Config.LastDeck != "" {
-					for _, dn := range decks {
-						if dn == a.Config.LastDeck {
-							pick = dn
-							break
-						}
-					}
-				}
-				a.SelectedDeck.Set(pick)
-				a.loadDeckByName(pick)
-			}
-		}
 		if showToast {
 			a.ShowToast(a.Tf("settings.loaded_cards", len(db.Cards), lang))
 		}
 	})
+
+	// Load lightweight metadata in parallel with heavier puzzle/archetype scans.
+	go func() {
+		replays := duel.ListReplays(a.Root)
+		repos := data.LoadRepos(a.Root)
+		decks := data.ListDecks(a.Root)
+		langs := data.ListLanguages(a.Root)
+		a.uiDo(func() {
+			a.Replays.Set(replays)
+			a.Repos.Set(repos)
+			a.Languages.Set(langs)
+			if len(decks) > 0 {
+				a.DeckNames.Set(decks)
+				if cur := a.CurrentDeck.Get(); cur == nil || (len(cur.Main) == 0 && len(cur.Extra) == 0) {
+					pick := decks[0]
+					if a.Config != nil && a.Config.LastDeck != "" {
+						for _, dn := range decks {
+							if dn == a.Config.LastDeck {
+								pick = dn
+								break
+							}
+						}
+					}
+					a.SelectedDeck.Set(pick)
+					a.loadDeckByName(pick)
+				}
+			}
+		})
+	}()
+
+	go func() {
+		puzzles := data.ListPuzzles(a.Root)
+		a.uiDo(func() {
+			a.applyPuzzles(puzzles)
+		})
+	}()
+
+	go func() {
+		arches := a.DeckOpt.ListMergedArchetypes(db, a.DeckAIFormat.Get())
+		if len(arches) > 0 {
+			a.uiDo(func() {
+				a.DeckAIArchetype.Set(arches)
+			})
+		}
+	}()
+
+	data.ReleaseUnusedMemory()
 }
 
 // runAutoBootstrap downloads missing or updated databases, scripts, banlists, puzzles, starter decks, and audio.
@@ -1671,7 +1718,26 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 		}
 	}
 	if curRooms := a.Rooms.Get(); len(curRooms) > 0 {
-		a.Rooms.Set(data.ResolveRoomBanlists(curRooms, a.serverDB()))
+		needsResolve := false
+		for _, rm := range curRooms {
+			if !rm.IsPreset && (rm.Banlist == "" || rm.Banlist == "???" || rm.Banlist == "Standard") {
+				needsResolve = true
+				break
+			}
+		}
+		if needsResolve {
+			// Use an already-loaded DB on the UI thread instead of triggering a synchronous cold
+			// YGOPro SQLite load during startup.
+			resolveDB := db
+			if srv, ok := a.selectedServerConfig(); ok && a.onlineCoreKind(srv.IsSrvPro()).DBProfile() == data.DBProfileYGOPro {
+				a.mu.RLock()
+				if a.YGOProDB != nil {
+					resolveDB = a.YGOProDB
+				}
+				a.mu.RUnlock()
+			}
+			a.Rooms.Set(data.ResolveRoomBanlists(curRooms, resolveDB))
+		}
 	}
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
@@ -1907,9 +1973,14 @@ func (a *App) RefreshRooms() {
 	a.RoomsLoading.Set(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	a.cancelRooms = cancel
-	db := a.GetDBForProfile(duel.ServerCore(srv.IsSrvPro()).DBProfile())
+	profile := a.onlineCoreKind(srv.IsSrvPro()).DBProfile()
+	needDB := !srv.IsSrvPro() || srv.RoomListPort > 0
 	go func() {
 		defer cancel()
+		var db *data.CardDB
+		if needDB {
+			db = a.GetDBForProfile(profile)
+		}
 		rooms, source, err := data.FetchRooms(ctx, srv, db)
 		a.uiDo(func() {
 			if request != a.roomRequest {
@@ -2143,7 +2214,13 @@ func (a *App) SyncOBSOverlay() {
 func (a *App) coreForDuel(cfg DuelLaunchConfig) duel.CoreKind {
 	switch cfg.Mode {
 	case "online":
-		return duel.ServerCore(cfg.IsSrvPro)
+		if cfg.Core != "" {
+			return duel.NormalizeCoreKind(cfg.Core)
+		}
+		if cfg.LocalRoom != nil {
+			return duel.CoreYGOPro
+		}
+		return a.onlineCoreKind(cfg.IsSrvPro)
 	case "puzzle", "replay":
 		// Puzzle scripts and legacy replay simulation require the v11 API.
 		return duel.CoreEDOPro
@@ -2221,6 +2298,20 @@ func (a *App) View() {
 		nick := strings.TrimSpace(a.SetNickname.Get())
 		if a.Config != nil && nick != "" && a.Config.Nickname != nick {
 			a.Config.Nickname = nick
+			_ = a.Config.Save()
+		}
+	})
+
+	// Persist online YGO core selection whenever changed on the Online Servers view.
+	lastOnlineCore := onlineCoreConfigKey(a.OnlineCore.Get())
+	ui.Effect(func() {
+		key := onlineCoreConfigKey(a.OnlineCore.Get())
+		if key == lastOnlineCore {
+			return
+		}
+		lastOnlineCore = key
+		if a.Config != nil && a.Config.OnlineCore != key {
+			a.Config.OnlineCore = key
 			_ = a.Config.Save()
 		}
 	})
@@ -2337,7 +2428,9 @@ func (a *App) View() {
 			if tab == TabDuel {
 				return
 			}
-			_ = a.Art.Version.Get()
+			if a.Art != nil && a.Art.BGVersion != nil {
+				_ = a.Art.BGVersion.Get()
+			}
 			if bm := a.Art.CustomBackground(); bm != nil {
 				ui.Image(bm).Fit(ui.Cover).IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.28))
 			}

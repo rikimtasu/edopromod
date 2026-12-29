@@ -294,6 +294,9 @@ func (a *App) renderCardArtLightbox() {
 					}).Children(func() {
 						ui.Dynamic(func() {
 							_ = a.Art.Version.Get()
+							if a.Art.FullVersion != nil {
+								_ = a.Art.FullVersion.Get()
+							}
 							var bm *ui.Bitmap
 							if fullArt {
 								bm = a.Art.GetFullArt(code)
@@ -347,6 +350,9 @@ func (a *App) renderCardArtLightbox() {
 				).OnClick(exitFS).Children(func() {
 					ui.Dynamic(func() {
 						_ = a.Art.Version.Get()
+						if a.Art.FullVersion != nil {
+							_ = a.Art.FullVersion.Get()
+						}
 						var bm *ui.Bitmap
 						if fullArt {
 							bm = a.Art.GetFullArt(code)
