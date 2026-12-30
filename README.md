@@ -6,12 +6,11 @@
 
 ---
 
-## What's new in [v0.1.39](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.39)
+## What's new in [v0.1.40](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.40)
 
-- **Deck Studio:** YDKE imports and saved decks now recognize more YGOPRODeck passcodes, including Magistus Witchcrafter Aruru and Trinitas Magistus. The editor uses the matching EDOPro scripts and printed passcodes for artwork and YDKE sharing.
-- **Fluorohydride:** Includes 164 updated card scripts and a dedicated **Settings → Repositories → Sync YGOPro Scripts** button. [How updates work](#fluorohydride-updates).
-- **Forbidden list:** The bundled **2027.01 OCG** list now comes directly from Fluorohydride YGOPro.
-- **Installation:** [Download the complete Windows x64 package](https://github.com/rikimtasu/edopromod/releases/download/v0.1.39/EDOProMod-v0.1.39-windows-x64.zip) or use the in-app client updater from v0.1.24 or later.
+- **OBS Game Capture:** OBS can now start capturing the Windows client while the menu is idle.
+- **Online duels:** Choose from five CPU levels and six styles in **Match Settings → CPU Auto**. Online preferences are saved separately from Solo.
+- **Installation:** [Download the complete Windows x64 package](https://github.com/rikimtasu/edopromod/releases/download/v0.1.40/EDOProMod-v0.1.40-windows-x64.zip) or use the in-app client updater from v0.1.24 or later.
 
 ## Key Highlights vs. Vanilla EDOPro
 
@@ -40,6 +39,8 @@
 - **Arena HUD:** Desktop Arena places the opponent's LP at the far side and your LP near your hand. Click the current phase to see available phase changes, or press `Esc` to close the menu. Narrow windows retain a shared LP header, and desktop Arena respects **Align phase buttons right**.
 - **Field icons:** Turn off **Show field icons** in Settings → Profile & Display or in the duel’s Settings → Field & Cards to hide decorative board symbols. Pile counts, Pendulum Scale values, Link arrows, and selection highlights stay visible.
 - **FPS counter:** Turn off **Show FPS Overlay** in Settings → Profile & Display or Match Settings → Field & Cards. The preference applies to both the menu and duel counters and saves immediately.
+- **Online CPU Auto:** In an online duel, open **Match Settings → CPU Auto** to choose a level (Fast through Tournament) and style. Use the **CPU Auto** button on the board to hand over your own moves. Changes apply to the next automatic decision and are saved separately from Solo. Levels adjust tactical checks without adding a timed wait. The opponent's settings are unaffected.
+- **OBS Game Capture (Windows):** Choose **Capture specific window** and select `edopromod-mygo.exe`. The client keeps presenting frames on idle screens while the OBS graphics hook is loaded. Streaming Mode and the local overlay server are optional.
 - **3D Perspective Field & Lightbox:** Custom playmats (including split P1/P2 mats), shared EMZ with `OPP` badges, Link ratings (`ATK / L-N`), modified ATK/DEF colors, Pendulum Scales (`◇ N`), Xyz material/counter badges, chain-target (`TGT`) highlights, and formatted effect prompts with inline card text. Click the featured card on Home or a card in the inspector to see the entire printed card and scrollable card text. The viewer opens in **Full Card** even when thumbnails use **Full Artwork**. Choose **Full Art** to see the illustration.
 - **Prompt & Chain Keyboard Shortcuts (`F1` Remapper):** Accept/activate prompts with `Space` (or secondary `Enter`), decline/cancel with `Backspace` (or right-click), and pick choices directly with `1`–`9` (chains, effect options, battle positions, RPS, turn order, and card selections). Live-duel and replay shortcuts are mode-gated so `Space` works seamlessly in both live duels and replays by default.
 - **No Animations (Instant Mode):** Toggle **No animations (instant)** in Settings → Duel Options, the Duel Action Speed bar (`Off`), or the in-duel Settings menu to zero out pacing delays (`PaceScale = 0`), skip transient FX/slot fades/LP rolling, and play instantaneously while retaining static chain, target, preview, and drag-aiming arrows.

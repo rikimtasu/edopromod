@@ -800,6 +800,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 					return
 				}
 				dc.Session = sess
+				sess.SetOnlineCPU(dc.App.Config.OnlineCPULevel, dc.App.Config.OnlineCPUStyle)
 				dc.wireSessionAudio(sess)
 				dc.bump()
 			})
@@ -1598,6 +1599,7 @@ func (dc *DuelController) renderDuelSettingsModal() {
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(ui.Current().Size().Get().Height-160), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				dc.renderOnlineCPUSettings()
 				matchSection(dc.App.T("duel.sec_field_cards"), func() {
 					dc.App.renderDuelLayoutPicker()
 					matchSettingRow(dc.App.T("duel.hand_arrangement"), dc.App.renderHandArrangement)
@@ -5120,7 +5122,7 @@ func (dc *DuelController) renderAutoPilotToggle(compact bool) {
 		return
 	}
 	// In online spectator mode (not seated as a player), hide CPU takeover.
-	if m == "online" && dc.Session.State.RevealAll {
+	if m == "online" && (dc.isSpectating() || dc.Session.State.RevealAll) {
 		return
 	}
 	isCPUvsCPU := dc.Session.State.CPUvsCPU

@@ -485,12 +485,16 @@ func (a *App) renderSoloBotOptions() {
 								eng := a.SoloBotEngine.Get()
 								if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
 									formRow(a.T("solo.think"), func() {
-										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)", "Tournament (3200ms)"}).Style(ctrlW)
+										levels := make([]string, len(data.CPULevels))
+										for i, level := range data.CPULevels {
+											levels[i] = fmt.Sprintf("%s (%dms)", level, duel.CPULevelValue(level))
+										}
+										ui.Select(a.SoloBotDifficulty, levels).Style(ctrlW)
 									})
 								}
 								if eng != "Dual-Control" && eng != "Pass-Only Wall" {
 									formRow(a.T("solo.cpu_style"), func() {
-										ui.Select(a.SoloBotStyle, []string{"Adaptive", "Aggressive", "Defensive", "Control", "Combo", "Competitive"}).Style(ctrlW)
+										ui.Select(a.SoloBotStyle, data.CPUStyles).Style(ctrlW)
 									})
 									formRow(a.T("solo.cpu_notes"), func() {
 										ui.Switch(a.SoloBotExplain, a.T("solo.cpu_notes_hint"))
@@ -1088,17 +1092,8 @@ func (a *App) startSoloDuel() {
 		botLabel = "Pass-Only Wall"
 		passOnlyWall = true
 	}
-	thinkMs := 400
-	switch a.SoloBotDifficulty.Get() {
-	case "Fast (100ms)":
-		thinkMs = 100
-	case "Strong (1200ms)":
-		thinkMs = 1200
-	case "Master (2400ms)":
-		thinkMs = 2400
-	case "Tournament (3200ms)":
-		thinkMs = 3200
-	}
+	level, _, _ := strings.Cut(a.SoloBotDifficulty.Get(), " (")
+	thinkMs := duel.CPULevelValue(level)
 	injectOpp := a.SoloInjectOppHand != nil && a.SoloInjectOppHand.Get()
 	var botStartHand []uint32
 	if rawOpp := a.SoloBotStartHand.Get(); len(rawOpp) > 0 {

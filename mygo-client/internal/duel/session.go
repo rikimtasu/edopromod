@@ -1907,8 +1907,9 @@ func StartOnlineWithDispatch(
 	createRoom *data.RoomPreset,
 	srvProVersion uint16,
 ) (*Session, error) {
+	root := data.ResolveRuntimeRoot()
 	st := NewDuelState(db, title, playerName, "Online Opponent", 8000)
-	st.SetScriptRoot(data.ResolveRuntimeRoot())
+	st.SetScriptRoot(root)
 	st.IsOnline = true
 	st.CompatMode = isSrvPro
 	st.IsSrvPro = isSrvPro
@@ -1921,8 +1922,9 @@ func StartOnlineWithDispatch(
 	st.LastBanner = fmt.Sprintf("Connecting to %s:%d...", host, port)
 
 	sess := &Session{
-		Root:       data.ResolveRuntimeRoot(),
+		Root:       root,
 		Mode:       "online",
+		botTactics: newBotTactics(ResolveEdopbotPaths(root, nil).ChokePointsPath, SoloOptions{BotThinkMs: 400, BotStyle: "Adaptive"}),
 		CoreKind:   ServerCore(isSrvPro),
 		chatOut:    make(chan ChatMessage, 16),
 		State:      st,
@@ -1948,6 +1950,7 @@ func StartOnlineWithDispatch(
 			BaseBackoff:   1500 * time.Millisecond,
 		},
 	}
+	sess.botTactics.openings, _ = readBotOpenings(root)
 	TraceOnline(sess.Root, "StartOnline host=%s:%d gameID=%d srvpro=%v", host, port, gameID, isSrvPro)
 
 	sessStopCh := sess.stopCh
@@ -2555,7 +2558,7 @@ func (sess *Session) runOnlinePresentation(
 					st.AddLog(st.LastBanner)
 					return
 				}
-				resp, panicked := safeComputeBotResponse(sess.Root, st, sess.onlineBotStep)
+				resp, panicked := sess.onlineBotResponseLocked()
 				if panicked {
 					sess.AutoPilot = false
 					st.AutoPilot = false
@@ -3152,7 +3155,7 @@ func (s *Session) SetAutoPilot(on bool) bool {
 			s.State.ActivePrompt = Prompt{Kind: PromptNone}
 		} else {
 			var panicked bool
-			resp, panicked = safeComputeBotResponse(s.Root, s.State, s.onlineBotStep)
+			resp, panicked = s.onlineBotResponseLocked()
 			if panicked {
 				s.AutoPilot = false
 				s.State.AutoPilot = false
@@ -4788,6 +4791,8 @@ func rushMaximumHandAnalysis(st *DuelState, me int) (complete map[string]bool, p
 	return complete, partial
 }
 
+const botIdleStepLimit = 40
+
 // computeBotResponse chooses strong legal MR5 moves for the local AI opponent.
 func computeBotResponse(st *DuelState, loopStep int) []byte {
 	pr := st.ActivePrompt
@@ -4801,7 +4806,7 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 	case PromptIdleCmd:
 		// Guard against repeating optional loops in fallback builtin AI.
 		me := st.mapPlayer(uint8(pr.Player))
-		if loopStep > 40 {
+		if loopStep > botIdleStepLimit {
 			if pr.CanBP && botHasProfitableAttack(st, me) {
 				return intResp(6)
 			}
@@ -6212,17 +6217,25 @@ func appendCrashLog(root, msg string) {
 	_, _ = fmt.Fprintf(f, "[%s] %s\n", time.Now().Format(time.RFC3339), msg)
 }
 
-func safeComputeBotResponse(root string, st *DuelState, loopStep int) (resp []byte, panicked bool) {
+// Both pending and newly received prompts run under the session lock. Keep
+// the tactical review inside the same panic guard as the initial decision.
+func (s *Session) onlineBotResponseLocked() (resp []byte, panicked bool) {
+	st := s.State
 	if st == nil {
 		return nil, true
 	}
 	defer func() {
 		if r := recover(); r != nil {
 			panicked = true
-			appendCrashLog(root, fmt.Sprintf("AutoPilot computeBotResponse panic (prompt=%v): %v\n%s", st.ActivePrompt.Kind, r, debug.Stack()))
+			appendCrashLog(s.Root, fmt.Sprintf("AutoPilot computeBotResponse panic (prompt=%v): %v\n%s", st.ActivePrompt.Kind, r, debug.Stack()))
 		}
 	}()
-	return computeBotResponse(st, loopStep), false
+	resp = computeBotResponse(st, s.onlineBotStep)
+	if s.onlineRetries > 0 || st.IsRushDuel() || (st.ActivePrompt.Kind == PromptIdleCmd && s.onlineBotStep > botIdleStepLimit) {
+		return resp, false
+	}
+	// Master and Tournament also double-check targets, chains and main-phase commands.
+	return s.botTactics.decide(st, resp, s.botTactics.level >= 2400), false
 }
 
 func pickLowestBits(avail uint64, count int) uint64 {

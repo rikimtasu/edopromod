@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +16,9 @@ const (
 	LayoutEDOPro = "edopro"
 )
 
+var CPULevels = []string{"Fast", "Standard", "Strong", "Master", "Tournament"}
+var CPUStyles = []string{"Adaptive", "Aggressive", "Defensive", "Control", "Combo", "Competitive"}
+
 // SystemConfig reads and updates config/system.conf while preserving unknown keys and comments.
 type SystemConfig struct {
 	Path                string
@@ -22,6 +26,8 @@ type SystemConfig struct {
 	LastDeck            string
 	LastServer          string
 	OnlineCore          string // "auto", "ygopro", "edopro"
+	OnlineCPULevel      string
+	OnlineCPUStyle      string
 	PreferOCGArt        bool
 	CardArtStyle        CardArtStyle
 	CardArtQuality      CardArtQuality
@@ -140,6 +146,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 		LastDeck:              "",
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
 		OnlineCore:            "auto",
+		OnlineCPULevel:        "Standard",
+		OnlineCPUStyle:        "Adaptive",
 		PreferOCGArt:          true,
 		CardArtStyle:          ArtStyleOCG,
 		CardArtQuality:        ArtQualitySD,
@@ -216,6 +224,14 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.LastServer = v
 		case "online_core":
 			cfg.OnlineCore = NormalizeOnlineCore(v)
+		case "online_cpu_level":
+			if slices.Contains(CPULevels, v) {
+				cfg.OnlineCPULevel = v
+			}
+		case "online_cpu_style":
+			if slices.Contains(CPUStyles, v) {
+				cfg.OnlineCPUStyle = v
+			}
 		case "prefer_ocg_art":
 			cfg.PreferOCGArt = v == "1" || strings.EqualFold(v, "true")
 			preferOCGExplicit = true
@@ -449,6 +465,8 @@ func (c *SystemConfig) Save() error {
 	set("lastServer", c.LastServer)
 	c.OnlineCore = NormalizeOnlineCore(c.OnlineCore)
 	set("online_core", c.OnlineCore)
+	set("online_cpu_level", c.OnlineCPULevel)
+	set("online_cpu_style", c.OnlineCPUStyle)
 	c.CardArtStyle = ParseCardArtStyle(string(c.CardArtStyle))
 	c.CardArtQuality = ParseCardArtQuality(string(c.CardArtQuality))
 	c.PreferOCGArt = c.EffectiveArtStyle() == ArtStyleOCG

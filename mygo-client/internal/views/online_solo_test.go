@@ -15,6 +15,35 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestOnlineCPUSettings(t *testing.T) {
+	a := NewApp(t.TempDir(), nil)
+	sess := &duel.Session{Mode: "online", State: duel.NewDuelState(nil, "", "A", "B", 8000)}
+	dc := &DuelController{App: a, Session: sess}
+	tr := ui.NewTester(dc.renderOnlineCPUSettings, 480, 520)
+	defer tr.Close()
+	tr.Frame()
+	for _, label := range []string{"Standard", "Tournament", "Adaptive", "Control"} {
+		if err := tr.Click(label); err != nil {
+			t.Fatalf("click %q: %v (%v)", label, err, tr.Texts())
+		}
+		tr.Advance(250 * time.Millisecond)
+	}
+	saved := data.LoadSystemConfig(a.Root)
+	if saved.OnlineCPULevel != "Tournament" || saved.OnlineCPUStyle != "Control" {
+		t.Fatalf("saved CPU: %s/%s", saved.OnlineCPULevel, saved.OnlineCPUStyle)
+	}
+	if a.SoloBotDifficulty.Get() != "Standard (400ms)" || a.SoloBotStyle.Get() != "Adaptive" || sess.IsAutoPilot() {
+		t.Fatal("online settings changed Solo or enabled CPU Auto")
+	}
+	sess.Lobby.SelfSlot = 7
+	observer := ui.NewTester(dc.renderOnlineCPUSettings, 480, 520)
+	defer observer.Close()
+	observer.Frame()
+	if observer.HasText(a.T("duel.cpu_level")) {
+		t.Fatal("spectator was shown player CPU settings")
+	}
+}
+
 func TestServerDirectEntryAndFailedJoin(t *testing.T) {
 	a := NewApp(t.TempDir(), nil)
 	a.ActiveTab.Set(TabServers)

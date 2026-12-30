@@ -2550,6 +2550,7 @@ func (a *App) View() {
 		s.Direction(s.Stacked),
 		s.Background(theme.ColorCanvas),
 	).Children(func() {
+		renderCaptureFrames()
 		ui.Dynamic(func() {
 			tab := a.ActiveTab.Get()
 			if tab == TabDuel {

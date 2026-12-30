@@ -2,7 +2,9 @@ package duel
 
 import (
 	"encoding/binary"
+	"net"
 	"testing"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -37,6 +39,50 @@ func TestComputeBotResponseSelectCardCompatModes(t *testing.T) {
 	}
 	if respSrv[0] != 2 || respSrv[1] != 0 || respSrv[2] != 1 {
 		t.Fatalf("unexpected SrvPro compat response bytes: %v", respSrv)
+	}
+}
+
+func TestOnlineCPUChangesNextDecision(t *testing.T) {
+	// With protection already on the field, extending under Maxx "C" gives
+	// the opponent another draw. Standard conserves resources; Combo extends.
+	extend := ActionOption{Category: 1, Loc: LocHand, Code: 23, Index: 2}
+	st, tactics := tacticalDuel(extend)
+	st.IsOnline = true
+	st.MZone[0][0] = &FieldCard{Code: 84815190, Pos: PosFaceUpAttack}
+	st.botReads.turn[1].maxxC = true
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	sess := &Session{Mode: "online", State: st, botTactics: *tactics, netCli: &NetClient{conn: client}}
+	prompt := st.ActivePrompt
+	for _, tc := range []struct {
+		level, style string
+		retries      int
+		want         uint32
+	}{
+		{"Fast", "Adaptive", 0, idleWire(extend)},
+		{"Standard", "Adaptive", 0, 7},
+		{"Standard", "Combo", 0, idleWire(extend)},
+		{"Strong", "Control", 0, 7},
+		{"Master", "Aggressive", 0, idleWire(extend)},
+		{"Tournament", "Competitive", 0, 7},
+		{"Tournament", "Competitive", 1, idleWire(extend)}, // skip rejected override
+	} {
+		st.ActivePrompt = prompt
+		sess.onlineRetries = tc.retries
+		sess.SetOnlineCPU(tc.level, tc.style)
+		if sess.IsAutoPilot() || st.AutoPilot {
+			t.Fatal("changing settings took control away from the player")
+		}
+		if !sess.SetAutoPilot(true) {
+			t.Fatal("could not enable CPU Auto with a pending prompt")
+		}
+		server.SetReadDeadline(time.Now().Add(2 * time.Second))
+		kind, resp, err := readFrame(server)
+		if err != nil || kind != CTOSResponse || len(resp) != 4 || binary.LittleEndian.Uint32(resp) != tc.want {
+			t.Fatalf("%s/%s packet %d response %v, want %#x (error: %v)", tc.level, tc.style, kind, resp, tc.want, err)
+		}
+		sess.SetAutoPilot(false)
 	}
 }
 

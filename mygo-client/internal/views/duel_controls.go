@@ -3,6 +3,7 @@ package views
 import (
 	"fmt"
 
+	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 	"edopromod/mygo-client/internal/theme"
 
@@ -105,6 +106,37 @@ func duelDialogHeading(icon *ui.SVG, title string, accent s.Color) {
 			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(accent))
 		})
 		ui.Text(title).Style(s.MinWidth(0), s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+	})
+}
+
+func (dc *DuelController) renderOnlineCPUSettings() {
+	sess := dc.Session
+	if sess == nil || sess.Mode != "online" || sess.State == nil || dc.isSpectating() || sess.State.RevealAll {
+		return
+	}
+	a := dc.App
+	cfg := a.Config
+	level := ui.NewSignal(cfg.OnlineCPULevel)
+	style := ui.NewSignal(cfg.OnlineCPUStyle)
+	matchSection(a.T("duel.cpu_auto"), func() {
+		matchSettingRow(a.T("duel.cpu_level"), func() {
+			ui.Select(level, data.CPULevels).Style(s.Width(164))
+		})
+		matchSettingRow(a.T("solo.cpu_style"), func() {
+			ui.Select(style, data.CPUStyles).Style(s.Width(164))
+		})
+		ui.Text(a.T("duel.cpu_hint")).Style(s.FontSize(11.5), s.TextColor(theme.TextSecondary))
+	})
+	ui.Effect(func() {
+		l, st := level.Get(), style.Get()
+		if cfg.OnlineCPULevel == l && cfg.OnlineCPUStyle == st {
+			return
+		}
+		cfg.OnlineCPULevel, cfg.OnlineCPUStyle = l, st
+		sess.SetOnlineCPU(l, st)
+		if err := cfg.Save(); err != nil {
+			a.ShowToast(a.Tf("common.save_failed", err.Error()))
+		}
 	})
 }
 

@@ -93,11 +93,39 @@ func newBotTactics(path string, opts SoloOptions) botTactics {
 	return t
 }
 
+// CPULevelValue is the tactical threshold and, for Solo's EDOPBot, the
+// search budget in milliseconds. Online play has no sidecar wait.
+func CPULevelValue(level string) int {
+	switch level {
+	case "Fast":
+		return 100
+	case "Strong":
+		return 1200
+	case "Master":
+		return 2400
+	case "Tournament":
+		return 3200
+	default:
+		return 400
+	}
+}
+
+// SetOnlineCPU changes the local player's next automatic decision.
+func (s *Session) SetOnlineCPU(level, style string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Mode != "online" || s.closed {
+		return
+	}
+	s.botTactics.level = CPULevelValue(level)
+	s.botTactics.style = style
+}
+
 // Count and explain a reviewed command once even when several checks apply.
-func (t *botTactics) decide(st *DuelState, original []byte, fromSidecar bool) []byte {
+func (t *botTactics) decide(st *DuelState, original []byte, reviewCommand bool) []byte {
 	resp := original
 	var reason string
-	if fromSidecar {
+	if reviewCommand {
 		switch st.ActivePrompt.Kind {
 		case PromptSelectCard:
 			resp = reviewBotInterruptTarget(st, resp)
