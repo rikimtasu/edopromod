@@ -6,12 +6,18 @@
 
 ---
 
+## What's new in [v0.1.37](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.37)
+
+- **Solo:** EDOPBot v1.19.0 uses public reveals and the active card effect to anticipate searches and Special Summons. The client also remembers how the opponent's effects resolved earlier in the duel. [See how the bot makes decisions](#solo-cpu-decisions).
+- **Practice:** [Combo Solver](#finding-and-practicing-combos) searches an opening hand for playable lines, compares them against a hand trap, and lets you practice a selected line.
+- **Installation:** [Download the complete Windows x64 package](https://github.com/rikimtasu/edopromod/releases/download/v0.1.37/EDOProMod-v0.1.37-windows-x64.zip) or use the in-app client updater from v0.1.24 or later.
+
 ## Key Highlights vs. Vanilla EDOPro
 
 - **Pure-Go GPU Client, Full EN/JA/ZH Localization & Home Dashboard:** Rebuilt desktop client (`edopromod-mygo.exe`) with a responsive HiDPI UI, complete English / 日本語 / 中文 localization, Home dashboard (quick deck switcher, 1-click **Test Hand**, session stats, recent matches & replays), and in-process dual-core support (`ocgcore64.dll` v11 + Fluorohydride `ygopro-core`).
 - **Modern Duel Board, Prompt Keybinds & Instant Mode:** 3D perspective field with custom playmats, readable effect prompts with inline card text, keyboard prompt/chain controls (`Space`/`Enter` accept, `Backspace` decline, `1`–`9` direct picking, `F1` remapper), **No Animations (Instant)** toggle for zero-delay duels, global **Card Art Lightbox** (`Full Card` / `Full Art` + zoom), detailed post-duel summary, **Streaming Mode** (`Playmaker` / `Challenger` privacy aliases), and built-in OBS browser sources (`/overlay`, `/live`, `/deck`).
 - **Overhauled Deck Studio, Live OCG Rulings & Infographic Export:** Bilingual EN/JP search, PSCT highlighting, live OCG rulings lookup, alt-art switcher, banlist diff & auto-fill, opening-hand calculator, Test Hand sandbox, YDKE import/export, and rich **infographic PNG decklists** (header stats, banlist badges, and grouped card text sidebar).
-- **Built-in AI (`edopbot v1.18.0`), 10-Floor PvE Tower & Quick Matchmaking:** Bundled `edopbot` / `deckopt` / `indexer` sidecars with `Fast` / `Standard` / `Strong` / `Master (2400ms)` think budgets, staple-trimmed Casual AI, a 10-floor cross-format **PvE Tower** gauntlet, **1-Click Quick Matchmaking** (format, Bo3/Bo1, server, and max ping cap), full EDOPro Host Room parity, and crossplay across EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket servers.
+- **Built-in AI (`edopbot v1.19.0`), 10-Floor PvE Tower & Quick Matchmaking:** Bundled `edopbot` / `deckopt` / `indexer` sidecars with `Fast` / `Standard` / `Strong` / `Master (2400ms)` think budgets, staple-trimmed Casual AI, a 10-floor cross-format **PvE Tower** gauntlet, **1-Click Quick Matchmaking** (format, Bo3/Bo1, server, and max ping cap), full EDOPro Host Room parity, and crossplay across EDOPro, SrvPro/MyCard, KoishiPro, and WebSocket servers.
 - **Replays, Highlights, Master Duel Asset Packs & Pure-Go Audio:** `.yrpX` / `.yrp` / `.yrp3d` playback with a **Bottom Replay Dock**, auto-bookmarked **Replay Highlights**, optional AV1/MP4 video export, 1-click Steam **Master Duel LocalData extractor** & selective Asset Pack importer (SFX, BGM, Playfields, Sleeves, Cut-Ins), and gapless crossfaded BGM + Jukebox.
 - **Zero-Config Assets, Bulk Art Manager & Self-Updating:** Pre-bundled databases (`BabelCDB` + `DeltaBagooska`), scripts, banlists, puzzles, audio, and fonts with ETag background sync, unified Card Art Style (`Auto` / `OCG` / `TCG` / `Full Art`) & SD/HD quality switcher with bulk **Download Missing** / **Replace Downloaded Art**, independent `edopbot` updates, and resilient delta client updates.
 
@@ -39,8 +45,8 @@
 - **Streaming Mode & Local OBS Server:** Toggle **Streaming Mode** in Settings or the In-Match Settings menu to mask player names with lore-friendly aliases (`Playmaker` / `Challenger`) across the duel HUD, Home, and OBS routes. Built-in local HTTP server serves `/overlay` (card spotlight), `/live` (HUD bar, LP, phase, turn, chain badge), and `/deck` (current decklist).
 - **Result Screen & Duel HUD:** Plain-English match outcome, win reason, duration, Max Chain, resource/LP breakdowns, Match Highlights, head-to-head stat bars, MVP spotlight, clickable Key Cards, filterable Duel Log, live LP graph, Pile Drawer, and `Enter`-to-send chat.
 
-### Built-in AI (`edopbot v1.18.0`), PvE Tower, Crossplay & Updaters
-- **Solo AI & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` ([`rikimtasu/edopbot` v1.18.0](https://github.com/rikimtasu/edopbot/releases/tag/v1.18.0)) for local duels (`Fast 100ms`, `Standard 400ms`, `Strong 1200ms`, `Master 2400ms`), CPU vs CPU, AI Auto-Build, staple-trimmed Casual AI, archetype brewing, and genetic-algorithm deck optimization. Sidecar data files (`card_overrides.json`, `chokepoints.json`, `combo_book.json`, `eval_gbdt.json`, `eval_weights.json`, `replay_priors.json`, `search_config.json`) stay automatically synced beside `card_index*.db`.
+### Built-in AI (`edopbot v1.19.0`), PvE Tower, Crossplay & Updaters
+- **Solo AI & Deck Assistant:** Ships with `edopbot.exe`, `deckopt.exe`, and `indexer.exe` ([`rikimtasu/edopbot` v1.19.0](https://github.com/rikimtasu/edopbot/releases/tag/v1.19.0)) for local duels (`Fast 100ms`, `Standard 400ms`, `Strong 1200ms`, `Master 2400ms`), CPU vs CPU, AI Auto-Build, staple-trimmed Casual AI, archetype brewing, and genetic-algorithm deck optimization. Sidecar data files (`card_overrides.json`, `chokepoints.json`, `combo_book.json`, `eval_gbdt.json`, `eval_weights.json`, `replay_priors.json`, `search_config.json`) stay automatically synced beside `card_index*.db`.
 - **Card effects and hand traps:** The bot reads costs, triggers, targets and summon limits from Lua, including classic scripts. It estimates seven groups of hand traps from public actions and can prioritize a monster negate on the fifth summon if Nibiru is likely. These features draw on the Card-IR and Belief-Engine designs in [ygo-duel-ai](https://github.com/YZJEDG/ygo-duel-ai).
 - **10-Floor PvE Tower Gauntlet:** Cross-format (OCG, TCG, and Master Duel) progression from staple-trimmed Casual warm-ups (`Blue-Eyes`, going-second breaker `Sky Striker`, `Witchcrafter`) through Standard (`Dracotail`, `Unchained`, `Maliss`) and Strong (`Yummy`, `Sacred Beast`) coin-flip stages up to going-first Bosses (`Dark Magician Chaos Ritual`, `Elfnote`), with best-turn tracking and full EN/JA/ZH localization.
 - **Independent Bot & Delta Client Updaters:** Updates `edopbot` sidecars in place from `rikimtasu/edopbot` Releases (SHA-256 verified) and downloads incremental client delta packages from `rikimtasu/edopromod` with automatic GitHub web-route fallback when API rate limits (`HTTP 403/429`) occur.
@@ -109,6 +115,19 @@ To use an existing local art pack offline:
 
 ---
 
+## Finding and practicing combos
+
+Open **Deck Studio → Test Hand settings → Combo Solver**, or choose **Combo Solver** on the Hand Test board. Use the hand picker before launching to pin starters. Every search starts from the original deal, even after you've made plays. It runs locally on the selected core and leaves your live position alone until you choose a practice step.
+
+1. Pick a goal: best board, potential interruptions, cards left in hand, fewest decisions, or a turn-one win. Select a card to require it face-up on your field. Use **+ Require another** for multiple targets, including duplicate copies.
+2. Leave the opponent on pass, or select one hand trap. The opponent tries it at the first opportunity. The solver also searches the same opening against a passing opponent for comparison.
+3. Choose **Find combos**. The numbered tabs show up to five distinct boards with their scores. Follow **↳** to switch lines at a fork. **▶** replaces your practice position with the prompt immediately before that decision. Hand-trap practice enables manual opponent control. Use **Undo** to back up or reopen the solver to choose another branch.
+4. **Save Combo** attaches the opening hand, steps and field to the deck's Combo Guides. Exact prompt checkpoints are available during this Hand Test session only.
+
+**Search limits:** Normal search allows 100 simulations or 4 seconds per opponent scenario. Deep search allows 500 or 18 seconds. The solver samples up to 10 responses per prompt, automatically handles some choices such as zone placement, and merges similar positions. Boards are scored at a main-phase decision where you can end the turn, before End Phase effects. Scores use field presence, stats, cards in hand and estimated disruption from card scripts. A missed line does not prove a hand is unplayable.
+
+**Sample 10 hands** runs ten additional shuffled openings (up to 16 simulations or one second each per scenario). A hit meets your selected targets or win condition; without those requirements, it improves the board score over passing. Starter and extender counts use Deck Studio roles and can overlap. With a hand trap selected, the sample also reports how many successful passive hands still found a line against it. These small samples are for comparing ideas; they cannot establish a deck's exact consistency.
+
 ## Checking a Solo opening hand
 
 Select a replay under **Replays → Check shuffle**. For a standard shuffled Solo duel, the client saves `name.yrpX.shuffle.json` beside `name.yrpX` when the duel ends. Keep these files together. The JSON reveals both Main Decks and their entire draw order. A manual save during play omits it, as do custom starting hands and **No Shuffle** games.
@@ -145,7 +164,13 @@ Updates install under `profiles/ygopro/`. If a duel or hosted room has loaded th
 
 ## Solo CPU decisions
 
-The client pairs `edopbot v1.18.0` with a public-information tactical review layer adapted from [sts2_coaching](https://github.com/jkomiyama/sts2_coaching). EDOPBot chooses its own combos and effects, while the client checks battle command legality, catches missed single- and multi-attacker direct lethal when the bot passes, prevents single-blocker suicidal attacks when a clear or safe pass exists, and reviews target selections for lethal damage or avoidable losses/blocked attacks. When using the built-in/fallback AI, `SelectHint`-aware card scoring, defensive position selection, and on-field quick-negate chaining keep play coherent. These estimates use visible board stats only; hidden effects and responses can change the result. No Slay the Spire model or Python service is required.
+The client pairs `edopbot v1.19.0` with a public-information tactical review layer adapted from [sts2_coaching](https://github.com/jkomiyama/sts2_coaching). EDOPBot chooses its own combos and effects. In Solo battles, the client checks command legality and looks for winning attack sequences across all seven monster zones. It keeps the bot’s choice when that still leaves enough damage to win, and can correct a premature pass, attack order, direct-attack decision, or target selection. It also guards against avoidable losses in battle.
+
+The planner models one attack per offered monster and treats face-down defenders as unknown blockers. Card effects, targeting restrictions, and responses can change the result.
+
+In Solo, the client also checks the target of Effect Veiler, Infinite Impermanence, and Called by the Grave against the current chain and the targets offered by the core. It preserves cancellations and choices that address another live chain link. The built-in fallback AI saves Called by the Grave for a matching monster in the opponent’s Graveyard. Before using its only monster for a Link-1 Summon, it looks for an unused search, draw, or banish-from-Deck effect. These decisions use visible cards and the CPU’s own options. No Slay the Spire model or Python service is required.
+
+In Solo, the bot remembers what each opponent effect did earlier in the duel and checks the latest card revealed to it in the opponent’s hand. For example, if the opponent showed a Spell that can search the Deck, the bot can use Effect Veiler on a monster now and save Ash Blossom for the Spell. It also considers Droll & Lock Bird before another search and matches Mulcharmy effects to the predicted summon location. These predictions use public moves, card effects, and reveals addressed to the bot. A card leaving the hand or a new turn clears the hand prediction. Effect history resets each duel.
 
 ## Building from Source
 
@@ -175,6 +200,7 @@ The suite runs on a fresh Windows checkout. Tests that need native duel engines,
 
 ## Credits & Acknowledgements
 
+- **Combo Solver:** The native Go implementation draws on the replay-based search and branching ideas in Guillaume Barbas's [TrainMyMat combo solver](https://github.com/guillaumebarbas/trainmymat-combo-solver/tree/9015150eccbe8db44a3f661f717bb42ebf6184ce) (AGPL-3.0). It uses the client's own duel engines, prompts and card analysis.
 - **Project Ignis:** Base client, rules engine, card databases, scripts, and banlists — [EDOPro](https://github.com/edo9300/edopro), [ocgcore](https://github.com/edo9300/ygopro-core), [DeltaBagooska](https://github.com/ProjectIgnis/DeltaBagooska), [BabelCDB](https://github.com/ProjectIgnis/BabelCdb), [CardScripts](https://github.com/ProjectIgnis/CardScripts), and [LFLists](https://github.com/ProjectIgnis/LFLists).
 - **Fluorohydride & YGOPro Ecosystem:** [ygopro-core](https://github.com/Fluorohydride/ygopro-core) and [ygopro-scripts](https://github.com/Fluorohydride/ygopro-scripts) for dual-core compatibility and legacy protocol heritage.
 - **AI & Deck Assistant Sidecars:** [`edopbot`](https://github.com/rikimtasu/edopbot) (`edopbot`, `deckopt`, `indexer` — MIT License, see [notices/edopbot-LICENSE.txt](notices/edopbot-LICENSE.txt)).

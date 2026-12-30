@@ -85,7 +85,7 @@ func TestAutoPilotChainTargetPriority(t *testing.T) {
 	st.ActivePrompt = Prompt{
 		Kind:       PromptSelectCard,
 		Player:     0,
-		SelectHint: 579, // HINTMSG_DISABLE / Negate (Imperm / Veiler)
+		SelectHint: 573, // Classic HINTMSG_DISABLE (Imperm / Veiler)
 		Min:        1,
 		Max:        1,
 		Cards: []CardChoice{

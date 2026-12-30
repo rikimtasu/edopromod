@@ -47,6 +47,7 @@ const (
 	ReasonBattle   uint32 = 0x20
 	ReasonEffect   uint32 = 0x40
 	ReasonCost     uint32 = 0x80
+	ReasonSpSummon uint32 = 0x800
 	ReasonFusion   uint32 = 0x40000
 	ReasonSynchro  uint32 = 0x80000
 	ReasonRitual   uint32 = 0x100000
@@ -388,6 +389,7 @@ type DuelState struct {
 	IRCache               *CardIRCache  // lazy Lua Card-IR static analysis cache (nil in pure synthetic tests)
 	Belief                *BeliefEngine // fair hidden-info Bayesian handtrap & archetype threat tracker
 	TurnSummons           [2]int        // cumulative summons per player in current turn (for Nibiru belief & tactics)
+	botReads              botMoveHistory
 	Title                 string
 	PlayerNames           [2]string
 	LocalPlayer           int // which raw team (0 or 1) is the bottom player ("You")
@@ -1617,6 +1619,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 
 	case MsgStart:
+		s.botReads = botMoveHistory{}
 		s.ReplayMissingSetup = false
 		pt := r.u8()
 		if compat {
@@ -1740,6 +1743,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.TurnPlayer = s.mapPlayer(p)
 		s.Phase = PhaseDraw
 		s.TurnSummons = [2]int{}
+		s.botReads.revealed = [2]uint32{}
 		s.activeAttackValid = false
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
@@ -1802,6 +1806,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		rawP := r.u8()
 		p := s.mapPlayer(rawP)
 		cnt := r.count(compat)
+		if cnt > 0 && len(s.ChainStack) != 0 {
+			s.botReads.observeMove(s.ChainStack, p, LocDeck, LocHand, ReasonEffect)
+		}
 		if s.Belief != nil && p == 1 && cnt > 0 {
 			s.Belief.ObserveDraw(true, cnt)
 		}
@@ -1863,6 +1870,14 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		pCurr := s.mapPlayer(curr.con)
 		prevBaseLoc := uint32(prev.loc) &^ LocOverlay
 		currBaseLoc := uint32(curr.loc) &^ LocOverlay
+		if uint32(prev.loc) == LocHand {
+			// Even after a shuffle we know the revealed card is in hand, but
+			// once any card leaves we cannot safely identify the remaining cards.
+			s.botReads.revealed[pPrev] = 0
+		}
+		if pPrev == pCurr && len(s.ChainStack) != 0 {
+			s.botReads.observeMove(s.ChainStack, pCurr, uint32(prev.loc), uint32(curr.loc), reason)
+		}
 
 		// Capture any legally known card identity from the source zone before removing/shifting.
 		knownMoveCode := s.KnownZoneCard(pPrev, prevBaseLoc, int(prev.seq))
@@ -2235,6 +2250,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		})
 
 	case MsgChainSolving:
+		s.botReads.resolving = 0
 		cl := int(r.u8())
 		var clCode uint32
 		clPlayer := -1
@@ -2252,6 +2268,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		cl := int(r.u8())
 		for i := range s.ChainStack {
 			if s.ChainStack[i].LinkNo == cl {
+				s.botReads.finish(s.ChainStack[i])
 				s.ChainStack[i].Solving = false
 				s.ChainStack[i].Solved = true
 				if !s.ChainStack[i].Negated && s.ChainStack[i].Code != 0 {
@@ -2646,6 +2663,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 
 	case MsgTagSwap:
+		s.botReads = botMoveHistory{}
 		if r.rem() < 9 {
 			break
 		}
@@ -2718,6 +2736,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.AddLogEvent(LogSystem, p, 0, fmt.Sprintf("%s tagged in", s.PlayerNames[p]))
 
 	case MsgReloadField:
+		s.botReads = botMoveHistory{}
 		s.ReplayMissingSetup = false
 		s.KnownZoneCards = nil
 		s.DamageSubStep = DamageSubNone
@@ -3602,6 +3621,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			cardCon := s.mapPlayer(r.u8())
 			cardLoc := uint32(r.u8())
 			cardSeq := r.seq(compat)
+			// A reveal addressed to the bot may be invisible to the local UI.
+			if msgType == MsgConfirmCards && cardCon != p && cardLoc == LocHand && code != 0 {
+				s.botReads.revealed[cardCon] = code
+			}
 			if !visibleToLocal || code == 0 {
 				continue
 			}

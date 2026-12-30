@@ -62,6 +62,9 @@ func (dc *DuelController) saveCurrentDuelAsComboGuide() {
 		}
 	}
 	startHand := append([]uint32(nil), dc.LastConfig.PlayerStartingHand...)
+	if sess.Mode == "handtest" {
+		startHand = sess.HandTestOpening()
+	}
 	if len(startHand) == 0 {
 		for _, hc := range st.Hand[0] {
 			if hc != nil && hc.Code != 0 {

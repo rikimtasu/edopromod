@@ -618,7 +618,7 @@ func DetectOpponentArchetype(db *CardDB, seen map[uint32]int) string {
 	if len(ranked) >= 2 {
 		second := ranked[1]
 		// Report a hybrid (e.g. "Snake-Eye / Fiendsmith") when the secondary engine is strong and distinct.
-		if second.distinct >= 2 && second.score >= top.score*0.55 &&
+		if second.distinct >= 2 && second.score >= top.score*0.50 &&
 			!genericMetaArchetypes[strings.ToLower(second.name)] &&
 			!strings.Contains(strings.ToLower(top.name), strings.ToLower(second.name)) &&
 			!strings.Contains(strings.ToLower(second.name), strings.ToLower(top.name)) {

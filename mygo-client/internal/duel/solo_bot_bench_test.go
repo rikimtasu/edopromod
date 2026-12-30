@@ -119,25 +119,58 @@ type SoloBenchDuelResult struct {
 	RecordedRetry int              `json:"recorded_retries"`
 }
 
+// SoloBenchArchetypeSummary aggregates paired going-first / going-second outcomes per deck.
+type SoloBenchArchetypeSummary struct {
+	Archetype  string     `json:"archetype"`
+	Wins       int        `json:"wins"`
+	Games      int        `json:"games"`
+	FirstWins  int        `json:"first_wins"`
+	FirstGames int        `json:"first_games"`
+	SecWins    int        `json:"second_wins"`
+	SecGames   int        `json:"second_games"`
+	WinCI95Pct [2]float64 `json:"win_ci95_pct"`
+}
+
 // SoloBenchReport captures a full live 400ms Solo benchmark run for A/B comparison across EDOPBot releases.
 type SoloBenchReport struct {
-	Timestamp     string                `json:"timestamp"`
-	BotVersion    string                `json:"bot_version"`
-	Core          CoreKind              `json:"core"`
-	ThinkMs       int                   `json:"think_ms"`
-	Mode          string                `json:"mode"`
-	TotalDuels    int                   `json:"total_duels"`
-	Completed     int                   `json:"completed"`
-	BotWins       int                   `json:"bot_wins"`
-	BotFirstWins  int                   `json:"bot_first_wins"`
-	BotFirstGames int                   `json:"bot_first_games"`
-	BotSecWins    int                   `json:"bot_second_wins"`
-	BotSecGames   int                   `json:"bot_second_games"`
-	TotalRetries  int                   `json:"total_retries"`
-	TotalTimeouts int                   `json:"total_timeouts"`
-	TotalOverride int                   `json:"total_battle_overrides"`
-	AllLatency    BotLatencySummary     `json:"all_latency"`
-	Duels         []SoloBenchDuelResult `json:"duels"`
+	Timestamp     string                      `json:"timestamp"`
+	BotVersion    string                      `json:"bot_version"`
+	Core          CoreKind                    `json:"core"`
+	ThinkMs       int                         `json:"think_ms"`
+	Mode          string                      `json:"mode"`
+	TotalDuels    int                         `json:"total_duels"`
+	Completed     int                         `json:"completed"`
+	BotWins       int                         `json:"bot_wins"`
+	WinRatePct    float64                     `json:"win_rate_pct"`
+	WinCI95Pct    [2]float64                  `json:"win_ci95_pct"`
+	BotFirstWins  int                         `json:"bot_first_wins"`
+	BotFirstGames int                         `json:"bot_first_games"`
+	BotSecWins    int                         `json:"bot_second_wins"`
+	BotSecGames   int                         `json:"bot_second_games"`
+	TotalRetries  int                         `json:"total_retries"`
+	TotalTimeouts int                         `json:"total_timeouts"`
+	TotalOverride int                         `json:"total_battle_overrides"`
+	AllLatency    BotLatencySummary           `json:"all_latency"`
+	ByArchetype   []SoloBenchArchetypeSummary `json:"by_archetype,omitempty"`
+	Duels         []SoloBenchDuelResult       `json:"duels"`
+}
+
+// WilsonInterval95 returns the 95% Wilson score confidence interval (in percent),
+// ported from trainmymat-combo-solver's outils/mesurer_bot.py (incertitude).
+func WilsonInterval95(wins, total int) (lowPct, highPct float64) {
+	if total <= 0 {
+		return 0, 0
+	}
+	const z = 1.96
+	n := float64(total)
+	p := float64(wins) / n
+	z2 := z * z
+	denom := 1 + z2/n
+	center := p + z2/(2*n)
+	margin := z * math.Sqrt(p*(1-p)/n+z2/(4*n*n))
+	low := math.Max(0, 100*(center-margin)/denom)
+	high := math.Min(100, 100*(center+margin)/denom)
+	return math.Round(low*10) / 10, math.Round(high*10) / 10
 }
 
 // TestSoloBot400msBenchmark benchmarks EDOPBot at 400ms Standard Solo through EDOProMod's live BotBridge,
@@ -391,9 +424,46 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 	}
 
 	report.AllLatency = ComputeLatencySummary(allLatencies)
-	t.Logf("SUMMARY (%s @ %dms, %s): completed=%d/%d botWins=%d/%d (bot1st=%d/%d bot2nd=%d/%d) latency[p50=%.1fms p95=%.1fms max=%.1fms mean=%.1fms] retries=%d timeouts=%d battleOverrides=%d",
+	if report.TotalDuels > 0 {
+		report.WinRatePct = math.Round(1000*float64(report.BotWins)/float64(report.TotalDuels)) / 10
+		lo, hi := WilsonInterval95(report.BotWins, report.TotalDuels)
+		report.WinCI95Pct = [2]float64{lo, hi}
+	}
+	archMap := map[string]*SoloBenchArchetypeSummary{}
+	var archOrder []string
+	for _, d := range report.Duels {
+		s, ok := archMap[d.Archetype]
+		if !ok {
+			s = &SoloBenchArchetypeSummary{Archetype: d.Archetype}
+			archMap[d.Archetype] = s
+			archOrder = append(archOrder, d.Archetype)
+		}
+		s.Games++
+		if d.BotWon {
+			s.Wins++
+		}
+		if d.GoFirstMode == "second" {
+			s.FirstGames++
+			if d.BotWon {
+				s.FirstWins++
+			}
+		} else {
+			s.SecGames++
+			if d.BotWon {
+				s.SecWins++
+			}
+		}
+	}
+	for _, name := range archOrder {
+		s := archMap[name]
+		lo, hi := WilsonInterval95(s.Wins, s.Games)
+		s.WinCI95Pct = [2]float64{lo, hi}
+		report.ByArchetype = append(report.ByArchetype, *s)
+	}
+	t.Logf("SUMMARY (%s @ %dms, %s): completed=%d/%d botWins=%d/%d (%.1f%%, 95%% Wilson CI [%.1f%%, %.1f%%]; bot1st=%d/%d bot2nd=%d/%d) latency[p50=%.1fms p95=%.1fms max=%.1fms mean=%.1fms] retries=%d timeouts=%d battleOverrides=%d",
 		report.BotVersion, report.ThinkMs, report.Mode,
 		report.Completed, report.TotalDuels, report.BotWins, report.TotalDuels,
+		report.WinRatePct, report.WinCI95Pct[0], report.WinCI95Pct[1],
 		report.BotFirstWins, report.BotFirstGames, report.BotSecWins, report.BotSecGames,
 		report.AllLatency.P50Ms, report.AllLatency.P95Ms, report.AllLatency.MaxMs, report.AllLatency.MeanMs,
 		report.TotalRetries, report.TotalTimeouts, report.TotalOverride)

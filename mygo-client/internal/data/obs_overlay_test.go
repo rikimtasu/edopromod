@@ -89,6 +89,29 @@ func TestDetectOpponentArchetype(t *testing.T) {
 	}
 }
 
+func TestDetectOpponentArchetypeKeepsNearEvenHybrid(t *testing.T) {
+	db := &CardDB{
+		Cards:    make(map[uint32]*Card),
+		Setnames: map[uint16]string{0x01ce: "Power Patron", 0x01d8: "Elfnote"},
+	}
+	seen := make(map[uint32]int)
+	for i := uint32(1); i <= 9; i++ {
+		db.Cards[i] = &Card{ID: i, Setcode: 0x01d8}
+		seen[i] = 1
+	}
+	for i := uint32(20); i <= 23; i++ {
+		db.Cards[i] = &Card{ID: i, Setcode: 0x01ce}
+		seen[i] = 1
+	}
+	const shared = uint32(30)
+	db.Cards[shared] = &Card{ID: shared, Setcode: 0x01d801ce}
+	seen[shared] = 2
+
+	if got := DetectOpponentArchetype(db, seen); got != "Elfnote / Power Patron" {
+		t.Fatalf("near-even hybrid: got %q, want %q", got, "Elfnote / Power Patron")
+	}
+}
+
 func TestSessionCoinStreakAndArchetypeStats(t *testing.T) {
 	base := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	records := []MatchRecord{

@@ -11,25 +11,29 @@ import (
 	"sync"
 )
 
-// CardEffectIR holds Layer-2/3 static analysis for a single CreateEffect..RegisterEffect block
+// CardEffectIR holds Layer-2/3 static analysis for a single CreateEffect/Clone..RegisterEffect block
 // parsed from a card's Lua script (c<code>.lua).
 type CardEffectIR struct {
-	EffectID    string
-	EffectTypes []string
-	EventCodes  []string
-	Ranges      []string
-	Categories  []string
-	HasHOPT     bool
-	HasOPD      bool
-	CostActions []string
-	OpActions   []string
-	CostTags    []string
+	EffectID        string
+	EffectTypes     []string
+	EventCodes      []string
+	LockCodes       []string
+	Ranges          []string
+	Categories      []string
+	TargetSelf      bool
+	TargetOpp       bool
+	BattleCondition bool
+	HasHOPT         bool
+	HasOPD          bool
+	CostActions     []string
+	OpActions       []string
+	CostTags        []string
 }
 
 // CardIR holds language-independent static intermediate representation extracted
 // lazily from a Yu-Gi-Oh! card's Lua script (c<code>.lua).
-// Inspired by YZJEDG/ygo-duel-ai's 3-layer Card-IR compiler, adapted for on-demand
-// runtime extraction in Go with zero external dependencies.
+// Combines 3-layer Card-IR static extraction with trainmymat-combo-solver's
+// zone-aware interruption, floodgate (verrou), and stranded-handtrap analysis.
 type CardIR struct {
 	Code                  uint32
 	HasScript             bool
@@ -43,6 +47,9 @@ type CardIR struct {
 	BridgeTags            []string
 	Effects               []CardEffectIR
 	IsHandtrap            bool
+	HandQuickMonster      bool
+	HandQuickSpSummons    bool
+	CanActFromHand        bool
 	HasHOPT               bool
 	HasOPD                bool
 	MaxLPCost             int
@@ -271,6 +278,9 @@ var (
 		{"EFFECT_CANNOT_DRAW", "CANNOT_DRAW"},
 		{"EFFECT_CANNOT_BP", "CANNOT_BP"},
 		{"EFFECT_CANNOT_SSET", "CANNOT_SSET"},
+		{"EFFECT_CANNOT_TO_HAND", "CANNOT_TO_HAND"},
+		{"EFFECT_DISABLE", "DISABLE"},
+		{"EFFECT_DISABLE_EFFECT", "DISABLE_EFFECT"},
 	}
 
 	irClassicHandtraps = map[uint32]bool{
@@ -290,14 +300,18 @@ var (
 		97045737: true, // Dominus Purge
 	}
 
-	irCategoryRE     = regexp.MustCompile(`\bCATEGORY_([A-Z0-9_]+)\b`)
-	irRangeCallRE    = regexp.MustCompile(`SetRange\s*\(([^)]*)\)`)
-	irLocRE          = regexp.MustCompile(`\b(LOCATION_(?:HAND|MZONE|SZONE|GRAVE|REMOVED|FZONE|DECK|EXTRA|ONFIELD))\b`)
-	irSetCodeCallRE  = regexp.MustCompile(`SetCode\s*\(([^)]*)\)`)
-	irEventRE        = regexp.MustCompile(`\b(EVENT_[A-Z0-9_]+)\b`)
-	irHOPTRE         = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\{[^}]*\bid\b)`)
-	irCreateEffectRE = regexp.MustCompile(`(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Effect\.CreateEffect\s*\(`)
-	irFuncHeaderRE   = regexp.MustCompile(`^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
+	irCategoryRE      = regexp.MustCompile(`\bCATEGORY_([A-Z0-9_]+)\b`)
+	irRangeCallRE     = regexp.MustCompile(`SetRange\s*\(([^)]*)\)`)
+	irLocRE           = regexp.MustCompile(`\b(LOCATION_(?:HAND|MZONE|MMZONE|EMZONE|SZONE|STZONE|PZONE|GRAVE|REMOVED|FZONE|DECK|EXTRA|ONFIELD))\b`)
+	irSetCodeCallRE   = regexp.MustCompile(`SetCode\s*\(([^)]*)\)`)
+	irSetTypeCallRE   = regexp.MustCompile(`SetType\s*\(([^)]*)\)`)
+	irSetCatCallRE    = regexp.MustCompile(`SetCategory\s*\(([^)]*)\)`)
+	irTargetRangeRE   = regexp.MustCompile(`SetTargetRange\s*\(\s*([^,)]+)\s*,\s*([^)]+)\)`)
+	irBattleCondRE    = regexp.MustCompile(`Attack|Battle|PHASE_DAMAGE`)
+	irEventRE         = regexp.MustCompile(`\b(EVENT_[A-Z0-9_]+)\b`)
+	irHOPTRE          = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\{[^}]*\bid\b)`)
+	irCreateEffectRE  = regexp.MustCompile(`(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:Effect\.CreateEffect\s*\(|([A-Za-z_][A-Za-z0-9_]*):Clone\s*\()`)
+	irFuncHeaderRE    = regexp.MustCompile(`^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
 	irOpenBlockRE    = regexp.MustCompile(`\b(?:function|if|for|while|repeat)\b`)
 	irCloseBlockRE   = regexp.MustCompile(`\b(?:end|until)\b`)
 	irStringLitRE    = regexp.MustCompile(`"[^"]*"|'[^']*'`)
@@ -411,7 +425,9 @@ func ParseCardIRFromLua(code uint32, luaText string) *CardIR {
 	ir.ActivateLocations = sortedKeys(locsSet)
 
 	ir.IsHandtrap = irClassicHandtraps[code] ||
-		(locsSet["LOCATION_HAND"] && (effTypesSet["QUICK_O"] || eventsSet["EVENT_CHAINING"] || eventsSet["EVENT_FREE_CHAIN"]))
+		(locsSet["LOCATION_HAND"] && (effTypesSet["QUICK_O"] || effTypesSet["QUICK_F"] || eventsSet["EVENT_CHAINING"] || eventsSet["EVENT_FREE_CHAIN"]))
+	ir.CanActFromHand = strings.Contains(luaText, "EFFECT_TRAP_ACT_IN_HAND") ||
+		strings.Contains(luaText, "EFFECT_QP_ACT_IN_NTPHAND")
 	ir.HasHOPT = irHOPTRE.MatchString(luaText)
 	ir.HasOPD = strings.Contains(luaText, "EFFECT_COUNT_CODE_DUEL")
 
@@ -631,6 +647,7 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 		return nil, "fallback"
 	}
 	effects := make([]CardEffectIR, 0, len(matches))
+	byVar := make(map[string]CardEffectIR, len(matches))
 	seenIDs := map[string]bool{}
 	anyFull := false
 	anyPartial := false
@@ -638,6 +655,10 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 	for idx, loc := range matches {
 		start := loc[0]
 		varName := luaText[loc[2]:loc[3]]
+		cloneSrc := ""
+		if loc[4] >= 0 && loc[5] >= 0 {
+			cloneSrc = luaText[loc[4]:loc[5]]
+		}
 		end := len(luaText)
 		if idx+1 < len(matches) {
 			end = matches[idx+1][0]
@@ -651,6 +672,15 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 			block = block[:1500]
 		}
 
+		var base CardEffectIR
+		isClone := false
+		if cloneSrc != "" {
+			if prev, ok := byVar[cloneSrc]; ok {
+				base = prev
+				isClone = true
+			}
+		}
+
 		eid := varName
 		if seenIDs[eid] {
 			eid = fmt.Sprintf("%s_%d", varName, idx+1)
@@ -658,65 +688,130 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 		seenIDs[eid] = true
 
 		effTypes := map[string]bool{}
-		for _, et := range irEffectTypeTokens {
-			if strings.Contains(block, et.tok) {
-				effTypes[et.label] = true
+		if isClone && !irSetTypeCallRE.MatchString(block) {
+			for _, t := range base.EffectTypes {
+				effTypes[t] = true
+			}
+		} else {
+			for _, et := range irEffectTypeTokens {
+				if strings.Contains(block, et.tok) {
+					effTypes[et.label] = true
+				}
 			}
 		}
+
 		evCodes := map[string]bool{}
-		for _, cm := range irSetCodeCallRE.FindAllStringSubmatch(block, -1) {
-			if len(cm) > 1 {
-				for _, ev := range irEventRE.FindAllString(cm[1], -1) {
-					evCodes[ev] = true
+		lockCodes := map[string]bool{}
+		setCodeMatches := irSetCodeCallRE.FindAllStringSubmatch(block, -1)
+		if isClone && len(setCodeMatches) == 0 {
+			for _, ev := range base.EventCodes {
+				evCodes[ev] = true
+			}
+			for _, lk := range base.LockCodes {
+				lockCodes[lk] = true
+			}
+		} else {
+			for _, cm := range setCodeMatches {
+				if len(cm) > 1 {
+					for _, ev := range irEventRE.FindAllString(cm[1], -1) {
+						evCodes[ev] = true
+					}
+					for _, lk := range irLockTokens {
+						if strings.Contains(cm[1], lk.tok) {
+							lockCodes[lk.label] = true
+						}
+					}
 				}
 			}
 		}
+
 		ranges := map[string]bool{}
-		for _, rm := range irRangeCallRE.FindAllStringSubmatch(block, -1) {
-			if len(rm) > 1 {
-				for _, l := range irLocRE.FindAllString(rm[1], -1) {
-					ranges[l] = true
+		rangeMatches := irRangeCallRE.FindAllStringSubmatch(block, -1)
+		if isClone && len(rangeMatches) == 0 {
+			for _, r := range base.Ranges {
+				ranges[r] = true
+			}
+		} else {
+			for _, rm := range rangeMatches {
+				if len(rm) > 1 {
+					for _, l := range irLocRE.FindAllString(rm[1], -1) {
+						ranges[l] = true
+					}
 				}
 			}
 		}
+
 		cats := map[string]bool{}
-		for _, cm := range irCategoryRE.FindAllStringSubmatch(block, -1) {
-			if len(cm) > 1 {
-				cats[cm[1]] = true
+		if isClone && !irSetCatCallRE.MatchString(block) {
+			for _, c := range base.Categories {
+				cats[c] = true
+			}
+		} else {
+			for _, cm := range irCategoryRE.FindAllStringSubmatch(block, -1) {
+				if len(cm) > 1 {
+					cats[cm[1]] = true
+				}
 			}
 		}
-		hasHOPT := irHOPTRE.MatchString(block)
-		hasOPD := strings.Contains(block, "EFFECT_COUNT_CODE_DUEL")
+
+		targetSelf, targetOpp := base.TargetSelf, base.TargetOpp
+		if tr := irTargetRangeRE.FindStringSubmatch(block); len(tr) >= 3 {
+			sArg := strings.TrimSpace(tr[1])
+			oArg := strings.TrimSpace(tr[2])
+			targetSelf = sArg != "" && sArg != "0"
+			targetOpp = oArg != "" && oArg != "0"
+		}
+
+		hasHOPT := (isClone && base.HasHOPT) || irHOPTRE.MatchString(block)
+		hasOPD := (isClone && base.HasOPD) || strings.Contains(block, "EFFECT_COUNT_CODE_DUEL")
 
 		hadFnRef := false
 		resolvedAny := false
-		resolveFn := func(setter string) string {
+		resolveFn := func(setter string) (string, bool) {
 			re := irSetterFnRE[setter]
 			if re == nil {
-				return ""
+				return "", false
 			}
 			m := re.FindStringSubmatch(block)
 			if len(m) < 2 {
-				return ""
+				return "", false
 			}
 			hadFnRef = true
 			if body, ok := funcs[m[1]]; ok {
 				resolvedAny = true
-				return body
+				return body, true
 			}
-			return ""
+			return m[1], true
 		}
 
-		costBody := resolveFn("SetCost")
-		costActions, costTags := extractLuaCostActions(costBody)
-		tgBody := resolveFn("SetTarget")
-		opBody := resolveFn("SetOperation")
-		opSet := map[string]bool{}
-		for _, a := range extractLuaOpActions(tgBody) {
-			opSet[a] = true
+		battleCond := isClone && base.BattleCondition
+		if condBody, hasCond := resolveFn("SetCondition"); hasCond {
+			battleCond = irBattleCondRE.MatchString(condBody)
+		} else if strings.Contains(block, "SetCondition") {
+			battleCond = irBattleCondRE.MatchString(block)
 		}
-		for _, a := range extractLuaOpActions(opBody) {
-			opSet[a] = true
+
+		var costActions, costTags []string
+		if costBody, hasCost := resolveFn("SetCost"); hasCost {
+			costActions, costTags = extractLuaCostActions(costBody)
+		} else if isClone {
+			costActions, costTags = base.CostActions, base.CostTags
+		}
+
+		opSet := map[string]bool{}
+		tgBody, hasTg := resolveFn("SetTarget")
+		opBody, hasOp := resolveFn("SetOperation")
+		if !hasTg && !hasOp && isClone {
+			for _, a := range base.OpActions {
+				opSet[a] = true
+			}
+		} else {
+			for _, a := range extractLuaOpActions(tgBody) {
+				opSet[a] = true
+			}
+			for _, a := range extractLuaOpActions(opBody) {
+				opSet[a] = true
+			}
 		}
 
 		if opBody != "" || (!hadFnRef && (len(effTypes) > 0 || len(cats) > 0)) {
@@ -725,18 +820,24 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 			anyPartial = true
 		}
 
-		effects = append(effects, CardEffectIR{
-			EffectID:    eid,
-			EffectTypes: sortedKeys(effTypes),
-			EventCodes:  sortedKeys(evCodes),
-			Ranges:      sortedKeys(ranges),
-			Categories:  sortedKeys(cats),
-			HasHOPT:     hasHOPT,
-			HasOPD:      hasOPD,
-			CostActions: costActions,
-			OpActions:   sortedKeys(opSet),
-			CostTags:    costTags,
-		})
+		eff := CardEffectIR{
+			EffectID:        eid,
+			EffectTypes:     sortedKeys(effTypes),
+			EventCodes:      sortedKeys(evCodes),
+			LockCodes:       sortedKeys(lockCodes),
+			Ranges:          sortedKeys(ranges),
+			Categories:      sortedKeys(cats),
+			TargetSelf:      targetSelf,
+			TargetOpp:       targetOpp,
+			BattleCondition: battleCond,
+			HasHOPT:         hasHOPT,
+			HasOPD:          hasOPD,
+			CostActions:     costActions,
+			OpActions:       sortedKeys(opSet),
+			CostTags:        costTags,
+		}
+		byVar[varName] = eff
+		effects = append(effects, eff)
 	}
 
 	conf := "fallback"
@@ -852,6 +953,22 @@ func (ir *CardIR) analyzeDerivedTactics(luaText string, funcs map[string]string)
 		addLock("No Draw")
 	}
 	ir.TurnLockLabels = lockLabels
+
+	// 4. Hand-quick monster & self-summon classification (trainmymat interruptions.py: handtrap / s_invoque).
+	for _, e := range ir.Effects {
+		if !effectMatchesLocation(e.Ranges, LocHand) {
+			continue
+		}
+		isQuick := sliceContainsStr(e.EffectTypes, "QUICK_O") || sliceContainsStr(e.EffectTypes, "QUICK_F")
+		if !isQuick {
+			continue
+		}
+		ir.HandQuickMonster = true
+		ir.IsHandtrap = true
+		if sliceContainsStr(e.Categories, "SPECIAL_SUMMON") || sliceContainsStr(e.OpActions, "SPECIAL_SUMMON") {
+			ir.HandQuickSpSummons = true
+		}
+	}
 }
 
 // --- Query Helpers on *CardIR ---
@@ -1016,6 +1133,9 @@ func (ir *CardIR) HasLiveDisruptionOrFloodgate() bool {
 	if ir == nil || !ir.HasScript {
 		return false
 	}
+	if ir.FloodgateForce(LocMZone, false) > 0 || ir.InterruptForce(LocMZone, false, false, false) > 0 {
+		return true
+	}
 	if ir.HasCategory("NEGATE") || ir.HasCategory("DISABLE") || ir.HasOpAction("NEGATE_ACTIVATION") || ir.HasOpAction("NEGATE_EFFECT") {
 		return true
 	}
@@ -1026,6 +1146,176 @@ func (ir *CardIR) HasLiveDisruptionOrFloodgate() bool {
 		return true
 	}
 	return false
+}
+
+func effectMatchesLocation(ranges []string, loc uint32) bool {
+	for _, r := range ranges {
+		switch r {
+		case "LOCATION_HAND":
+			if loc == LocHand {
+				return true
+			}
+		case "LOCATION_MZONE", "LOCATION_MMZONE", "LOCATION_EMZONE":
+			if loc == LocMZone {
+				return true
+			}
+		case "LOCATION_SZONE", "LOCATION_STZONE", "LOCATION_FZONE", "LOCATION_PZONE":
+			if loc == LocSZone {
+				return true
+			}
+		case "LOCATION_ONFIELD":
+			if loc == LocMZone || loc == LocSZone {
+				return true
+			}
+		case "LOCATION_GRAVE":
+			if loc == LocGrave {
+				return true
+			}
+		case "LOCATION_REMOVED":
+			if loc == LocRemoved {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func effectDisruptionStrength(e CardEffectIR) float64 {
+	for _, c := range e.Categories {
+		if c == "NEGATE" || c == "DISABLE" || c == "DISABLE_SUMMON" {
+			return 1.0
+		}
+	}
+	for _, op := range e.OpActions {
+		if op == "NEGATE_ACTIVATION" || op == "NEGATE_EFFECT" {
+			return 1.0
+		}
+	}
+	if sliceContainsStr(e.Categories, "SEARCH") {
+		return 0
+	}
+	for _, c := range e.Categories {
+		if c == "DESTROY" || c == "REMOVE" || c == "TODECK" || c == "TOHAND" || c == "CONTROL" {
+			return 0.5
+		}
+	}
+	for _, op := range e.OpActions {
+		if op == "DESTROY" || op == "BANISH" || op == "BOUNCE" {
+			return 0.5
+		}
+	}
+	return 0
+}
+
+// InterruptForce returns the opponent-turn disruption strength of a card in (loc, facedown),
+// ported from trainmymat-combo-solver's solver/bot/interruptions.py:
+//   - 1.0 (ANNULE): negate / disable / summon-negate
+//   - 0.5 (GENE):   destroy / banish / bounce / spin / steal (non-search)
+//   - 0.0:          cannot interrupt from this zone/position during the opponent's turn
+//
+// In particular, Traps and Quick-Play Spells without hand-activation clauses have force > 0
+// when Set in LocSZone (facedown=true) and 0 while sitting unset in LocHand.
+func (ir *CardIR) InterruptForce(loc uint32, facedown bool, isTrap, isQuickPlay bool) float64 {
+	if ir == nil || !ir.HasScript {
+		return 0
+	}
+	var best float64
+	for _, e := range ir.Effects {
+		strength := effectDisruptionStrength(e)
+		if strength <= best {
+			continue
+		}
+		isQuick := sliceContainsStr(e.EffectTypes, "QUICK_O") || sliceContainsStr(e.EffectTypes, "QUICK_F")
+		isAct := sliceContainsStr(e.EffectTypes, "ACTIVATE")
+		playable := false
+		switch loc {
+		case LocSZone:
+			if facedown {
+				// Set Trap or Set Quick-Play Spell activates on opponent's turn.
+				if (isTrap || isQuickPlay) && (isAct || (isTrap && isQuick && effectMatchesLocation(e.Ranges, LocSZone))) {
+					playable = true
+				}
+			} else if isQuick && effectMatchesLocation(e.Ranges, LocSZone) {
+				playable = true
+			}
+		case LocMZone:
+			if !facedown && isQuick && effectMatchesLocation(e.Ranges, LocMZone) {
+				playable = true
+			}
+		case LocHand:
+			if isQuick && effectMatchesLocation(e.Ranges, LocHand) {
+				playable = true
+			} else if isAct && (isTrap || isQuickPlay) && ir.CanActFromHand {
+				playable = true
+			}
+		case LocGrave, LocRemoved:
+			if isQuick && effectMatchesLocation(e.Ranges, loc) {
+				playable = true
+			}
+		}
+		if playable {
+			best = strength
+		}
+	}
+	return best
+}
+
+// FloodgateForce returns the continuous opponent-restricting lock strength of a face-up card
+// in (loc, facedown), ported from trainmymat-combo-solver's verrous analysis:
+//   - 1.0 (VERROU):         one-sided opponent lock (TargetRange(0, 1))
+//   - 0.5 (VERROU_PARTAGE): symmetric / shared floodgate (TargetRange(1, 1))
+//   - 0.0:                  face-down, battle-phase-only lock, or not a field floodgate
+func (ir *CardIR) FloodgateForce(loc uint32, facedown bool) float64 {
+	if ir == nil || !ir.HasScript || facedown || (loc != LocMZone && loc != LocSZone) {
+		return 0
+	}
+	var best float64
+	for _, e := range ir.Effects {
+		if e.BattleCondition || !effectMatchesLocation(e.Ranges, loc) || !e.TargetOpp {
+			continue
+		}
+		if sliceContainsStr(e.EffectTypes, "ACTIVATE") ||
+			sliceContainsStr(e.EffectTypes, "IGNITION") ||
+			sliceContainsStr(e.EffectTypes, "QUICK_O") ||
+			sliceContainsStr(e.EffectTypes, "QUICK_F") ||
+			sliceContainsStr(e.EffectTypes, "TRIGGER_O") ||
+			sliceContainsStr(e.EffectTypes, "TRIGGER_F") {
+			continue
+		}
+		hasFloodgateCode := false
+		for _, lk := range e.LockCodes {
+			switch lk {
+			case "CANNOT_ACTIVATE", "CANNOT_SPECIAL_SUMMON", "CANNOT_SUMMON", "CANNOT_TO_HAND", "DISABLE", "DISABLE_EFFECT":
+				hasFloodgateCode = true
+			}
+		}
+		if !hasFloodgateCode {
+			continue
+		}
+		force := 0.5
+		if !e.TargetSelf {
+			force = 1.0
+		}
+		if force > best {
+			best = force
+		}
+	}
+	return best
+}
+
+// IsWastedOnField reports whether a monster is a hand-only disruption that loses its
+// interruption value when Normal Summoned or Set onto the field (perdue_sur_le_terrain in trainmymat).
+func (ir *CardIR) IsWastedOnField(isMonster bool) bool {
+	if !isMonster || ir == nil {
+		return false
+	}
+	if ir.Code == 27204311 { // Nibiru Special Summons itself onto the field.
+		return false
+	}
+	if !ir.HasScript {
+		return irClassicHandtraps[ir.Code]
+	}
+	return (ir.HandQuickMonster || irClassicHandtraps[ir.Code]) && !ir.HandQuickSpSummons
 }
 
 func sortedKeys(m map[string]bool) []string {

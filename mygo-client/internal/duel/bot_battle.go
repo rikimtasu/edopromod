@@ -67,8 +67,13 @@ func bestBattleRank(st *DuelState, opp int, atk int32, direct bool) battleRank {
 	return best
 }
 
-// battlePlan holds the optimal first attack from a multi-attacker sequence
-// search using strictly public board information.
+// The core asks for an attacker, direct attack permission and a target in
+// separate prompts. Keep every winning opening, keyed by zone, not wire index.
+type battleTargets struct {
+	direct   bool
+	monsters uint8
+}
+
 type battlePlan struct {
 	Found         bool
 	Lethal        bool
@@ -76,224 +81,164 @@ type battlePlan struct {
 	Score         int
 	FirstAttacker ActionOption
 	FirstTarget   int // opponent MZone seq, or -1 for direct attack
+	winning       [7]battleTargets
 }
 
-// planBattleSequence searches multi-attacker sequences (e.g. small attacker clears
-// a face-up Defense/Attack blocker so bigger attackers swing directly for lethal
-// or maximum damage). Face-down defenders are treated as opaque blockers (never
-// reading hidden DEF) and never assumed clearable for guaranteed lethal.
+// Damage and board value can favor different continuations. A trade costs
+// board value but can still open the way to a winning direct attack.
+type battleValue struct {
+	maxDamage   int
+	score       int
+	scoreDamage int
+}
+
+// planBattleSequence models one attack per offered monster. Each move spends
+// an attacker and may remove a face-up blocker. Memoizing both masks avoids
+// searching the same position in every attack order (at most 2^14 states).
 func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) battlePlan {
-	if st == nil || len(attackers) == 0 {
+	if st == nil || len(attackers) == 0 || len(attackers) > len(st.MZone[me]) {
 		return battlePlan{}
 	}
-	// Limit branch-and-bound width to 6 attackers (max legal monsters on MR5 field).
-	if len(attackers) > 6 {
-		attackers = attackers[:6]
+	type move struct {
+		target int
+		bit    int
+		damage int
+		score  int
 	}
-	type simAttacker struct {
-		opt ActionOption
-		atk int32
-	}
-	type simDefender struct {
-		seq    int
-		fc     *FieldCard
-		faceUp bool
-	}
-	atts := make([]simAttacker, 0, len(attackers))
-	for _, a := range attackers {
-		atk := botActionATK(st, a)
-		if atk < 0 {
-			atk = 0
-		}
-		atts = append(atts, simAttacker{opt: a, atk: atk})
-	}
-	defs := make([]simDefender, 0, 7)
-	hasFaceDown := false
+	var moves [7][]move
+	var atks [7]int32
+	var defenders []int
 	for seq, fc := range st.MZone[opp] {
-		if fc == nil {
+		if fc != nil {
+			defenders = append(defenders, seq)
+		}
+	}
+	var seen [7]bool
+	for i, a := range attackers {
+		// A missing or duplicate zone would count an attacker twice or
+		// associate a winning target with the wrong command.
+		if a.Con != me || a.Loc != LocMZone || a.Seq < 0 || a.Seq >= len(seen) || seen[a.Seq] {
+			return battlePlan{}
+		}
+		seen[a.Seq] = true
+		atk := botActionATK(st, a)
+		if atk <= 0 {
 			continue
 		}
-		fu := fc.IsFaceUp()
-		if !fu {
-			hasFaceDown = true
-		}
-		defs = append(defs, simDefender{seq: seq, fc: fc, faceUp: fu})
-	}
-
-	oppLP := st.LP[opp]
-	fullDefMask := (1 << len(defs)) - 1
-	best := battlePlan{Score: -1 << 30}
-
-	// State evaluation: prioritize guaranteed lethal first, then maximize
-	// (oppDamage + 1200*cleared - selfDamage - 1500*lostAttackers).
-	betterPlan := func(cand, cur battlePlan) bool {
-		if !cur.Found {
-			return true
-		}
-		if cand.Lethal != cur.Lethal {
-			return cand.Lethal
-		}
-		if cand.Score != cur.Score {
-			return cand.Score > cur.Score
-		}
-		if cand.TotalDamage != cur.TotalDamage {
-			return cand.TotalDamage > cur.TotalDamage
-		}
-		// Tie-breaker: when both start with direct attacks on an open board, prefer higher ATK first
-		// (consistent with single-attacker lethal/direct conventions); when clearing a defender,
-		// prefer using the smaller attacker so bigger bodies remain available.
-		candATK := botActionATK(st, cand.FirstAttacker)
-		curATK := botActionATK(st, cur.FirstAttacker)
-		if cand.FirstTarget < 0 && cur.FirstTarget < 0 {
-			return candATK > curATK
-		}
-		if cand.FirstTarget >= 0 && cur.FirstTarget >= 0 {
-			return candATK < curATK
-		}
-		return cand.FirstTarget >= 0
-	}
-
-	nodes := 0
-	const maxNodes = 4096
-
-	var dfs func(attMask, defMask, dmg, selfDmg, cleared, lost int, hasFirst bool, firstAtt ActionOption, firstTarget int)
-	dfs = func(attMask, defMask, dmg, selfDmg, cleared, lost int, hasFirst bool, firstAtt ActionOption, firstTarget int) {
-		nodes++
-		if nodes > maxNodes {
-			return
-		}
-		if hasFirst {
-			lethal := oppLP > 0 && dmg >= oppLP
-			score := dmg + cleared*1200 - selfDmg - lost*1500
-			if lethal {
-				// Prefer clean lethal with minimal self-loss.
-				score = 1_000_000 + dmg - selfDmg - lost*500
+		atks[i] = atk
+		for j, seq := range defenders {
+			fc := st.MZone[opp][seq]
+			if !fc.IsFaceUp() {
+				continue // Stays in the mask; never read hidden stats.
 			}
-			cand := battlePlan{
-				Found:         true,
-				Lethal:        lethal,
-				TotalDamage:   dmg,
-				Score:         score,
-				FirstAttacker: firstAtt,
-				FirstTarget:   firstTarget,
-			}
-			if betterPlan(cand, best) {
-				best = cand
-			}
-			if lethal {
-				return
-			}
-		}
-		// Remaining maximum possible direct damage pruning when lethal is already found.
-		if best.Lethal {
-			remATK := 0
-			for i, a := range atts {
-				if attMask&(1<<i) == 0 {
-					remATK += int(a.atk)
-				}
-			}
-			if dmg+remATK < oppLP {
-				return
-			}
-		}
-
-		// If no defenders remain, all unused attackers can swing directly!
-		if defMask == 0 {
-			addDmg := 0
-			bestDirectIdx := -1
-			for i, a := range atts {
-				if attMask&(1<<i) != 0 || a.atk <= 0 {
-					continue
-				}
-				addDmg += int(a.atk)
-				if bestDirectIdx < 0 || a.atk > atts[bestDirectIdx].atk {
-					bestDirectIdx = i
-				}
-			}
-			if addDmg > 0 {
-				fa, ft := firstAtt, firstTarget
-				if !hasFirst && bestDirectIdx >= 0 {
-					fa = atts[bestDirectIdx].opt
-					ft = -1
-				}
-				totalDmg := dmg + addDmg
-				lethal := oppLP > 0 && totalDmg >= oppLP
-				score := totalDmg + cleared*1200 - selfDmg - lost*1500
-				if lethal {
-					score = 1_000_000 + totalDmg - selfDmg - lost*500
-				}
-				cand := battlePlan{
-					Found:         true,
-					Lethal:        lethal,
-					TotalDamage:   totalDmg,
-					Score:         score,
-					FirstAttacker: fa,
-					FirstTarget:   ft,
-				}
-				if betterPlan(cand, best) {
-					best = cand
-				}
-			}
-			return
-		}
-
-		for i, a := range atts {
-			if attMask&(1<<i) != 0 {
+			pv := PreviewBattleDamage(&FieldCard{ATK: atk}, fc)
+			if !pv.DestroyDefender {
 				continue
 			}
-			nextAttMask := attMask | (1 << i)
-			// Option A: attacker has built-in direct attack permission even through blockers.
-			if a.opt.Direct && a.atk > 0 {
-				fa, ft := firstAtt, firstTarget
-				if !hasFirst {
-					fa, ft = a.opt, -1
-				}
-				dfs(nextAttMask, defMask, dmg+int(a.atk), selfDmg, cleared, lost, true, fa, ft)
+			score := pv.OppDamage + 1200
+			if pv.DestroyAttacker {
+				score -= 1500
 			}
-			// Option B: attack each remaining face-up defender where we either deal damage,
-			// cleanly destroy it, or trade favourably.
-			for j, d := range defs {
-				if defMask&(1<<j) == 0 || !d.faceUp {
-					continue
-				}
-				pv := PreviewBattleDamage(&FieldCard{ATK: a.atk}, d.fc)
-				if !pv.DestroyDefender && pv.OppDamage <= 0 {
-					continue
-				}
-				// Skip pure losing/equal crashes unless they clear the way for lethal.
-				if pv.DestroyAttacker && pv.OppDamage <= 0 && !pv.DestroyDefender {
-					continue
-				}
-				nextDefMask := defMask
-				nextCleared := cleared
-				if pv.DestroyDefender {
-					nextDefMask &^= 1 << j
-					nextCleared++
-				}
-				nextLost := lost
-				if pv.DestroyAttacker {
-					nextLost++
-				}
-				fa, ft := firstAtt, firstTarget
-				if !hasFirst {
-					fa, ft = a.opt, d.seq
-				}
-				dfs(nextAttMask, nextDefMask, dmg+pv.OppDamage, selfDmg+pv.SelfDamage, nextCleared, nextLost, true, fa, ft)
-			}
+			moves[i] = append(moves[i], move{seq, 1 << j, pv.OppDamage, score})
 		}
 	}
 
-	dfs(0, fullDefMask, 0, 0, 0, 0, false, ActionOption{}, -1)
-
-	// Face-down defenders cannot be guaranteed lethal (hidden DEF), so only mark
-	// Lethal if the winning sequence bypassed them via Direct or cleared only face-up blockers.
-	if hasFaceDown && best.Found && !best.Lethal {
-		// Keep best face-up plan if positive.
-		if best.Score <= 0 {
-			best.Found = false
+	lp := st.LP[opp]
+	var plan battlePlan
+	var firstATK int32
+	immediate := false
+	// Only the root needs to remember moves. Prefer an immediate finish,
+	// then the strongest direct attack or smallest sufficient clearer.
+	record := func(i int, m move, v battleValue) {
+		a := attackers[i]
+		lethal := lp > 0 && v.maxDamage >= lp
+		if lethal {
+			targets := &plan.winning[a.Seq]
+			if m.target < 0 {
+				targets.direct = true
+			} else {
+				targets.monsters |= 1 << m.target
+			}
+		}
+		winsNow := lethal && m.damage >= lp
+		damage := v.scoreDamage
+		if lethal {
+			damage = v.maxDamage
+		}
+		better := false
+		switch {
+		case !plan.Found:
+			better = true
+		case lethal != plan.Lethal:
+			better = lethal
+		case winsNow != immediate:
+			better = winsNow
+		case !lethal && v.score != plan.Score:
+			better = v.score > plan.Score
+		case damage != plan.TotalDamage:
+			better = damage > plan.TotalDamage
+		case m.target < 0 && plan.FirstTarget < 0:
+			better = atks[i] > firstATK
+		case m.target >= 0 && plan.FirstTarget >= 0:
+			better = atks[i] < firstATK
+		default:
+			better = m.target < 0 && winsNow || m.target >= 0 && !winsNow
+		}
+		if better {
+			plan.Found, plan.Lethal = true, lethal
+			plan.TotalDamage, plan.Score = damage, v.score
+			plan.FirstAttacker, plan.FirstTarget = a, m.target
+			firstATK, immediate = atks[i], winsNow
 		}
 	}
-	return best
+
+	all := 1<<len(attackers) - 1
+	memo := make([]struct {
+		value battleValue
+		ready bool
+	}, 1<<(len(attackers)+len(defenders)))
+	var search func(int, int) battleValue
+	search = func(available, blocked int) battleValue {
+		if available == 0 {
+			return battleValue{}
+		}
+		key := available<<len(defenders) | blocked
+		if memo[key].ready {
+			return memo[key].value
+		}
+		var best battleValue // Stopping is always worth zero.
+		consider := func(i int, m move) {
+			v := search(available&^(1<<i), blocked&^m.bit)
+			v.maxDamage += m.damage
+			v.score += m.score
+			v.scoreDamage += m.damage
+			if available == all {
+				record(i, m, v)
+			}
+			best.maxDamage = max(best.maxDamage, v.maxDamage)
+			if v.score > best.score || v.score == best.score && v.scoreDamage > best.scoreDamage {
+				best.score, best.scoreDamage = v.score, v.scoreDamage
+			}
+		}
+		for i, a := range attackers {
+			if available&(1<<i) == 0 || atks[i] == 0 {
+				continue
+			}
+			if blocked == 0 || a.Direct {
+				consider(i, move{target: -1, damage: int(atks[i]), score: int(atks[i])})
+			}
+			for _, m := range moves[i] {
+				if blocked&m.bit != 0 {
+					consider(i, m)
+				}
+			}
+		}
+		memo[key].value = best
+		memo[key].ready = true
+		return best
+	}
+	search(all, 1<<len(defenders)-1)
+	return plan
 }
 
 func botBattleCommand(st *DuelState) int32 {
@@ -316,10 +261,7 @@ func botBattleCommand(st *DuelState) int32 {
 
 	best := battleRank{outcome: -1}
 	var cmd int32
-	for _, a := range pr.Actions {
-		if a.Category != 8 {
-			continue
-		}
+	for _, a := range attackers {
 		if r := bestBattleRank(st, opp, botActionATK(st, a), a.Direct); r.better(best) {
 			best, cmd = r, int32(a.Index<<16|1)
 		}
@@ -340,40 +282,24 @@ func botBattleCommand(st *DuelState) int32 {
 
 // Scoped to a single local pump, never shared between duels or CPU seats.
 type botAttack struct {
-	attacker      *ActionOption
-	plannedTarget int // planned opponent MZone seq for lethal/clear sequence (-1 if none)
+	attacker *ActionOption
+	winning  battleTargets
 }
 
 func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 	pr := st.ActivePrompt
 	me := st.mapPlayer(uint8(pr.Player))
 	opp := 1 - me
-	prev := b.attacker
-	prevPlannedTarget := b.plannedTarget
-	b.attacker = nil
-	b.plannedTarget = -1
+	prev := *b
+	*b = botAttack{}
 	if pr.Kind == PromptBattleCmd {
 		cmd := uint32(0xffffffff)
 		if len(resp) == 4 {
 			cmd = binary.LittleEndian.Uint32(resp)
 		}
-		valid := cmd == 2 && pr.CanM2 || cmd == 3 && pr.CanEP
-		oppMonsters := 0
-		for _, fc := range st.MZone[opp] {
-			if fc != nil {
-				oppMonsters++
-			}
-		}
-
-		// Track best available attacker, multi-attacker lethal plan, and open-board lethal potential.
-		var chosenAttacker *ActionOption
-		var bestDirectLethal *ActionOption
-		var bestDirectATK int32 = -1
-		totalOpenDirectATK := 0
-		bestWinRank := battleRank{outcome: -1}
-		var bestWinAttacker *ActionOption
+		pass := cmd == 2 && pr.CanM2 || cmd == 3 && pr.CanEP
+		var chosen *ActionOption
 		var attackers []ActionOption
-
 		for i := range pr.Actions {
 			a := &pr.Actions[i]
 			if a.Category == 5 && cmd == uint32(a.Index<<16) {
@@ -383,100 +309,59 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 				continue
 			}
 			attackers = append(attackers, *a)
-			attack := uint32(a.Index<<16 | 1)
-			fc := st.getCard(me, LocMZone, a.Seq)
-			atk := botActionATK(st, *a)
-			if fc != nil && fc.IsFaceUp() && !fc.IsDefense() && a.Direct && st.LP[opp] > 0 {
-				if int(fc.ATK) >= st.LP[opp] && (bestDirectLethal == nil || fc.ATK > bestDirectATK) {
-					bestDirectLethal = a
-					bestDirectATK = fc.ATK
-				}
-				if oppMonsters == 0 && fc.ATK > 0 {
-					totalOpenDirectATK += int(fc.ATK)
-					if bestDirectLethal == nil || fc.ATK > bestDirectATK {
-						bestDirectLethal = a
-						bestDirectATK = fc.ATK
-					}
-				}
-			}
-			if r := bestBattleRank(st, opp, atk, a.Direct); r.better(bestWinRank) {
-				bestWinRank = r
-				bestWinAttacker = a
-			}
-			if cmd == attack {
-				chosenAttacker = a
+			if cmd == uint32(a.Index<<16|1) {
+				chosen = a
 			}
 		}
-
-		plan := planBattleSequence(st, me, opp, attackers)
-
-		// If the bot committed an attack: check for guaranteed suicide (every legal target is a
-		// face-up losing battle) when a clean win or phase pass exists.
-		if chosenAttacker != nil {
-			if sidecar && oppMonsters > 0 && !chosenAttacker.Direct {
-				chosenRank := bestBattleRank(st, opp, botActionATK(st, *chosenAttacker), false)
-				if chosenRank.outcome == losingAttack {
-					if plan.Found && (plan.Lethal || plan.Score > 0) {
-						attCopy := plan.FirstAttacker
-						b.attacker = &attCopy
-						b.plannedTarget = plan.FirstTarget
-						return binary.LittleEndian.AppendUint32(nil, uint32(attCopy.Index<<16|1))
-					}
-					if bestWinAttacker != nil && bestWinRank.outcome >= clearMonster {
-						b.attacker = bestWinAttacker
-						return binary.LittleEndian.AppendUint32(nil, uint32(bestWinAttacker.Index<<16|1))
-					}
-					if pr.CanM2 {
-						return binary.LittleEndian.AppendUint32(nil, 2)
-					}
-					if pr.CanEP {
-						return binary.LittleEndian.AppendUint32(nil, 3)
-					}
-				}
-			}
-			b.attacker = chosenAttacker
-			if plan.Found && plan.Lethal && plan.FirstAttacker.Index == chosenAttacker.Index {
-				b.plannedTarget = plan.FirstTarget
+		if chosen == nil && !pass {
+			if sidecar {
+				return b.review(st, computeBotResponse(st, 0), false)
 			}
 			return resp
 		}
-
-		// A pass can miss an immediately winning attack (direct lethal, open-board multi-attacker
-		// lethal, single-attacker lethal through a blocker, or multi-attacker clear-then-lethal).
-		if valid && st.LP[opp] > 0 {
-			if bestDirectLethal != nil {
-				hasSingleLethal := int(bestDirectATK) >= st.LP[opp]
-				hasOpenMultiLethal := oppMonsters == 0 && totalOpenDirectATK >= st.LP[opp]
-				if hasSingleLethal || hasOpenMultiLethal {
-					b.attacker = bestDirectLethal
-					return binary.LittleEndian.AppendUint32(nil, uint32(bestDirectLethal.Index<<16|1))
+		plan := planBattleSequence(st, me, opp, attackers)
+		if plan.Lethal {
+			if chosen == nil || plan.winning[chosen.Seq] == (battleTargets{}) {
+				chosen = &plan.FirstAttacker
+				resp = binary.LittleEndian.AppendUint32(nil, uint32(chosen.Index<<16|1))
+			}
+			b.winning = plan.winning[chosen.Seq]
+		} else if sidecar && chosen != nil && !botHasBattleEffect(st, me, *chosen) {
+			atk := botActionATK(st, *chosen)
+			zeroOrBad := atk <= 0 || (!chosen.Direct && bestBattleRank(st, opp, atk, false).outcome <= blockedAttack)
+			if zeroOrBad {
+				// 0-ATK direct attacks deal 0 damage while locking the monster in Attack Position,
+				// and losing/blocked attacks against visible targets waste board or LP.
+				if plan.Found && plan.Score > 0 {
+					chosen = &plan.FirstAttacker
+					resp = binary.LittleEndian.AppendUint32(nil, uint32(chosen.Index<<16|1))
+				} else if pr.CanM2 {
+					return binary.LittleEndian.AppendUint32(nil, 2)
+				} else if pr.CanEP {
+					return binary.LittleEndian.AppendUint32(nil, 3)
 				}
 			}
-			if bestWinAttacker != nil && bestWinRank.outcome == lethalDamage {
-				b.attacker = bestWinAttacker
-				return binary.LittleEndian.AppendUint32(nil, uint32(bestWinAttacker.Index<<16|1))
-			}
-			if plan.Found && plan.Lethal {
-				attCopy := plan.FirstAttacker
-				b.attacker = &attCopy
-				b.plannedTarget = plan.FirstTarget
-				return binary.LittleEndian.AppendUint32(nil, uint32(attCopy.Index<<16|1))
-			}
 		}
-		if !valid && sidecar {
-			return b.review(st, computeBotResponse(st, 0), false)
-		}
+		b.attacker = chosen
 		return resp
 	}
-	if prev == nil || prev.Con != me {
+	if prev.attacker == nil || prev.attacker.Con != me {
 		return resp
 	}
-	// Core question 31 asks whether to bypass blockers. A refusal leads
-	// directly to the same target selection as an ordinary attack.
-	if pr.Kind == PromptSelectYesNo && len(pr.Options) == 1 && pr.Options[0] == 31 && prev.Direct {
-		if len(resp) == 4 && binary.LittleEndian.Uint32(resp) == 0 {
-			b.attacker = prev
-			b.plannedTarget = prevPlannedTarget
+	// Question 31 asks whether to bypass blockers. Only override a known
+	// answer when exactly one branch keeps lethal available.
+	if pr.Kind == PromptSelectYesNo && len(pr.Options) == 1 && pr.Options[0] == 31 && prev.attacker.Direct {
+		if len(resp) != 4 || binary.LittleEndian.Uint32(resp) > 1 {
+			return resp
+		}
+		switch {
+		case prev.winning.direct && prev.winning.monsters == 0:
+			return binary.LittleEndian.AppendUint32(nil, 1)
+		case !prev.winning.direct && prev.winning.monsters != 0:
+			resp = binary.LittleEndian.AppendUint32(nil, 0)
+		}
+		if binary.LittleEndian.Uint32(resp) == 0 {
+			*b = prev
 		}
 		return resp
 	}
@@ -484,10 +369,11 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 	if pr.Kind != PromptSelectCard || pr.SelectHint != hintAttackTarget || pr.Min != 1 || pr.Max != 1 || len(pr.Cards) < 2 {
 		return resp
 	}
-	atk := botActionATK(st, *prev)
+	atk := botActionATK(st, *prev.attacker)
 	best, chosen := battleRank{outcome: -1}, battleRank{outcome: -1}
 	var index int
-	plannedIdx := -1
+	winningIndex := -1
+	chosenWins := false
 	for _, c := range pr.Cards {
 		if c.Con != opp || c.Loc != LocMZone {
 			return resp
@@ -496,35 +382,30 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 		if target == nil {
 			return resp
 		}
-		if prevPlannedTarget >= 0 && c.Seq == prevPlannedTarget {
-			plannedIdx = c.Index
+		wins := prev.winning.monsters&(1<<c.Seq) != 0
+		if wins && winningIndex < 0 {
+			winningIndex = c.Index
 		}
 		r := rankBattle(atk, target, st.LP[opp])
 		if r.better(best) {
 			best, index = r, c.Index
 		}
 		if sidecar && bytes.Equal(resp, encodeCardSelection([]int{c.Index}, st.CompatMode)) {
-			chosen = r
+			chosen, chosenWins = r, wins
 		}
 	}
-	// Preserve cancels, unknown encodings, and strategic choices. Intervene
-	// only for apparent lethal, planned lethal clear, or a losing/zero-value attack with a clean alternative.
-	if sidecar {
-		if chosen.outcome < 0 {
-			return resp
-		}
-		missedLethal := best.outcome == lethalDamage && chosen.outcome != lethalDamage
-		avoidableLoss := (chosen.outcome == losingAttack || chosen.outcome == blockedAttack) && best.outcome >= clearMonster
-		if missedLethal || avoidableLoss {
-			return encodeCardSelection([]int{index}, st.CompatMode)
-		}
-		if plannedIdx >= 0 && chosen.outcome < clearMonster {
-			return encodeCardSelection([]int{plannedIdx}, st.CompatMode)
-		}
+	// Preserve unknown encodings, cancels and alternate winning lines.
+	if sidecar && (chosen.outcome < 0 || chosenWins) {
 		return resp
 	}
-	if plannedIdx >= 0 && best.outcome < lethalDamage {
-		return encodeCardSelection([]int{plannedIdx}, st.CompatMode)
+	if best.outcome == lethalDamage {
+		return encodeCardSelection([]int{index}, st.CompatMode)
 	}
-	return encodeCardSelection([]int{index}, st.CompatMode)
+	if winningIndex >= 0 {
+		return encodeCardSelection([]int{winningIndex}, st.CompatMode)
+	}
+	if !sidecar || (chosen.outcome == losingAttack || chosen.outcome == blockedAttack) && best.outcome >= clearMonster {
+		return encodeCardSelection([]int{index}, st.CompatMode)
+	}
+	return resp
 }

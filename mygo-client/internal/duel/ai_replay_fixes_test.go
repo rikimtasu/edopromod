@@ -90,8 +90,15 @@ func TestBotChainDoesNotWasteVeilerOrImpermOnNonFieldActivation(t *testing.T) {
 		st.ChainStack = []ChainLink{
 			{LinkNo: 1, Code: zaborg, Con: 1, Loc: LocMZone, Seq: 2},
 		}
+		st.MZone[1][2] = &FieldCard{Code: zaborg, Pos: PosFaceUpAttack}
 		if idx := pickSmartChainIndex(st, pr); idx != 0 {
 			t.Fatalf("expected handtrap %d to negate on-field monster activation, got index %d", handtrap, idx)
+		}
+		for _, replacement := range []*FieldCard{nil, {Code: erebus, Pos: PosFaceUpAttack}, {Code: zaborg, Pos: PosFaceDownDefense}} {
+			st.MZone[1][2] = replacement
+			if idx := pickSmartChainIndex(st, pr); idx != -1 {
+				t.Fatalf("spent handtrap %d after the source left or became unavailable: %+v", handtrap, replacement)
+			}
 		}
 	}
 }

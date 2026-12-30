@@ -171,6 +171,7 @@ type BotBridgeConfig struct {
 	DB             *data.CardDB
 	Runner         *deckopt.Runner
 	PlayerName     string
+	BotDeck        *data.Deck
 	BotDeckPath    string
 	BotArchetype   string
 	Format         string
@@ -550,6 +551,22 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 		}
 	}
 
+	// Discover and cache Turn-1 combos automatically whenever EDOPBot switches to an unseen deck.
+	activeDeck := cfg.BotDeck
+	if activeDeck == nil && strings.TrimSpace(cfg.BotDeckPath) != "" && strings.TrimSpace(cfg.BotArchetype) == "" {
+		if loaded, lErr := data.LoadDeck(strings.TrimSpace(cfg.BotDeckPath)); lErr == nil {
+			activeDeck = loaded
+		}
+	}
+	if activeDeck != nil && cfg.DuelRule != 6 {
+		paths.ComboBookPath = EnsureDeckComboBook(ctx, cfg.Root, cfg.Core, cfg.DB, activeDeck, paths.ComboBookPath, cfg.OnLog)
+	} else if strings.TrimSpace(cfg.Root) != "" && cfg.DuelRule != 6 {
+		candActive := filepath.Join(filepath.Clean(cfg.Root), "config", "active_combo_book.json")
+		if st, stErr := os.Stat(candActive); stErr == nil && !st.IsDir() && st.Size() > 0 {
+			paths.ComboBookPath = candActive
+		}
+	}
+
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("loopback listen failed: %w", err)
@@ -638,6 +655,11 @@ func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error
 	if err := b.performHandshake(ctx, cfg, pass); err != nil {
 		b.Close()
 		return nil, err
+	}
+	// When edopbot.exe dynamically auto-built a new archetype deck during handshake,
+	// learn and cache its Turn-1 combos in the background for rematches and future duels.
+	if activeDeck == nil && b.BotDeck != nil && cfg.DuelRule != 6 {
+		PrewarmDeckCombosAsync(cfg.Root, cfg.Core, cfg.DB, b.BotDeck)
 	}
 
 	go b.readLoop(b.br)

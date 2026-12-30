@@ -2343,6 +2343,10 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 }
 
 func (a *App) launchConfiguredHandTest() {
+	a.launchHandTest(false)
+}
+
+func (a *App) launchHandTest(solve bool) {
 	d := a.CurrentDeck.Get()
 	if d == nil || len(d.Main) == 0 {
 		a.ShowToast("Add cards to your deck first")
@@ -2357,7 +2361,7 @@ func (a *App) launchConfiguredHandTest() {
 		hand = 5
 	}
 	oppHand := append([]uint32(nil), a.HandTestOppHand.Get()...)
-	autoOpp := len(oppHand) > 0 && a.HandTestAutoOpp.Get()
+	autoOpp := !solve && len(oppHand) > 0 && a.HandTestAutoOpp.Get()
 	mode := "handtest"
 	title := "Test Hand · " + d.Name
 	goFirst := ""
@@ -2375,6 +2379,7 @@ func (a *App) launchConfiguredHandTest() {
 		paceOverride = duel.DuelPaceTurbo
 	}
 	a.LaunchDuel(DuelLaunchConfig{
+		OpenComboSolver:      solve,
 		Mode:                 mode,
 		Title:                title,
 		PlayerName:           a.SetNickname.Get(),
@@ -2454,6 +2459,10 @@ func (a *App) renderHandTestSettingsModal() {
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Shrink(0), s.Justify(s.End), s.Gap(8), s.Padding(6, 0, 0, 0)).Children(func() {
 					ui.Button(a.T("common.close")).OnClick(func() { a.HandTestOpen.Set(false) })
+					ui.Button(a.T("solver.title")).OnClick(func() {
+						a.HandTestOpen.Set(false)
+						a.launchHandTest(true)
+					})
 					ui.PrimaryButton(a.T("deck.handtest_start")).OnClick(func() {
 						a.HandTestOpen.Set(false)
 						a.launchConfiguredHandTest()

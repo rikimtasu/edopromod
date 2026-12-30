@@ -70,6 +70,7 @@ type DuelController struct {
 	HoverTargetChoice  *ui.Signal[hoverTargetState]
 	HoverChainLink     *ui.Signal[int]
 	HandtrapDrawerOpen *ui.Signal[bool]
+	solver             *solverPanel
 	PromptPeekBoard    *ui.Signal[bool]
 	PhaseBarOpen      *ui.Signal[bool]
 	lastPromptKind    duel.PromptKind
@@ -616,6 +617,7 @@ func (dc *DuelController) startHoldWatcher(sess *duel.Session) {
 }
 
 func (dc *DuelController) Start(cfg DuelLaunchConfig) {
+	dc.resetSolver()
 	if dc.App != nil && dc.App.Audio != nil {
 		// Pre-warm duel SFX lazily when entering a duel instead of on app launch (~5 MB RAM saved at idle).
 		go dc.App.Audio.PreloadSFX()
@@ -753,6 +755,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 			return
 		}
 		dc.Session = sess
+		dc.solver = newSolverPanel(dc.App, sess, cfg)
 		dc.wireSessionAudio(sess)
 		dc.App.DuelActive.Set(false)
 		if dc.App.Audio != nil {
@@ -930,6 +933,7 @@ func (dc *DuelController) retrySameSoloHand() {
 func (dc *DuelController) Leave() {
 	dc.startSeq.Add(1)
 	dc.stopHoldWatcher()
+	dc.resetSolver()
 	mode := dc.LastConfig.Mode
 	dc.ChatInput.Set("")
 	dc.App.SoloStatus.Set("")
@@ -1144,6 +1148,9 @@ func (dc *DuelController) Render() {
 				dc.renderSaveReplayModal()
 				dc.renderReplayDecksModal()
 				dc.renderSavePuzzleModal()
+				if dc.solver != nil {
+					dc.renderSolver()
+				}
 				dc.renderDuelSettingsModal()
 			})
 		})
@@ -5343,6 +5350,9 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 			}
 
 			if isHandTest {
+				if dc.solver != nil {
+					ui.Button(dc.App.T("solver.title")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() { dc.solver.open.Set(true) })
+				}
 				// Export current board state as a runnable EDOPro .lua Duel Puzzle
 				ui.Box().Style(
 					s.Padding(padV, padH),

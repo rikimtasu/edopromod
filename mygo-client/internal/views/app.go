@@ -37,6 +37,7 @@ const (
 
 // DuelLaunchConfig describes a native duel session (Solo Bot, Online/SrvPro, Hand Test, Puzzle, or Replay).
 type DuelLaunchConfig struct {
+	OpenComboSolver      bool
 	Mode                 string // "solo", "online", "handtest", "puzzle", "replay"
 	Title                string
 	Host                 string

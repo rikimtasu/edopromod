@@ -291,5 +291,86 @@ func TestLiveScriptDirCardIRSmoke(t *testing.T) {
 		if !ir.HasLock("CANNOT_SPECIAL_SUMMON") {
 			t.Fatalf("expected live Branded Fusion script to have CANNOT_SPECIAL_SUMMON, locks=%v", ir.Locks)
 		}
+		if ir.FloodgateForce(LocSZone, false) != 0 {
+			t.Fatalf("lingering spell restriction must not look like an on-field floodgate")
+		}
+	}
+}
+
+func TestCardIRTrainMyMatInterruptionsAndFloodgates(t *testing.T) {
+	const clonedFloodgateAndQuickLua = `
+local s,id=GetID()
+function s.initial_effect(c)
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_FIELD)
+	e1:SetRange(LOCATION_MZONE)
+	e1:SetCode(EFFECT_CANNOT_ACTIVATE)
+	e1:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+	e1:SetTargetRange(0,1)
+	c:RegisterEffect(e1)
+	local e2=e1:Clone()
+	e2:SetTargetRange(1,1)
+	e2:SetCondition(s.btcon)
+	c:RegisterEffect(e2)
+	local e3=Effect.CreateEffect(c)
+	e3:SetCategory(CATEGORY_DESTROY)
+	e3:SetType(EFFECT_TYPE_QUICK_O)
+	e3:SetCode(EVENT_FREE_CHAIN)
+	e3:SetRange(LOCATION_MZONE)
+	c:RegisterEffect(e3)
+	local e4=e3:Clone()
+	e4:SetCategory(CATEGORY_NEGATE)
+	e4:SetRange(LOCATION_GRAVE)
+	c:RegisterEffect(e4)
+end
+function s.btcon(e)
+	return Duel.IsBattlePhase()
+end
+`
+	ir := ParseCardIRFromLua(920001, clonedFloodgateAndQuickLua)
+	if len(ir.Effects) != 4 {
+		t.Fatalf("expected 4 effects including :Clone(), got %d", len(ir.Effects))
+	}
+	if got := ir.FloodgateForce(LocMZone, false); got != 1.0 {
+		t.Fatalf("expected one-sided floodgate force 1.0, got %v", got)
+	}
+	if got := ir.FloodgateForce(LocMZone, true); got != 0 {
+		t.Fatalf("face-down monster must have 0 floodgate force, got %v", got)
+	}
+	if got := ir.InterruptForce(LocMZone, false, false, false); got != 0.5 {
+		t.Fatalf("expected MZone quick destroy force 0.5, got %v", got)
+	}
+	if got := ir.InterruptForce(LocGrave, false, false, false); got != 1.0 {
+		t.Fatalf("expected cloned GY quick negate force 1.0, got %v", got)
+	}
+
+	// Set Trap vs Trap in hand (without EFFECT_TRAP_ACT_IN_HAND).
+	trapPop := ParseCardIRFromLua(920002, sampleBackrowPopLua)
+	if got := trapPop.InterruptForce(LocHand, false, true, false); got != 0 {
+		t.Fatalf("normal trap without hand clause must have 0 hand interrupt force, got %v", got)
+	}
+	if got := trapPop.InterruptForce(LocSZone, true, true, false); got != 0.5 {
+		t.Fatalf("set disruptive trap must have 0.5 interrupt force, got %v", got)
+	}
+
+	// Handtrap wasted on field vs self-summoning handtrap.
+	oppNeg := ParseCardIRFromLua(920003, sampleOppOnlyNegateLua)
+	if !oppNeg.IsWastedOnField(true) {
+		t.Fatal("expected hand-only negate monster to report IsWastedOnField=true")
+	}
+	const selfSummonHTLua = `
+local s,id=GetID()
+function s.initial_effect(c)
+	local e1=Effect.CreateEffect(c)
+	e1:SetCategory(CATEGORY_SPECIAL_SUMMON+CATEGORY_DESTROY)
+	e1:SetType(EFFECT_TYPE_QUICK_O)
+	e1:SetCode(EVENT_FREE_CHAIN)
+	e1:SetRange(LOCATION_HAND)
+	c:RegisterEffect(e1)
+end
+`
+	selfSp := ParseCardIRFromLua(920004, selfSummonHTLua)
+	if !selfSp.IsHandtrap || selfSp.IsWastedOnField(true) {
+		t.Fatalf("self-summoning handtrap must not report IsWastedOnField, ht=%v wasted=%v", selfSp.IsHandtrap, selfSp.IsWastedOnField(true))
 	}
 }

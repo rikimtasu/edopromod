@@ -30,11 +30,12 @@ var (
 	botDeckCache   = map[string]cachedBotDeck{}
 )
 
-// ClearBotDeckCache evicts cached auto-built bot decks (e.g. after an EDOPBot sidecar update).
+// ClearBotDeckCache evicts cached auto-built bot decks and in-memory learned combo state (e.g. after an EDOPBot sidecar update).
 func ClearBotDeckCache() {
 	botDeckCacheMu.Lock()
 	botDeckCache = map[string]cachedBotDeck{}
 	botDeckCacheMu.Unlock()
+	ClearLearnedComboCache()
 }
 
 func botDeckCacheKey(archetype, format string, core CoreKind, list *data.Banlist, casual bool) string {
@@ -167,6 +168,7 @@ type Session struct {
 }
 
 type handTestSnapshot struct {
+	seed        [32]byte
 	coreKind    CoreKind
 	db          *data.CardDB
 	flags       uint64
@@ -637,6 +639,7 @@ func StartLocalSoloWithOptions(
 			DB:             db,
 			Runner:         runner,
 			PlayerName:     opts.PlayerName,
+			BotDeck:        botDeck,
 			BotDeckPath:    botDeckPath,
 			BotArchetype:   botArch,
 			LflistsDir:     listDir,
@@ -693,6 +696,7 @@ func StartLocalSoloWithOptions(
 			DB:             db,
 			Runner:         runner,
 			PlayerName:     botDisplayName,
+			BotDeck:        playerDeck,
 			BotDeckPath:    pDeckPath,
 			Format:         "none",
 			StartLP:        opts.StartLP,
@@ -876,6 +880,7 @@ func StartLocalSoloWithOptions(
 			DB:             db,
 			Runner:         runner,
 			PlayerName:     opts.PlayerName,
+			BotDeck:        botDeck,
 			BotDeckPath:    asyncDeckPath,
 			Format:         "none",
 			StartLP:        opts.StartLP,
@@ -974,28 +979,18 @@ func StartHandTestWithPracticeOptions(
 	if startHand <= 0 || startHand > 15 {
 		startHand = 5
 	}
-	st := NewDuelState(db, "Test Hand · "+deck.Name, opts.PlayerName, "Training Dummy", startLP)
-	st.SetScriptRoot(root)
-	st.DuelFlags = flags
-	st.PeekOpponentHand = opts.PeekOpponentHand
-	st.TakeOverOpponent = opts.TakeOverOpponent
-	nd, err := NewLocalDuelEngine(coreKind, root, db, flags, uint32(startLP), uint32(startHand), 1, func(msg string) {
-		st.AddLog("[core] " + msg)
-	})
+	init := &handTestSnapshot{
+		coreKind: coreKind, db: db, flags: flags, startLP: startLP, startHand: startHand,
+		playerName: opts.PlayerName, deckName: deck.Name,
+		deal0: PrepareDeckWithStartingHand(deck, opts.PlayerStartingHand, !opts.NoShuffle),
+		deal1: PrepareDeckWithStartingHandForce(oppDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand),
+	}
+	init.baseDeal1 = init.deal1.Clone()
+	init.randomizeSeed()
+	st, nd, err := init.start(root, opts.PeekOpponentHand, opts.TakeOverOpponent)
 	if err != nil {
 		return nil, err
 	}
-	st.CompatMode = nd.CompatMode()
-	st.LocalPlayer = 0
-	st.DeckCount[0] = len(deck.Main)
-	st.ExtraCount[0] = len(deck.Extra)
-	st.DeckCount[1] = len(oppDeck.Main)
-	st.ExtraCount[1] = len(oppDeck.Extra)
-	deal0 := PrepareDeckWithStartingHand(deck, opts.PlayerStartingHand, !opts.NoShuffle)
-	deal1 := PrepareDeckWithStartingHandForce(oppDeck, opts.OpponentStartingHand, !opts.NoShuffle, opts.InjectOpponentHand)
-	nd.AddDeck(0, deal0)
-	nd.AddDeck(1, deal1)
-	nd.Start()
 
 	sess := &Session{
 		Root:       root,
@@ -1007,18 +1002,7 @@ func StartHandTestWithPracticeOptions(
 		onChange:   onChange,
 		ChainMode:  "auto",
 		ActiveDeck: deck.Clone(),
-		handTestInit: &handTestSnapshot{
-			coreKind:   coreKind,
-			db:         db,
-			flags:      flags,
-			startLP:    startLP,
-			startHand:  startHand,
-			playerName: opts.PlayerName,
-			deckName:   deck.Name,
-			deal0:      deal0.Clone(),
-			deal1:      deal1.Clone(),
-			baseDeal1:  deal1.Clone(),
-		},
+		handTestInit: init,
 	}
 	st.AddLog(fmt.Sprintf("Test Hand · %s (%d cards)", deck.Name, startHand))
 	if !opts.NoShuffle {
@@ -4676,6 +4660,13 @@ func (s *Session) pumpLocal() {
 					s.botBattleOverrides++
 				}
 				resp = reviewed
+				if fromSidecar && s.State.ActivePrompt.Kind == PromptSelectCard {
+					resp = reviewBotInterruptTarget(s.State, resp)
+				} else if fromSidecar && s.State.ActivePrompt.Kind == PromptSelectChain {
+					resp = reviewBotChain(s.State, resp)
+				} else if fromSidecar && s.State.ActivePrompt.Kind == PromptIdleCmd {
+					resp = reviewBotIdle(s.State, resp)
+				}
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.
@@ -4841,6 +4832,7 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 		// before burning reactive traps/handtraps or summon-locking board breakers like TY-PHON.
 		hasProactivePlay := false
 		hasOwnStarterOrSummon := false
+		useStarterBeforeLink := false
 		for _, a := range pr.Actions {
 			var c *data.Card
 			if st.DB != nil {
@@ -4857,8 +4849,11 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 					hasProactivePlay = true
 				}
 			case 5: // Activate
-				if isLingeringDrawHandtrapCode(a.Code) || isKeepInHandHandtrap(a.Code) || a.Code == 10045474 || a.Code == 27204311 {
+				if isLingeringDrawHandtrapCode(a.Code) || isKeepInHandHandtrap(a.Code) || a.Code == 10045474 || a.Code == 27204311 || a.Code == cardCalledBy {
 					continue
+				}
+				if !isRush && myMonsterCount == 1 && botHasUnusedStarter(st, me, a) {
+					useStarterBeforeLink = true
 				}
 				hasProactivePlay = true
 				if c == nil || !c.IsTrap() {
@@ -4882,6 +4877,9 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 			score := atk
 			switch a.Category {
 			case 1: // SpSummon
+				if useStarterBeforeLink && a.Loc == LocExtra && card != nil && card.IsLink() && card.Level() == 1 {
+					continue
+				}
 				// Avoid blindly linking a stronger sole monster into a low-ATK Link-1 (e.g. Link Decoder)
 				// when it is a strict board downgrade with no search/extender text.
 				if a.Loc == LocExtra && atk <= 500 && myMonsterCount == 1 && maxMyATK >= atk+1000 && !botCardHasSummonValue(st, a.Code) {
@@ -4916,7 +4914,7 @@ func computeBotResponse(st *DuelState, loopStep int) []byte {
 			case 5: // Activate
 				// Never burn opponent-turn draw handtraps (Maxx "C", Mulcharmies) or reactive-only
 				// handtraps (Effect Veiler, Ghost Ogre, Nibiru) as idle Main Phase actions on our own turn.
-				if isLingeringDrawHandtrapCode(a.Code) || isKeepInHandHandtrap(a.Code) || a.Code == 27204311 {
+				if isLingeringDrawHandtrapCode(a.Code) || isKeepInHandHandtrap(a.Code) || a.Code == 27204311 || a.Code == cardCalledBy {
 					continue
 				}
 				// Don't waste Infinite Impermanence on our own Main Phase with no board/follow-up
@@ -5743,14 +5741,7 @@ func isKeepInHandHandtrap(code uint32) bool {
 }
 
 func isLingeringDrawHandtrapCode(code uint32) bool {
-	switch code {
-	case 23434538, // Maxx "C"
-		42141493, // Mulcharmy Fuwalos
-		84192580, // Mulcharmy Purulia
-		87126721: // Mulcharmy Meowls
-		return true
-	}
-	return false
+	return botDrawCoverage(code) != 0
 }
 
 func promptHasPriorityHandtrap(pr Prompt) bool {
@@ -5772,17 +5763,13 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	opp := 1 - (me & 0x1)
 	isOppTurn := st.TurnPlayer == opp
 	topIsOpp := false
-	topLoc := uint32(0)
-	topSeq := 0
 	topNegated := false
 	topMentionsSS := false
 	if n := len(st.ChainStack); n > 0 {
 		top := st.ChainStack[n-1]
 		if top.Con == opp {
 			topIsOpp = true
-			topLoc = top.Loc
-			topSeq = top.Seq
-			topNegated = top.Negated
+			topNegated = top.Negated || top.Solved || top.Solving
 			if st.DB != nil {
 				if c := st.DB.Cards[top.Code]; c != nil {
 					low := strings.ToLower(c.DescEN)
@@ -5796,19 +5783,40 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 	}
 
 	alreadyChained := func(code uint32) bool {
-		for _, cl := range st.ChainStack {
-			if cl.Con == me && cl.Code == code {
-				return true
+		return botAlreadyChained(st, me, code)
+	}
+
+	// Ash and similar responses must chain directly to the effect they stop.
+	interrupt := -1
+	if topIsOpp && !topNegated {
+		top := st.ChainStack[len(st.ChainStack)-1]
+		i, rank := bestBotInterrupt(st, pr, top)
+		if i >= 0 {
+			if pr.Cards[i].Code == CardAshBlossom {
+				if alt := botSaveAshForSearch(st, pr, top); alt >= 0 {
+					return alt
+				}
+			}
+			threat := botChainThreat(st, me, top)
+			if rank == directChainNegate || threat == priorityEffect && rank >= broadNegate {
+				return i
+			}
+			if threat != minorEffect {
+				interrupt = i
 			}
 		}
-		return false
+	}
+
+	if i := predictedBotInterrupt(st, pr, me, -1); i >= 0 {
+		return i
 	}
 
 	// 1. Lingering draw handtraps (Maxx "C", Mulcharmy Fuwalos/Purulia/Meowls):
 	// fire immediately in response to opponent's Special Summon effect, or proactively
 	// during opponent's Standby Phase / Main Phase 1 (never End Phase or own empty chain).
 	for i, ch := range pr.Cards {
-		if !isLingeringDrawHandtrapCode(ch.Code) || alreadyChained(ch.Code) {
+		if !isLingeringDrawHandtrapCode(ch.Code) || alreadyChained(ch.Code) || ch.ClientMode != 0 ||
+			(st.DeckCount[me] > 0 && st.DeckCount[me] <= 18) {
 			continue
 		}
 		if topIsOpp && (topMentionsSS || (isOppTurn && st.Phase != PhaseEnd)) {
@@ -5819,51 +5827,8 @@ func pickSmartChainIndex(st *DuelState, pr Prompt) int {
 		}
 	}
 
-	// 2. Reactive negates & disruptions when opponent has a live (non-negated) chain link on the stack.
-	if topIsOpp && !topNegated {
-		topFieldDisabled := false
-		if topLoc == LocMZone {
-			if fc := st.getCard(opp, LocMZone, topSeq); fc != nil && fc.Disabled {
-				topFieldDisabled = true
-			}
-		}
-		for i, ch := range pr.Cards {
-			switch ch.Code {
-			case 10045474, // Infinite Impermanence
-				97268402: // Effect Veiler
-				// On-field monster negates only stop an active (non-disabled) opponent monster on the field.
-				if topLoc == LocMZone && !topFieldDisabled && !alreadyChained(ch.Code) {
-					return i
-				}
-			case 24224830: // Called by the Grave
-				// Prioritize banishing opponent's handtrap/GY monster activations.
-				if (topLoc == LocGrave || topLoc == LocHand) && !alreadyChained(ch.Code) {
-					return i
-				}
-			case 14558127, // Ash Blossom & Joyous Spring
-				94145021, // Droll & Lock Bird
-				59438930, // Ghost Ogre & Snow Rabbit
-				73642296, // Ghost Belle & Haunted Mansion
-				65681983, // Crossout Designator
-				40366667, // Dominus Impulse
-				97045737, // Dominus Purge
-				41420027, // Solemn Judgment
-				40605147, // Solemn Strike
-				29301450: // S:P Little Knight (dodge/disrupt)
-				if !alreadyChained(ch.Code) {
-					return i
-				}
-			}
-		}
-		// Generic archetype endboard negates & quick disruptions (Baronne, Savage, Apollousa, archetype traps/quick-plays).
-		for i, ch := range pr.Cards {
-			if alreadyChained(ch.Code) || ch.Code == 10045474 || ch.Code == 97268402 || ch.Code == 24224830 {
-				continue
-			}
-			if botCardIsReactiveDisruption(st, ch) {
-				return i
-			}
-		}
+	if interrupt >= 0 {
+		return interrupt
 	}
 
 	// 3. Proactive turn-wide floodgates / board wipes on opponent's turn (Dimension Shifter, Nibiru).
@@ -5925,13 +5890,13 @@ func classifyBotSelectHint(pr Prompt) botSelectIntent {
 	case 549:
 		// Attack target: prefer weakest defeatable monster rather than highest-ATK boss.
 		return selectIntentAttackTarget
-	case 502, 503, 504, 505, 507, 520, 530, 551, 574, 575, 579:
+	case 502, 503, 504, 505, 507, 520, 530, 551, 573, 574, 575, 579:
 		// Destroy, Banish, Send to GY, Return to Hand/Deck, Change Control, Opponent Card, Target, Negate
 		return selectIntentNegative
 	case 500, 501, 511, 512, 513, 519, 531, 532, 533:
 		// Tribute, Discard, Fusion/Synchro/Xyz/Link Material, Detach
 		return selectIntentCost
-	case 506, 508, 509, 510, 518, 527, 529, 534, 573:
+	case 506, 508, 509, 510, 518, 527, 529, 534:
 		// Add to Hand, Normal/Special Summon, Set/Place, Equip, Own Card, Keep on Field
 		return selectIntentPositive
 	default:
@@ -6087,6 +6052,11 @@ func scoreBotCardChoice(st *DuelState, pr Prompt, ch CardChoice) int {
 func selectBotCardIndices(st *DuelState, pr Prompt, n int) []int {
 	if n <= 0 || len(pr.Cards) == 0 {
 		return nil
+	}
+	if n == 1 {
+		if index, ok := botInterruptTarget(st, pr); ok {
+			return []int{index}
+		}
 	}
 	if n >= len(pr.Cards) {
 		idxs := make([]int, len(pr.Cards))

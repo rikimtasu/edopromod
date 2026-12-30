@@ -241,12 +241,35 @@ func (a *App) renderSoloBotOptions() {
 								if botTitle == "" {
 									botTitle = "Meta Rival"
 								}
+								if rivalPath, isLocal := a.resolveMetaRival(botTitle); isLocal && rivalPath != "" {
+									if bDeck, err := data.LoadDeck(rivalPath); err == nil && bDeck != nil {
+										bAce = pickDeckShowcaseCard(bDeck, db, 0)
+										if (bSub == "EDOPBot" || bSub == "CPU vs CPU (EDOPBot)") && !strings.EqualFold(a.SoloFormat.Get(), "rush") {
+											coreDB := a.GetDBForProfile(a.soloCoreKind().DBProfile())
+											if coreDB == nil {
+												coreDB = db
+											}
+											duel.PrewarmDeckCombosAsync(a.Root, a.soloCoreKind(), coreDB, bDeck)
+										}
+									}
+								}
 							} else if botMode == "Random" {
 								botTitle = "Random Opponent"
 							} else if botPath, _ := a.soloOpponent(); botPath != "" {
 								if bDeck, err := data.LoadDeck(botPath); err == nil && bDeck != nil {
 									bAce = pickDeckShowcaseCard(bDeck, db, 0)
 									bSub = fmt.Sprintf("%dM · %dE", len(bDeck.Main), len(bDeck.Extra))
+									eng := a.SoloBotEngine.Get()
+									if (eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)") && !strings.EqualFold(a.SoloFormat.Get(), "rush") {
+										coreDB := a.GetDBForProfile(a.soloCoreKind().DBProfile())
+										if coreDB == nil {
+											coreDB = db
+										}
+										duel.PrewarmDeckCombosAsync(a.Root, a.soloCoreKind(), coreDB, bDeck)
+										if eng == "CPU vs CPU (EDOPBot)" && pDeck != nil {
+											duel.PrewarmDeckCombosAsync(a.Root, a.soloCoreKind(), coreDB, pDeck)
+										}
+									}
 								}
 							}
 							fmtTag := strings.ToUpper(strings.TrimSpace(a.SoloFormat.Get()))

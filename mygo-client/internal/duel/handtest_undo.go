@@ -1,8 +1,10 @@
 package duel
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"slices"
 )
 
 func (s *Session) recordHandTestAutoLocked(resp []byte) {
@@ -91,24 +93,70 @@ func (s *Session) HandTestInjectedCount() int {
 	return len(s.handTestInit.injectedOpp)
 }
 
-// replayHandTestLocked deterministically rebuilds the local Hand Test engine from s.handTestInit
-// and fast-forwards through targetSteps. Caller must hold s.mu; this method unlocks s.mu before returning.
-func (s *Session) replayHandTestLocked(targetSteps []handTestStep, peekOpp, takeOverOpp bool, logMsg string) (bool, error) {
-	init := s.handTestInit
-	prevOnAudio := s.State.OnAudio
-	prevOnVisual := s.State.OnVisual
+func (init *handTestSnapshot) randomizeSeed() { rand.Read(init.seed[:]) }
 
+func (s *Session) HandTestOpening() []uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handTestInit == nil {
+		return nil
+	}
+	return s.handTestInit.opening()
+}
+
+func (init *handTestSnapshot) opening() []uint32 {
+	return slices.Clone(init.deal0.Main[:min(init.startHand, len(init.deal0.Main))])
+}
+
+// Rewinding or switching branches also replaces the packet history used by
+// Save Combo. Keep the new history private until replay has succeeded.
+type handTestRecording struct {
+	DuelEngine
+	packets []RawPacket
+}
+
+func (r *handTestRecording) PopMessages() []RawPacket {
+	pkts := r.DuelEngine.PopMessages()
+	for _, pkt := range pkts {
+		r.packets = append(r.packets, RawPacket{Type: pkt.Type, Data: slices.Clone(pkt.Data)})
+	}
+	return pkts
+}
+
+// Deck order alone cannot reproduce dice, coin tosses or random selections.
+func (init *handTestSnapshot) start(root string, peekOpp, takeOverOpp bool) (*DuelState, DuelEngine, error) {
 	st := NewDuelState(init.db, "Test Hand · "+init.deckName, init.playerName, "Training Dummy", init.startLP)
-	st.SetScriptRoot(s.Root)
+	st.SetScriptRoot(root)
 	st.DuelFlags = init.flags
 	st.PeekOpponentHand = peekOpp
 	st.TakeOverOpponent = takeOverOpp
-	nd, err := NewLocalDuelEngine(init.coreKind, s.Root, init.db, init.flags, uint32(init.startLP), uint32(init.startHand), 1, func(msg string) {
-		st.AddLog("[core] " + msg)
-	})
+	log := func(msg string) { st.AddLog("[core] " + msg) }
+	lp, hand := uint32(init.startLP), uint32(init.startHand)
+	var nd DuelEngine
+	var err error
+	if NormalizeCoreKind(init.coreKind) == CoreYGOPro {
+		core, loadErr := LoadYGOProCore(root)
+		if loadErr != nil {
+			return nil, nil, loadErr
+		}
+		var seed [ygoSeedCount]uint32
+		for i := range seed {
+			seed[i] = binary.LittleEndian.Uint32(init.seed[4*i:])
+		}
+		nd, err = core.NewDuelWithSeeds(root, init.db, seed, ygoDuelOptionsFromFlags(init.flags), lp, hand, 1, log)
+	} else {
+		core, loadErr := LoadOCGCore(root)
+		if loadErr != nil {
+			return nil, nil, loadErr
+		}
+		var seed [4]uint64
+		for i := range seed {
+			seed[i] = binary.LittleEndian.Uint64(init.seed[8*i:])
+		}
+		nd, err = core.NewDuelWithSeed(root, init.db, seed, init.flags, lp, hand, 1, log)
+	}
 	if err != nil {
-		s.mu.Unlock()
-		return false, err
+		return nil, nil, err
 	}
 	st.CompatMode = nd.CompatMode()
 	st.LocalPlayer = 0
@@ -119,11 +167,21 @@ func (s *Session) replayHandTestLocked(targetSteps []handTestStep, peekOpp, take
 	nd.AddDeck(0, init.deal0.Clone())
 	nd.AddDeck(1, init.deal1.Clone())
 	nd.Start()
+	return st, nd, nil
+}
 
+// replayHandTestLocked fast-forwards through targetSteps. Caller must hold s.mu; this method unlocks it.
+func (s *Session) replayHandTestLocked(targetSteps []handTestStep, peekOpp, takeOverOpp bool, logMsg string) (bool, error) {
+	st, nd, err := s.handTestInit.start(s.Root, peekOpp, takeOverOpp)
+	if err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
 	stepIdx := 0
+	recording := &handTestRecording{DuelEngine: nd}
 	for guard := 0; guard < 1200; guard++ {
 		status := nd.Process()
-		pkts := nd.PopMessages()
+		pkts := recording.PopMessages()
 		pendingPrompt := false
 		sawRetry := false
 		for _, pkt := range pkts {
@@ -155,16 +213,22 @@ func (s *Session) replayHandTestLocked(targetSteps []handTestStep, peekOpp, take
 		}
 	}
 	nd.SyncFromCore(st)
-	st.OnAudio = prevOnAudio
-	st.OnVisual = prevOnVisual
+	s.installHandTestLocked(st, recording, targetSteps[:stepIdx], logMsg)
+	return true, nil
+}
+
+func (s *Session) installHandTestLocked(st *DuelState, recording *handTestRecording, steps []handTestStep, logMsg string) {
+	st.OnAudio = s.State.OnAudio
+	st.OnVisual = s.State.OnVisual
 	if logMsg != "" {
 		st.AddLog(logMsg)
 	}
 
 	oldNative := s.native
-	s.native = nd
+	s.native = recording.DuelEngine
+	s.Recorded = recording.packets
 	s.State = st
-	s.handTestHistory = append([]handTestStep(nil), targetSteps[:stepIdx]...)
+	s.handTestHistory = append([]handTestStep(nil), steps...)
 	cb := s.onChange
 	s.mu.Unlock()
 
@@ -174,7 +238,6 @@ func (s *Session) replayHandTestLocked(targetSteps []handTestStep, peekOpp, take
 	if cb != nil {
 		cb()
 	}
-	return true, nil
 }
 
 // UndoLastAction rewinds a Hand Test session by exactly one user decision by deterministically
