@@ -457,6 +457,9 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 									cnt = d.CountCopies(a.GetDB(), cardID)
 								}
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
+									if cnt > 0 {
+										ui.Text(fmt.Sprintf("×%d", cnt)).Style(s.Font(theme.UIFontMono), s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccentBright))
+									}
 									ui.Button(addLbl).Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
 										a.addCardToDeck(cardID, false)
 									})
@@ -464,7 +467,7 @@ func (a *App) renderUpgradedCardInspector(fullWidth bool) {
 										a.addCardToDeck(cardID, true)
 									})
 									if cnt > 0 {
-										ui.Button(fmt.Sprintf("- Remove (×%d)", cnt)).Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
+										ui.Button(a.T("deck.remove_one")).Style(s.Grow(1), s.Padding(3, 6), s.FontSize(theme.TypeXS)).OnClick(func() {
 											a.removeOneCopyFromDeck(cardID)
 										})
 									}

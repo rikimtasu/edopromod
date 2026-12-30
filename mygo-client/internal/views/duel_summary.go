@@ -11,6 +11,79 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// A Solo match keeps the same opponent, even when game one used a random
+// rival. Retry Same Hand and Play Again remain independent practice actions.
+func (dc *DuelController) nextSoloGame(st *duel.DuelState) (DuelLaunchConfig, int, bool) {
+	next := dc.LastConfig
+	if dc.Session == nil || dc.Session.Mode != "solo" || st == nil || st.Winner < 0 || st.Winner > 2 || next.TowerFloor > 0 || (next.InjectOpponentHand && len(next.OpponentStartingHand) != 0) || next.DualControl || next.PassOnlyWall {
+		return next, 0, false
+	}
+	if st.Winner < 2 {
+		next.SoloWins[st.Winner]++
+	}
+	if next.SoloWins[0] >= 2 || next.SoloWins[1] >= 2 {
+		return next, 0, false
+	}
+	player, bot, order, _, ok := dc.Session.SoloDealtDeal()
+	if !ok {
+		return next, 0, false
+	}
+	if next.soloMatchStart == nil {
+		base := dc.LastConfig
+		next.soloMatchStart = &base
+	}
+	if st.Winner == 0 {
+		order = "second"
+	} else if st.Winner == 1 {
+		order = "first"
+	}
+	next.GoFirstMode = order
+	next.PlayerDeck = player
+	next.BotMode, next.BotArchetype, next.BotDeckPath = "deck", "", ""
+	next.PlayerStartingHand, next.OpponentStartingHand = nil, nil
+	next.RandomOpponent, next.NoShuffle, next.CasualAI, next.InjectOpponentHand = false, false, false, false
+	var swaps int
+	next.BotDeck, swaps = st.SideForNextGame(bot, 1, order == "second")
+	if next.CPUvsCPU {
+		p, n := st.SideForNextGame(player, 0, order == "first")
+		next.PlayerDeck, swaps = p, swaps+n
+	}
+	return next, swaps, true
+}
+
+func (dc *DuelController) renderCPUReview(st *duel.DuelState) {
+	sess := dc.Session
+	if sess == nil || st == nil || (sess.Mode != "solo" && sess.Mode != "replay") {
+		return
+	}
+	if sess.Mode == "solo" && dc.LastConfig.BotExplain {
+		tel := sess.BotTelemetry()
+		ui.Text(dc.App.Tf("solo.cpu_stats", tel.SidecarResponses, tel.FallbackResponses, tel.TacticalOverrides+tel.BattleReviewOverrides)).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+	}
+	next, swaps, canContinue := dc.nextSoloGame(st)
+	if !st.CanLearnOpening() && !canContinue && dc.LastConfig.SoloWins == [2]int{} {
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Wrap(true), s.Gap(theme.Sp2)).Children(func() {
+		if canContinue || dc.LastConfig.SoloWins != [2]int{} {
+			ui.Text(fmt.Sprintf("BO3 · %d – %d", next.SoloWins[0], next.SoloWins[1])).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccent))
+			if canContinue {
+				ui.Button(dc.App.Tf("solo.cpu_next", swaps)).OnClick(func() { dc.Start(next) })
+			}
+		}
+		if st.CanLearnOpening() {
+			ui.Button(dc.App.T("solo.learn_opening")).OnClick(func() {
+				n, err := st.LearnOpening(dc.App.Root)
+				if err != nil {
+					dc.App.ShowToast(err.Error())
+					return
+				}
+				dc.App.ShowToast(dc.App.Tf("solo.learned_opening", n))
+			})
+		}
+	})
+}
+
 func (dc *DuelController) renderPostDuelSummary(st *duel.DuelState) {
 	if st == nil {
 		return

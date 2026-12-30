@@ -1744,6 +1744,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.Phase = PhaseDraw
 		s.TurnSummons = [2]int{}
 		s.botReads.revealed = [2]uint32{}
+		s.botReads.turn = [2]botTurn{}
 		s.activeAttackValid = false
 		s.DamageSubStep = DamageSubNone
 		s.pendingMaterials = nil
@@ -2133,8 +2134,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		if con == 1 && code != 0 {
 			s.recordOpponentSeen(code, 1)
 		}
-		if con >= 0 && con <= 1 {
+		if con >= 0 && con <= 1 && msgType != MsgFlipSummoning {
 			s.TurnSummons[con]++
+			s.botReads.game[con].peakSummons = max(s.botReads.game[con].peakSummons, s.TurnSummons[con])
 		}
 		name := s.cardName(code)
 		var cardType uint32
@@ -2222,6 +2224,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 				s.UsedThisTurn = make(map[uint32]int)
 			}
 			s.UsedThisTurn[code]++
+			s.botReads.turn[con].activate(code)
 		}
 		name := s.cardName(code)
 		linkNo := len(s.ChainStack) + 1
@@ -2269,9 +2272,15 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		for i := range s.ChainStack {
 			if s.ChainStack[i].LinkNo == cl {
 				s.botReads.finish(s.ChainStack[i])
+				if link := s.ChainStack[i]; link.Solving && !link.Negated && link.Code != 0 {
+					s.observeBotResolution(link)
+				}
 				s.ChainStack[i].Solving = false
 				s.ChainStack[i].Solved = true
 				if !s.ChainStack[i].Negated && s.ChainStack[i].Code != 0 {
+					if s.ChainStack[i].Code == CardMaxxC && s.ChainStack[i].Loc == LocHand {
+						s.botReads.turn[s.ChainStack[i].Con].maxxC = true
+					}
 					s.recordTurnLocks(s.ChainStack[i].Con, s.ChainStack[i].Code)
 					// Track active Infinite Impermanence (10045474 / 10045475) column only when resolved after being Set on the field.
 					if IsImpermanenceCode(s.ChainStack[i].Code) && s.ChainStack[i].Loc == LocSZone && s.ChainStack[i].Seq >= 0 && s.ChainStack[i].Seq < 5 && s.ChainStack[i].FromSet {
@@ -2289,6 +2298,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		for i := range s.ChainStack {
 			if s.ChainStack[i].LinkNo == cl {
 				s.ChainStack[i].Negated = true
+				s.botReads.turn[s.ChainStack[i].Con].negated = s.ChainStack[i].Code
 				clCode = s.ChainStack[i].Code
 				clPlayer = s.ChainStack[i].Con
 				negatedName = s.ChainStack[i].Name
@@ -2823,6 +2833,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		att := r.readLoc(compat)
 		def := r.readLoc(compat)
 		pAtt := s.mapPlayer(att.con)
+		if uint32(att.loc) == LocMZone && int(att.seq) < len(s.botReads.turn[pAtt].attacked) {
+			s.botReads.turn[pAtt].attacked[att.seq] = true
+		}
 		attCard := s.getCard(pAtt, uint32(att.loc), int(att.seq))
 		attName := "Monster"
 		var attCode uint32

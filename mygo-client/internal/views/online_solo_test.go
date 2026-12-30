@@ -179,6 +179,44 @@ func TestHostDefaultsToLocalJanuaryMatch(t *testing.T) {
 	}
 }
 
+func TestSoloMatchUsesActualDealAndStopsAtTwoWins(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !duel.HasYGOProCore(root) {
+		t.Skip("local Fluorohydride core unavailable")
+	}
+	db, err := data.LoadCardDBWithProfile(root, "en", duel.CoreYGOPro.DBProfile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	player := &data.Deck{Main: []uint32{33396948, 8124921, 44519536, 70903634, 7902349}}
+	bot := &data.Deck{Main: []uint32{duel.CardNibiru}, Side: []uint32{12580477}}
+	for len(player.Main) < 40 {
+		player.Main = append(player.Main, 89631139)
+	}
+	for len(bot.Main) < 40 {
+		bot.Main = append(bot.Main, 89631139)
+	}
+	sess, err := duel.StartLocalSoloWithOptions(root, db, nil, duel.SoloOptions{
+		PlayerDeck: player, BotDeck: bot, BotEngine: "builtin", Core: duel.CoreYGOPro, GoFirstMode: "first", NoShuffle: true, DisableAutoSave: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	dc := &DuelController{Session: sess, LastConfig: DuelLaunchConfig{Mode: "solo", RandomOpponent: true, BotArchetype: "random"}}
+	next, _, ok := dc.nextSoloGame(sess.State)
+	if !ok || next.SoloWins != [2]int{1, 0} || next.GoFirstMode != "second" || next.BotDeck.Main[0] != duel.CardNibiru || next.RandomOpponent || next.BotArchetype != "" {
+		t.Fatalf("incorrect game two: %+v", next)
+	}
+	dc.LastConfig = next
+	if done, _, ok := dc.nextSoloGame(sess.State); ok || done.SoloWins != [2]int{2, 0} {
+		t.Fatal("match continued after two wins")
+	}
+}
+
 func TestSoloBanlistBlocksEitherDeck(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(data.DeckDir(root), 0755); err != nil {
@@ -206,9 +244,15 @@ func TestSoloBanlistBlocksEitherDeck(t *testing.T) {
 		}
 	}
 	a.SoloPlayerDeck.Set("valid")
+	a.SoloBotDifficulty.Set("Tournament (3200ms)")
+	a.SoloBotStyle.Set("Control")
+	a.SoloBotExplain.Set(true)
 	a.startSoloDuel()
 	if launched == nil || launched.Banlist != list {
 		t.Fatal("legal decks did not launch with selected list")
+	}
+	if launched.BotThinkMs != 3200 || launched.BotStyle != "Control" || !launched.BotExplain {
+		t.Fatal("Solo did not forward CPU settings")
 	}
 	launched = nil
 	a.SoloBanlist.Set(soloUnlimited)

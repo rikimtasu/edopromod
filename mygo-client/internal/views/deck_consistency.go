@@ -52,7 +52,11 @@ func (a *App) pushDeckUndo() {
 	if d == nil {
 		return
 	}
-	a.deckUndoStack = append(a.deckUndoStack, snapshotDeck(d))
+	a.recordDeckUndo(snapshotDeck(d))
+}
+
+func (a *App) recordDeckUndo(before deckSnapshot) {
+	a.deckUndoStack = append(a.deckUndoStack, before)
 	if len(a.deckUndoStack) > maxDeckUndoHistory {
 		a.deckUndoStack = a.deckUndoStack[len(a.deckUndoStack)-maxDeckUndoHistory:]
 	}

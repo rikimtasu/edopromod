@@ -57,7 +57,11 @@ type DuelLaunchConfig struct {
 	BotArchetype         string
 	RandomOpponent       bool   // Solo: roll a random opponent deck/rival on each start & Play Again
 	BotEngine            string // "edopbot" or "builtin"
-	BotThinkMs           int    // 100, 400, 1200
+	BotThinkMs           int
+	BotStyle             string
+	BotExplain           bool
+	SoloWins             [2]int
+	soloMatchStart       *DuelLaunchConfig // restore original lists and practice options on Play Again
 	Format               string
 	Banlist              *data.Banlist
 	StartLP              int
@@ -342,7 +346,9 @@ type App struct {
 	SoloBanlist         *ui.Signal[string]
 	SoloPlayerDeck      *ui.Signal[string]
 	SoloBotEngine       *ui.Signal[string] // "EDOPBot" or "Built-in AI"
-	SoloBotDifficulty   *ui.Signal[string] // "Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)"
+	SoloBotDifficulty   *ui.Signal[string]
+	SoloBotStyle        *ui.Signal[string]
+	SoloBotExplain      *ui.Signal[bool]
 	SoloBotMode         *ui.Signal[string]
 	SoloBotDeck         *ui.Signal[string]
 	SoloBotArchetype    *ui.Signal[string]
@@ -894,6 +900,8 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloPlayerDeck:      ui.NewSignal(defaultDeck),
 		SoloBotEngine:       ui.NewSignal(defaultSoloBotEngine(root)),
 		SoloBotDifficulty:   ui.NewSignal("Standard (400ms)"),
+		SoloBotStyle:        ui.NewSignal("Adaptive"),
+		SoloBotExplain:      ui.NewSignal(false),
 		SoloBotMode:         ui.NewSignal("Deck File"),
 		SoloBotDeck:         ui.NewSignal(botDeck),
 		SoloBotArchetype:    ui.NewSignal("Blue-Eyes"),

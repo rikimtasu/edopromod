@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -106,6 +107,7 @@ func TestComputeLatencySummaryAndSessionTelemetry(t *testing.T) {
 
 // SoloBenchDuelResult records one live Solo duel executed through EDOProMod's full BotBridge + battle-guard stack.
 type SoloBenchDuelResult struct {
+	DealSeed      uint64           `json:"deal_seed"`
 	Archetype     string           `json:"archetype"`
 	Mode          string           `json:"mode"`
 	Round         int              `json:"round"`
@@ -173,6 +175,13 @@ func WilsonInterval95(wins, total int) (lowPct, highPct float64) {
 	return math.Round(low*10) / 10, math.Round(high*10) / 10
 }
 
+func benchDeal(deck *data.Deck, seed, seat uint64) *data.Deck {
+	d := deck.Clone()
+	rng := rand.New(rand.NewPCG(seed, seat))
+	rng.Shuffle(len(d.Main), func(i, j int) { d.Main[i], d.Main[j] = d.Main[j], d.Main[i] })
+	return d
+}
+
 // TestSoloBot400msBenchmark benchmarks EDOPBot at 400ms Standard Solo through EDOProMod's live BotBridge,
 // hidden-info masking, and battle tactical review. Opt-in via EDOPROMOD_BENCH_SOLO_400MS=1.
 func TestSoloBot400msBenchmark(t *testing.T) {
@@ -230,7 +239,18 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 			archetypes = append(archetypes, s)
 		}
 	}
+	deckPath := strings.TrimSpace(os.Getenv("EDOPROMOD_BENCH_DECK"))
+	if deckPath != "" {
+		archetypes = []string{strings.TrimSuffix(filepath.Base(deckPath), filepath.Ext(deckPath))}
+	}
 	traceRoot := strings.TrimSpace(os.Getenv("EDOPROMOD_BENCH_TRACE_DIR"))
+	seed := uint64(1)
+	if raw := os.Getenv("EDOPROMOD_BENCH_SEED"); raw != "" {
+		seed, err = strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	outPath := strings.TrimSpace(os.Getenv("EDOPROMOD_BENCH_OUT"))
 
 	botMeta, _, _ := data.LoadInstalledBotVersion(root)
@@ -253,7 +273,12 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		// Resolve one decklist per archetype up front so paired going-first / going-second seats
 		// play a true mirror on the exact same list.
 		var mirrorDeck *data.Deck
-		if strings.EqualFold(arch, "Blue-Eyes") {
+		if deckPath != "" {
+			mirrorDeck, err = data.LoadDeck(deckPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if strings.EqualFold(arch, "Blue-Eyes") {
 			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "Blue Eye.ydk")); err == nil && d != nil && len(d.Main) >= 40 {
 				mirrorDeck = d
 			}
@@ -275,15 +300,11 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 			}
 		}
 		if mirrorDeck == nil {
-			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "Blue Eye.ydk")); err == nil && d != nil && len(d.Main) >= 40 {
-				mirrorDeck = d
-			}
-		}
-		if mirrorDeck == nil {
 			t.Fatalf("could not load or auto-build mirror deck for %s", arch)
 		}
 
 		for r := 1; r <= rounds; r++ {
+			dealSeed := seed + uint64(r-1)
 			for _, goFirst := range []string{"first", "second"} {
 				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(arch, " ", "_"), r, goFirst)
 				t.Run(name, func(t *testing.T) {
@@ -295,8 +316,9 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					opts := SoloOptions{
 						Title:           "Solo400Bench · " + name,
 						PlayerName:      "BenchmarkP1",
-						PlayerDeck:      mirrorDeck.Clone(),
-						BotDeck:         mirrorDeck.Clone(),
+						PlayerDeck:      benchDeal(mirrorDeck, dealSeed, 0),
+						BotDeck:         benchDeal(mirrorDeck, dealSeed, 1),
+						NoShuffle:       true,
 						Core:            CoreYGOPro,
 						BotEngine:       "edopbot",
 						Format:          "ocg",
@@ -366,6 +388,7 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 
 					botWon := winner == 1
 					res := SoloBenchDuelResult{
+						DealSeed:      dealSeed,
 						Archetype:     arch,
 						Mode:          mode,
 						Round:         r,
@@ -401,10 +424,10 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					report.TotalTimeouts += tel.SidecarTimeouts
 					report.TotalOverride += tel.BattleReviewOverrides
 
-					t.Logf("[%s] winner=%d turns=%d lp=%v wall=%.1fs sidecar=%d p50=%.1fms p95=%.1fms max=%.1fms retries=%d timeouts=%d battleOverrides=%d",
+					t.Logf("[%s] winner=%d turns=%d lp=%v wall=%.1fs sidecar=%d p50=%.1fms p95=%.1fms max=%.1fms retries=%d timeouts=%d battleOverrides=%d tactics=%d fallback=%d seed=%d",
 						name, winner, turns, lp, wall, tel.SidecarResponses,
 						tel.Latency.P50Ms, tel.Latency.P95Ms, tel.Latency.MaxMs,
-						recRetries, tel.SidecarTimeouts, tel.BattleReviewOverrides)
+						recRetries, tel.SidecarTimeouts, tel.BattleReviewOverrides, tel.TacticalOverrides, tel.FallbackResponses, dealSeed)
 
 					if !tel.BotAlive {
 						t.Fatalf("EDOPBot bridge died before duel end")

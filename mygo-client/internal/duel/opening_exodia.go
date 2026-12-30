@@ -4,24 +4,29 @@ import "encoding/binary"
 
 const winExodia = 0x10
 
+func exodiaPiece(code uint32) uint8 {
+	switch code {
+	case 33396948:
+		return 1
+	case 8124921:
+		return 2
+	case 44519536:
+		return 4
+	case 70903634:
+		return 8
+	case 7902349:
+		return 16
+	}
+	return 0
+}
+
 func exodiaOpening(cards []uint32) bool {
 	if len(cards) < 5 {
 		return false
 	}
 	var pieces uint8
 	for _, code := range cards[:5] {
-		switch code {
-		case 33396948:
-			pieces |= 1
-		case 8124921:
-			pieces |= 2
-		case 44519536:
-			pieces |= 4
-		case 70903634:
-			pieces |= 8
-		case 7902349:
-			pieces |= 16
-		}
+		pieces |= exodiaPiece(code)
 	}
 	return pieces == 31
 }

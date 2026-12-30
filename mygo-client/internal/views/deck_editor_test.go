@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"edopromod/mygo-client/internal/data"
+	"edopromod/mygo-client/internal/duel"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -114,6 +115,132 @@ func TestRenamingAndDeletingLastDeck(t *testing.T) {
 	tr.Frame()
 	if len(a.DeckNames.Get()) != 0 || a.SelectedDeck.Get() != "" || a.SoloPlayerDeck.Get() != "" || a.SoloBotDeck.Get() != "" || a.Config.LastDeck != "" || a.DeckDirty.Get() || a.DeckCanUndo.Get() {
 		t.Errorf("deleting the last deck left stale selections: editor=%q solo=%q bot=%q last=%q", a.SelectedDeck.Get(), a.SoloPlayerDeck.Get(), a.SoloBotDeck.Get(), a.Config.LastDeck)
+	}
+}
+
+func TestDeckRemoveOneControls(t *testing.T) {
+	for _, action := range []string{"minus", "right-click", "double-click"} {
+		t.Run(action, func(t *testing.T) {
+			a := editorFixture(t, "Starter")
+			d := a.CurrentDeck.Get()
+			d.Main, d.Side = []uint32{42, 7, 42}, []uint32{42}
+			tr := ui.NewTester(func() {
+				a.renderDeckSection("Main", len(d.Main), "", "main", d.Main, 3, nil, nil)
+			}, 320, 260)
+			defer tr.Close()
+			tr.Frame()
+			p := ui.Point{X: 52, Y: 88}
+			switch action {
+			case "minus":
+				if err := tr.Click(a.T("deck.remove_one")); err != nil {
+					t.Fatal(err)
+				}
+			case "right-click":
+				tr.RightClickAt(p)
+			case "double-click":
+				tr.ClickAt(p)
+				tr.PressButton(p, 0, 2)
+				tr.ReleaseButton(p, 0)
+			}
+			if !slices.Equal(d.Main, []uint32{7, 42}) || !slices.Equal(d.Side, []uint32{42}) || !a.DeckDirty.Get() {
+				t.Fatalf("expected only the first Main copy to be removed: %+v", d)
+			}
+			a.undoDeck()
+			if !slices.Equal(d.Main, []uint32{42, 7, 42}) || a.DeckCanUndo.Get() {
+				t.Fatalf("one undo should restore all three copies: %+v", d)
+			}
+			a.removeOneCopyFromDeck(999)
+			a.redoDeck()
+			if d.CountCopies(nil, 42) != 2 {
+				t.Fatal("missing card should leave redo history intact")
+			}
+		})
+	}
+}
+
+func TestDeckShiftMoveAndCtrlCopy(t *testing.T) {
+	a := editorFixture(t, "Starter")
+	d := a.CurrentDeck.Get()
+	d.Side = []uint32{42, 42}
+	tr := ui.NewTester(func() { a.renderDeckSection("Side", len(d.Side), "", "side", d.Side, 3, nil, nil) }, 320, 260)
+	defer tr.Close()
+	tr.Frame()
+	p := ui.Point{X: 52, Y: 88}
+	tr.HoldModifiers(ui.Ctrl)
+	tr.ClickAt(p)
+	tr.ClickAt(p)
+	if !slices.Equal(d.Side, []uint32{42, 42, 42}) || len(a.deckUndoStack) != 1 {
+		t.Fatalf("copy in Side must respect the three-copy limit: %+v", d)
+	}
+	tr.HoldModifiers(ui.Shift)
+	tr.ClickAt(p)
+	if !slices.Equal(d.Side, []uint32{42, 42}) || !slices.Equal(d.Main, []uint32{1, 10, 11, 42}) {
+		t.Fatalf("Shift-click should move just one copy back to Main: %+v", d)
+	}
+}
+
+func TestDeckInspectorRemoveOneUpdatesCount(t *testing.T) {
+	a := editorFixture(t, "Starter")
+	d := a.CurrentDeck.Get()
+	d.Main = []uint32{42, 42, 42}
+	a.InspectedCard.Set(&data.Card{ID: 42, Name: "Sample card", Type: data.TypeMonster})
+	tr := ui.NewTester(func() { a.renderCardInspector(false) }, 320, 900)
+	defer tr.Close()
+	tr.Frame()
+	for i, label := range []string{"×3", "×2", "×1"} {
+		if _, ok := tr.Find(label); !ok {
+			t.Fatalf("missing inspector count %s", label)
+		}
+		if err := tr.Click(a.T("deck.remove_one")); err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Main) != 2-i {
+			t.Fatalf("removed the wrong number of cards at %s: %v", label, d.Main)
+		}
+	}
+	if _, ok := tr.Find(a.T("deck.remove_one")); ok {
+		t.Fatal("remove button still present at zero copies")
+	}
+}
+
+func TestDeckPoolRemoveAndSideShortcuts(t *testing.T) {
+	a := editorFixture(t, "Starter")
+	d := a.CurrentDeck.Get()
+	d.Main = []uint32{42, 42, 42}
+	card := &data.Card{ID: 42, Name: "Sample card"}
+	a.SearchGridRows.Set([][]*data.Card{{card}})
+	tr := ui.NewTester(func() { a.renderCardPool(false) }, 360, 780)
+	defer tr.Close()
+	tr.Frame()
+	if err := tr.Click(a.T("deck.remove_one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tr.Find("×2  −"); !ok || len(d.Main) != 2 || len(a.deckUndoStack) != 1 {
+		t.Fatalf("pool count should drop from 3 to 2: %+v", d)
+	}
+	if err := tr.RightClick(card.Name); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Main) != 2 || !slices.Equal(d.Side, []uint32{42}) {
+		t.Fatalf("right-clicking the pool should add one to Side: %+v", d)
+	}
+}
+
+func TestDeckLobbyQuickEditRemovesOneFromDraft(t *testing.T) {
+	a := editorFixture(t, "Starter")
+	dc := AttachDuelController(a)
+	d := &data.Deck{Main: []uint32{42, 42}, Side: []uint32{42}}
+	dc.Session = &duel.Session{Mode: "online", ActiveDeck: d}
+	tr := ui.NewTester(func() {
+		dc.renderQuickDeckEditOverlay(duel.LobbyState{DeckError: "Too many copies", DeckErrorCard: 42})
+	}, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+	if err := tr.Click(a.T("deck.remove_one")); err != nil {
+		t.Fatal(err)
+	}
+	if dc.QuickDeckDraft.CountCopies(nil, 42) != 2 || d.CountCopies(nil, 42) != 3 {
+		t.Fatalf("expected one removal in the draft only: draft=%+v active=%+v", dc.QuickDeckDraft, d)
 	}
 }
 

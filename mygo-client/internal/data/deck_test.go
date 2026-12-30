@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestDeckRemoveOnePrefersSelectedArtThenCountedCopies(t *testing.T) {
+	db := &CardDB{Cards: map[uint32]*Card{
+		10: {ID: 10}, 11: {ID: 11, Alias: 10}, 12: {ID: 12, Alias: 10},
+	}}
+	d := &Deck{Extra: []uint32{11, 99, 12}, Side: []uint32{10, 88}}
+	if !d.RemoveOne(db, 10) || d.CountCopies(db, 10) != 2 || !slices.Equal(d.Side, []uint32{88}) {
+		t.Fatalf("expected only the exact print in Side to be removed: %+v", d)
+	}
+	if !d.RemoveOne(db, 10) || d.CountCopies(db, 10) != 1 || !slices.Equal(d.Extra, []uint32{11, 99}) {
+		t.Fatalf("expected one alternate print to be removed: %+v", d)
+	}
+	if !d.RemoveOne(db, 10) || d.RemoveOne(db, 10) || !slices.Equal(d.Extra, []uint32{99}) {
+		t.Fatalf("removal should stop at zero copies: %+v", d)
+	}
+}
+
 func TestRenameDeckChangesCaseOnDisk(t *testing.T) {
 	root := t.TempDir()
 	if err := SaveDeck(&Deck{Path: filepath.Join(DeckDir(root), "dragons.ydk"), Main: []uint32{42}}); err != nil {

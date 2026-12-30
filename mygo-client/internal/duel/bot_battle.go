@@ -92,9 +92,28 @@ type battleValue struct {
 	scoreDamage int
 }
 
-// planBattleSequence models one attack per offered monster. Each move spends
-// an attacker and may remove a face-up blocker. Memoizing both masks avoids
-// searching the same position in every attack order (at most 2^14 states).
+// Only count unconditional battle effects. A newly offered attacker after
+// an attack declaration gets its remaining attack, never another full pair.
+func battleEffects(st *DuelState, me int, a ActionOption) (pierce, twice bool) {
+	fc := st.MZone[me][a.Seq]
+	if !fc.IsFaceUp() || fc.Disabled {
+		return false, false
+	}
+	code := fc.Code
+	if c := botCard(st, code); c != nil {
+		code = c.CanonicalID()
+	}
+	switch code {
+	case 1546123, 83104731, 49003716: // Cyber End, Ancient Gear Golem, Bora
+		pierce = true
+	case 74157028, 21015833: // Cyber Twin, Hayabusa Knight
+		twice = !st.botReads.turn[me].attacked[a.Seq]
+	}
+	return pierce, twice
+}
+
+// Each move spends an attack and may remove a face-up blocker. Budget two
+// bonus attacks per search to bound the memo to at most 2^16 states.
 func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) battlePlan {
 	if st == nil || len(attackers) == 0 || len(attackers) > len(st.MZone[me]) {
 		return battlePlan{}
@@ -104,6 +123,7 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		bit    int
 		damage int
 		score  int
+		trade  bool
 	}
 	var moves [7][]move
 	var atks [7]int32
@@ -114,6 +134,8 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		}
 	}
 	var seen [7]bool
+	var bonus [7]int
+	bits := len(attackers)
 	for i, a := range attackers {
 		// A missing or duplicate zone would count an attacker twice or
 		// associate a winning target with the wrong command.
@@ -126,6 +148,11 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 			continue
 		}
 		atks[i] = atk
+		pierce, twice := battleEffects(st, me, a)
+		if twice && bits < len(attackers)+2 {
+			bonus[i] = 1 << bits
+			bits++
+		}
 		for j, seq := range defenders {
 			fc := st.MZone[opp][seq]
 			if !fc.IsFaceUp() {
@@ -135,11 +162,14 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 			if !pv.DestroyDefender {
 				continue
 			}
+			if pierce && fc.IsDefense() && fc.DEF >= 0 {
+				pv.OppDamage = int(atk - fc.DEF)
+			}
 			score := pv.OppDamage + 1200
 			if pv.DestroyAttacker {
 				score -= 1500
 			}
-			moves[i] = append(moves[i], move{seq, 1 << j, pv.OppDamage, score})
+			moves[i] = append(moves[i], move{seq, 1 << j, pv.OppDamage, score, pv.DestroyAttacker})
 		}
 	}
 
@@ -192,11 +222,11 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		}
 	}
 
-	all := 1<<len(attackers) - 1
+	all := 1<<bits - 1
 	memo := make([]struct {
 		value battleValue
 		ready bool
-	}, 1<<(len(attackers)+len(defenders)))
+	}, 1<<(bits+len(defenders)))
 	var search func(int, int) battleValue
 	search = func(available, blocked int) battleValue {
 		if available == 0 {
@@ -208,7 +238,11 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		}
 		var best battleValue // Stopping is always worth zero.
 		consider := func(i int, m move) {
-			v := search(available&^(1<<i), blocked&^m.bit)
+			spend := 1<<i | bonus[i]
+			if !m.trade && available&bonus[i] != 0 {
+				spend = bonus[i]
+			}
+			v := search(available&^spend, blocked&^m.bit)
 			v.maxDamage += m.damage
 			v.score += m.score
 			v.scoreDamage += m.damage

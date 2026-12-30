@@ -42,8 +42,9 @@ type ComboBookCompileOptions struct {
 	Hands         int
 	MaxRuns       int
 	HandTimeout   time.Duration
-	RiposteWeight float64 // Weight in [0, 1] for opponent hand-trap confirmation (trainmymat _confirmer)
-	RiposteTrap   uint32  // Defaults to Ash Blossom (14558127) when RiposteWeight > 0
+	RiposteWeight float64  // Weight in [0, 1] for opponent hand-trap confirmation (trainmymat _confirmer)
+	RiposteTrap   uint32   // Defaults to Ash Blossom (14558127) when RiposteWeight > 0
+	RipostePool   []uint32 // Rotate one interruption per sampled hand when provided.
 	MaxLines      int
 	Seed          int64
 }
@@ -327,6 +328,33 @@ func intersectStarterMultiset(a, b []uint32, actions []string) []uint32 {
 	return out
 }
 
+// Only credit a recovery to a line that followed the same sequence up to
+// the interruption. The solver may find a completely different best opener.
+func interruptedScore(keys []string, lines []ComboLine, trap uint32) (int, bool) {
+	for _, line := range lines {
+		if !line.Interrupted {
+			continue
+		}
+		n := 0
+		for _, c := range line.path {
+			if c.step.Player == 1 && c.step.CardCode == trap {
+				if n > 0 {
+					return line.Score, true
+				}
+				break
+			}
+			if c.step.Player != 0 || c.idleKey == "" {
+				continue
+			}
+			if n >= len(keys) || c.idleKey != keys[n] {
+				break
+			}
+			n++
+		}
+	}
+	return 0, false
+}
+
 // CompileDeckComboBook discovers Turn-1 combo lines for deck using our trainmymat-inspired
 // state-equivalence-merging explorer, floodgate/interruption/handtrap-retention evaluation,
 // and optional opponent hand-trap riposte confirmation (_confirmer in trainmymat/solver/bot/recherche.py).
@@ -398,15 +426,17 @@ func CompileDeckComboBook(ctx context.Context, root string, db *data.CardDB, dec
 
 		// Optional riposte confirmation (trainmymat _confirmer): evaluate against an injected hand trap
 		// on the exact same deal & seed so lines resilient to interruption rank higher.
-		var riposteScore float64
-		hasRiposte := false
-		if opts.RiposteWeight > 0 && db != nil && db.Cards[opts.RiposteTrap] != nil {
+		var interrupted []ComboLine
+		trap := opts.RiposteTrap
+		if len(opts.RipostePool) > 0 {
+			trap = opts.RipostePool[h%len(opts.RipostePool)]
+		}
+		if opts.RiposteWeight > 0 && db != nil && db.Cards[trap] != nil {
 			trapSnap := snap
-			trapSnap.injectedOpp = []uint32{opts.RiposteTrap}
+			trapSnap.injectedOpp = []uint32{trap}
 			trapSnap.deal1 = PrepareDeckWithStartingHandForce(snap.baseDeal1, trapSnap.injectedOpp, false, true)
-			if trapRes, tErr := searchOpening(ctx, root, trapSnap, ComboOptions{Goal: ComboBoard, HandTrap: opts.RiposteTrap}, max(16, opts.MaxRuns/2), opts.HandTimeout); tErr == nil && trapRes != nil && len(trapRes.Lines) > 0 {
-				riposteScore = float64(trapRes.Lines[0].Score)
-				hasRiposte = true
+			if trapRes, tErr := searchOpening(ctx, root, trapSnap, ComboOptions{Goal: ComboBoard, HandTrap: trap}, max(16, opts.MaxRuns/2), opts.HandTimeout); tErr == nil && trapRes != nil {
+				interrupted = trapRes.Lines
 			}
 		}
 
@@ -422,9 +452,9 @@ func CompileDeckComboBook(ctx context.Context, root string, db *data.CardDB, dec
 				continue
 			}
 			rawScore := float64(line.Score)
-			if hasRiposte && idx == 0 {
+			if score, ok := interruptedScore(keys, interrupted, trap); ok {
 				w := math.Max(0, math.Min(1, opts.RiposteWeight))
-				rawScore = (1-w)*rawScore + w*riposteScore
+				rawScore = (1-w)*rawScore + w*float64(score)
 			}
 			normScore := math.Round(math.Min(38.5, rawScore*0.44-0.12*float64(len(keys)))*100) / 100
 			if normScore < 20.0 {

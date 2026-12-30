@@ -485,7 +485,15 @@ func (a *App) renderSoloBotOptions() {
 								eng := a.SoloBotEngine.Get()
 								if eng == "EDOPBot" || eng == "CPU vs CPU (EDOPBot)" {
 									formRow(a.T("solo.think"), func() {
-										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)"}).Style(ctrlW)
+										ui.Select(a.SoloBotDifficulty, []string{"Fast (100ms)", "Standard (400ms)", "Strong (1200ms)", "Master (2400ms)", "Tournament (3200ms)"}).Style(ctrlW)
+									})
+								}
+								if eng != "Dual-Control" && eng != "Pass-Only Wall" {
+									formRow(a.T("solo.cpu_style"), func() {
+										ui.Select(a.SoloBotStyle, []string{"Adaptive", "Aggressive", "Defensive", "Control", "Combo", "Competitive"}).Style(ctrlW)
+									})
+									formRow(a.T("solo.cpu_notes"), func() {
+										ui.Switch(a.SoloBotExplain, a.T("solo.cpu_notes_hint"))
 									})
 								}
 							})
@@ -1088,6 +1096,8 @@ func (a *App) startSoloDuel() {
 		thinkMs = 1200
 	case "Master (2400ms)":
 		thinkMs = 2400
+	case "Tournament (3200ms)":
+		thinkMs = 3200
 	}
 	injectOpp := a.SoloInjectOppHand != nil && a.SoloInjectOppHand.Get()
 	var botStartHand []uint32
@@ -1114,6 +1124,8 @@ func (a *App) startSoloDuel() {
 		RandomOpponent:       randomOpp,
 		BotEngine:            botEngine,
 		BotThinkMs:           thinkMs,
+		BotStyle:             a.SoloBotStyle.Get(),
+		BotExplain:           a.SoloBotExplain.Get(),
 		Format:               a.SoloFormat.Get(),
 		Banlist:              list,
 		StartLP:              lp,

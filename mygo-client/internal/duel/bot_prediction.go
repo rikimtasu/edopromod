@@ -22,8 +22,27 @@ type botEffectKey struct {
 
 type botMoveHistory struct {
 	revealed  [2]uint32 // last hand card shown to the other seat this turn, no slot information
+	turn      [2]botTurn
+	game      [2]botGamePlan
 	resolving botMove
 	outcomes  map[botEffectKey]botMove
+}
+
+// Keep activations separate by seat: an opponent using a card in a mirror
+// match does not spend our copy. Only a resolved Maxx "C" imposes a cost.
+type botTurn struct {
+	activated  map[uint32]bool
+	redirected map[uint32]bool // do not retry a suggested action after cancellation
+	attacked   [7]bool
+	negated    uint32
+	maxxC      bool
+}
+
+func (t *botTurn) activate(code uint32) {
+	if t.activated == nil {
+		t.activated = make(map[uint32]bool)
+	}
+	t.activated[code] = true
 }
 
 // Learn from zones alone. In particular, the native core may include a secret
@@ -150,7 +169,7 @@ func predictedBotFollowUp(st *DuelState, opp int) botMove {
 	// A searched Spell can continue the combo immediately. Avoid assuming a
 	// revealed monster has a free Normal Summon or a Trap can activate in hand.
 	code := st.botReads.revealed[opp]
-	if code == 0 || st.DB == nil || st.UsedThisTurn[code] != 0 {
+	if code == 0 || st.DB == nil || st.botReads.turn[opp].activated[code] {
 		return 0
 	}
 	if card := st.DB.Cards[code]; card != nil && card.IsSpell() {

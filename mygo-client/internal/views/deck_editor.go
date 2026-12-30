@@ -521,6 +521,9 @@ func (a *App) renderDeckCanvas(compact bool) {
 					if !val.Legal {
 						a.renderLegalityBanner(d, db, bl, val)
 					}
+					if len(d.Main)+len(d.Extra)+len(d.Side) > 0 {
+						ui.Text(a.T("deck.card_controls")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
+					}
 					a.renderDeckSection(a.T("deck.main_deck"), len(d.Main), fmt.Sprintf("%dM · %dS · %dT", mon, sp, tr), "main", d.Main, cols, db, bl)
 					a.renderDeckSection(a.T("deck.extra_deck"), len(d.Extra), fmt.Sprintf("%dF · %dS · %dX · %dL", fu, sy, xy, lk), "extra", d.Extra, cols, db, bl)
 					a.renderDeckSection(a.T("deck.side_deck"), len(d.Side), "", "side", d.Side, cols, db, bl)
@@ -623,7 +626,8 @@ func (a *App) renderDeckSection(
 					}
 				}
 
-				ui.Box().Style(
+				remove := func() { a.removeDeckCardAt(section, idx) }
+				ui.Box().Group().Style(
 					s.Width(s.Fill),
 					s.AspectRatio(0.686),
 					s.Radius(3),
@@ -640,23 +644,33 @@ func (a *App) renderDeckSection(
 					if ev.Kind != ui.PointerPress {
 						return
 					}
-					if ev.Button == 1 || (ev.Button == 0 && ev.Clicks == 2) {
-						if d := a.CurrentDeck.Get(); d != nil {
-							a.pushDeckUndo()
-							if d.RemoveAt(section, idx) {
-								a.DeckDirty.Set(true)
-								a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-								a.Audio.PlaySFX(audio.SFXSet)
-							}
-						}
-					} else if ev.Button == 2 {
+					switch {
+					case ev.Button == 1:
+						remove()
+					case ev.Button == 2 || (ev.Button == 0 && ev.Mods&ui.Shift != 0):
 						a.moveDeckCard(section, idx)
+					case ev.Button == 0 && ev.Mods&ui.Ctrl != 0:
+						a.addCardToDeck(cardID, section == "side")
+					case ev.Button == 0 && ev.Clicks == 2:
+						remove()
 					}
 				}).Children(func() {
 					ui.Image(func() ui.ImageSource {
 						_ = a.Art.Version.Get()
 						return a.Art.Get(cardID)
 					}).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					ui.ButtonBase().Label(a.T("deck.remove_one")).Tooltip(a.T("deck.remove_one")).Style(
+						s.Position(s.Absolute), s.Top(2), s.Right(2), s.Width(20), s.Height(20),
+						s.Radius(4), s.Background(theme.ColorCanvas), s.Opacity(0.72),
+						s.GroupHover(s.Opacity(1)), s.Hover(s.Background(theme.DuelCrimson)),
+						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					).OnClick(remove).OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerPress && ev.Button == 1 {
+							remove()
+						}
+					}).Children(func() {
+						ui.Text("−").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+					})
 					if lim < 3 {
 						ui.Box().Style(s.Position(s.Absolute), s.Left(2), s.Top(2)).Children(func() {
 							renderBanBadge(lim, 17)
@@ -1104,7 +1118,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 								if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
 									a.InspectedCard.Set(card)
 									a.addCardToDeck(card.ID, false)
-								} else if ev.Kind == ui.PointerPress && ev.Button == 2 {
+								} else if ev.Kind == ui.PointerPress && (ev.Button == 1 || ev.Button == 2) {
 									a.InspectedCard.Set(card)
 									a.addCardToDeck(card.ID, true)
 								}
@@ -1137,16 +1151,17 @@ func (a *App) renderCardPool(fullWidth bool) {
 									_ = a.DeckVersion.Get()
 									if d := a.CurrentDeck.Get(); d != nil {
 										if count := d.CountCopies(a.GetDB(), card.ID); count > 0 {
-											ui.Box().Style(
+											ui.ButtonBase().Label(a.T("deck.remove_one")).Tooltip(a.T("deck.remove_one")).Style(
 												s.Position(s.Absolute), s.Top(3), s.Right(3),
-												s.Padding(1, 4), s.Radius(4),
+												s.Padding(4, 6), s.Radius(4),
 												s.Background(theme.ColorCanvas.Alpha(0.9)),
+												s.Hover(s.Background(theme.DuelCrimson)),
 												s.Cursor(s.CursorPointer),
 											).OnClick(func() {
 												a.InspectedCard.Set(card)
 												a.removeOneCopyFromDeck(card.ID)
 											}).Children(func() {
-												ui.Text(fmt.Sprintf("×%d", count)).Style(s.Font(theme.UIFontMono), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccentBright))
+												ui.Text(fmt.Sprintf("×%d  −", count)).Style(s.Font(theme.UIFontMono), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
 											})
 										}
 									}
@@ -1189,7 +1204,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 	})
 }
 
-// Middle-click moves one copy. A full destination swaps back the last card
+// Shift-click or middle-click moves one copy. A full destination swaps back the last card
 // that belongs in the source section, keeping the total number of cards fixed.
 func (a *App) moveDeckCard(section string, idx int) {
 	d := a.CurrentDeck.Get()
@@ -1315,15 +1330,25 @@ func (a *App) addCardToDeck(id uint32, toSide bool) {
 			return
 		}
 	}
-	a.deckUndoStack = append(a.deckUndoStack, before)
-	if len(a.deckUndoStack) > maxDeckUndoHistory {
-		a.deckUndoStack = a.deckUndoStack[len(a.deckUndoStack)-maxDeckUndoHistory:]
-	}
-	a.deckRedoStack = nil
-	a.syncDeckHistorySignals()
+	a.finishDeckCardEdit(before)
+}
+
+func (a *App) finishDeckCardEdit(before deckSnapshot) {
+	a.recordDeckUndo(before)
 	a.DeckDirty.Set(true)
 	a.DeckVersion.Set(a.DeckVersion.Get() + 1)
 	a.Audio.PlaySFX(audio.SFXSet)
+}
+
+func (a *App) removeDeckCardAt(section string, idx int) {
+	d := a.CurrentDeck.Get()
+	if d == nil {
+		return
+	}
+	before := snapshotDeck(d)
+	if d.RemoveAt(section, idx) {
+		a.finishDeckCardEdit(before)
+	}
 }
 
 func (a *App) removeOneCopyFromDeck(id uint32) {
@@ -1331,22 +1356,9 @@ func (a *App) removeOneCopyFromDeck(id uint32) {
 	if d == nil {
 		return
 	}
-	removeFrom := func(sec string, list []uint32) bool {
-		for i := len(list) - 1; i >= 0; i-- {
-			if list[i] == id {
-				a.pushDeckUndo()
-				if d.RemoveAt(sec, i) {
-					a.DeckDirty.Set(true)
-					a.DeckVersion.Set(a.DeckVersion.Get() + 1)
-					a.Audio.PlaySFX(audio.SFXSet)
-					return true
-				}
-			}
-		}
-		return false
-	}
-	if removeFrom("main", d.Main) || removeFrom("extra", d.Extra) || removeFrom("side", d.Side) {
-		return
+	before := snapshotDeck(d)
+	if d.RemoveOne(a.GetDB(), id) {
+		a.finishDeckCardEdit(before)
 	}
 }
 

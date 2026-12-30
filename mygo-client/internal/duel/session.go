@@ -88,6 +88,7 @@ type Session struct {
 	lastOppPromptPlayer  int
 	pumpContinues        int
 	botSidecarResponses  int
+	botTactics           botTactics
 	botFallbackResponses int
 	botRetryRecoveries   int
 	botSidecarTimeouts   int
@@ -206,7 +207,9 @@ type SoloOptions struct {
 	NoShuffle            bool
 	Core                 CoreKind // defaults to Fluorohydride
 	BotEngine            string   // "edopbot" (default) or "builtin"
-	BotThinkMs           int      // 100, 400, 1200, 2400
+	BotThinkMs           int      // sidecar search budget in milliseconds
+	BotStyle             string
+	BotExplain           bool
 	BotTraceDir          string   // optional EDOPBot -trace-dir for per-decision JSONL traces
 	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
 	PaceScale            float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
@@ -844,6 +847,7 @@ func StartLocalSoloWithOptions(
 		botBridge:           bridge,
 		playerBotBridge:     playerBridge,
 		botThinkMs:          opts.BotThinkMs,
+		botTactics:          newBotTactics(ResolveEdopbotPaths(root, runner).ChokePointsPath, opts),
 		asyncPump:           opts.AsyncPump,
 		stopCh:              make(chan struct{}),
 		paceScale:           opts.PaceScale,
@@ -859,6 +863,7 @@ func StartLocalSoloWithOptions(
 		dealtPlayerTeam:     playerTeam,
 		dealtStartHand:      startHand,
 	}
+	sess.botTactics.openings, _ = readBotOpenings(root)
 	first, second := dealPlayer.Main, dealBot.Main
 	if playerTeam == 1 {
 		first, second = second, first
@@ -2871,6 +2876,7 @@ type SoloBotTelemetry struct {
 	RetryRecoveries       int               `json:"retry_recoveries"`
 	SidecarTimeouts       int               `json:"sidecar_timeouts"`
 	BattleReviewOverrides int               `json:"battle_review_overrides"`
+	TacticalOverrides     int               `json:"tactical_overrides"`
 	BotAlive              bool              `json:"bot_alive"`
 	Latency               BotLatencySummary `json:"latency"`
 }
@@ -2886,6 +2892,7 @@ func (s *Session) BotTelemetry() SoloBotTelemetry {
 		Core:                  s.CoreKind,
 		ThinkMs:               s.botThinkMs,
 		SidecarResponses:      s.botSidecarResponses,
+		TacticalOverrides:     s.botTactics.changes,
 		FallbackResponses:     s.botFallbackResponses,
 		RetryRecoveries:       s.botRetryRecoveries,
 		SidecarTimeouts:       s.botSidecarTimeouts,
@@ -4658,15 +4665,11 @@ func (s *Session) pumpLocal() {
 				reviewed := attack.review(s.State, resp, fromSidecar)
 				if !bytes.Equal(reviewed, resp) {
 					s.botBattleOverrides++
+					if s.botTactics.log {
+						s.State.AddLog("CPU · Adjusted battle order or target after checking damage and survival.")
+					}
 				}
-				resp = reviewed
-				if fromSidecar && s.State.ActivePrompt.Kind == PromptSelectCard {
-					resp = reviewBotInterruptTarget(s.State, resp)
-				} else if fromSidecar && s.State.ActivePrompt.Kind == PromptSelectChain {
-					resp = reviewBotChain(s.State, resp)
-				} else if fromSidecar && s.State.ActivePrompt.Kind == PromptIdleCmd {
-					resp = reviewBotIdle(s.State, resp)
-				}
+				resp = s.botTactics.decide(s.State, reviewed, fromSidecar)
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.
@@ -5226,6 +5229,9 @@ func botFieldMonsterSummary(st *DuelState, con int) (count int, maxATK int32) {
 			continue
 		}
 		count++
+		if !fc.IsFaceUp() {
+			continue // A set defender is a blocker, not a known ATK value.
+		}
 		atk := fc.ATK
 		if atk <= 0 && st.DB != nil {
 			if c := st.DB.Cards[fc.Code]; c != nil && c.ATK > atk {

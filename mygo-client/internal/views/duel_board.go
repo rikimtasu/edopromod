@@ -838,6 +838,8 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		Core:                 cfg.Core,
 		BotEngine:            cfg.BotEngine,
 		BotThinkMs:           cfg.BotThinkMs,
+		BotStyle:             cfg.BotStyle,
+		BotExplain:           cfg.BotExplain,
 		AsyncPump:            dc.App.Dispatch != nil,
 		PaceScale:            dc.App.effectiveDuelPaceScale(dc.App.SetDuelPace.Get()),
 		PlayerStartingHand:   cfg.PlayerStartingHand,
@@ -5200,6 +5202,15 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 				s.Wrap(true),
 				s.Align(s.Center),
 			).Children(func() {
+			if !dc.AutoPilot.Get() {
+				ui.Button(dc.App.T("solo.hint")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() {
+					hint := dc.Session.PracticeHint()
+					if hint == "" {
+						hint = dc.App.T("solo.hint_wait")
+					}
+					dc.App.ShowToast(hint)
+				})
+			}
 			// Millennium Eye toggle (reveals opponent hand & face-down cards in local Solo / Hand Test).
 			peekBg := s.Transparent
 			peekFg := theme.InkMuted
@@ -7455,6 +7466,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 
 				case duel.PromptGameOver:
 					dc.renderPostDuelSummary(st)
+					dc.renderCPUReview(st)
 					if dc.Session != nil && dc.Session.Mode == "online" && dc.Session.Lobby.IsMatch && !dc.Session.Lobby.MatchEnded {
 						ui.Text(fmt.Sprintf("Best-of-3 match in progress (%d – %d) — waiting for Side Decking...", dc.Session.Lobby.MatchScore[0], dc.Session.Lobby.MatchScore[1])).Style(
 							s.FontSize(theme.TypeSM), s.FontWeight(s.Semibold), s.TextColor(theme.ColorAccent),
@@ -7474,6 +7486,10 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 						if isSolo {
 							ui.PrimaryButton(dc.App.T("duel.play_again")).OnClick(func() {
 								next := dc.LastConfig
+								if next.soloMatchStart != nil {
+									next = *next.soloMatchStart
+								}
+								next.SoloWins = [2]int{}
 								if next.RandomOpponent && dc.App != nil {
 									p, arch, lbl, inlineDeck := dc.App.pickRandomSoloOpponentForFormat(next.Format)
 									next.BotDeck = inlineDeck

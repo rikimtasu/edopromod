@@ -538,6 +538,7 @@ func scheduleDeepDeckEnrichment(
 			MaxRuns:       28,
 			HandTimeout:   450 * time.Millisecond,
 			RiposteWeight: 0.35,
+			RipostePool:   []uint32{CardAshBlossom, CardImpermanence, CardEffectVeiler, CardNibiru},
 			Seed:          comboSignatureSeed(sig) ^ 0x5bd1e995,
 		})
 		cancel()

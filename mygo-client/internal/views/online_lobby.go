@@ -356,11 +356,11 @@ func (dc *DuelController) renderOnlineLobbyOverlay(st *duel.DuelState) {
 								ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Sp2)).Children(func() {
 									ui.PrimaryButton(dc.App.T("lobby.quick_deck_edit")).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeXS)).OnClick(openQuickEdit)
 									if lb.DeckErrorCard != 0 && sess.ActiveDeck != nil {
-										copies := countCardInDeck(sess.ActiveDeck, lb.DeckErrorCard)
+										copies := sess.ActiveDeck.CountCopies(nil, lb.DeckErrorCard)
 										if copies > 0 {
 											ui.Button(dc.App.T("lobby.remove_1x")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
 												d := sess.ActiveDeck.Clone()
-												if removeOneFromDeck(d, lb.DeckErrorCard) {
+												if d.RemoveOne(nil, lb.DeckErrorCard) {
 													sess.LobbyUpdateDeck(d)
 													dc.App.ShowToast(dc.App.T("lobby.toast_removed_1"))
 												}
@@ -742,57 +742,9 @@ func (dc *DuelController) renderSideSection(title string, ids []uint32, onSwap f
 	})
 }
 
-func countCardInDeck(d *data.Deck, code uint32) int {
-	if d == nil || code == 0 {
-		return 0
-	}
-	n := 0
-	for _, id := range d.Main {
-		if id == code {
-			n++
-		}
-	}
-	for _, id := range d.Extra {
-		if id == code {
-			n++
-		}
-	}
-	for _, id := range d.Side {
-		if id == code {
-			n++
-		}
-	}
-	return n
-}
-
-func removeOneFromDeck(d *data.Deck, code uint32) bool {
-	if d == nil || code == 0 {
-		return false
-	}
-	for i, id := range d.Main {
-		if id == code {
-			d.RemoveAt("main", i)
-			return true
-		}
-	}
-	for i, id := range d.Extra {
-		if id == code {
-			d.RemoveAt("extra", i)
-			return true
-		}
-	}
-	for i, id := range d.Side {
-		if id == code {
-			d.RemoveAt("side", i)
-			return true
-		}
-	}
-	return false
-}
-
 func removeAllFromDeck(d *data.Deck, code uint32) int {
 	removed := 0
-	for removeOneFromDeck(d, code) {
+	for d.RemoveOne(nil, code) {
 		removed++
 	}
 	return removed
@@ -892,13 +844,12 @@ func (dc *DuelController) renderQuickDeckEditOverlay(lb duel.LobbyState) {
 					s.Gap(theme.Sp2),
 				).Children(func() {
 					ui.Text(lb.DeckError).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#FFB3B3")))
-					if lb.DeckErrorCard != 0 {
-						if copies := countCardInDeck(deck, lb.DeckErrorCard); copies > 0 {
-							ui.Button(dc.App.Tf("lobby.remove_all_fmt", copies)).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
-								removeAllFromDeck(deck, lb.DeckErrorCard)
+					if lb.DeckErrorCard != 0 && deck.CountCopies(nil, lb.DeckErrorCard) > 0 {
+						ui.Button(dc.App.T("deck.remove_one")).Style(s.Padding(2, 8), s.FontSize(theme.TypeXS)).OnClick(func() {
+							if deck.RemoveOne(nil, lb.DeckErrorCard) {
 								dc.bump()
-							})
-						}
+							}
+						})
 					}
 				})
 			}

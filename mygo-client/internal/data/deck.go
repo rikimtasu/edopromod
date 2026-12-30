@@ -225,32 +225,48 @@ func (d *Deck) Clone() *Deck {
 	return cp
 }
 
-// CountCopies returns how many copies of a card (respecting Alias) exist across Main, Extra, and Side.
-func (d *Deck) CountCopies(db *CardDB, id uint32) int {
-	canon := id
+func deckCopyID(db *CardDB, id uint32) uint32 {
 	if db != nil {
-		if c, ok := db.Cards[id]; ok {
-			canon = c.CanonicalID()
+		if c := db.Cards[id]; c != nil {
+			return c.CanonicalID()
 		}
 	}
+	return id
+}
+
+// CountCopies returns how many copies of a card (respecting Alias) exist across Main, Extra, and Side.
+func (d *Deck) CountCopies(db *CardDB, id uint32) int {
+	canon := deckCopyID(db, id)
 	count := 0
-	check := func(list []uint32) {
+	for _, list := range [][]uint32{d.Main, d.Extra, d.Side} {
 		for _, x := range list {
-			xc := x
-			if db != nil {
-				if c, ok := db.Cards[x]; ok {
-					xc = c.CanonicalID()
-				}
-			}
-			if xc == canon {
+			if deckCopyID(db, x) == canon {
 				count++
 			}
 		}
 	}
-	check(d.Main)
-	check(d.Extra)
-	check(d.Side)
 	return count
+}
+
+// RemoveOne removes one of the copies counted by CountCopies. Prefer the selected
+// artwork anywhere in the deck before falling back to another print.
+func (d *Deck) RemoveOne(db *CardDB, id uint32) bool {
+	canon := deckCopyID(db, id)
+	fallback, index := "", -1
+	for _, section := range []struct {
+		name  string
+		cards []uint32
+	}{{"main", d.Main}, {"extra", d.Extra}, {"side", d.Side}} {
+		for i := len(section.cards) - 1; i >= 0; i-- {
+			if section.cards[i] == id {
+				return d.RemoveAt(section.name, i)
+			}
+			if index < 0 && deckCopyID(db, section.cards[i]) == canon {
+				fallback, index = section.name, i
+			}
+		}
+	}
+	return index >= 0 && d.RemoveAt(fallback, index)
 }
 
 // AddCard adds a card to Main/Extra (or Side when toSide=true), respecting 3-copy and deck size limits.
