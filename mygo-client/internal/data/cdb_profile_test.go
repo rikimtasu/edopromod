@@ -91,8 +91,8 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 	}
 	for _, db := range []*CardDB{edoDB, ygoDB} {
 		bl := db.FindBanlist(January2027OCG)
-		if bl == nil || bl.Hash == 0 || db.BanlistsByHash[bl.Hash] != bl {
-			t.Fatalf("missing OCG list for %s", db.Profile)
+		if bl == nil || bl.Hash != 0x418afea6 || db.BanlistsByHash[bl.Hash] != bl {
+			t.Fatalf("missing or incompatible January 2027 OCG list for %s: %+v", db.Profile, bl)
 		}
 		var counts [3]int
 		for _, lim := range bl.Limits {
@@ -109,6 +109,28 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 		if bl.LimitOf(&Card{ID: 4280259, Alias: 4280258}) != 0 {
 			t.Error("alternate Apollousa bypasses banlist")
 		}
+	}
+}
+
+func TestYGOProJanuary2027ListKeepsClientName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "profiles", "ygopro")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An installed upstream list is loaded before the embedded fallback.
+	if err := os.WriteFile(filepath.Join(dir, "lflist.conf"), []byte(ocgJanuary2027+"\n!2026.10\n14558127 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := LoadCardDBWithProfile(root, "English", DBProfileYGOPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(db.Banlists) != 3 || db.Banlists[0].Name != January2027OCG || db.Banlists[1].Name != "2026.10" {
+		t.Fatalf("unexpected profile list order or duplicates: %v", db.BanlistNames)
+	}
+	if db.FindBanlist(January2027OCG) != db.BanlistsByHash[0x418afea6] {
+		t.Fatal("host selection and upstream room hash resolve to different lists")
 	}
 }
 

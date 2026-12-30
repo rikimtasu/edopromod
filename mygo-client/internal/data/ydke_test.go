@@ -3,11 +3,146 @@ package data
 import (
 	"bytes"
 	"compress/flate"
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestYDKEReleasedPasscodesWithPrereleaseScripts(t *testing.T) {
+	// YGOPRODeck 751496, reduced to its two unknown cards and a side copy.
+	const uri = "ydke://6l5oBQ==!y2VzBQ==!6l5oBQ==!"
+	root := t.TempDir()
+	delta := filepath.Join(root, "repositories", "delta-bagooska")
+	type row = struct {
+		id, typ    uint32
+		atk, def   int32
+		name, desc string
+	}
+	pre := filepath.Join(delta, "prerelease-others.cdb")
+	createTestCDB(t, pre, []row{
+		{id: 100462004, typ: TypeMonster, name: "Magistus Witchcrafter Aruru"},
+		{id: 100462001, typ: TypeMonster | TypeLink, name: "Trinitas Magistus"},
+	})
+	conn, err := sql.Open("sqlite", pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec("UPDATE datas SET ot = 257"); err != nil {
+		t.Fatal(err)
+	}
+	createTestCDB(t, filepath.Join(root, "config", "languages", "ja", "cards.cdb"), []row{
+		{id: 90726122, name: "結晶の魔女神アルル"},
+		{id: 91448779, name: "大いなる三賢者"},
+	})
+	scripts := filepath.Join(delta, "script", "pre-release")
+	if err := os.MkdirAll(scripts, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for file, header := range map[string]string{
+		"c100462004.lua": "--結晶の魔女神アルル\r\n--Magistus Witchcrafter Aruru\r\n",
+		"c100462001.lua": "--大いなる三賢者\n--Trinitas Magistus\n",
+	} {
+		if err := os.WriteFile(filepath.Join(scripts, file), []byte(header), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "lflist.conf"), []byte("!Test OCG\n90726122 1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := LoadCardDB(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := ImportDeckText(uri, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := ValidateDeck(d, db, nil); len(v.CardViolations) != 0 {
+		t.Fatalf("unresolved: %+v", v.CardViolations)
+	}
+	if d.Main[0] != 100462004 || d.Extra[0] != 100462001 || d.Side[0] != 100462004 || !db.Cards[d.Extra[0]].IsExtra() {
+		t.Fatalf("wrong local IDs or sections: %+v", d)
+	}
+	if db.ArtFallbackID(d.Main[0]) != 90726122 || db.ArtFallbackID(d.Extra[0]) != 91448779 {
+		t.Fatal("missing official artwork passcodes")
+	}
+	if got := FormatDeckExport(d, db, DeckExportYDKE); got != uri {
+		t.Fatalf("changed YDKE passcodes: %s", got)
+	}
+	if d.Main[0] != 100462004 || db.Cards[d.Main[0]].NameJA != "結晶の魔女神アルル" {
+		t.Fatal("export changed the local card or its Japanese name is missing")
+	}
+	if v := ValidateDeck(d, db, db.FindBanlist("Test OCG")); len(v.CardViolations) != 1 || v.CardViolations[0].Limit != 1 {
+		t.Fatalf("official limit missing: %+v", v.CardViolations)
+	}
+
+	// The cumulative updater preserves the installed language database. Older
+	// releases lack both Japanese titles, so the verified pairs must work offline.
+	db.loadDeckIDs(nil)
+	if got, _, err := ImportDeckText(uri, db); err != nil || ExportYDKE(got) != ExportYDKE(d) {
+		t.Fatalf("unresolved with an older overlay: %+v, %v", got, err)
+	}
+
+	// Exercise title matching independently of the verified English titles.
+	db.Cards[100462004].NameEN = "Earlier translation A"
+	db.Cards[100462001].NameEN = "Earlier translation B"
+	db.loadDeckIDs(map[uint32]string{90726122: "結晶の魔女神アルル", 91448779: "大いなる三賢者"})
+	if got, _, err := ImportDeckText(uri, db); err != nil || ExportYDKE(got) != ExportYDKE(d) {
+		t.Fatalf("unresolved by script title: %+v, %v", got, err)
+	}
+	// A duplicate name must not cause either passcode to silently change.
+	db.loadDeckIDs(map[uint32]string{90726122: "結晶の魔女神アルル", 90726123: "結晶の魔女神アルル"})
+	if got, _, err := ImportDeckText(uri, db); err != nil || ExportYDKE(got) != uri {
+		t.Fatalf("ambiguous or unknown passcode replaced: %+v, %v", got, err)
+	}
+
+	// After an update, resolve saved temporary IDs through Project Ignis's
+	// mapping while leaving native passcodes and still-installed IDs intact.
+	if err := os.WriteFile(filepath.Join(delta, "mappings.json"), []byte(`{"mappings":[[100462004,90726122],[100462001,91448779]]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	delete(db.Cards, 100462004)
+	db.Cards[90726122] = &Card{ID: 90726122}
+	db.Cards[91448779] = &Card{ID: 91448779}
+	db.loadDeckIDs(map[uint32]string{91448779: "大いなる三賢者"})
+	db.ResolveDeckIDs(d)
+	if d.Main[0] != 90726122 || d.Side[0] != 90726122 || d.Extra[0] != 100462001 || db.localID(91448779) != 91448779 {
+		t.Fatalf("incorrect IDs after release: %+v", d)
+	}
+}
+
+func TestYGOPRODeckFallbacksWithoutJapaneseTitles(t *testing.T) {
+	db := &CardDB{Root: t.TempDir(), Cards: map[uint32]*Card{
+		101402093: {ID: 101402093, NameEN: "Angelechy Brilliant Move"},
+		101403034: {ID: 101403034, NameEN: "Diabellze the Mistress of the White Crow Forest", Type: TypeMonster | TypeFusion},
+		81480460:  {ID: 81480460, NameEN: "Barrel Dragon"},
+		100465018: {ID: 100465018, NameEN: "Unrelated replacement"},
+		95658967:  {ID: 95658967, NameEN: "Ritual Sanctuary"},
+		20250830:  {ID: 20250830, NameEN: "Native printing"},
+	}}
+	db.loadDeckIDs(nil)
+	input := &Deck{Main: []uint32{59062857, 81480461}, Extra: []uint32{63928793}, Side: []uint32{57988265, 20250830}}
+	got, _, err := ImportDeckText(ExportYDKE(input), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Main, []uint32{101402093, 81480460}) || !reflect.DeepEqual(got.Extra, []uint32{101403034}) || !reflect.DeepEqual(got.Side, input.Side) {
+		t.Fatalf("unexpected ID replacement: %+v", got)
+	}
+	if db.ArtFallbackID(101402093) != 59062857 || db.ArtFallbackID(101403034) != 63928793 {
+		t.Fatal("missing printed passcode for prerelease art")
+	}
+	// A secondary image must not change how the native printing is shared.
+	input.Main[1] = 81480460
+	if uri := FormatDeckExport(got, db, DeckExportYDKE); uri != ExportYDKE(input) {
+		t.Fatalf("unexpected exported IDs: %s", uri)
+	}
+}
 
 func TestYDKERoundTripAndMultiFormatImport(t *testing.T) {
 	orig := &Deck{

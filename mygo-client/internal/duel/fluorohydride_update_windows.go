@@ -253,7 +253,8 @@ func (s profileSource) stageScripts() error {
 	if validScriptTree(installed) && currentRevision(filepath.Join(installed, ".revision"), commit.SHA) {
 		return nil
 	}
-	if currentRevision(filepath.Join(s.dir, "script.pending", ".revision"), commit.SHA) {
+	pending := filepath.Join(s.dir, "script.pending")
+	if validScriptTree(pending) && currentRevision(filepath.Join(pending, ".revision"), commit.SHA) {
 		return nil
 	}
 	b, err := s.get(scriptArchive+commit.SHA, 64<<20)
@@ -304,13 +305,14 @@ func (s profileSource) stageScripts() error {
 	if err = os.WriteFile(filepath.Join(stage, ".revision"), []byte(commit.SHA), 0644); err != nil {
 		return err
 	}
-	dest := filepath.Join(s.dir, "script.pending")
-	_ = os.RemoveAll(dest)
-	return os.Rename(stage, dest)
+	if err := os.RemoveAll(pending); err != nil {
+		return err
+	}
+	return os.Rename(stage, pending)
 }
 
 func validScriptTree(dir string) bool {
-	for _, name := range []string{"constant.lua", "utility.lua", "c33396948.lua"} {
+	for _, name := range []string{"constant.lua", "utility.lua", "procedure.lua", "c33396948.lua"} {
 		if st, err := os.Stat(filepath.Join(dir, name)); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 			return false
 		}
@@ -318,18 +320,18 @@ func validScriptTree(dir string) bool {
 	return true
 }
 
-// applyProfile installs completed downloads only. Keep a backup of any
-// original unmanaged scripts and roll back a failed directory swap.
-func applyProfile(dir string) error {
+// Install only while the profile is idle. Loading the core also pins the
+// script directory for hosted rooms until the process exits.
+func applyProfile(dir string, install func(string) error) error {
 	ygoCoreMu.Lock()
 	defer ygoCoreMu.Unlock()
 	if ygoCoreInst != nil {
 		return nil
 	}
-	return applyProfileFiles(dir)
+	return install(dir)
 }
 
-func applyProfileFiles(dir string) error {
+func applyCoreFiles(dir string) error {
 	core := filepath.Join(dir, "core.pending")
 	if rev, err := os.ReadFile(filepath.Join(core, "revision")); err == nil && validRevision(string(rev)) {
 		if err := os.Rename(filepath.Join(core, profileDLL), filepath.Join(dir, profileDLL)); err != nil {
@@ -340,6 +342,11 @@ func applyProfileFiles(dir string) error {
 		}
 		_ = os.RemoveAll(core)
 	}
+	return nil
+}
+
+// Keep any original unmanaged scripts and roll back a failed directory swap.
+func applyScriptFiles(dir string) error {
 	pending := filepath.Join(dir, "script.pending")
 	if !validScriptTree(pending) {
 		return nil
@@ -367,42 +374,71 @@ func applyProfileFiles(dir string) error {
 	return nil
 }
 
+// ApplyPendingFluorohydride finishes previously requested downloads on a
+// subsequent launch, even if the user has disabled automatic network checks.
+func ApplyPendingFluorohydride(root string) error {
+	profileSync.Lock()
+	defer profileSync.Unlock()
+	dir := filepath.Join(root, "profiles", "ygopro")
+	return errors.Join(applyProfile(dir, applyScriptFiles), applyProfile(dir, applyCoreFiles))
+}
+
 // SyncFluorohydride runs on launch independently of the six-hour database sync.
 func SyncFluorohydride(ctx context.Context, root string, client *http.Client) (string, error) {
+	return syncFluorohydride(ctx, root, client, true)
+}
+
+// SyncFluorohydrideScripts updates just the Lua tree, without touching the
+// installed or pending core, card databases, or Project Ignis repositories.
+func SyncFluorohydrideScripts(ctx context.Context, root string, client *http.Client) (string, error) {
+	return syncFluorohydride(ctx, root, client, false)
+}
+
+func syncFluorohydride(ctx context.Context, root string, client *http.Client, includeCore bool) (string, error) {
 	profileSync.Lock()
 	defer profileSync.Unlock()
 	dir := filepath.Join(root, "profiles", "ygopro")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
-	if err := applyProfile(dir); err != nil {
-		return "", err
-	}
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
 	src := profileSource{ctx, client, dir}
-	var coreErr, scriptErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { coreErr = src.stageCore() })
-	wg.Go(func() { scriptErr = src.stageScripts() })
-	wg.Wait()
-	if err := applyProfile(dir); err != nil {
-		return "", err
+	// A failed or slow core download must not prevent scripts from installing.
+	syncPart := func(stage func() error, install func(string) error) error {
+		if err := applyProfile(dir, install); err != nil {
+			return err
+		}
+		if err := stage(); err != nil {
+			return err
+		}
+		return applyProfile(dir, install)
 	}
+	var coreErr error
+	var wg sync.WaitGroup
+	if includeCore {
+		wg.Go(func() { coreErr = syncPart(src.stageCore, applyCoreFiles) })
+	}
+	scriptErr := syncPart(src.stageScripts, applyScriptFiles)
+	wg.Wait()
 	if coreErr != nil {
 		coreErr = fmt.Errorf("core: %w", coreErr)
 	}
 	if scriptErr != nil {
 		scriptErr = fmt.Errorf("scripts: %w", scriptErr)
 	}
-	if err := errors.Join(coreErr, scriptErr); err != nil {
-		return "", err
+	if scriptErr != nil {
+		return "", errors.Join(coreErr, scriptErr)
 	}
-	for _, name := range []string{"core.pending", "script.pending"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return "Fluorohydride update ready · restart to apply", nil
-		}
+	if validScriptTree(filepath.Join(dir, "script.pending")) {
+		return "Fluorohydride scripts ready · restart to apply", coreErr
+	}
+	if !includeCore || coreErr != nil {
+		return "Fluorohydride scripts up to date", coreErr
+	}
+	if _, err := os.Stat(filepath.Join(dir, "core.pending")); err == nil {
+		return "Fluorohydride core ready · restart to apply", nil
 	}
 	return "Fluorohydride core and scripts up to date", nil
 }

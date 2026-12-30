@@ -570,6 +570,7 @@ type App struct {
 	DuelMobileSheet *ui.Signal[bool]
 	ReposStatus     *ui.Signal[string]
 	YGOProStatus    *ui.Signal[string]
+	YGOProSyncing   *ui.Signal[bool]
 
 	// Global ESC System / Pause Menu
 	EscMenuOpen        *ui.Signal[bool]
@@ -1090,6 +1091,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		ReposSyncing:            ui.NewSignal(false),
 		ReposStatus:             ui.NewSignal(""),
 		YGOProStatus:            ui.NewSignal(""),
+		YGOProSyncing:           ui.NewSignal(false),
 
 		JukeboxOpen:           ui.NewSignal(false),
 		JukeboxFilter:         ui.NewSignal(""),
@@ -1289,17 +1291,34 @@ func (a *App) LoadSync() {
 	a.Repos.Set(data.LoadRepos(a.Root))
 }
 
-func (a *App) syncYGOPro() {
-	a.YGOProStatus.Set("Checking Fluorohydride core and card scripts…")
+func (a *App) syncYGOPro(scriptsOnly bool) {
+	if a.YGOProSyncing.Get() {
+		return
+	}
+	a.YGOProSyncing.Set(true)
+	syncProfile := duel.SyncFluorohydride
+	if scriptsOnly {
+		syncProfile = duel.SyncFluorohydrideScripts
+		a.YGOProStatus.Set("Checking Fluorohydride card scripts…")
+	} else {
+		a.YGOProStatus.Set("Checking Fluorohydride core and card scripts…")
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		status, err := duel.SyncFluorohydride(ctx, a.Root, nil)
+		status, err := syncProfile(ctx, a.Root, nil)
 		if err != nil {
-			status = "Fluorohydride update: " + err.Error()
+			if status == "" {
+				status = "Fluorohydride update"
+			}
+			status += " · " + err.Error()
 		}
 		repos := data.LoadRepos(a.Root)
-		a.uiDo(func() { a.YGOProStatus.Set(status); a.Repos.Set(repos) })
+		a.uiDo(func() {
+			a.YGOProSyncing.Set(false)
+			a.YGOProStatus.Set(status)
+			a.Repos.Set(repos)
+		})
 	}()
 }
 
@@ -1309,7 +1328,9 @@ func (a *App) StartAsync() {
 	}
 	// Check the profile before preloading a DLL that Windows would then lock.
 	if !a.Config.NoCheckUpdates {
-		a.syncYGOPro()
+		a.syncYGOPro(false)
+	} else if err := duel.ApplyPendingFluorohydride(a.Root); err != nil {
+		a.YGOProStatus.Set("Fluorohydride update: " + err.Error())
 	}
 	// Textures (bg_menu.png, Playmat3D) are loaded lazily on demand when their views render.
 
@@ -1793,6 +1814,8 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	if len(db.AllSetnames) > 0 {
 		a.DeckAIArchetype.Set(db.AllSetnames)
 	}
+	// The startup deck may have been opened before the card database arrived.
+	db.ResolveDeckIDs(a.CurrentDeck.Get())
 	if cur := a.InspectedCard.Get(); cur != nil {
 		if refreshed := db.Cards[cur.ID]; refreshed != nil {
 			a.InspectedCard.Set(refreshed)
@@ -1858,6 +1881,7 @@ func (a *App) loadDeckByName(name string) {
 	}
 	a.clearDeckHistory()
 	a.DeckDirty.Set(false)
+	a.GetDB().ResolveDeckIDs(d)
 	a.setCurrentDeck(d)
 	if db := a.GetDB(); db != nil && len(d.Main) > 0 {
 		if c := db.Cards[d.Main[0]]; c != nil {

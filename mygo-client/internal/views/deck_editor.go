@@ -1499,7 +1499,7 @@ func (a *App) renderYDKEModal() {
 					})
 					if fmtKey != data.DeckExportYDKE {
 						ui.Button(a.T("export.copy_ydke")).OnClick(func() {
-							ydkeStr := data.ExportYDKE(cur)
+							ydkeStr := data.FormatDeckExport(cur, a.GetDB(), data.DeckExportYDKE)
 							if err := data.WriteClipboard(ydkeStr); err != nil {
 								a.ShowToast("Clipboard error: " + err.Error())
 								return

@@ -131,7 +131,7 @@ func ExportDeckMarkdown(d *Deck, db *CardDB) string {
 	writeGroup("Extra Deck", len(d.Extra), extra)
 	writeGroup("Side Deck", len(d.Side), side)
 
-	if ydke := ExportYDKE(d); ydke != "" {
+	if ydke := exportSharedYDKE(d, db); ydke != "" {
 		fmt.Fprintf(&sb, "**YDKE:** `%s`\n", ydke)
 	}
 	return strings.TrimRight(sb.String(), "\n")
@@ -170,7 +170,7 @@ func ExportDeckDiscord(d *Deck, db *CardDB) string {
 	writeSection("Extra Deck", len(d.Extra), extra)
 	writeSection("Side Deck", len(d.Side), side)
 
-	if ydke := ExportYDKE(d); ydke != "" {
+	if ydke := exportSharedYDKE(d, db); ydke != "" {
 		fmt.Fprintf(&sb, "\nYDKE: `%s`", ydke)
 	}
 	return strings.TrimSpace(sb.String())
@@ -211,6 +211,14 @@ func ExportDeckPlainText(d *Deck, db *CardDB) string {
 	return strings.TrimSpace(sb.String())
 }
 
+func exportSharedYDKE(d *Deck, db *CardDB) string {
+	if db != nil && len(db.passcodes) > 0 {
+		d = d.Clone()
+		d.remapIDs(db.passcodes)
+	}
+	return ExportYDKE(d)
+}
+
 // FormatDeckExport renders a deck in the requested format (discord, markdown, text, ydke, ydk).
 func FormatDeckExport(d *Deck, db *CardDB, format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
@@ -223,7 +231,7 @@ func FormatDeckExport(d *Deck, db *CardDB, format string) string {
 	case DeckExportYDK:
 		return ExportYDKText(d)
 	default:
-		return ExportYDKE(d)
+		return exportSharedYDKE(d, db)
 	}
 }
 

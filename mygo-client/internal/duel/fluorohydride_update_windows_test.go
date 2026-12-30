@@ -66,7 +66,7 @@ func TestProfileScriptUpdateRejectsIncompleteAndEscapingFiles(t *testing.T) {
 		dir := t.TempDir()
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
-		for _, name := range []string{"constant.lua", "utility.lua", tc.extra} {
+		for _, name := range []string{"constant.lua", "utility.lua", "procedure.lua", tc.extra} {
 			w, err := z.Create("ygopro-scripts-master/" + name)
 			if err != nil {
 				t.Fatal(err)
@@ -99,6 +99,81 @@ func TestProfileScriptUpdateRejectsIncompleteAndEscapingFiles(t *testing.T) {
 	}
 }
 
+func TestFluorohydrideScriptSyncIsIndependent(t *testing.T) {
+	root := t.TempDir()
+	profile := filepath.Join(root, "profiles", "ygopro")
+	ignis := filepath.Join(root, "script", "constant.lua")
+	if err := os.MkdirAll(filepath.Dir(ignis), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ignis, []byte("EDOPro"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for _, name := range []string{"constant.lua", "utility.lua", "procedure.lua", "c33396948.lua"} {
+		w, err := z.Create("ygopro-scripts-master/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("-- YGOPro")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var downloads, coreChecks int
+	rev := strings.Repeat("a", 40)
+	client := &http.Client{Transport: profileTransport(func(url string) []byte {
+		switch url {
+		case scriptHead:
+			return fmt.Appendf(nil, `{"sha":"%s"}`, rev)
+		case scriptArchive + rev:
+			downloads++
+			return buf.Bytes()
+		default:
+			coreChecks++
+			return nil // Core checks are unavailable, scripts should still update.
+		}
+	})}
+	// Simulate a profile already in use, then restart with network checks off.
+	ygoCoreMu.Lock()
+	prev := ygoCoreInst
+	ygoCoreInst = &YGOProCore{}
+	ygoCoreMu.Unlock()
+	t.Cleanup(func() {
+		ygoCoreMu.Lock()
+		ygoCoreInst = prev
+		ygoCoreMu.Unlock()
+	})
+	status, err := SyncFluorohydrideScripts(t.Context(), root, client)
+	if err != nil || !strings.Contains(status, "restart") || coreChecks != 0 || downloads != 1 {
+		t.Fatalf("manual sync: %q, %v, core checks=%d, downloads=%d", status, err, coreChecks, downloads)
+	}
+	ygoCoreMu.Lock()
+	ygoCoreInst = nil
+	ygoCoreMu.Unlock()
+	if err := ApplyPendingFluorohydride(root); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(profile, "script", ".revision")
+	if !currentRevision(marker, rev) {
+		t.Fatal("manual update did not activate offline")
+	}
+	if _, err := SyncFluorohydrideScripts(t.Context(), root, client); err != nil || downloads != 1 || coreChecks != 0 {
+		t.Fatalf("unchanged manual sync: %v, downloads=%d, core checks=%d", err, downloads, coreChecks)
+	}
+	rev = strings.Repeat("b", 40)
+	status, err = SyncFluorohydride(t.Context(), root, client)
+	if err == nil || !strings.Contains(err.Error(), "core:") || !strings.Contains(status, "scripts up to date") || !currentRevision(marker, rev) {
+		t.Fatalf("automatic sync with unavailable core: %q, %v", status, err)
+	}
+	if readFileTrim(ignis) != "EDOPro" || readFileTrim(filepath.Join(profile, "script", "constant.lua")) != "-- YGOPro" {
+		t.Fatal("script trees were mixed")
+	}
+}
+
 func TestApplyProfileSwapAndBackup(t *testing.T) {
 	dir := t.TempDir()
 	write := func(path, body string) {
@@ -119,7 +194,7 @@ func TestApplyProfileSwapAndBackup(t *testing.T) {
 		return string(b)
 	}
 	installScripts := func(target, marker string) {
-		for _, name := range []string{"constant.lua", "utility.lua", "c33396948.lua"} {
+		for _, name := range []string{"constant.lua", "utility.lua", "procedure.lua", "c33396948.lua"} {
 			write(filepath.Join(target, name), marker)
 		}
 	}
@@ -129,7 +204,10 @@ func TestApplyProfileSwapAndBackup(t *testing.T) {
 	write(filepath.Join(dir, "core.pending", "revision"), rev1)
 	installScripts(filepath.Join(dir, "script.pending"), "update-1")
 	write(filepath.Join(dir, "script.pending", ".revision"), rev1)
-	if err := applyProfileFiles(dir); err != nil {
+	if err := applyCoreFiles(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyScriptFiles(dir); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(filepath.Join(dir, profileDLL)); got != "core-1" {
@@ -153,7 +231,7 @@ func TestApplyProfileSwapAndBackup(t *testing.T) {
 
 	installScripts(filepath.Join(dir, "script.pending"), "update-2")
 	write(filepath.Join(dir, "script.pending", ".revision"), rev2)
-	if err := applyProfileFiles(dir); err != nil {
+	if err := applyScriptFiles(dir); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(filepath.Join(dir, "script", "constant.lua")); got != "update-2" {

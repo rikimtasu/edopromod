@@ -1436,11 +1436,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 									if syncing {
 										lbl = a.T("settings.syncing")
 									}
-									ui.PrimaryButton(lbl).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
-										if !syncing {
-											a.syncAllRepos()
-										}
-									})
+									ui.PrimaryButton(lbl).Disabled(syncing || a.YGOProSyncing.Get()).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(a.syncAllRepos)
 								})
 							})
 
@@ -1477,6 +1473,9 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 							})
 
 							ui.Dynamic(func() {
+								ui.Button(a.T("settings.sync_ygopro_scripts")).Disabled(a.YGOProSyncing.Get()).Style(s.Padding(theme.Sp1, theme.Sp3), s.FontSize(theme.TypeSM)).OnClick(func() {
+									a.syncYGOPro(true)
+								})
 								if msg := a.YGOProStatus.Get(); msg != "" {
 									ui.Text(msg).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary))
 								}
@@ -1860,7 +1859,7 @@ func (a *App) syncAllRepos() {
 	if a.ReposSyncing.Get() {
 		return
 	}
-	a.syncYGOPro()
+	a.syncYGOPro(false)
 	a.ReposSyncing.Set(true)
 	go a.runAutoBootstrap(true, a.SetLanguage.Get(), a.DeckAIFormat.Get())
 }

@@ -562,6 +562,8 @@ func (c *Card) SetcodeList() []uint16 {
 
 // Keep the January list available offline and outside auto-synced repositories.
 //
+// Fluorohydride/ygopro@56eb95597c, lflist.conf, section !2027.1.
+//
 //go:embed ocg-202701.lflist.conf
 var ocgJanuary2027 string
 
@@ -658,6 +660,8 @@ type CardDB struct {
 	archCountCache map[string]int     // lowercase archetype name -> card count in Sorted
 	archCountLen   int
 
+	localIDs        map[uint32]uint32 // missing deck ID -> playable local ID
+	passcodes       map[uint32]uint32 // temporary local ID -> printed passcode
 	artFallbackMu   sync.Mutex
 	releasedByName  map[string]uint32 // lowercase card name -> lowest released passcode (<100000000)
 	releasedBuiltOn int
@@ -669,6 +673,9 @@ type CardDB struct {
 func (db *CardDB) ArtFallbackID(id uint32) uint32 {
 	if db == nil || id == 0 {
 		return 0
+	}
+	if passcode := db.passcodes[id]; passcode != 0 {
+		return passcode
 	}
 	c := db.Cards[id]
 	if c == nil {
@@ -1038,6 +1045,18 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	}
 
 	overlayWG.Wait()
+	if profile == DBProfileEDOPro {
+		db.loadDeckIDs(jaNames)
+	}
+	// The printed passcode may also be the only key in the language files.
+	for local, passcode := range db.passcodes {
+		c := db.Cards[local]
+		c.NameJA, c.DescJA = jaNames[passcode], jaDescs[passcode]
+		c.NameZH, c.DescZH = zhNames[passcode], zhDescs[passcode]
+		if wantJA || wantZH {
+			c.Name, c.Desc = c.DisplayName(lang), c.DisplayDesc(lang)
+		}
+	}
 	for id, name := range jaNames {
 		if c, ok := db.Cards[id]; ok {
 			c.NameJA = name
@@ -1123,9 +1142,7 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		db.loadBanlists(filepath.Join(root, "repositories", "lflists"))
 		db.loadBanlists(filepath.Join(root, "lflists"))
 	}
-	// Append "N/A (Unlimited)" option at the end with hash 0 (matching vanilla EDOPro N/A banlist)
-	// A locally installed copy takes precedence. Don't replace the server's
-	// own default or hash when it catches up with the published list.
+	// Preserve the installed profile's list order and use the bundled section offline.
 	if db.FindBanlist(January2027OCG) == nil {
 		db.parseBanlists(bufio.NewScanner(strings.NewReader(ocgJanuary2027)))
 	}
@@ -1560,6 +1577,14 @@ func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 		if _, dup := db.BanlistsByHash[bl.Hash]; dup && bl.Hash != 0 {
 			return
 		}
+		// Apply official limits to local scripts without changing the server hash.
+		for local, passcode := range db.passcodes {
+			if limit, ok := bl.Limits[passcode]; ok {
+				if _, explicit := bl.Limits[local]; !explicit {
+					bl.Limits[local] = limit
+				}
+			}
+		}
 		db.Banlists = append(db.Banlists, bl)
 		db.BanlistNames = append(db.BanlistNames, bl.Name)
 		db.BanlistsByHash[bl.Hash] = bl
@@ -1574,6 +1599,11 @@ func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 		if strings.HasPrefix(line, "!") {
 			commit(cur)
 			name := strings.TrimSpace(strings.TrimPrefix(line, "!"))
+			// YGOPro omits the OCG suffix. Keep saved selections and hosting
+			// defaults valid with either an installed or embedded list.
+			if name == "2027.1" {
+				name = January2027OCG
+			}
 			if name != "" {
 				cur = &Banlist{
 					Name:   name,

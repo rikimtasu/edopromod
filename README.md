@@ -6,11 +6,12 @@
 
 ---
 
-## What's new in [v0.1.38](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.38)
+## What's new in [v0.1.39](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.39)
 
-- **Deck Studio:** Click **−** or right-click to remove one copy. Use Ctrl+click to duplicate a card and Shift+click to move it to or from Side. [Deck shortcuts](#deck-studio-shortcuts).
-- **Solo:** Includes EDOPBot v1.20.0, six CPU styles, Tournament difficulty, tactical notes, local practice hints, optional opening learning and best-of-three matches with CPU siding. [See how the bot makes decisions](#solo-cpu-decisions).
-- **Installation:** [Download the complete Windows x64 package](https://github.com/rikimtasu/edopromod/releases/download/v0.1.38/EDOProMod-v0.1.38-windows-x64.zip) or use the in-app client updater from v0.1.24 or later.
+- **Deck Studio:** YDKE imports and saved decks now recognize more YGOPRODeck passcodes, including Magistus Witchcrafter Aruru and Trinitas Magistus. The editor uses the matching EDOPro scripts and printed passcodes for artwork and YDKE sharing.
+- **Fluorohydride:** Includes 164 updated card scripts and a dedicated **Settings → Repositories → Sync YGOPro Scripts** button. [How updates work](#fluorohydride-updates).
+- **Forbidden list:** The bundled **2027.01 OCG** list now comes directly from Fluorohydride YGOPro.
+- **Installation:** [Download the complete Windows x64 package](https://github.com/rikimtasu/edopromod/releases/download/v0.1.39/EDOProMod-v0.1.39-windows-x64.zip) or use the in-app client updater from v0.1.24 or later.
 
 ## Key Highlights vs. Vanilla EDOPro
 
@@ -154,7 +155,7 @@ This checks reproducibility. A host can still choose seeds or rewrite both files
 
 Online duels use the server's engine. The client uses the YGOPro profile for SrvPro and the EDOPro profile for Project Ignis rooms, independently of Solo settings. Puzzle scripts and legacy replay simulation use EDOPro's v11 API.
 
-Choose **Forbidden List → 2027.01 OCG** for [Konami's January 1, 2027 limits](https://www.yugioh-card.com/japan/event/limitregulation/?list=202701). Solo checks copies across each player's Main, Extra and Side Decks, including alternate artworks. You can still practice with a short deck. **N/A (Unlimited)** keeps practice unrestricted. The list is bundled with the client and also appears in Deck Editor.
+Choose **Forbidden List → 2027.01 OCG** for [Konami's January 1, 2027 limits](https://www.yugioh-card.com/japan/event/limitregulation/?list=202701). The client bundles [Fluorohydride YGOPro's `!2027.1` list](https://github.com/Fluorohydride/ygopro/blob/56eb95597cce020a32546099d88cadec50c8260d/lflist.conf#L3-L210) for Solo and Deck Editor. Solo checks copies across each player's Main, Extra and Side Decks, including alternate artworks. You can still practice with a short deck. **N/A (Unlimited)** keeps practice unrestricted.
 
 In local Solo, two complete opening Exodia hands result in a draw under [OCG ruling 11348](https://www.db.yugioh-card.com/yugiohdb/faq_search.action?ope=5&fid=11348&request_locale=ja). This applies even if the core stops while dealing the first player's hand. Online results and previously recorded replays retain their original outcomes.
 
@@ -172,7 +173,9 @@ Hosting starts a separate process listening on IPv4. Leaving closes it. The room
 
 On launch, the client checks [ygopro-core](https://github.com/Fluorohydride/ygopro-core) for the latest successful `master` push build and [ygopro-scripts](https://github.com/Fluorohydride/ygopro-scripts) for the current `master` commit. The Windows x64 archive is retrieved via nightly.link and checked against the SHA-256 published by GitHub Actions before installation. Scripts come from GitHub's archive for the exact commit. If offline or the build artifact is unavailable, the installed profile remains usable.
 
-Updates install under `profiles/ygopro/`. If a duel or hosted room has loaded the profile, pending files activate on the next launch. The first script replacement preserves the old folder as `script.before-sync`. Use **Settings → Repositories → Sync All** to check manually. The update preference in Settings also controls automatic YGOPro checks. Project Ignis scripts stay in the separate `script/` folder for EDOPro compatibility.
+Use **Settings → Repositories → Sync YGOPro Scripts** to update only the Lua files in `profiles/ygopro/script/`. **Sync All** also checks the YGOPro core and other repositories. Turn off **Skip client and YGOPro update checks** to enable automatic checks on launch. Manual sync works with either setting.
+
+If a duel or hosted room has loaded the profile, downloaded files activate on the next launch, even with automatic checks disabled. The first replacement of an unmanaged script folder preserves it as `script.before-sync`; subsequent updates keep the last installed version in `script.previous`. Project Ignis scripts stay in `script/` and `repositories/delta-bagooska/script/` for EDOPro.
 
 ## Solo CPU decisions
 

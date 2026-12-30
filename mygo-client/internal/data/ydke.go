@@ -194,7 +194,7 @@ func ImportOmegaBase64(raw string, db *CardDB) (*Deck, error) {
 			continue
 		}
 		if db != nil {
-			if c := db.Cards[id]; c != nil && c.IsExtra() {
+			if c := db.Cards[db.localID(id)]; c != nil && c.IsExtra() {
 				d.Extra = append(d.Extra, id)
 				continue
 			}
@@ -514,6 +514,14 @@ func ImportBase64YDK(raw string) (*Deck, error) {
 // 6. Raw .ydk text (#main / #extra / !side + passcodes)
 // 7. Plain-text card list (e.g. "3x Cyber Dragon", "2 Ash Blossom & Joyous Spring", or raw passcodes)
 func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
+	d, kind, err := parseDeckText(raw, db)
+	if err == nil {
+		db.ResolveDeckIDs(d)
+	}
+	return d, kind, err
+}
+
+func parseDeckText(raw string, db *CardDB) (*Deck, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, "", fmt.Errorf("paste a YDKE link, YGOMobile URL, Omega/Base64 code, .ydk text, or card list")
@@ -733,7 +741,7 @@ func ImportDeckText(raw string, db *CardDB) (*Deck, string, error) {
 func addImportedCard(d *Deck, id uint32, section string, count int, db *CardDB) {
 	target := section
 	if target == "main" && db != nil {
-		if c := db.Cards[id]; c != nil && c.IsExtra() {
+		if c := db.Cards[db.localID(id)]; c != nil && c.IsExtra() {
 			target = "extra"
 		}
 	}
