@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -173,13 +172,6 @@ func WilsonInterval95(wins, total int) (lowPct, highPct float64) {
 	low := math.Max(0, 100*(center-margin)/denom)
 	high := math.Min(100, 100*(center+margin)/denom)
 	return math.Round(low*10) / 10, math.Round(high*10) / 10
-}
-
-func benchDeal(deck *data.Deck, seed, seat uint64) *data.Deck {
-	d := deck.Clone()
-	rng := rand.New(rand.NewPCG(seed, seat))
-	rng.Shuffle(len(d.Main), func(i, j int) { d.Main[i], d.Main[j] = d.Main[j], d.Main[i] })
-	return d
 }
 
 // TestSoloBot400msBenchmark benchmarks EDOPBot at 400ms Standard Solo through EDOProMod's live BotBridge,

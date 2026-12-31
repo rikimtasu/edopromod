@@ -93,6 +93,16 @@ Everything (card database, banlists, card scripts, puzzles, starter decks, audio
 
 ---
 
+## Validating a generated deck
+
+In Deck Studio, generate a deck and review the preview before clicking **Validate · 8 live duels**. The native archetype builder compares card swaps on 4,096 seeded five-card hands. It rewards cards that support the selected engine, checks named and typed targets, and estimates access to Extra Deck materials. The preview repeats the check on the final list. The separate 1,000-hand stress test estimates resilience to hand traps using card roles.
+
+These estimates use English card text and common summoning patterns. A hand containing the materials can still lack a legal sequence, and searches or alternate summoning methods can enable lines the estimate misses.
+
+Validation runs EDOPBot on both sides with the installed YGOPro core at 100 ms per decision. Each opponent plays two games with the same deal and reversed starting order: Swordsoul (Synchro), Exosister (Xyz), Zefra (Pendulum), and Cyberse Combo (Link). The candidate must be legal under the selected banlist. The reference decks use fixed benchmark lists. This pool supports standard decks only.
+
+**Apply** and **Save as New** unlock after all eight games finish successfully and the candidate wins at least once. This is a basic playability check; eight games give little precision about competitive strength. Discarding a preview cancels validation. Manual card edits and staple packages remain available without a benchmark.
+
 ## Deck Studio shortcuts
 
 Click **−** on a deck card or **right-click** the card to remove just that copy. Three copies become two, and **Ctrl+Z** restores the removed card. The inspector shows the current count separately from **Remove 1**.

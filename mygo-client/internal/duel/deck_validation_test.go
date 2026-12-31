@@ -1,0 +1,76 @@
+package duel
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"edopromod/mygo-client/internal/data"
+)
+
+func TestSummonPoolAcceptance(t *testing.T) {
+	for _, scenario := range []string{"one win", "winless", "incomplete", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			games := 0
+			var first SoloOptions
+			_, err := playSummonPool(ctx, &summonPool[0], nil, func(ctx context.Context, o SoloOptions) (int, error) {
+				games++
+				if games%2 == 1 {
+					first = o
+				} else if first.GoFirstMode != "first" || o.GoFirstMode != "second" || !slices.Equal(first.PlayerDeck.Main, o.PlayerDeck.Main) || !slices.Equal(first.BotDeck.Main, o.BotDeck.Main) {
+					t.Fatal("expected paired seats with the same deals")
+				}
+				if scenario == "cancel" {
+					cancel()
+				}
+				if scenario == "incomplete" && games == 8 {
+					return -1, nil
+				}
+				if games == 1 && scenario != "winless" {
+					return 0, nil
+				}
+				return 1, nil
+			})
+			if scenario == "cancel" {
+				if games != 1 || !errors.Is(err, context.Canceled) {
+					t.Fatalf("cancel: games=%d, %v", games, err)
+				}
+			} else if games != 8 || (err == nil) != (scenario == "one win") {
+				t.Fatalf("games=%d, err=%v", games, err)
+			}
+		})
+	}
+}
+
+func TestLiveAutoBuildPool(t *testing.T) {
+	root := os.Getenv("EDOPROMOD_LIVE_BUILD_ROOT")
+	if root == "" {
+		t.Skip("requires local core and EDOPBot")
+	}
+	db, err := data.LoadCardDB(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _ := data.PickBanlistForMatchFormat(db, data.MatchFormatOCG)
+	bl := db.FindBanlist(name)
+	d, report := data.AutoBuildArchetypeNativeWithOCGMeta("Exosister", db, bl, 40, 15, false)
+	t.Log(report)
+	t.Log(data.BuildReadiness(d, db))
+	result, err := ValidateAutoBuild(t.Context(), root, db, bl, d, func(msg string) { t.Log(msg) })
+	t.Log(result)
+	// The live search is time-limited. Assert the gate against the actual
+	// outcomes, independently of whether this particular deck wins a game.
+	wins := strings.Count(result, ": win\n")
+	completed := wins + strings.Count(result, ": loss\n") + strings.Count(result, ": draw\n")
+	if completed != 8 || (err == nil) != (wins > 0) {
+		t.Fatalf("completed=%d wins=%d validation error=%v", completed, wins, err)
+	}
+	if err != nil {
+		t.Logf("Candidate rejected: %v", err)
+	}
+}

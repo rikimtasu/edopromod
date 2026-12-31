@@ -26,6 +26,57 @@ func editorFixture(t *testing.T, names ...string) *App {
 	return a
 }
 
+func TestDeckAutoBuildPreviewFillsOpenExtraSlots(t *testing.T) {
+	a := editorFixture(t, "Original")
+	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
+	ids := []uint32{29301450, 65741786, 86066372, 2857636, 38342335}
+	for _, id := range ids {
+		a.DB.Cards[id] = &data.Card{ID: id, Type: data.TypeMonster | data.TypeLink}
+	}
+	for _, tc := range []struct {
+		mode data.ConstraintMode
+		pure bool
+		want int
+	}{
+		{data.ConstraintNone, false, 15},
+		{data.ConstraintHighlander, false, 5},
+		{data.ConstraintNoExtra, false, 0},
+		{data.ConstraintNone, true, 8},
+	} {
+		a.DeckAIConstraint.Set(string(tc.mode))
+		out := &data.Deck{Extra: slices.Concat(ids, ids[:3])}
+		a.stageAutoBuildResult(out, "", "", tc.pure)
+		if got := len(a.DeckAIPending.Get().Extra); got != tc.want {
+			t.Errorf("%s pure=%t: preview has %d Extra Deck cards, want %d", tc.mode, tc.pure, got, tc.want)
+		}
+	}
+}
+
+func TestDeckPreviewRequiresValidationOfExactBuild(t *testing.T) {
+	a := editorFixture(t, "Original")
+	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
+	before := a.CurrentDeck.Get().Fingerprint()
+	a.stageGeneratedDeck(&data.Deck{Main: []uint32{21, 22, 23, 24, 25}}, "Blocked", "")
+	d := a.DeckAIPending.Get()
+	a.applyPendingDeckAI(false)
+	a.applyPendingDeckAI(true)
+	if a.CurrentDeck.Get().Fingerprint() != before || len(data.ListDecks(a.Root)) != 1 {
+		t.Fatal("unvalidated build was accepted")
+	}
+	a.deckCheck.Set(deckCheckState{required: true, db: a.DB, validated: d.Fingerprint()})
+	if !a.canAcceptDeck(d) {
+		t.Fatal("validated build blocked")
+	}
+	d.Extra = append(d.Extra, 42)
+	if a.canAcceptDeck(d) {
+		t.Fatal("changed deck reused an earlier result")
+	}
+	a.stageDeckAIResult(d, "", "manual edit")
+	if !a.canAcceptDeck(d) {
+		t.Fatal("manual edit incorrectly gated")
+	}
+}
+
 func TestDeckImportIntoEditorRetainsTargetAndUndo(t *testing.T) {
 	a := editorFixture(t, "Original")
 	tr := ui.NewTester(a.renderDeckEditor, 1024, 700)

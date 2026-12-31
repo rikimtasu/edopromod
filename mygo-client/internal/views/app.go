@@ -510,6 +510,8 @@ type App struct {
 	DeckAIPending            *ui.Signal[*data.Deck]
 	DeckAIPendingName        *ui.Signal[string]
 	DeckAIDiff               *ui.Signal[*data.DeckBuildDiffReport]
+	deckCheck                *ui.Signal[deckCheckState]
+	cancelDeckCheck          context.CancelFunc
 	SetOBSOverlayEnabled     *ui.Signal[bool]
 	SetOBSOverlayPort        *ui.Signal[string]
 	SetStreamingMode         *ui.Signal[bool]
@@ -1067,6 +1069,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		DeckAIPending:           ui.NewSignal[*data.Deck](nil),
 		DeckAIPendingName:       ui.NewSignal(""),
 		DeckAIDiff:              ui.NewSignal[*data.DeckBuildDiffReport](nil),
+		deckCheck:               ui.NewSignal(deckCheckState{}),
 		SetOBSOverlayEnabled:    ui.NewSignal(cfg.OBSOverlayEnabled),
 		SetOBSOverlayPort:       ui.NewSignal(fmt.Sprintf("%d", cfg.OBSOverlayPort)),
 		SetStreamingMode:        ui.NewSignal(cfg.StreamingMode),

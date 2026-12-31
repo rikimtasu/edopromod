@@ -1856,7 +1856,7 @@ func (a *App) renderDeckAIModal() {
 				a.applyNativePackage(data.PackageSideStaples)
 			})
 			ui.Button(a.T("deck.ai_complete")).Style(s.Padding(theme.Sp1, theme.Sp2), s.FontSize(theme.TypeXS)).OnClick(func() {
-				a.runNativeCompleteDeck()
+				a.runNativeCompleteDeck(a.DeckAICasual != nil && a.DeckAICasual.Get())
 			})
 		})
 
@@ -1938,7 +1938,7 @@ func (a *App) renderDeckAIModal() {
 					ui.Text("1,000-Hand Stress-Test Delta").Style(s.FontSize(10.5), s.TextColor(theme.AccentFrost))
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(12)).Children(func() {
-					ui.Text(fmt.Sprintf("Playable: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforePlayable*100, diff.AfterPlayable*100, (diff.AfterPlayable-diff.BeforePlayable)*100)).Style(s.FontSize(11), s.TextColor(theme.TextPrimary))
+					ui.Text(fmt.Sprintf("Role estimate: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforePlayable*100, diff.AfterPlayable*100, (diff.AfterPlayable-diff.BeforePlayable)*100)).Style(s.FontSize(11), s.TextColor(theme.TextPrimary))
 					ui.Text(fmt.Sprintf("1-HT: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforeHT1*100, diff.AfterHT1*100, (diff.AfterHT1-diff.BeforeHT1)*100)).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 					ui.Text(fmt.Sprintf("2-HT: %.1f%% -> %.1f%% (%+.1f%%)", diff.BeforeHT2*100, diff.AfterHT2*100, (diff.AfterHT2-diff.BeforeHT2)*100)).Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 				})
@@ -1963,9 +1963,17 @@ func (a *App) renderDeckAIModal() {
 					}
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6)).Children(func() {
-					ui.PrimaryButton(a.T("deck.ai_apply")).OnClick(func() { a.applyPendingDeckAI(false) })
-					ui.Button(a.T("deck.ai_save_new")).OnClick(func() { a.applyPendingDeckAI(true) })
+					check := a.deckCheck.Get()
+					if check.progress != "" {
+						ui.Text(check.progress).Style(s.FontSize(11), s.TextColor(theme.AccentFrost))
+					} else if !a.canAcceptDeck(pending) {
+						ui.PrimaryButton("Validate · 8 live duels").OnClick(a.validatePendingDeck)
+					} else {
+						ui.PrimaryButton(a.T("deck.ai_apply")).OnClick(func() { a.applyPendingDeckAI(false) })
+						ui.Button(a.T("deck.ai_save_new")).OnClick(func() { a.applyPendingDeckAI(true) })
+					}
 					ui.Button(a.T("common.discard")).OnClick(func() {
+						a.resetDeckCheck()
 						a.DeckAIPending.Set(nil)
 						a.DeckAIPendingName.Set("")
 						a.DeckAIDiff.Set(nil)
@@ -2013,6 +2021,7 @@ func (a *App) stageDeckAIResult(out *data.Deck, suggestedName, report string) {
 		a.DeckAIReport.Set(report)
 		return
 	}
+	a.resetDeckCheck()
 	if a.DeckAICasual != nil && a.DeckAICasual.Get() {
 		trimmed, removed := duel.TrimCompetitiveStaples(out, db)
 		if removed > 0 {
@@ -2036,6 +2045,10 @@ func (a *App) stageDeckAIResult(out *data.Deck, suggestedName, report string) {
 func (a *App) applyPendingDeckAI(saveAsNew bool) {
 	out := a.DeckAIPending.Get()
 	if out == nil {
+		return
+	}
+	if !a.canAcceptDeck(out) {
+		a.ShowToast("Validate this build against the four opponents first.")
 		return
 	}
 	db := a.GetDB()
@@ -2112,7 +2125,7 @@ func (a *App) activeConstraintMode() data.ConstraintMode {
 	return data.ConstraintMode(a.DeckAIConstraint.Get())
 }
 
-func (a *App) runNativeCompleteDeck() {
+func (a *App) runNativeCompleteDeck(casual bool) {
 	cur := a.CurrentDeck.Get()
 	if cur == nil {
 		a.ShowToast("No active deck")
@@ -2123,14 +2136,8 @@ func (a *App) runNativeCompleteDeck() {
 		mainSz = 40
 	}
 	cloned := cur.Clone()
-	casual := a.DeckAICasual != nil && a.DeckAICasual.Get()
 	_, msg := data.CompleteDeckNative(cloned, a.GetDB(), a.activeDeckBanlist(), mainSz, casual)
-	if mode := a.activeConstraintMode(); mode != data.ConstraintNone {
-		if trimmed := data.EnforceDeckConstraint(cloned, a.GetDB(), mode); trimmed > 0 {
-			msg += fmt.Sprintf("\nConstraint (%s): trimmed %d non-conforming card(s).", mode, trimmed)
-		}
-	}
-	a.stageDeckAIResult(cloned, "", msg)
+	a.stageAutoBuildResult(cloned, "", msg, casual)
 }
 
 func (a *App) addArchetypeToCombo(term string) {
@@ -2203,7 +2210,7 @@ func (a *App) runOfflineNativeAutoBuildWithPure(pure bool) {
 	sideSz, _ := strconv.Atoi(a.DeckAISideSize.Get())
 	q := a.effectiveDeckAIQuery()
 	if q == "" {
-		a.runNativeCompleteDeck()
+		a.runNativeCompleteDeck(pure)
 		return
 	}
 	var out *data.Deck
@@ -2220,12 +2227,21 @@ func (a *App) runOfflineNativeAutoBuildWithPure(pure bool) {
 		a.ShowToast(rep)
 		return
 	}
-	if mode := a.activeConstraintMode(); mode != data.ConstraintNone {
-		if trimmed := data.EnforceDeckConstraint(out, a.GetDB(), mode); trimmed > 0 {
-			rep += fmt.Sprintf("\nConstraint (%s): trimmed %d non-conforming card(s).", mode, trimmed)
+	a.stageAutoBuildResult(out, out.Name, rep, pure)
+}
+
+// Both deckopt and native builds can have open slots after constraints are applied.
+func (a *App) stageAutoBuildResult(out *data.Deck, name, report string, pure bool) {
+	db, mode := a.GetDB(), a.activeConstraintMode()
+	if trimmed := data.EnforceDeckConstraint(out, db, mode); trimmed > 0 {
+		report += fmt.Sprintf("\nConstraint (%s): trimmed %d non-conforming card(s).", mode, trimmed)
+	}
+	if !pure && len(out.Extra) < 15 {
+		if added := data.FillExtraDeck(out, db, a.activeDeckBanlist(), mode); added > 0 {
+			report += fmt.Sprintf("\nExtra Deck: added %d (%d/15).", added, len(out.Extra))
 		}
 	}
-	a.stageDeckAIResult(out, out.Name, rep)
+	a.stageGeneratedDeck(out, name, report)
 }
 
 func (a *App) runWildHybridDNA() {
@@ -2256,7 +2272,7 @@ func (a *App) runWildHybridDNA() {
 		a.ShowToast(rep)
 		return
 	}
-	a.stageDeckAIResult(out, out.Name, rep)
+	a.stageGeneratedDeck(out, out.Name, rep)
 }
 
 func (a *App) runSmallWorldSolver() {
@@ -2346,7 +2362,12 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 			a.DeckAIRunning.Set(false)
 			report := res.Report
 			if res.Success && res.OutputDeck != nil {
-				a.stageDeckAIResult(res.OutputDeck, res.SuggestedDeckName, report)
+				if act == deckopt.ActionAutoBuild || act == deckopt.ActionAutoBuildFromDeck {
+					pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
+					a.stageAutoBuildResult(res.OutputDeck, res.SuggestedDeckName, report, pure)
+				} else {
+					a.stageGeneratedDeck(res.OutputDeck, res.SuggestedDeckName, report)
+				}
 				return
 			}
 			a.DeckAIReport.Set(report)

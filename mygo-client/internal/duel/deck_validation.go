@@ -1,0 +1,143 @@
+package duel
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"edopromod/mygo-client/internal/data"
+)
+
+// Fixed Main/Extra lists from the README benchmark, in file order. The benchmark
+// uses single games (no siding). Keep it usable without a sibling edopbot checkout.
+var summonPool = []data.Deck{
+	{Name: "Synchro / Swordsoul", // ice-windbot/Decks/AI_Swordsoul.ydk
+		Main: []uint32{27204311, 87052196, 87052196, 23431858, 93490856, 93490856, 93490856, 56495147, 56495147, 56495147,
+			20001443, 20001443, 20001443, 55273560, 55273560, 55273560, 14558127, 14558127, 14558127, 23434538,
+			23434538, 23434538, 97268402, 97268402, 97268402, 98159737, 35261759, 35261759, 56465981, 56465981,
+			56465981, 93850690, 24224830, 24224830, 65681983, 10045474, 10045474, 10045474, 14821890, 14821890},
+		Extra: []uint32{42632209, 60465049, 96633955, 84815190, 47710198, 9464441, 5041348, 69248256, 69248256, 83755611, 43202238, 78917791, 32519092, 32519092, 32519092}},
+	{Name: "Xyz / Exosister", // [Tactical-Try Deck] Exorcist Angels Exosister.ydk
+		Main: []uint32{37343995, 37343995, 37343995, 16474916, 16474916, 16474916, 43863925, 43863925, 79858629, 5352328,
+			5352328, 16889337, 16889337, 67972302, 67972302, 27204311, 91800273, 59438930, 14558127, 14558127,
+			42141493, 42141493, 77913594, 77913594, 77913594, 4408198, 30802207, 25311006, 35269904, 24224830,
+			24299458, 65681983, 77891946, 77891946, 197042, 197042, 41420027, 41420027, 10045474, 10045474},
+		Extra: []uint32{59242457, 59242457, 42741437, 42741437, 42741437, 78135071, 78135071, 5530780, 41524885, 90448279}},
+	{Name: "Pendulum / Zefra", // ice-windbot/Decks/AI_Zefra.ydk
+		Main: []uint32{49036338, 29432356, 29432356, 29432356, 3611830, 76794549, 5560911, 96227613, 96227613, 27354732,
+			58990362, 58990362, 58990362, 20773176, 22617205, 69610326, 14785765, 95401059, 31314549, 96223501,
+			52159691, 21495657, 21495657, 57777714, 92559258, 92559258, 92559258, 38814750, 38814750, 38814750,
+			72291078, 23434538, 23434538, 23434538, 94693857, 9742784, 19580308, 11609969, 61488417, 2295440,
+			23581825, 38943357, 38943357, 38943357, 41620959, 41620959, 41620959, 73628505, 74580251, 74580251,
+			74580251, 81439173, 24224830, 24224830, 46372010, 32354768, 32354768, 32354768, 35561352, 57831349},
+		Extra: []uint32{27548199, 74586817, 80696379, 33158448, 65536818, 79606837, 88581108, 96157835, 73347079, 74997493, 44097050, 24094258, 50588353, 36429703, 41999284}},
+	{Name: "Link / Cyberse Combo", // edopbot/decks/rivals/Cyberse Combo (OCG).ydk
+		Main: []uint32{2347477, 14146794, 14146794, 14146794, 14558127, 14558127, 15808381, 16020923, 16020923, 16360142,
+			23434538, 27182739, 36521307, 36521307, 41306080, 41306080, 42141493, 42141493, 42141493, 42429678,
+			53577438, 66192538, 71278040, 71278040, 71278040, 78751195, 88413677, 89743495, 97268402, 97268402,
+			97268402, 14025912, 79015062, 79015062, 79015062, 10045474, 10045474, 14393464, 87804365, 87804365},
+		Extra: []uint32{24842059, 24842059, 30342076, 30342076, 42632209, 42632209, 45462149, 46947713, 46947713, 52698008, 61668670, 64211118, 64211118, 98978921, 98978921}},
+}
+
+func benchDeal(deck *data.Deck, seed, seat uint64) *data.Deck {
+	d := deck.Clone()
+	d.Path = ""
+	rng := rand.New(rand.NewPCG(seed, seat))
+	rng.Shuffle(len(d.Main), func(i, j int) { d.Main[i], d.Main[j] = d.Main[j], d.Main[i] })
+	return d
+}
+
+// ValidateAutoBuild plays the exact candidate in both seats against each fixed
+// reference list. Only the candidate is subject to the editor's current banlist.
+func ValidateAutoBuild(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string)) (string, error) {
+	if db == nil || !data.ValidateDeck(candidate, db, bl).Legal || data.HasRushCards(candidate, db) {
+		return "", fmt.Errorf("requires a legal standard deck under the active banlist")
+	}
+	if !HasYGOProCore(root) {
+		return "", fmt.Errorf("install the YGOPro core to test this deck")
+	}
+	for i := range summonPool {
+		if !data.ValidateDeck(&summonPool[i], db, nil).Legal {
+			return "", fmt.Errorf("check installed card data for %s", summonPool[i].Name)
+		}
+	}
+	return playSummonPool(ctx, candidate, progress, func(ctx context.Context, opts SoloOptions) (int, error) {
+		s, err := StartLocalSoloWithOptions(root, db, nil, opts, nil)
+		if err != nil {
+			return -1, err
+		}
+		defer s.Close()
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return -1, ctx.Err()
+			case <-tick.C:
+				s.mu.Lock()
+				winner := s.State.Winner
+				alive := s.playerBotBridge != nil && !s.playerBotBridge.IsClosed() && s.botBridge != nil && !s.botBridge.IsClosed()
+				s.mu.Unlock()
+				if !alive {
+					return -1, fmt.Errorf("both EDOPBot processes must stay connected")
+				}
+				if winner >= 0 {
+					t := s.BotTelemetry()
+					if t.SidecarResponses == 0 || t.SidecarTimeouts != 0 || t.RetryRecoveries != 0 {
+						return -1, fmt.Errorf("unreliable duel: %d bot responses, %d timeouts, %d retries", t.SidecarResponses, t.SidecarTimeouts, t.RetryRecoveries)
+					}
+					return winner, nil // State maps the local candidate to 0 in both seats.
+				}
+			}
+		}
+	})
+}
+
+func playSummonPool(ctx context.Context, candidate *data.Deck, progress func(string), play func(context.Context, SoloOptions) (int, error)) (string, error) {
+	var report strings.Builder
+	wins, draws, games := 0, 0, 0
+	for i := range summonPool {
+		opp := &summonPool[i]
+		seed := uint64(i + 1)
+		for _, seat := range []string{"first", "second"} {
+			if err := ctx.Err(); err != nil {
+				return report.String(), err
+			}
+			label := fmt.Sprintf("%d/%d · %s · going %s", games+1, 2*len(summonPool), opp.Name, seat)
+			if progress != nil {
+				progress(label)
+			}
+			game, cancel := context.WithTimeout(ctx, 150*time.Second)
+			winner, err := play(game, SoloOptions{
+				Title: "Deck validation", PlayerName: "Candidate", PlayerDeck: benchDeal(candidate, seed, 0), BotDeck: benchDeal(opp, seed, 1),
+				NoShuffle: true, Core: CoreYGOPro, BotEngine: "edopbot", Format: "ocg", GoFirstMode: seat,
+				StartLP: 8000, BotThinkMs: 100, CPUvsCPU: true, AsyncPump: true, DisableAutoSave: true,
+			})
+			if err == nil {
+				err = game.Err()
+			}
+			cancel()
+			if err != nil {
+				return report.String(), fmt.Errorf("%s: %w", label, err)
+			}
+			switch winner {
+			case 0:
+				wins++
+			case 1:
+			case 2:
+				draws++
+			default:
+				return report.String(), fmt.Errorf("%s: incomplete duel", label)
+			}
+			games++
+			fmt.Fprintf(&report, "%s: %s\n", label, [...]string{"win", "loss", "draw"}[winner])
+		}
+	}
+	fmt.Fprintf(&report, "Live validation (W–L–D): %d–%d–%d", wins, games-wins-draws, draws)
+	if wins == 0 {
+		return report.String(), fmt.Errorf("no wins in %d games; revise the build", games)
+	}
+	return report.String(), nil
+}

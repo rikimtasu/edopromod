@@ -1,0 +1,93 @@
+package data
+
+import (
+	"math/bits"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func strategyFixture() *CardDB {
+	db := &CardDB{Cards: map[uint32]*Card{}, Setnames: map[uint16]string{1: "Beacon"}}
+	for _, c := range []*Card{
+		{ID: 1, Name: "Beacon Search", Setcode: 1, Type: TypeSpell, DescEN: `Add 1 "Beacon Scout" from your Deck to your hand. You can only activate 1 "Beacon Search" per turn.`},
+		{ID: 2, Name: "Beacon Scout", Setcode: 1, Type: TypeMonster | TypeEffect, LevelRaw: 4, Attribute: AttrLight, Race: 0x2000},
+		{ID: 3, Name: "Beacon Spark", Setcode: 1, Type: TypeMonster | TypeEffect | TypeTuner, LevelRaw: 2, Attribute: AttrDark},
+		{ID: 4, Name: "Beacon Warden", Setcode: 1, Type: TypeMonster | TypeEffect, LevelRaw: 4},
+		{ID: 5, Name: "Beacon Fusion", Setcode: 1, Type: TypeSpell, DescEN: `Fusion Summon 1 monster from your Extra Deck.`},
+		{ID: 6, Name: "Beacon Signal", Setcode: 1, Type: TypeSpell, DescEN: `Reveal 1 "Beacon Spark" in your hand; add 1 Level 4 LIGHT Dragon monster from your Deck to your hand.`},
+		{ID: 7, Name: "Beacon Mist", Setcode: 1, Type: TypeSpell, DescEN: `If you control "Absent Knight": Add 1 "Beacon Scout" from your Deck to your hand.`},
+		{ID: 8, Name: "Beacon Echo", Setcode: 1, Type: TypeSpell, DescEN: `Target 1 "Absent Knight" in your GY; Special Summon it.`},
+	} {
+		db.Cards[c.ID] = c
+		db.Sorted = append(db.Sorted, c)
+	}
+	return db
+}
+
+func TestOpeningDependenciesUsePhysicalCopies(t *testing.T) {
+	db := strategyFixture()
+	// Three five-card deals: drawable target left in Deck, target already
+	// drawn, reveal cost missing. The other two effects have no legal target.
+	s := strategyFor([]uint32{6, 3, 2, 4, 5, 7, 8}, db, []uint64{0b0111011, 0b0011111, 0b1111001})
+	r := s.openings()
+	if r.playable != 1 || r.dead != 2 {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+	d := &Deck{Main: []uint32{1, 3, 4, 5, 6, 7, 8}, Side: []uint32{2}}
+	if r := BuildReadiness(d, db); !strings.Contains(r, "0.0%") || !strings.Contains(r, "Beacon Search needs") {
+		t.Fatal(r)
+	}
+	deals := openingDeals(40)
+	if len(deals) < 4000 || !slices.Equal(deals, openingDeals(40)) {
+		t.Fatal("expected thousands of reproducible deals")
+	}
+	for _, h := range deals {
+		if bits.OnesCount64(h) != 5 || h>>40 != 0 {
+			t.Fatalf("bad deal %b", h)
+		}
+	}
+}
+
+func TestBuildUsesSimulationAndSynergy(t *testing.T) {
+	db := strategyFixture()
+	d := &Deck{Main: []uint32{7, 7, 7, 2, 2, 2, 4, 4, 4}}
+	deals := openingDeals(len(d.Main))
+	before := strategyFor(d.Main, db, deals).openings()
+	pool := []buildCandidate{{c: db.Cards[1]}, {c: db.Cards[2]}}
+	rankEnginePieces(pool, db)
+	if pool[1].score <= pool[0].score {
+		t.Fatal("the named target should earn support credit")
+	}
+	improveOpenings(d, db, nil, [][]buildCandidate{pool}, map[uint32][]int{7: {0}, 2: {0}, 1: {0}}, deals)
+	after := strategyFor(d.Main, db, deals).openings()
+	if after.dead != 0 || after.playable <= before.playable || d.CountCopies(db, 1) != 3 {
+		t.Fatalf("%v: %+v -> %+v", d.Main, before, after)
+	}
+}
+
+func TestExtraDeckMaterialRoutes(t *testing.T) {
+	db := strategyFixture()
+	for _, tc := range []struct {
+		name        string
+		kind, level uint32
+		text        string
+		good, bad   []uint32
+	}{
+		{"Synchro", TypeSynchro, 6, "1 Tuner + 1+ non-Tuner monsters", []uint32{3, 4}, []uint32{2, 4}},
+		{"Xyz", TypeXyz, 4, "2 Level 4 monsters", []uint32{2, 4}, []uint32{3, 4}},
+		{"Link", TypeLink, 2, "2 monsters with different names", []uint32{2, 4}, []uint32{2, 2}},
+		{"Fusion", TypeFusion, 8, `1 monster + "Beacon Scout"`, []uint32{2, 4, 5}, []uint32{2, 5}},
+		{"Fusion effect", TypeFusion, 8, `"Beacon Scout" + "Beacon Warden"`, []uint32{2, 4, 5}, []uint32{2, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Card{ID: 100, Type: TypeMonster | tc.kind, LevelRaw: tc.level, DescEN: tc.text}
+			if score, why := strategyFor(tc.good, db, []uint64{7}).materialScore(c, nil); why != "" || score == 0 {
+				t.Fatalf("rejected %v: %s", tc.good, why)
+			}
+			if _, why := strategyFor(tc.bad, db, nil).materialScore(c, nil); why == "" {
+				t.Fatalf("accepted %v", tc.bad)
+			}
+		})
+	}
+}

@@ -982,6 +982,10 @@ func (a *App) soloOpponent() (path, archetype string) {
 }
 
 func (a *App) startSoloDuel() {
+	if a.cancelDeckCheck != nil {
+		a.SoloStatus.Set("Finish or discard the deck validation before starting a duel.")
+		return
+	}
 	a.SoloStatus.Set("")
 	pDeckName := a.SoloPlayerDeck.Get()
 	pDeck, err := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))

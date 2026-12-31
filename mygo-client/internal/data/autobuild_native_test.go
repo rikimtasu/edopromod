@@ -30,6 +30,28 @@ func buildMiniTestDB() *CardDB {
 	return db
 }
 
+func TestAutoBuildFillsBeyondEightExtraCards(t *testing.T) {
+	db := buildMiniTestDB()
+	// One limited archetype monster and just the original seven staples.
+	// S:P is already in the fixture, and all seven staples can be played twice.
+	for id, kind := range map[uint32]uint32{
+		65741786: TypeLink, 86066372: TypeLink, 4280258: TypeLink,
+		90448279: TypeXyz, 93039339: TypeXyz, 84815190: TypeSynchro,
+	} {
+		db.Cards[id] = &Card{ID: id, Type: TypeMonster | TypeEffect | kind}
+	}
+	bl := &Banlist{Limits: map[uint32]int{10005: 1}}
+	d, _ := AutoBuildArchetypeNative("Blue-Eyes", db, bl, 40, 0, false)
+	if got := len(d.Extra); got != 15 {
+		t.Fatalf("auto-built %d Extra Deck cards, want 15: %v", got, d.Extra)
+	}
+	for _, id := range d.Extra {
+		if d.CountCopies(db, id) > min(2, bl.LimitOf(db.Cards[id])) {
+			t.Fatalf("too many copies of %d: %v", id, d.Extra)
+		}
+	}
+}
+
 func TestApplyStaplePackageAndBanlist(t *testing.T) {
 	db := buildMiniTestDB()
 	bl := &Banlist{

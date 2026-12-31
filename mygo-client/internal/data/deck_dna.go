@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -365,21 +366,25 @@ func constraintCopyCap(lim int, mode ConstraintMode) int {
 	return lim
 }
 
+func constraintAttribute(d *Deck, db *CardDB, mode ConstraintMode) uint32 {
+	if mode != ConstraintSingleAttr {
+		return 0
+	}
+	var cards []*Card
+	for _, code := range d.Main {
+		if c := db.Cards[code]; c != nil {
+			cards = append(cards, c)
+		}
+	}
+	return ProfileCardsDNA(cards).DominantAttr
+}
+
 // EnforceDeckConstraint trims or caps a deck to obey the selected ConstraintMode.
 func EnforceDeckConstraint(d *Deck, db *CardDB, mode ConstraintMode) int {
 	if d == nil || db == nil || mode == ConstraintNone || mode == "" {
 		return 0
 	}
-	var targetAttr uint32
-	if mode == ConstraintSingleAttr {
-		var cards []*Card
-		for _, code := range d.Main {
-			if c := db.Cards[code]; c != nil {
-				cards = append(cards, c)
-			}
-		}
-		targetAttr = ProfileCardsDNA(cards).DominantAttr
-	}
+	targetAttr := constraintAttribute(d, db, mode)
 	removed := 0
 	seen := map[uint32]int{}
 	filter := func(in []uint32) []uint32 {
@@ -390,11 +395,11 @@ func EnforceDeckConstraint(d *Deck, db *CardDB, mode ConstraintMode) int {
 				removed++
 				continue
 			}
-			if mode == ConstraintHighlander && seen[code] >= 1 {
+			if mode == ConstraintHighlander && seen[c.CanonicalID()] >= 1 {
 				removed++
 				continue
 			}
-			seen[code]++
+			seen[c.CanonicalID()]++
 			out = append(out, code)
 		}
 		return out
@@ -596,8 +601,6 @@ func AutoBuildWildHybridNative(query string, seedDeck *Deck, db *CardDB, bl *Ban
 
 	// 3. Synthesize the Hybrid Deck: ~20 Seed Main + ~14 Partner Main + Staples/Backfill + Shared Extra Deck.
 	d := &Deck{Name: SanitizeDeckName(seedLabel + "_x_" + chosen.name)}
-	counts := map[uint32]int{}
-
 	rankCards := func(pool []*Card) ([]*Card, []*Card) {
 		var m, e []*Card
 		for _, c := range pool {
@@ -649,9 +652,8 @@ func AutoBuildWildHybridNative(query string, seedDeck *Deck, db *CardDB, bl *Ban
 			if want > lim {
 				want = lim
 			}
-			for counts[c.ID] < want && len(*dst) < capTotal {
+			for d.CountCopies(db, c.ID) < want && len(*dst) < capTotal {
 				*dst = append(*dst, c.ID)
-				counts[c.ID]++
 				added++
 			}
 		}
@@ -679,24 +681,24 @@ func AutoBuildWildHybridNative(query string, seedDeck *Deck, db *CardDB, bl *Ban
 	}
 
 	if mode != ConstraintNoExtra {
+		if !HasRushCards(d, db) && !isRushBanlist(bl) {
+			strategy := strategyFor(d.Main, db, nil)
+			missing := func(c *Card) bool {
+				_, reason := strategy.materialScore(c, d.Extra)
+				return reason != ""
+			}
+			seedExtra = slices.DeleteFunc(seedExtra, missing)
+			partExtra = slices.DeleteFunc(partExtra, missing)
+		}
 		_ = addPool(&d.Extra, seedExtra, 8, 2)
 		_ = addPool(&d.Extra, partExtra, 13, 2)
-		if !casual && len(d.Extra) < 15 {
-			for _, code := range genericExtraStapleCodes {
-				if len(d.Extra) >= 15 {
-					break
-				}
-				c := db.Cards[code]
-				if c != nil && cardMatchesConstraint(c, mode, seedDNA.DominantAttr) && legalMaxCopies(code, db, bl) > 0 && counts[code] == 0 {
-					d.Extra = append(d.Extra, code)
-					counts[code]++
-				}
-			}
-		}
 	}
 	if targetSide > 0 && !casual {
-		_, _ = ApplyStaplePackage(d, db, bl, PackageSideStaples, targetMain)
+		fillSideStaples(d, db, bl, min(targetSide, 15))
 		EnforceDeckConstraint(d, db, mode)
+	}
+	if !casual {
+		FillExtraDeck(d, db, bl, mode)
 	}
 	d.SortDeck(db)
 

@@ -39,7 +39,7 @@ var (
 		24224830, // Called by the Grave
 		65681983, // Crossout Designator
 		25311006, // Triple Tactics Talent
-		54366836, // Triple Tactics Thrust
+		35269904, // Triple Tactics Thrust
 	}
 	genericExtraStapleCodes = []uint32{
 		29301450, // S:P Little Knight
@@ -49,6 +49,22 @@ var (
 		93039339, // Super Starslayer TY-PHON - Sky Crisis
 		84815190, // Baronne de Fleur
 		4280258,  // Apollousa, Bow of the Goddess
+		2857636,  // Knightmare Phoenix
+		38342335, // Knightmare Unicorn
+		75452921, // Knightmare Cerberus
+		98127546, // Underworld Goddess of the Closed World
+		50277355, // Cross-Sheep
+		85289965, // Borrelsword Dragon
+		21887175, // Mekk-Knight Crusadia Avramax
+		49202162, // Black Luster Soldier - Soldier of Chaos
+		99011763, // Beat Cop from the Underworld
+		13117073, // Barricadeborg Blocker
+		52119435, // Geonator Transverser
+		31833038, // Borreload Dragon
+		1861629,  // Decode Talker
+		99111753, // Security Dragon
+		22862454, // Proxy Dragon
+		22850702, // Chaos Angel
 	}
 	sideStapleCodes = []uint32{
 		27204311, // Nibiru, the Primal Being
@@ -61,7 +77,9 @@ var (
 		33854624, // Bystial Magnamhut
 		6637331,  // Bystial Druiswurm
 		91800273, // Dimension Shifter
-		99177923, // D.D. Crow
+		24508238, // D.D. Crow
+		73642296, // Ghost Belle & Haunted Mansion
+		59438930, // Ghost Ogre & Snow Rabbit
 	}
 )
 
@@ -100,6 +118,64 @@ func legalMaxCopies(code uint32, db *CardDB, bl *Banlist) int {
 	return lim
 }
 
+func isRushBanlist(bl *Banlist) bool {
+	return bl != nil && strings.Contains(strings.ToLower(bl.Name), "rush")
+}
+
+// FillExtraDeck preserves existing cards and prefers new options before adding
+// second or third copies when the available staple pool is small.
+func FillExtraDeck(d *Deck, db *CardDB, bl *Banlist, mode ConstraintMode) int {
+	if d == nil || db == nil || len(d.Extra) >= 15 || mode == ConstraintNoExtra ||
+		HasRushCards(d, db) || isRushBanlist(bl) {
+		return 0
+	}
+	before := len(d.Extra)
+	attr := constraintAttribute(d, db, mode)
+	strategy := strategyFor(d.Main, db, openingDeals(len(d.Main)))
+	var pool []buildCandidate
+	for rank, code := range genericExtraStapleCodes {
+		c := db.Cards[code]
+		if c == nil || !c.IsMonster() || !c.IsExtra() || c.IsRush() || !cardMatchesConstraint(c, mode, attr) || legalMaxCopiesCard(c, bl) == 0 {
+			continue
+		}
+		score, reason := strategy.materialScore(c, d.Extra)
+		if reason == "" {
+			pool = append(pool, buildCandidate{c: c, score: score - rank})
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool { return pool[i].score > pool[j].score })
+	for copies := 1; copies <= constraintCopyCap(3, mode); copies++ {
+		for _, item := range pool {
+			c, code := item.c, item.c.ID
+			if legalMaxCopiesCard(c, bl) >= copies && d.CountCopies(db, code) == copies-1 {
+				d.Extra = append(d.Extra, code)
+				if len(d.Extra) == 15 {
+					return len(d.Extra) - before
+				}
+			}
+		}
+	}
+	return len(d.Extra) - before
+}
+
+func fillSideStaples(d *Deck, db *CardDB, bl *Banlist, target int) int {
+	before := len(d.Side)
+	for _, code := range sideStapleCodes {
+		if len(d.Side) >= target {
+			break
+		}
+		want := 2
+		if code == 18144506 || code == 33854624 || code == 6637331 {
+			want = 1
+		}
+		want = min(want, legalMaxCopies(code, db, bl))
+		for d.CountCopies(db, code) < want && len(d.Side) < target {
+			d.Side = append(d.Side, code)
+		}
+	}
+	return len(d.Side) - before
+}
+
 // ApplyStaplePackage adds legal copies from a named competitive package into Main (or Side)
 // while respecting the active Banlist and target deck size.
 func ApplyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain int) (int, string) {
@@ -116,31 +192,10 @@ func applyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain
 	if targetMain > 60 {
 		targetMain = 60
 	}
-	counts := deckCardCopies(d)
 	added := 0
 
 	if pkg == PackageSideStaples {
-		for _, code := range sideStapleCodes {
-			if len(d.Side) >= 15 {
-				break
-			}
-			lim := legalMaxCopies(code, db, bl)
-			if lim == 0 {
-				continue
-			}
-			want := 2
-			if code == 18144506 || code == 33854624 || code == 6637331 {
-				want = 1
-			}
-			if want > lim {
-				want = lim
-			}
-			for counts[code] < want && len(d.Side) < 15 {
-				d.Side = append(d.Side, code)
-				counts[code]++
-				added++
-			}
-		}
+		added = fillSideStaples(d, db, bl, 15)
 		return added, fmt.Sprintf("Added %d legal Side Deck staple(s)", added)
 	}
 
@@ -179,9 +234,8 @@ func applyStaplePackage(d *Deck, db *CardDB, bl *Banlist, pkg string, targetMain
 				want = 2
 			}
 		}
-		for counts[code] < want && len(d.Main) < targetMain {
+		for d.CountCopies(db, code) < want && len(d.Main) < targetMain {
 			d.Main = append(d.Main, code)
-			counts[code]++
 			added++
 		}
 	}
@@ -246,6 +300,7 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 		targetMain = 60
 	}
 
+	rush := IsRushDeck(d, db) || isRushBanlist(bl)
 	// 1. Detect dominant setcodes already in the partial deck.
 	setFreq := map[uint16]int{}
 	addDeckSetcodes := func(codes []uint32) {
@@ -270,7 +325,7 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 	}
 	var mainCands, extraCands []scoredCard
 	evalCand := func(c *Card) {
-		if c == nil || c.Type&TypeToken != 0 {
+		if c == nil || c.Type&TypeToken != 0 || c.IsRush() != rush {
 			return
 		}
 		if legalMaxCopiesCard(c, bl) == 0 {
@@ -337,13 +392,12 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 		return extraCands[i].card.ID < extraCands[j].card.ID
 	})
 
-	counts := deckCardCopies(d)
 	addedMain := 0
 	addedExtra := 0
 
 	// 2. Fill Main Deck with archetype cards up to targetMain (leave room for staples unless casual).
 	archCap := targetMain
-	if !casual && targetMain >= 40 {
+	if !casual && !rush && targetMain >= 40 {
 		archCap = targetMain - 9
 		if archCap < len(d.Main) {
 			archCap = len(d.Main)
@@ -361,15 +415,14 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 		if want > lim {
 			want = lim
 		}
-		for counts[sc.card.ID] < want && len(d.Main) < archCap {
+		for d.CountCopies(db, sc.card.ID) < want && len(d.Main) < archCap {
 			d.Main = append(d.Main, sc.card.ID)
-			counts[sc.card.ID]++
 			addedMain++
 		}
 	}
 
 	// 3. Top off remaining Main slots with legal competitive staples (unless casual) or more archetype cards.
-	if !casual && len(d.Main) < targetMain {
+	if !casual && !rush && len(d.Main) < targetMain {
 		n1, _ := ApplyStaplePackage(d, db, bl, PackageHandtraps, targetMain)
 		addedMain += n1
 		if len(d.Main) < targetMain {
@@ -378,47 +431,40 @@ func CompleteDeckNative(d *Deck, db *CardDB, bl *Banlist, targetMain int, casual
 		}
 	}
 	// Final backfill from archetype pool if still short of targetMain
-	counts = deckCardCopies(d)
 	for _, sc := range mainCands {
 		if len(d.Main) >= targetMain {
 			break
 		}
 		lim := legalMaxCopies(sc.card.ID, db, bl)
-		for counts[sc.card.ID] < lim && len(d.Main) < targetMain {
+		for d.CountCopies(db, sc.card.ID) < lim && len(d.Main) < targetMain {
 			d.Main = append(d.Main, sc.card.ID)
-			counts[sc.card.ID]++
 			addedMain++
 		}
 	}
 
 	// 4. Fill Extra Deck up to 15 (archetype ED first, then generic staples unless casual).
+	strategy := strategyFor(d.Main, db, openingDeals(len(d.Main)))
 	for _, sc := range extraCands {
 		if len(d.Extra) >= 15 {
 			break
+		}
+		if !rush {
+			if _, reason := strategy.materialScore(sc.card, d.Extra); reason != "" {
+				continue
+			}
 		}
 		lim := legalMaxCopies(sc.card.ID, db, bl)
 		want := 2
 		if want > lim {
 			want = lim
 		}
-		for counts[sc.card.ID] < want && len(d.Extra) < 15 {
+		for d.CountCopies(db, sc.card.ID) < want && len(d.Extra) < 15 {
 			d.Extra = append(d.Extra, sc.card.ID)
-			counts[sc.card.ID]++
 			addedExtra++
 		}
 	}
-	if !casual && len(d.Extra) < 15 {
-		for _, code := range genericExtraStapleCodes {
-			if len(d.Extra) >= 15 {
-				break
-			}
-			lim := legalMaxCopies(code, db, bl)
-			if lim > 0 && counts[code] == 0 {
-				d.Extra = append(d.Extra, code)
-				counts[code]++
-				addedExtra++
-			}
-		}
+	if !casual && !rush {
+		addedExtra += FillExtraDeck(d, db, bl, ConstraintNone)
 	}
 
 	return addedMain + addedExtra, fmt.Sprintf("Completed deck (+%d Main, +%d Extra -> %d/%d)", addedMain, addedExtra, len(d.Main), len(d.Extra))
@@ -631,6 +677,11 @@ func AutoBuildArchetypeNativeWithOCGMeta(query string, db *CardDB, bl *Banlist, 
 	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, ocgMetaStapleCounts, ocgMetaBuildReport())
 }
 
+type buildCandidate struct {
+	c                 *Card
+	score, matchCount int
+}
+
 func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool, metaCounts map[uint32]int, metaReport string) (*Deck, string) {
 	if db == nil {
 		return nil, "Card database not loaded"
@@ -654,19 +705,14 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		termSetcodes[i] = resolveTermSetcodes(term, db, pure)
 	}
 
-	type cand struct {
-		c          *Card
-		score      int
-		matchCount int
-	}
-
-	mainPools := make([][]cand, nTerms)
-	extraPools := make([][]cand, nTerms)
+	mainPools := make([][]buildCandidate, nTerms)
+	extraPools := make([][]buildCandidate, nTerms)
 	cardTerms := make(map[uint32][]int, 128)
 
 	// Gather candidates per archetype term so every archetype in an N-way combo has its own pool.
+	rush := isRushBanlist(bl)
 	for _, c := range db.Sorted {
-		if c == nil || c.Type&TypeToken != 0 {
+		if c == nil || c.Type&TypeToken != 0 || c.IsRush() != rush {
 			continue
 		}
 		if legalMaxCopiesCard(c, bl) == 0 {
@@ -703,7 +749,7 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		bridgeBonus := (len(matchedTerms) - 1) * 35
 
 		for idx, ti := range matchedTerms {
-			sc := cand{
+			sc := buildCandidate{
 				c:          c,
 				score:      roleScore + matchedBonuses[idx] + bridgeBonus,
 				matchCount: len(matchedTerms),
@@ -718,17 +764,14 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 
 	totalFound := 0
 	for i := 0; i < nTerms; i++ {
+		if !rush {
+			rankEnginePieces(mainPools[i], db)
+		}
 		sort.Slice(mainPools[i], func(a, b int) bool {
 			if mainPools[i][a].score != mainPools[i][b].score {
 				return mainPools[i][a].score > mainPools[i][b].score
 			}
 			return mainPools[i][a].c.ID < mainPools[i][b].c.ID
-		})
-		sort.Slice(extraPools[i], func(a, b int) bool {
-			if extraPools[i][a].score != extraPools[i][b].score {
-				return extraPools[i][a].score > extraPools[i][b].score
-			}
-			return extraPools[i][a].c.ID < extraPools[i][b].c.ID
 		})
 		totalFound += len(mainPools[i]) + len(extraPools[i])
 	}
@@ -741,14 +784,13 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		deckName = deckName[:48]
 	}
 	d := &Deck{Name: SanitizeDeckName(deckName)}
-	counts := map[uint32]int{}
 	mainByTerm := make([]int, nTerms)
 	extraByTerm := make([]int, nTerms)
 
 	// Main Deck budget: Pure mode dedicates 100% of targetMain to the archetype(s).
 	// Competitive mode reserves 9 slots for handtraps/anti-HT staples.
 	archMainCap := targetMain
-	if !pure {
+	if !pure && !rush {
 		archMainCap = targetMain - 9
 		minCore := 24
 		if nTerms*4 > minCore {
@@ -781,9 +823,8 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 			if want > lim {
 				want = lim
 			}
-			for counts[item.c.ID] < want && used < mainBudgets[i] && len(d.Main) < archMainCap {
+			for d.CountCopies(db, item.c.ID) < want && used < mainBudgets[i] && len(d.Main) < archMainCap {
 				d.Main = append(d.Main, item.c.ID)
-				counts[item.c.ID]++
 				used++
 				mainByTerm[i]++
 			}
@@ -799,14 +840,10 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 			for cursor[i] < len(mainPools[i]) {
 				item := mainPools[i][cursor[i]]
 				lim := legalMaxCopiesCard(item.c, bl)
-				if counts[item.c.ID] < lim {
+				if d.CountCopies(db, item.c.ID) < lim {
 					d.Main = append(d.Main, item.c.ID)
-					counts[item.c.ID]++
 					mainByTerm[i]++
 					progressed = true
-					if counts[item.c.ID] >= lim {
-						cursor[i]++
-					}
 					break
 				}
 				cursor[i]++
@@ -818,7 +855,7 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 	}
 
 	// Competitive mode: fill remaining Main slots with legal Handtrap + Anti-HT staples.
-	if !pure && len(d.Main) < targetMain {
+	if !pure && !rush && len(d.Main) < targetMain {
 		if len(metaCounts) > 0 {
 			_, _ = applyStaplePackage(d, db, bl, PackageHandtraps, targetMain, metaCounts)
 		} else {
@@ -827,7 +864,6 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		if len(d.Main) < targetMain {
 			_, _ = ApplyStaplePackage(d, db, bl, PackageAntiHT, targetMain)
 		}
-		counts = deckCardCopies(d)
 		// Final backfill from archetype pools if staples didn't reach targetMain.
 		for i := 0; i < nTerms && len(d.Main) < targetMain; i++ {
 			for _, item := range mainPools[i] {
@@ -835,18 +871,50 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 					break
 				}
 				lim := legalMaxCopiesCard(item.c, bl)
-				for counts[item.c.ID] < lim && len(d.Main) < targetMain {
+				for d.CountCopies(db, item.c.ID) < lim && len(d.Main) < targetMain {
 					d.Main = append(d.Main, item.c.ID)
-					counts[item.c.ID]++
 					mainByTerm[i]++
 				}
 			}
 		}
 	}
 
+	// Re-evaluate dependencies against the actual Main Deck, then rank Extra
+	// Deck options by direct material access using the same opening deals.
+	hands := openingDeals(len(d.Main))
+	if !rush {
+		improveOpenings(d, db, bl, mainPools, cardTerms, hands)
+	}
+	strategy := strategyFor(d.Main, db, hands)
+	var overlays []buildCandidate
+	for i, pool := range extraPools {
+		kept := pool[:0]
+		for _, item := range pool {
+			if !rush {
+				if line, _, _ := strings.Cut(cardLowerText(item.c), "\n"); item.c.IsXyz() && rankMaterial.MatchString(line) {
+					overlays = append(overlays, item)
+					continue
+				}
+				score, reason := strategy.materialScore(item.c, d.Extra)
+				if reason != "" {
+					continue
+				}
+				item.score += score + min(12, cardBestSetcodeFreq(item.c, strategy.sets))
+			}
+			kept = append(kept, item)
+		}
+		sort.Slice(kept, func(a, b int) bool {
+			if kept[a].score != kept[b].score {
+				return kept[a].score > kept[b].score
+			}
+			return kept[a].c.ID < kept[b].c.ID
+		})
+		extraPools[i] = kept
+	}
+
 	// Extra Deck fair allocation across all N archetypes.
 	extraArchCap := 15
-	if !pure {
+	if !pure && !rush {
 		extraArchCap = 12
 	}
 	extraBudgets := computeComboBudgets(extraArchCap, nTerms)
@@ -864,12 +932,24 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 			if want > lim {
 				want = lim
 			}
-			for counts[item.c.ID] < want && used < extraBudgets[i] && len(d.Extra) < extraArchCap {
+			for d.CountCopies(db, item.c.ID) < want && used < extraBudgets[i] && len(d.Extra) < extraArchCap {
 				d.Extra = append(d.Extra, item.c.ID)
-				counts[item.c.ID]++
 				used++
 				extraByTerm[i]++
 			}
+		}
+	}
+	// Check rank-based summons only after their base Xyz cards were selected.
+	for _, item := range overlays {
+		if len(d.Extra) >= extraArchCap {
+			break
+		}
+		if d.CountCopies(db, item.c.ID) > 0 {
+			continue
+		}
+		if _, reason := strategy.materialScore(item.c, d.Extra); reason == "" {
+			d.Extra = append(d.Extra, item.c.ID)
+			extraByTerm[cardTerms[item.c.ID][0]]++
 		}
 	}
 	// Overflow redistribution for Extra Deck across archetypes.
@@ -880,14 +960,10 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 			for exCursor[i] < len(extraPools[i]) {
 				item := extraPools[i][exCursor[i]]
 				lim := legalMaxCopiesCard(item.c, bl)
-				if counts[item.c.ID] < lim {
+				if d.CountCopies(db, item.c.ID) < lim {
 					d.Extra = append(d.Extra, item.c.ID)
-					counts[item.c.ID]++
 					extraByTerm[i]++
 					progressed = true
-					if counts[item.c.ID] >= lim {
-						exCursor[i]++
-					}
 					break
 				}
 				exCursor[i]++
@@ -898,17 +974,8 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		}
 	}
 	// Competitive mode: top off Extra Deck with generic staples up to 15.
-	if !pure && len(d.Extra) < 15 {
-		for _, code := range genericExtraStapleCodes {
-			if len(d.Extra) >= 15 {
-				break
-			}
-			lim := legalMaxCopies(code, db, bl)
-			if lim > 0 && counts[code] == 0 {
-				d.Extra = append(d.Extra, code)
-				counts[code]++
-			}
-		}
+	if !pure && !rush {
+		FillExtraDeck(d, db, bl, ConstraintNone)
 	}
 
 	// Side Deck: Competitive uses Side staples; Pure uses leftover in-archetype tech cards.
@@ -916,8 +983,8 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		if targetSide > 15 {
 			targetSide = 15
 		}
-		if !pure {
-			_, _ = ApplyStaplePackage(d, db, bl, PackageSideStaples, targetMain)
+		if !pure && !rush {
+			fillSideStaples(d, db, bl, targetSide)
 		} else {
 			for i := 0; i < nTerms && len(d.Side) < targetSide; i++ {
 				for _, item := range mainPools[i] {
@@ -925,9 +992,8 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 						break
 					}
 					lim := legalMaxCopiesCard(item.c, bl)
-					for counts[item.c.ID] < lim && len(d.Side) < targetSide {
+					for d.CountCopies(db, item.c.ID) < lim && len(d.Side) < targetSide {
 						d.Side = append(d.Side, item.c.ID)
-						counts[item.c.ID]++
 					}
 				}
 			}
