@@ -44,7 +44,7 @@ func configureTCPConn(conn net.Conn) {
 }
 
 // wsConn wraps a raw TCP/TLS net.Conn as an RFC 6455 binary WebSocket stream implementing net.Conn.
-// This lets NetClient reuse the exact SrvPro/EDOPro [u16 len][u8 opcode][payload] framing over ws:// and wss://.
+// This lets NetClient reuse the exact YGOPro/SrvPro [u16 len][u8 opcode][payload] framing over ws:// and wss://.
 type wsConn struct {
 	raw     net.Conn
 	br      *bufio.Reader

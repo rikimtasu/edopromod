@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,9 +78,10 @@ func writeNetPacket(t *testing.T, conn net.Conn, proto uint8, payload []byte) {
 	}
 }
 
-func TestConnectCreatesVanillaEDOProRoom(t *testing.T) {
+func TestConnectCreatesSrvProRoom(t *testing.T) {
 	client := &NetClient{
-		Name: "Alice",
+		Name:     "Alice",
+		IsSrvPro: true,
 		CreateRoom: &data.RoomPreset{
 			Name:      "Tag room",
 			Mode:      "Tag (2v2)",
@@ -98,32 +100,15 @@ func TestConnectCreatesVanillaEDOProRoom(t *testing.T) {
 		t.Fatalf("first packet = %#x, want CTOS_PLAYER_INFO", proto)
 	}
 	proto, payload := readNetPacket(t, conn)
-	if proto != CTOSCreateGame {
-		t.Fatalf("second packet = %#x, want CTOS_CREATE_GAME", proto)
+	if proto != CTOSJoinGame {
+		t.Fatalf("second packet = %#x, want CTOS_JOIN_GAME", proto)
 	}
-	if len(payload) != 348 {
-		t.Fatalf("create-game payload length = %d, want 348", len(payload))
+	if len(payload) != 48 {
+		t.Fatalf("join-game payload length = %d, want 48", len(payload))
 	}
-	if got := decodeUTF16Z(payload[68:108]); got != "Tag room" {
-		t.Fatalf("room name = %q, want the selected room preset name", got)
-	}
-	if payload[5] != 2 {
-		t.Fatalf("host mode = %d, want Tag mode 2", payload[5])
-	}
-	if got := binary.LittleEndian.Uint32(payload[12:16]); got != 16000 {
-		t.Fatalf("starting LP = %d, want 16000", got)
-	}
-	if got := binary.LittleEndian.Uint32(payload[32:36]); got != 2 {
-		t.Fatalf("team 1 size = %d, want 2", got)
-	}
-	if got := binary.LittleEndian.Uint32(payload[36:40]); got != 2 {
-		t.Fatalf("team 2 size = %d, want 2", got)
-	}
-	if got := binary.LittleEndian.Uint32(payload[44:48]); got != uint32(0x26800|DUEL_PSEUDO_SHUFFLE) {
-		t.Fatalf("duel flags = %#x, want MR4 with pseudo-shuffle", got)
-	}
-	if got := decodeUTF16Z(payload[108:148]); got != "secret" {
-		t.Fatalf("room password = %q, want secret", got)
+	pass := decodeUTF16Z(payload[8:48])
+	if !strings.HasPrefix(pass, "T,MR4,LP16000,NS#") {
+		t.Fatalf("room pass = %q, want encoded SrvPro room code prefix T,MR4,LP16000,NS#", pass)
 	}
 }
 
@@ -843,24 +828,14 @@ func TestBo3BestOfDuelFlagsCatchupAndTeammateSurrender(t *testing.T) {
 	_, _ = readNetPacket(t, conn) // player info
 	_, _ = readNetPacket(t, conn) // join game
 
-	rushFlags, _ := data.HostMasterRuleFlags("Rush")
-	hostInfo := make([]byte, 68)
-	hostInfo[5] = 2 // Tag mode, yet BestOf=3 -> must still set IsMatch=true
-	binary.LittleEndian.PutUint32(hostInfo[20:24], uint32(rushFlags>>32))
-	binary.LittleEndian.PutUint32(hostInfo[24:28], 4043399681) // EDOPro handshake
-	binary.LittleEndian.PutUint32(hostInfo[32:36], 2)
-	binary.LittleEndian.PutUint32(hostInfo[36:40], 2)
-	binary.LittleEndian.PutUint32(hostInfo[40:44], 3) // Best-of-3
-	binary.LittleEndian.PutUint32(hostInfo[44:48], uint32(rushFlags&0xffffffff))
+	hostInfo := make([]byte, 24)
+	hostInfo[5] = 1 // Match (Best-of-3)
 	writeNetPacket(t, conn, STOCJoinGame, hostInfo)
 
 	select {
 	case lb := <-lobbyUpdates:
 		if !lb.IsMatch || lb.BestOf != 3 {
 			t.Fatalf("expected BestOf=3 IsMatch=true, got IsMatch=%v BestOf=%d", lb.IsMatch, lb.BestOf)
-		}
-		if lb.DuelFlags != rushFlags {
-			t.Fatalf("DuelFlags = %#x, want %#x", lb.DuelFlags, rushFlags)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for STOCJoinGame")

@@ -256,7 +256,7 @@ func isNoisyInternalLog(e duel.LogEntry) bool {
 		return false
 	}
 	t := strings.TrimSpace(e.Text)
-	if strings.HasPrefix(t, "[edopbot]") || strings.HasPrefix(t, "[edopro]") || strings.HasPrefix(t, "[core]") {
+	if strings.HasPrefix(t, "[edopbot]") || strings.HasPrefix(t, "[ygopro]") || strings.HasPrefix(t, "[core]") {
 		return true
 	}
 	return false

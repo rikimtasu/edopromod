@@ -1,12 +1,38 @@
 package views
 
 import (
+	"image/color"
 	"path/filepath"
 	"testing"
 
 	"edopromod/mygo-client/internal/data"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestLobbyBackgroundFallback(t *testing.T) {
+	app := NewApp(t.TempDir(), nil)
+	app.Art.SetAllowNetwork(false)
+	tr := ui.NewTester(app.View, 1680, 900)
+	defer tr.Close()
+	// The right margin stays clear of the lobby panels.
+	sample := func() color.RGBA {
+		tr.Frame()
+		return tr.Image().RGBAAt(1640, 260)
+	}
+	sky := sample()
+	if sky.B < 60 || sky.B <= sky.R {
+		t.Fatalf("missing default lobby sky: %v", sky)
+	}
+	path := filepath.Join(app.Root, "wall.png")
+	writeSolidFieldArt(t, path, color.RGBA{R: 255, A: 255})
+	if !app.Art.SetCustomBackground(path) || sample().R <= sky.R {
+		t.Fatal("custom background did not replace the lobby sky")
+	}
+	app.Art.SetCustomBackground("")
+	if sample() != sky {
+		t.Fatal("reset did not restore the lobby sky")
+	}
+}
 
 func TestHomeDeckSearch(t *testing.T) {
 	app := NewApp(t.TempDir(), nil)

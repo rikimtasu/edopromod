@@ -10,10 +10,19 @@ import (
 )
 
 const (
-	LayoutArena  = "arena"
-	LayoutNexus  = "nexus"
-	LayoutOmega  = "omega"
-	LayoutEDOPro = "edopro"
+	LayoutArena      = "arena"
+	LayoutMinimalist = "minimalist"
+	LayoutOmega      = "omega"
+	LayoutClassic    = "classic"
+
+	MatTintOff    = "off"
+	MatTintTeal   = "teal"
+	MatTintIndigo = "indigo"
+	MatTintRose   = "rose"
+
+	OutlineSoft    = "soft"
+	OutlineDefault = "default"
+	OutlineBold    = "bold"
 )
 
 var CPULevels = []string{"Fast", "Standard", "Strong", "Master", "Tournament"}
@@ -25,7 +34,7 @@ type SystemConfig struct {
 	Nickname            string
 	LastDeck            string
 	LastServer          string
-	OnlineCore          string // "auto", "ygopro", "edopro"
+	OnlineCore          string // "ygopro" (Fluorohydride/YGOPro)
 	OnlineCPULevel      string
 	OnlineCPUStyle      string
 	PreferOCGArt        bool
@@ -46,10 +55,13 @@ type SystemConfig struct {
 	AddCardNames        bool
 	AutoSaveReplay      bool
 	AutoSaveReplayLimit int
-	ReplaySaveFormat    string // "yrpX" (EDOPro) or "yrp3d" (Neos / MDPro3)
+	ReplaySaveFormat    string // "yrpX" (Stream) or "yrp3d" (Neos / MDPro3)
 	AutoUpdateBot       bool
 	Field3D             bool
 	DuelLayout          string
+	PlaymatTint         string
+	FieldDimming        int
+	ZoneOutline         string
 	FanHands            bool
 	ShowFieldIcons      bool
 	FieldSpellBackdrop  bool
@@ -64,7 +76,7 @@ type SystemConfig struct {
 	DisableAutoPlaymat  bool
 	ActiveAssetPack     string
 	PlayerAvatar        string
-	// EDOPro Client Quick Settings
+	// Client Quick Settings
 	ShowScopeLabels    bool
 	HideArchetypes     bool
 	FilterBotsByMR     bool
@@ -74,7 +86,7 @@ type SystemConfig struct {
 	IgnoreDeckLimits   bool
 	NoCheckUpdates     bool
 	ConfirmClearDeck   bool
-	// EDOPro Duel Quick Settings
+	// Duel Quick Settings
 	MuteOpponents         bool
 	MuteSpectators        bool
 	QuickAnimations       bool
@@ -108,17 +120,9 @@ type SystemConfig struct {
 	keyToLineIdx          map[string]int
 }
 
-// NormalizeOnlineCore normalizes the online server YGO core preference to "auto", "ygopro", or "edopro".
+// NormalizeOnlineCore normalizes the online server core preference to "ygopro".
 func NormalizeOnlineCore(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	switch {
-	case s == "edopro" || s == "ignis" || strings.Contains(s, "ocgcore64") || strings.Contains(s, "edopro"):
-		return "edopro"
-	case s == "ygopro" || strings.Contains(s, "fluorohydride") || strings.Contains(s, "ygopro") || s == "srvpro":
-		return "ygopro"
-	default:
-		return "auto"
-	}
+	return "ygopro"
 }
 
 // NormalizeReplaySaveFormat normalizes a replay save format string to "yrpX" or "yrp3d".
@@ -136,7 +140,7 @@ func ReplaySaveFormatLabel(raw string) string {
 	if NormalizeReplaySaveFormat(raw) == "yrp3d" {
 		return ".yrp3d (Neos / MDPro3)"
 	}
-	return ".yrpX (EDOPro)"
+	return ".yrpX (Stream)"
 }
 
 func LoadSystemConfig(root string) *SystemConfig {
@@ -145,7 +149,7 @@ func LoadSystemConfig(root string) *SystemConfig {
 		Nickname:              "Player",
 		LastDeck:              "",
 		LastServer:            "[SRVPRO] MyCard / SrvPro OCG (Casual)",
-		OnlineCore:            "auto",
+		OnlineCore:            "ygopro",
 		OnlineCPULevel:        "Standard",
 		OnlineCPUStyle:        "Adaptive",
 		PreferOCGArt:          true,
@@ -165,6 +169,8 @@ func LoadSystemConfig(root string) *SystemConfig {
 		AutoUpdateBot:         true,
 		Field3D:               true,
 		DuelLayout:            LayoutArena,
+		PlaymatTint:           MatTintOff,
+		ZoneOutline:           OutlineDefault,
 		ShowFieldIcons:        true,
 		DisplayFullscreen:     true,
 		DisplayResolution:     DefaultDisplayMode(),
@@ -298,8 +304,22 @@ func LoadSystemConfig(root string) *SystemConfig {
 			cfg.Field3D = v != "0"
 		case "duel_layout":
 			switch layout := strings.ToLower(strings.TrimSpace(v)); layout {
-			case LayoutArena, LayoutNexus, LayoutOmega, LayoutEDOPro:
+			case LayoutArena, LayoutMinimalist, LayoutOmega, LayoutClassic:
 				cfg.DuelLayout = layout
+			}
+		case "playmat_tint":
+			switch tint := strings.ToLower(v); tint {
+			case MatTintOff, MatTintTeal, MatTintIndigo, MatTintRose:
+				cfg.PlaymatTint = tint
+			}
+		case "field_dimming":
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 75 && n%25 == 0 {
+				cfg.FieldDimming = n
+			}
+		case "zone_outline":
+			switch outline := strings.ToLower(v); outline {
+			case OutlineSoft, OutlineDefault, OutlineBold:
+				cfg.ZoneOutline = outline
 			}
 		case "fan_hands":
 			cfg.FanHands = v == "1"
@@ -492,6 +512,9 @@ func (c *SystemConfig) Save() error {
 	set("auto_update_bot", b2s(c.AutoUpdateBot))
 	set("field_3d", b2s(c.Field3D))
 	set("duel_layout", c.DuelLayout)
+	set("playmat_tint", c.PlaymatTint)
+	set("field_dimming", strconv.Itoa(c.FieldDimming))
+	set("zone_outline", c.ZoneOutline)
 	set("fan_hands", b2s(c.FanHands))
 	set("show_field_icons", b2s(c.ShowFieldIcons))
 	set("field_spell_backdrop", b2s(c.FieldSpellBackdrop))

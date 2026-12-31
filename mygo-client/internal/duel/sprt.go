@@ -460,11 +460,11 @@ func PassDummyPolicy(st *DuelState, _ int) []byte {
 	return computePassDummyResponse(st)
 }
 
-// HeadlessGameConfig configures a single deterministic headless duel on OCGCore.
+// HeadlessGameConfig configures a single deterministic headless duel on Fluorohydride YGOProCore.
 type HeadlessGameConfig struct {
 	Root      string
 	DB        *data.CardDB
-	Core      *OCGCore
+	Core      *YGOProCore
 	Deck0     *data.Deck
 	Deck1     *data.Deck
 	Policy0   BotPolicy
@@ -518,10 +518,10 @@ func fallbackRetryResponse(st *DuelState) []byte {
 	}
 }
 
-// RunHeadlessDuel executes one deterministic seeded duel directly on ocgcore64.dll.
+// RunHeadlessDuel executes one deterministic seeded duel directly on Fluorohydride ygopro-core.
 func RunHeadlessDuel(cfg HeadlessGameConfig) HeadlessGameResult {
 	if cfg.Core == nil {
-		return HeadlessGameResult{Winner: 2, Err: fmt.Errorf("headless duel: nil OCGCore")}
+		return HeadlessGameResult{Winner: 2, Err: fmt.Errorf("headless duel: nil YGOProCore")}
 	}
 	if cfg.Deck0 == nil || cfg.Deck1 == nil {
 		return HeadlessGameResult{Winner: 2, Err: fmt.Errorf("headless duel: nil deck")}
@@ -559,7 +559,12 @@ func RunHeadlessDuel(cfg HeadlessGameConfig) HeadlessGameResult {
 		maxTurns = 60
 	}
 
-	nd, err := cfg.Core.NewDuelWithSeed(cfg.Root, cfg.DB, cfg.Seed, flags, startLP, startHand, drawCount, nil)
+	var seeds [ygoSeedCount]uint32
+	for i := 0; i < 4; i++ {
+		seeds[2*i] = uint32(cfg.Seed[i])
+		seeds[2*i+1] = uint32(cfg.Seed[i] >> 32)
+	}
+	nd, err := cfg.Core.NewDuelWithSeeds(cfg.Root, cfg.DB, seeds, ygoDuelOptionsFromFlags(flags), startLP, startHand, drawCount, nil)
 	if err != nil {
 		return HeadlessGameResult{Winner: 2, Err: err}
 	}
@@ -571,6 +576,7 @@ func RunHeadlessDuel(cfg HeadlessGameConfig) HeadlessGameResult {
 
 	st := NewDuelState(cfg.DB, "Headless CRN", "Seat0", "Seat1", int(startLP))
 	st.LocalPlayer = 0
+	st.CompatMode = true
 	st.RevealAll = true
 
 	retryStreak := 0
@@ -586,7 +592,7 @@ func RunHeadlessDuel(cfg HeadlessGameConfig) HeadlessGameResult {
 			if m.Type == MsgRetry {
 				sawRetry = true
 			}
-			isPrompt, _ := st.ApplyMessage(m.Type, m.Data, false)
+			isPrompt, _ := st.ApplyMessage(m.Type, m.Data, true)
 			if isPrompt {
 				hasPrompt = true
 			}
@@ -665,7 +671,7 @@ func RunHeadlessDuel(cfg HeadlessGameConfig) HeadlessGameResult {
 type DuplicateDealPairConfig struct {
 	Root      string
 	DB        *data.CardDB
-	Core      *OCGCore
+	Core      *YGOProCore
 	DeckA     *data.Deck // Candidate deck
 	DeckB     *data.Deck // Baseline deck (defaults to DeckA if nil for pure policy A/B)
 	PolicyA   BotPolicy  // Candidate policy
@@ -774,7 +780,7 @@ func DeriveCRNPairSeed(baseSeed uint64, pairIdx int) [4]uint64 {
 type SPRTMatchConfig struct {
 	Root      string
 	DB        *data.CardDB
-	Core      *OCGCore
+	Core      *YGOProCore
 	DeckA     *data.Deck
 	DeckB     *data.Deck
 	PolicyA   BotPolicy

@@ -85,9 +85,8 @@ func MatchmakingServerSuitability(srv ServerConfig, format string) int {
 		}
 		return 2
 	case MatchFormatOCG, MatchFormatOCGTCG:
-		// EDOPro servers support live room browsing + auto-host, and ygo233 supports
-		// native random matchmaking ("M" / "S"), so both are first-class.
-		if !srv.IsSrvPro() || profile == "ygo233" {
+		// ygo233 supports native random matchmaking ("M" / "S").
+		if profile == "ygo233" {
 			return 0
 		}
 		return 1
@@ -149,7 +148,7 @@ func FilterMatchmakingServers(servers []ServerConfig, req MatchmakingRequest) ([
 }
 
 // PickBestWaitingRoom selects the best open, unlocked, unstarted waiting room
-// matching req from an EDOPro room list.
+// matching req from a live room list.
 func PickBestWaitingRoom(rooms []RoomInfo, req MatchmakingRequest) (RoomInfo, bool) {
 	req = req.Normalized()
 	wantBo3 := req.IsBo3()
@@ -305,7 +304,7 @@ func PickBanlistForMatchFormat(db *CardDB, format string) (string, uint32) {
 	return "", 0
 }
 
-// BuildQuickMatchHostPreset creates a clean public EDOPro RoomPreset for auto-hosting
+// BuildQuickMatchHostPreset creates a clean public RoomPreset for auto-hosting
 // when no open waiting room matches the Quick Match request.
 func BuildQuickMatchHostPreset(req MatchmakingRequest, db *CardDB) RoomPreset {
 	req = req.Normalized()

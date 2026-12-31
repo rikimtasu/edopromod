@@ -308,7 +308,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 			srv := candidates[i]
 			if srv.IsSrvPro() {
 				// If user explicitly chose this SrvPro server, or if it's 233 (native random queue)
-				// and ranks first with no EDOPro ahead, join its queue directly; otherwise keep as fallback.
+				// and ranks first, join its queue directly; otherwise keep as fallback.
 				if req.ServerName != data.MatchServerAny || (srv.RoomCodeProfile() == "ygo233" && fallbackEDO == nil && len(edoCandidates) == 0) {
 					pw := data.BuildSrvProQueuePassword(srv, req)
 					setStatus("qm.status_joining_queue", srv.Name, srv.PingMs)
@@ -347,7 +347,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 			edoCandidates = append(edoCandidates, srv)
 		}
 
-		// Scan all eligible EDOPro servers in parallel (bounded 3.5s cap) instead of serially,
+		// Scan all eligible servers in parallel (bounded 3.5s cap) instead of serially,
 		// cutting multi-server Quick Match scan latency from up to 13s down to ~1 RTT.
 		if len(edoCandidates) > 0 && stillActive() {
 			setStatus("qm.status_scanning", edoCandidates[0].Name, edoCandidates[0].PingMs)
@@ -412,7 +412,7 @@ func (a *App) startQuickMatch(overrideReq *data.MatchmakingRequest) {
 			return
 		}
 
-		// No instant open waiting room found — automatically host a public Quick Match room on the best eligible EDOPro server!
+		// No instant open waiting room found — automatically host a public Quick Match room on the best eligible server!
 		if fallbackEDO != nil {
 			srv := *fallbackEDO
 			db := a.dbForLanguage(profile, lang)

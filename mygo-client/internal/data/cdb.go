@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Card type bitmask constants matching YGOPro/EDOPro ocgcore/card_data.h.
+// Card type bitmask constants matching Fluorohydride/ygopro-core card_data.h.
 const (
 	TypeMonster    uint32 = 0x1
 	TypeSpell      uint32 = 0x2
@@ -44,7 +44,7 @@ const (
 	TypeSpecialSum uint32 = 0x2000000
 	TypeLink       uint32 = 0x4000000
 
-	// Scope / OT flags (EDOPro / BabelCDB)
+	// Scope / OT flags
 	ScopeRush   uint32 = 0x200
 	ScopeLegend uint32 = 0x400
 )
@@ -510,7 +510,7 @@ func (c *Card) SplitDescription() (pendulum string, main string) {
 	if !c.IsPendulum() {
 		return "", desc
 	}
-	// Standard EDOPro pendulum separator: "[ Pendulum Effect ]" ... "----------------------------------------" ... "[ Monster Effect ]"
+	// Standard pendulum separator: "[ Pendulum Effect ]" ... "----------------------------------------" ... "[ Monster Effect ]"
 	lines := strings.Split(desc, "\n")
 	var pendLines, monLines []string
 	mode := 0 // 0=auto, 1=pend, 2=mon
@@ -595,22 +595,16 @@ func (b *Banlist) LimitOf(c *Card) int {
 	return 3
 }
 
-// DBProfile selects which simulator ecosystem's card databases and banlists to load.
+// DBProfile identifies the card database profile (Fluorohydride/YGOPro).
 type DBProfile string
 
 const (
-	DBProfileEDOPro DBProfile = "edopro"
 	DBProfileYGOPro DBProfile = "ygopro"
 )
 
-// NormalizeDBProfile canonicalizes a DBProfile string, defaulting to DBProfileEDOPro.
+// NormalizeDBProfile canonicalizes any DBProfile string to DBProfileYGOPro.
 func NormalizeDBProfile(p DBProfile) DBProfile {
-	switch strings.ToLower(strings.TrimSpace(string(p))) {
-	case "ygopro", "srvpro", "fluorohydride":
-		return DBProfileYGOPro
-	default:
-		return DBProfileEDOPro
-	}
+	return DBProfileYGOPro
 }
 
 // HasYGOProProfileDB reports whether profiles/ygopro or the bundled mycard/ygopro-database
@@ -668,7 +662,7 @@ type CardDB struct {
 }
 
 // ArtFallbackID returns a canonical card passcode to use for card art when id itself
-// has no artwork on public CDNs (e.g. ProjectIgnis synthetic alt-art IDs or superseded
+// has no artwork on public CDNs (e.g. synthetic alt-art IDs or superseded
 // prerelease-*.cdb beta IDs). Returns 0 when no safe fallback exists.
 func (db *CardDB) ArtFallbackID(id uint32) uint32 {
 	if db == nil || id == 0 {
@@ -790,7 +784,7 @@ func (db *CardDB) ResolveDesc(desc uint64) string {
 	return ""
 }
 
-// SearchFilter controls full vanilla EDOPro deck editor card filtering.
+// SearchFilter controls deck editor card filtering.
 type SearchFilter struct {
 	Query       string
 	Category    string // "All", "Monster", "Extra", "Spell", "Trap", "Normal", "Effect", "Fusion", "Ritual", "Synchro", "Xyz", "Pendulum", "Link", "Tuner"
@@ -811,13 +805,13 @@ type SearchFilter struct {
 	CNStandard  string // "all" (default), "nw", "official", "md"
 }
 
-// EffectCategoryItem describes one YGOPro/EDOPro card effect category bit.
+// EffectCategoryItem describes one YGOPro card effect category bit.
 type EffectCategoryItem struct {
 	Label string
 	Mask  uint32
 }
 
-// AllEffectCategories returns the vanilla EDOPro Effect filter categories matching ocgcore CATEGORY_*.
+// AllEffectCategories returns the YGOPro Effect filter categories matching CATEGORY_*.
 func AllEffectCategories() []EffectCategoryItem {
 	return []EffectCategoryItem{
 		{"Destroy S/T", 0x1},
@@ -847,7 +841,7 @@ func AllEffectCategories() []EffectCategoryItem {
 	}
 }
 
-// AllAttributes returns the vanilla EDOPro attribute filter list.
+// AllAttributes returns the attribute filter list.
 func AllAttributes() []string {
 	return []string{"All", "DARK", "LIGHT", "EARTH", "WATER", "FIRE", "WIND", "DIVINE"}
 }
@@ -888,18 +882,17 @@ func ListLanguages(root string) []string {
 	return out
 }
 
-// LoadCardDB loads cards.cdb, delta-bagooska overlays, Japanese names, strings.conf, and lflists.
+// LoadCardDB loads the Fluorohydride/YGOPro card database, strings.conf, language overlays, and lflists.
 func LoadCardDB(root string) (*CardDB, error) {
 	return LoadCardDBWithLang(root, "English")
 }
 
-// LoadCardDBWithLang loads the default EDOPro card database and optionally applies a localized language overlay.
+// LoadCardDBWithLang loads the Fluorohydride/YGOPro card database and optionally applies a localized language overlay.
 func LoadCardDBWithLang(root, lang string) (*CardDB, error) {
-	return LoadCardDBWithProfile(root, lang, DBProfileEDOPro)
+	return LoadCardDBWithProfile(root, lang, DBProfileYGOPro)
 }
 
-// LoadCardDBWithProfile loads either the EDOPro (delta-bagooska) or YGOPro/SrvPro (profiles/ygopro)
-// card databases, strings, and banlists.
+// LoadCardDBWithProfile loads the Fluorohydride/YGOPro (profiles/ygopro) card databases, strings, and banlists.
 func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error) {
 	profile = NormalizeDBProfile(profile)
 	db := &CardDB{
@@ -911,79 +904,45 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		BanlistsByHash: make(map[uint32]*Banlist, 64),
 	}
 
-	// 1. Parse strings.conf (!setname and !system)
+	// 1. Parse strings.conf (!setname and !system) from Fluorohydride/YGOPro profile
 	db.loadStrings(filepath.Join(root, "config", "strings.conf"))
-	if profile == DBProfileYGOPro {
-		ygoDir := filepath.Join(root, "profiles", "ygopro")
-		db.loadStrings(filepath.Join(ygoDir, "strings.conf"))
-		if !IsJapaneseLang(lang) && !IsChineseLang(lang) {
-			// Restore English YGOPro !system and !setname strings when profiles/ygopro/strings.conf
-			// comes from the upstream Chinese ygopro-room repo; prefer ETag-synced profiles/ygopro/config/strings.conf last.
-			db.loadStrings(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "strings.conf"))
-			db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
-		} else {
-			db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
-		}
+	ygoDir := filepath.Join(root, "profiles", "ygopro")
+	db.loadStrings(filepath.Join(ygoDir, "strings.conf"))
+	if !IsJapaneseLang(lang) && !IsChineseLang(lang) {
+		// Restore English YGOPro !system and !setname strings when profiles/ygopro/strings.conf
+		// comes from the upstream Chinese ygopro-room repo; prefer ETag-synced profiles/ygopro/config/strings.conf last.
+		db.loadStrings(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "strings.conf"))
+		db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
 	} else {
-		if matches, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "strings.conf")); err == nil {
+		db.loadStrings(filepath.Join(ygoDir, "config", "strings.conf"))
+	}
+
+	// 2. Load Fluorohydride/YGOPro .cdb files only
+	var cdbFiles []string
+	seen := map[string]bool{}
+	addIfNew := func(p string) {
+		abs, _ := filepath.Abs(p)
+		if !seen[abs] && fileExists(p) {
+			seen[abs] = true
+			cdbFiles = append(cdbFiles, p)
+		}
+	}
+	addIfNew(filepath.Join(ygoDir, "cards.cdb"))
+	for _, pat := range []string{
+		filepath.Join(ygoDir, "*.cdb"),
+		filepath.Join(ygoDir, "expansions", "*.cdb"),
+	} {
+		if matches, err := filepath.Glob(pat); err == nil {
+			sort.Strings(matches)
 			for _, m := range matches {
-				db.loadStrings(m)
+				addIfNew(m)
 			}
 		}
 	}
-
-	// 2. Load profile-specific .cdb files (order matters: later overlays update earlier)
-	var cdbFiles []string
-	if profile == DBProfileYGOPro {
-		ygoDir := filepath.Join(root, "profiles", "ygopro")
-		seen := map[string]bool{}
-		addIfNew := func(p string) {
-			abs, _ := filepath.Abs(p)
-			if !seen[abs] && fileExists(p) {
-				seen[abs] = true
-				cdbFiles = append(cdbFiles, p)
-			}
-		}
-		addIfNew(filepath.Join(ygoDir, "cards.cdb"))
-		for _, pat := range []string{
-			filepath.Join(ygoDir, "*.cdb"),
-			filepath.Join(ygoDir, "expansions", "*.cdb"),
-		} {
-			if matches, err := filepath.Glob(pat); err == nil {
-				sort.Strings(matches)
-				for _, m := range matches {
-					addIfNew(m)
-				}
-			}
-		}
-		// Prefer the bundled mycard/ygopro-database English CDB when profiles/ygopro has no .cdb yet
-		// so Fluorohydride scripts get matching YGOPro setcodes (e.g. Yummy 0x1ca) and str1..str16 tables.
-		if len(cdbFiles) == 0 {
-			addIfNew(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"))
-		}
-		// Graceful fallback to base cards.cdb only when no YGOPro CDB is installed anywhere.
-		if len(cdbFiles) == 0 {
-			addIfNew(filepath.Join(root, "expansions", "cards.cdb"))
-		}
-	} else {
-		baseCDB := filepath.Join(root, "expansions", "cards.cdb")
-		if fileExists(baseCDB) {
-			cdbFiles = append(cdbFiles, baseCDB)
-		}
-		rushCDB := filepath.Join(root, "expansions", "cards-rush.cdb")
-		if fileExists(rushCDB) {
-			cdbFiles = append(cdbFiles, rushCDB)
-		}
-		if delta, err := filepath.Glob(filepath.Join(root, "repositories", "delta-bagooska", "*.cdb")); err == nil {
-			sort.Strings(delta)
-			for _, p := range delta {
-				low := strings.ToLower(filepath.Base(p))
-				if strings.Contains(low, "skill") || strings.Contains(low, "unofficial") {
-					continue
-				}
-				cdbFiles = append(cdbFiles, p)
-			}
-		}
+	// Prefer the bundled mycard/ygopro-database English CDB when profiles/ygopro has no .cdb yet
+	// so Fluorohydride scripts get matching YGOPro setcodes (e.g. Yummy 0x1ca) and str1..str16 tables.
+	if len(cdbFiles) == 0 {
+		addIfNew(filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"))
 	}
 	// 3. Prepare optional Japanese and Chinese language overlay files and read them
 	// in parallel with the primary .cdb files to cut cold CardDB startup latency nearly in half.
@@ -1045,9 +1004,7 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 	}
 
 	overlayWG.Wait()
-	if profile == DBProfileEDOPro {
-		db.loadDeckIDs(jaNames)
-	}
+	db.loadDeckIDs(jaNames)
 	// The printed passcode may also be the only key in the language files.
 	for local, passcode := range db.passcodes {
 		c := db.Cards[local]
@@ -1126,20 +1083,12 @@ func LoadCardDBWithProfile(root, lang string, profile DBProfile) (*CardDB, error
 		return strings.ToLower(db.AllSetnames[i]) < strings.ToLower(db.AllSetnames[j])
 	})
 
-	// 6. Parse Banlists for the active profile
-	if profile == DBProfileYGOPro {
-		ygoDir := filepath.Join(root, "profiles", "ygopro")
-		db.loadBanlistFile(filepath.Join(ygoDir, "expansions", "lflist.conf"))
-		db.loadBanlistFile(filepath.Join(ygoDir, "lflist.conf"))
-		db.loadBanlists(filepath.Join(ygoDir, "lflists"))
-		if len(db.Banlists) == 0 {
-			db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
-			db.loadBanlists(filepath.Join(root, "lflists"))
-		}
-	} else {
-		db.loadBanlistFile(filepath.Join(root, "expansions", "lflist.conf"))
+	// 6. Parse Banlists for the Fluorohydride/YGOPro profile
+	db.loadBanlistFile(filepath.Join(ygoDir, "expansions", "lflist.conf"))
+	db.loadBanlistFile(filepath.Join(ygoDir, "lflist.conf"))
+	db.loadBanlists(filepath.Join(ygoDir, "lflists"))
+	if len(db.Banlists) == 0 {
 		db.loadBanlistFile(filepath.Join(root, "lflist.conf"))
-		db.loadBanlists(filepath.Join(root, "repositories", "lflists"))
 		db.loadBanlists(filepath.Join(root, "lflists"))
 	}
 	// Preserve the installed profile's list order and use the bundled section offline.
@@ -1554,7 +1503,7 @@ func (db *CardDB) loadBanlists(dir string) {
 	}
 }
 
-// loadBanlistFile parses one *.lflist.conf file and computes the exact vanilla EDOPro LFList hash
+// loadBanlistFile parses one *.lflist.conf file and computes the standard YGOPro LFList hash
 // (matching gframe/deck_manager.cpp LoadLFListSingle).
 func (db *CardDB) loadBanlistFile(file string) {
 	f, err := os.Open(file)
@@ -1651,7 +1600,7 @@ func (db *CardDB) parseBanlists(sc *bufio.Scanner) {
 	commit(cur)
 }
 
-// BanlistNameByHash resolves an EDOPro room's banlist_hash to its human-readable LFList name.
+// BanlistNameByHash resolves a room's banlist_hash to its human-readable LFList name.
 // Matches vanilla gframe/server_lobby.cpp (0 -> "N/A", unknown -> "???").
 func (db *CardDB) BanlistNameByHash(hash uint32) string {
 	if hash == 0 {

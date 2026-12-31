@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -110,6 +112,14 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 	if !HasYGOProCore(root) {
 		return "", fmt.Errorf("install the YGOPro core to test this deck")
 	}
+	// The editor's banlist applies above. Use the database that matches the
+	// actual core and both sidecars below: set codes differ across profiles.
+	if db.Profile != data.DBProfileYGOPro {
+		profile,err:=data.LoadCardDBWithProfile(root,"en",data.DBProfileYGOPro)
+		if err!=nil {return "",fmt.Errorf("load YGOPro validation profile: %w",err)}
+		db=profile
+		if !data.ValidateDeck(candidate,db,nil).Legal {return "",fmt.Errorf("candidate is incompatible with the YGOPro validation profile")}
+	}
 	for i := range summonPool {
 		if !data.ValidateDeck(&summonPool[i], db, nil).Legal {
 			return "", fmt.Errorf("check installed card data for %s", summonPool[i].Name)
@@ -122,6 +132,13 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 	}
 	var losses []string
 	result, err := playSummonPool(ctx, candidate, progress, func(ctx context.Context, opts SoloOptions) (int, error) {
+		if dir:=os.Getenv("EDOPROMOD_BOT_TRACE_DIR");dir!="" {
+			// Both processes name their traces by start time to the second.
+			// Give each seat its own directory even on a fast startup.
+			match := filepath.Join(dir,data.SanitizeDeckName(candidate.Name),data.SanitizeDeckName(opts.BotDeck.Name),opts.GoFirstMode)
+			opts.BotTraceDir=filepath.Join(match,"opponent")
+			opts.PlayerBotTraceDir=filepath.Join(match,"candidate")
+		}
 		s, err := StartLocalSoloWithOptions(root, db, nil, opts, nil)
 		if err != nil {
 			return -1, err
@@ -136,10 +153,12 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 			case <-tick.C:
 				s.mu.Lock()
 				winner := s.State.Winner
-				alive := s.playerBotBridge != nil && !s.playerBotBridge.IsClosed() && s.botBridge != nil && !s.botBridge.IsClosed()
+				candidateClosed, opponentClosed := s.playerBotBridge.IsClosed(), s.botBridge.IsClosed()
+				turn := s.State.Turn
 				s.mu.Unlock()
-				if !alive {
-					return -1, fmt.Errorf("both EDOPBot processes must stay connected")
+				if candidateClosed || opponentClosed {
+					t := s.BotTelemetry()
+					return -1, fmt.Errorf("EDOPBot disconnected on turn %d (candidate: %t, opponent: %t, %d timeouts, %d retries)", turn, candidateClosed, opponentClosed, t.SidecarTimeouts, t.RetryRecoveries)
 				}
 				if winner >= 0 {
 					t := s.BotTelemetry()

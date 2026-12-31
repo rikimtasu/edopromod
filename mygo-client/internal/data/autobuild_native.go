@@ -662,19 +662,33 @@ func computeComboBudgets(totalSlots, n int) []int {
 // When casual/pure is true, builds a strict, purer archetype (or pure combination) deck
 // with zero generic staples and fair per-archetype slot budgeting.
 func AutoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
-	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, nil, "")
+	format := "ocg"
+	if bl != nil {
+		name := strings.ToLower(bl.Name)
+		switch {
+		case strings.Contains(name, "tcg"):
+			format = "tcg"
+		case strings.Contains(name, "master duel"):
+			format = "md"
+		}
+	}
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, format, nil, "")
+}
+
+func AutoBuildArchetypeNativeWithMDMeta(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, "md", nil, "")
 }
 
 // AutoBuildArchetypeNativeWithTCGMeta uses a dated sample of curated YGOPRODeck
 // TCG tournament lists to order observed Main Deck staples in competitive builds.
 func AutoBuildArchetypeNativeWithTCGMeta(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
-	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, tcgMetaStapleCounts, tcgMetaBuildReport())
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, "tcg", tcgMetaStapleCounts, tcgMetaBuildReport())
 }
 
 // AutoBuildArchetypeNativeWithOCGMeta ranks competitive OCG builds against a
 // dated sample of curated YGOPRODeck OCG tournament lists.
 func AutoBuildArchetypeNativeWithOCGMeta(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool) (*Deck, string) {
-	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, ocgMetaStapleCounts, ocgMetaBuildReport())
+	return autoBuildArchetypeNative(query, db, bl, targetMain, targetSide, pure, "ocg", ocgMetaStapleCounts, ocgMetaBuildReport())
 }
 
 type buildCandidate struct {
@@ -682,7 +696,7 @@ type buildCandidate struct {
 	score, matchCount int
 }
 
-func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool, metaCounts map[uint32]int, metaReport string) (*Deck, string) {
+func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool, format string, metaCounts map[uint32]int, metaReport string) (*Deck, string) {
 	if db == nil {
 		return nil, "Card database not loaded"
 	}
@@ -698,6 +712,11 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 	}
 
 	nTerms := len(terms)
+	if !pure && nTerms == 1 && !isRushBanlist(bl) {
+		if d, report := catalogBuild(terms[0], format, db, bl, targetMain, targetSide); d != nil {
+			return d, report
+		}
+	}
 	lowTerms := make([]string, nTerms)
 	termSetcodes := make([]map[uint16]bool, nTerms)
 	for i, term := range terms {

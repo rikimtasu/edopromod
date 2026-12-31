@@ -132,17 +132,10 @@ func resolveIRScriptDirs(root string) []string {
 			dirs = append(dirs, clean)
 		}
 	}
-	// Primary delta-bagooska + root script directories (matching ocgcore priority).
-	addDir(filepath.Join(root, "repositories", "delta-bagooska", "script"))
-	addDir(filepath.Join(root, "script"))
-	// Also discover any other repositories/*/script directories (e.g. custom/expansion repos).
-	if ents, err := os.ReadDir(filepath.Join(root, "repositories")); err == nil {
-		for _, ent := range ents {
-			if ent.IsDir() {
-				addDir(filepath.Join(root, "repositories", ent.Name(), "script"))
-			}
-		}
-	}
+	// Fluorohydride/YGOPro script directories only.
+	addDir(filepath.Join(root, "profiles", "ygopro", "script"))
+	addDir(filepath.Join(root, "ygopro-scripts"))
+	addDir(filepath.Join(root, "script-ygopro"))
 	return dirs
 }
 
@@ -309,7 +302,7 @@ var (
 	irTargetRangeRE   = regexp.MustCompile(`SetTargetRange\s*\(\s*([^,)]+)\s*,\s*([^)]+)\)`)
 	irBattleCondRE    = regexp.MustCompile(`Attack|Battle|PHASE_DAMAGE`)
 	irEventRE         = regexp.MustCompile(`\b(EVENT_[A-Z0-9_]+)\b`)
-	irHOPTRE          = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\{[^}]*\bid\b)`)
+	irHOPTRE          = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\d{4,}\b|\{[^}]*\bid\b)`)
 	irCreateEffectRE  = regexp.MustCompile(`(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:Effect\.CreateEffect\s*\(|([A-Za-z_][A-Za-z0-9_]*):Clone\s*\()`)
 	irFuncHeaderRE    = regexp.MustCompile(`^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
 	irOpenBlockRE    = regexp.MustCompile(`\b(?:function|if|for|while|repeat)\b`)

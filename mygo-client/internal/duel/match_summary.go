@@ -53,7 +53,7 @@ type MatchSummary struct {
 	Highlights    []string
 }
 
-// WinReasonLabel converts a YGOPro/EDOPro MSG_WIN reason code into a readable label.
+// WinReasonLabel converts a YGOPro MSG_WIN reason code into a readable label.
 func WinReasonLabel(reason int) string {
 	switch reason {
 	case 0x00:
@@ -99,11 +99,13 @@ func WinReasonLabel(reason int) string {
 	case 0x1f:
 		return "Exodia, the Legendary Defender"
 	case 0x20:
-		return "Match Victory"
-	case 0x21:
 		return "True Exodia"
+	case 0x21:
+		return "Number iC1000: Numerounius Numerounia"
 	case 0x22:
-		return "Final Draw"
+		return "Musical Sumo Dice Games"
+	case 0x23:
+		return "Summer Schoolwork Successful!"
 	case 0x30:
 		return "Creator of Miracles"
 	case 0x51:

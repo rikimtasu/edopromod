@@ -156,8 +156,8 @@ func TestPuzzleLuaExportAndLiveTakeOverFromReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if FindOCGCoreDLL(root) == "" {
-		t.Skip("ocgcore64.dll not present in build/gframe")
+	if !HasYGOProCore(root) {
+		t.Skip("Fluorohydride ygopro-core DLL or scripts not present in build/gframe")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil {

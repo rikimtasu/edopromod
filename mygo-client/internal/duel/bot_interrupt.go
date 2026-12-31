@@ -48,7 +48,7 @@ func botInterruptTarget(st *DuelState, pr Prompt) (int, bool) {
 	}
 	switch response.Code {
 	case CardEffectVeiler, CardImpermanence:
-		// Classic uses DISABLE; EDOPro uses FACEUP or NEGATE.
+		// Classic YGOPro uses DISABLE; extended format uses FACEUP or NEGATE.
 		if pr.SelectHint != 573 && pr.SelectHint != 514 && pr.SelectHint != 575 || !botLiveFieldSource(st, source) {
 			return 0, false
 		}

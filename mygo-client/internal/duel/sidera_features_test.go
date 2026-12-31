@@ -2,7 +2,6 @@ package duel
 
 import (
 	"encoding/binary"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -137,8 +136,8 @@ func TestPromptSeqIncrementsOnPrompts(t *testing.T) {
 
 func TestHandTestRestoreOpeningAndInjectOpponentCard(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skipf("ocgcore64.dll not present in %s", root)
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil || db == nil {
@@ -150,7 +149,7 @@ func TestHandTestRestoreOpeningAndInjectOpponentCard(t *testing.T) {
 		deck.Main = append(deck.Main, 89631139, 46986414)
 	}
 	sess, err := StartHandTestWithPracticeOptions(root, db, HandTestOptions{
-		Core:      CoreEDOPro,
+		Core:      CoreYGOPro,
 		Deck:      deck,
 		StartLP:   8000,
 		StartHand: 5,

@@ -46,7 +46,7 @@ type ReplayDeck struct {
 	Extra []uint32
 }
 
-// ReplayFile holds a parsed EDOPro (.yrpX, .yrp), YGOPro2 (.yrp2), or Neos/MDPro3 (.yrp3d) replay ready for playback or deck export.
+// ReplayFile holds a parsed stream (.yrpX), legacy YGOPro (.yrp, .yrp2), or Neos/MDPro3 (.yrp3d) replay ready for playback or deck export.
 type ReplayFile struct {
 	Path           string
 	Name           string
@@ -227,7 +227,7 @@ func DeleteReplay(path string) error {
 	return nil
 }
 
-// LoadYRPX parses a vanilla EDOPro .yrpX replay file (compressed or uncompressed).
+// LoadYRPX parses a .yrpX stream replay file (compressed or uncompressed).
 // LoadReplay parses either a .yrpX (stream) or legacy .yrp (YRP1 seed+decks+responses) replay file.
 func LoadReplay(path string) (*ReplayFile, error) {
 	raw, err := os.ReadFile(path)
@@ -507,7 +507,7 @@ func parseReplayBytes(path string, raw []byte) (*ReplayFile, error) {
 		data := append([]byte(nil), payload[pos:pos+pktLen]...)
 		pos += pktLen
 
-		// Embedded OLD_REPLAY_MODE (0xFE) or EDOPro server YRP1/YRP2 footer (0xE7) carries player decks for Export Decks!
+		// Embedded OLD_REPLAY_MODE (0xFE) or server YRP1/YRP2 footer (0xE7) carries player decks for Export Decks!
 		if msg == 0xFE || (msg == 0xE7 && len(data) >= 4 && (binary.LittleEndian.Uint32(data[:4]) == ReplayMagicYRP1 || binary.LittleEndian.Uint32(data[:4]) == ReplayMagicYRP2)) {
 			if sub, err := parseReplayBytes(path, data); err == nil && len(sub.Decks) > 0 {
 				rf.Decks = sub.Decks
@@ -578,8 +578,7 @@ func saveYRP3D(path string, packets []RawPacket, shuffle *openingShuffle) error 
 	return writeReplay(path, out.Bytes(), shuffle)
 }
 
-// SaveYRPX writes a vanilla EDOPro-compatible .yrpX replay file (uncompressed stream format,
-// directly readable by both EDOPro C++ and EDOProMod MyGo).
+// SaveYRPX writes a .yrpX stream replay file (uncompressed stream format).
 func SaveYRPX(path, p0Name, p1Name string, packets []RawPacket) error {
 	return saveYRPX(path, p0Name, p1Name, packets, nil)
 }

@@ -74,7 +74,7 @@ func TestFieldIconsToggleDuringDuel(t *testing.T) {
 }
 
 func TestHiddenFieldIconsKeepLinkedZoneOutline(t *testing.T) {
-	for _, layout := range []string{data.LayoutArena, data.LayoutNexus, data.LayoutOmega, data.LayoutEDOPro} {
+	for _, layout := range []string{data.LayoutArena, data.LayoutMinimalist, data.LayoutOmega, data.LayoutClassic} {
 		view := func(linked bool) *image.RGBA {
 			tr := ui.NewTester(func() {
 				ui.Box().Style(s.Width(80), s.Height(80)).Draw(func(p *ui.Painter, r ui.Rect) {

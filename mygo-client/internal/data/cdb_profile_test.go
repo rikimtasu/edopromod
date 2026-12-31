@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
+func TestLoadCardDBOnlyLoadsYGOProProfile(t *testing.T) {
 	tmp := t.TempDir()
 
 	type row = struct {
@@ -18,31 +18,27 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 		desc string
 	}
 
-	// Shared base cards.cdb
+	// Legacy directories outside profiles/ygopro must be completely ignored.
 	createTestCDB(t, filepath.Join(tmp, "expansions", "cards.cdb"), []row{
-		{id: 14558127, typ: TypeMonster | TypeEffect, atk: 0, def: 1800, name: "Ash Blossom Base", desc: "Base"},
+		{id: 14558127, typ: TypeMonster | TypeEffect, atk: 0, def: 1800, name: "Legacy Base", desc: "Ignored"},
 	})
-	// EDOPro-only delta-bagooska prerelease card & banlist
 	createTestCDB(t, filepath.Join(tmp, "repositories", "delta-bagooska", "prerelease.cdb"), []row{
-		{id: 90000001, typ: TypeMonster | TypeEffect, atk: 2500, def: 2000, name: "EDOPro Prerelease", desc: "Ignis"},
+		{id: 90000001, typ: TypeMonster | TypeEffect, atk: 2500, def: 2000, name: "Legacy Prerelease", desc: "Ignored"},
 	})
-	if err := os.WriteFile(filepath.Join(tmp, "lflist.conf"), []byte("!2026.10 EDOPro\n14558127 2\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "lflist.conf"), []byte("!2026.10 Root\n14558127 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Before profiles/ygopro exists, HasYGOProProfileDB is false and YGOPro profile falls back to base cards.cdb.
+	// Before profiles/ygopro exists, HasYGOProProfileDB is false and legacy CDBs are NOT loaded.
 	if HasYGOProProfileDB(tmp) {
 		t.Fatal("expected HasYGOProProfileDB == false before creating profiles/ygopro")
 	}
-	fallbackDB, err := LoadCardDBWithProfile(tmp, "English", DBProfileYGOPro)
+	emptyDB, err := LoadCardDBWithProfile(tmp, "English", DBProfileYGOPro)
 	if err != nil {
-		t.Fatalf("LoadCardDBWithProfile fallback: %v", err)
+		t.Fatalf("LoadCardDBWithProfile empty: %v", err)
 	}
-	if fallbackDB.Cards[14558127] == nil {
-		t.Fatal("expected YGOPro fallback DB to load base expansions/cards.cdb")
-	}
-	if fallbackDB.Cards[90000001] != nil {
-		t.Fatal("expected YGOPro profile to ignore EDOPro delta-bagooska prerelease.cdb")
+	if emptyDB.Cards[14558127] != nil || emptyDB.Cards[90000001] != nil {
+		t.Fatal("expected YGOPro DB loader to never fall back to expansions/ or delta-bagooska/")
 	}
 
 	// Now populate profiles/ygopro with its own cards.cdb and lflist.conf.
@@ -59,29 +55,15 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 		t.Fatal("expected HasYGOProProfileDB == true after populating profiles/ygopro")
 	}
 
-	edoDB, err := LoadCardDBWithProfile(tmp, "English", DBProfileEDOPro)
+	ygoDB, err := LoadCardDB(tmp)
 	if err != nil {
-		t.Fatalf("LoadCardDBWithProfile(edopro): %v", err)
-	}
-	if edoDB.Profile != DBProfileEDOPro {
-		t.Fatalf("edoDB.Profile = %q, want %q", edoDB.Profile, DBProfileEDOPro)
-	}
-	if edoDB.Cards[90000001] == nil || edoDB.Cards[80000002] != nil {
-		t.Fatalf("EDOPro DB leaked YGOPro card or missed EDOPro card")
-	}
-	if len(edoDB.Banlists) == 0 || edoDB.Banlists[0].Name != "2026.10 EDOPro" {
-		t.Fatalf("unexpected EDOPro banlists: %+v", edoDB.BanlistNames)
-	}
-
-	ygoDB, err := LoadCardDBWithProfile(tmp, "English", DBProfileYGOPro)
-	if err != nil {
-		t.Fatalf("LoadCardDBWithProfile(ygopro): %v", err)
+		t.Fatalf("LoadCardDB: %v", err)
 	}
 	if ygoDB.Profile != DBProfileYGOPro {
 		t.Fatalf("ygoDB.Profile = %q, want %q", ygoDB.Profile, DBProfileYGOPro)
 	}
 	if ygoDB.Cards[80000002] == nil || ygoDB.Cards[90000001] != nil {
-		t.Fatalf("YGOPro DB leaked EDOPro card or missed YGOPro card")
+		t.Fatalf("YGOPro DB leaked legacy card or missed YGOPro card")
 	}
 	if ygoDB.Cards[14558127].Name != "Ash Blossom YGOPro" {
 		t.Fatalf("YGOPro Ash name = %q, want Ash Blossom YGOPro", ygoDB.Cards[14558127].Name)
@@ -89,7 +71,7 @@ func TestLoadCardDBWithProfileIsolatesEDOProAndYGOPro(t *testing.T) {
 	if len(ygoDB.Banlists) == 0 || ygoDB.Banlists[0].Name != "2026.10 OCG SrvPro" {
 		t.Fatalf("unexpected YGOPro banlists: %+v", ygoDB.BanlistNames)
 	}
-	for _, db := range []*CardDB{edoDB, ygoDB} {
+	for _, db := range []*CardDB{ygoDB} {
 		bl := db.FindBanlist(January2027OCG)
 		if bl == nil || bl.Hash != 0x418afea6 || db.BanlistsByHash[bl.Hash] != bl {
 			t.Fatalf("missing or incompatible January 2027 OCG list for %s: %+v", db.Profile, bl)

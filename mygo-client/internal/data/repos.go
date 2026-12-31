@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// RepoInfo mirrors a Project Ignis repository entry from config/configs.json.
+// RepoInfo mirrors a configured asset repository entry from config/configs.json.
 type RepoInfo struct {
 	Name         string `json:"repo_name"`
 	URL          string `json:"url"`
@@ -66,7 +66,15 @@ func LoadRepos(root string) []RepoInfo {
 			}
 		}
 	}
-	wrap := configsRepoWrapper{Repos: repos}
+	wrap := configsRepoWrapper{}
+	for _, r := range repos {
+		lowURL := strings.ToLower(strings.TrimSpace(r.URL))
+		lowPath := strings.ToLower(strings.TrimSpace(r.RepoPath))
+		if strings.Contains(lowURL, "projectignis") || strings.Contains(lowPath, "delta-bagooska") || strings.Contains(lowPath, "canon collection") {
+			continue
+		}
+		wrap.Repos = append(wrap.Repos, r)
+	}
 	for i := range wrap.Repos {
 		r := &wrap.Repos[i]
 		rel := strings.TrimPrefix(r.RepoPath, "./")

@@ -116,7 +116,6 @@ func TestSoloDeckSourceSelection(t *testing.T) {
 	a.SoloBotArchetype.Set("Blue-Eyes")
 	a.SoloMetaRival.Set("Maliss (Auto-Build)")
 	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
-	a.YGOProDB = a.DB
 	a.SoloBotMode.Set("AI Auto-Build")
 	next := queuedUI(t, a)
 	a.startSoloDuel()
@@ -156,7 +155,7 @@ func TestSoloBuildCandidateProfiles(t *testing.T) {
 	if root == "" {
 		t.Skip("requires the local card databases")
 	}
-	for _, profile := range []data.DBProfile{data.DBProfileEDOPro, data.DBProfileYGOPro} {
+	for _, profile := range []data.DBProfile{data.DBProfileYGOPro} {
 		db, err := data.LoadCardDBWithProfile(root, "en", profile)
 		if err != nil {
 			t.Fatal(err)
@@ -174,21 +173,14 @@ func TestSoloBuildCandidateProfiles(t *testing.T) {
 func TestServerProfileAndSoloRouting(t *testing.T) {
 	root := t.TempDir()
 	a := NewApp(root, nil)
-	a.DB = &data.CardDB{Profile: data.DBProfileEDOPro, BanlistNames: []string{"Ignis"}}
-	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
-	a.Servers.Set([]data.ServerConfig{{Name: "EDO", Protocol: "edopro"}, {Name: "Srv", Protocol: "srvpro"}})
+	a.DB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
+	a.Servers.Set([]data.ServerConfig{{Name: "Srv", Protocol: "srvpro"}})
 	var cfg DuelLaunchConfig
 	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
-	for _, tc := range []struct {
-		idx  int
-		core duel.CoreKind
-		db   *data.CardDB
-	}{{1, duel.CoreYGOPro, a.YGOProDB}, {0, duel.CoreEDOPro, a.DB}} {
-		a.SelectedServer.Set(tc.idx)
-		a.launchSelectedServerRoom(1, "", "test", nil)
-		if cfg.Core != tc.core || a.serverDB() != tc.db || a.serverBanlists()[0] != tc.db.BanlistNames[0] {
-			t.Fatalf("wrong server profile: %v, %v", cfg.Core, a.serverBanlists())
-		}
+	a.SelectedServer.Set(0)
+	a.launchSelectedServerRoom(1, "", "test", nil)
+	if cfg.Core != duel.CoreYGOPro || a.serverDB() != a.DB || a.serverBanlists()[0] != a.DB.BanlistNames[0] {
+		t.Fatalf("wrong server profile: %v, %v", cfg.Core, a.serverBanlists())
 	}
 	profile := filepath.Join(root, "profiles", "ygopro")
 	if err := os.MkdirAll(filepath.Join(profile, "script"), 0755); err != nil {
@@ -212,19 +204,9 @@ func TestServerProfileAndSoloRouting(t *testing.T) {
 			}
 		}
 	}
-	a.SoloCore.Set(soloCoreEDO)
-	a.SoloFormat.Set("ocg")
-	if a.soloCoreKind() != duel.CoreEDOPro {
-		t.Fatal("lost manual engine selection")
-	}
-	a.LaunchDuel(DuelLaunchConfig{Mode: "handtest"})
-	if cfg.Core != duel.CoreEDOPro {
-		t.Fatal("Test Hand ignored the manual override")
-	}
-	a.SoloCore.Set(soloCoreYGO)
 	for _, mode := range []string{"puzzle", "replay"} {
-		if a.coreForDuel(DuelLaunchConfig{Mode: mode}) != duel.CoreEDOPro {
-			t.Fatalf("%s requires the EDOPro profile", mode)
+		if a.coreForDuel(DuelLaunchConfig{Mode: mode}) != duel.CoreYGOPro {
+			t.Fatalf("%s must use the Fluorohydride YGOPro profile", mode)
 		}
 	}
 }
@@ -232,8 +214,8 @@ func TestServerProfileAndSoloRouting(t *testing.T) {
 func TestHostDefaultsToLocalJanuaryMatch(t *testing.T) {
 	a := NewApp(t.TempDir(), nil)
 	list := &data.Banlist{Name: data.January2027OCG}
-	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, Banlists: []*data.Banlist{list}}
-	a.Servers.Set([]data.ServerConfig{{Name: "Remote", Protocol: "edopro"}})
+	a.DB = &data.CardDB{Profile: data.DBProfileYGOPro, Banlists: []*data.Banlist{list}}
+	a.Servers.Set([]data.ServerConfig{{Name: "Remote", Protocol: "srvpro"}})
 	a.SelectedServer.Set(0)
 	if a.HostTarget.Get() != hostThisPC || !a.DirectCompat.Get() {
 		t.Fatal("local YGOPro host and direct connect should be selected")
@@ -297,7 +279,7 @@ func TestSoloBanlistBlocksEitherDeck(t *testing.T) {
 	a := NewApp(root, nil)
 	list := &data.Banlist{Name: data.January2027OCG, Limits: map[uint32]int{2: 0, 1: 1}}
 	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{1: {ID: 1}, 2: {ID: 2}, 3: {ID: 3, Alias: 1}}, Banlists: []*data.Banlist{list}}
-	a.SoloCore.Set(soloCoreEDO)
+	a.SoloCore.Set(soloCoreYGO)
 	a.SoloBotMode.Set("Deck File")
 	a.SoloBanlist.Set(list.Name)
 	var launched *DuelLaunchConfig
@@ -469,12 +451,12 @@ func TestOnlineLobby3v3MoveSlotControls(t *testing.T) {
 	}
 }
 
-func TestRushDuelCoreRoutingAndThreeColumnBoardRender(t *testing.T) {
+func TestRushDuelThreeColumnBoardRender(t *testing.T) {
 	a := NewApp(t.TempDir(), nil)
 	a.Art.SetAllowNetwork(false)
 	a.SoloCore.Set(soloCoreYGO)
-	if got := a.coreForDuel(DuelLaunchConfig{Mode: "solo", Format: "rush"}); got != duel.CoreEDOPro {
-		t.Fatalf("coreForDuel(rush) = %s, want EDOPro", got)
+	if got := a.coreForDuel(DuelLaunchConfig{Mode: "solo", Format: "ocg"}); got != duel.CoreYGOPro {
+		t.Fatalf("coreForDuel = %s, want YGOPro", got)
 	}
 
 	dc := AttachDuelController(a)
@@ -503,60 +485,38 @@ func TestRushDuelCoreRoutingAndThreeColumnBoardRender(t *testing.T) {
 	}
 }
 
-func TestOnlineCoreSelectorOverrideAndStartupLazyDB(t *testing.T) {
+func TestOnlineAlwaysUsesYGOProCoreAndDB(t *testing.T) {
 	root := t.TempDir()
 	a := NewApp(root, nil)
-	a.DB = &data.CardDB{Profile: data.DBProfileEDOPro, BanlistNames: []string{"Ignis"}}
-	a.YGOProDB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
+	a.DB = &data.CardDB{Profile: data.DBProfileYGOPro, BanlistNames: []string{"Classic"}}
 	a.Servers.Set([]data.ServerConfig{
-		{Name: "EDO", Protocol: "edopro"},
 		{Name: "Srv", Protocol: "srvpro"},
 	})
 
 	var cfg DuelLaunchConfig
 	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
 
-	// Override to Fluorohydride (YGOPro) even when an EDOPro server is selected.
 	a.SelectedServer.Set(0)
-	a.OnlineCore.Set(onlineCoreYGO)
-	a.launchSelectedServerRoom(1, "", "override-ygo", nil)
-	if cfg.Core != duel.CoreYGOPro || a.serverDB() != a.YGOProDB || a.serverBanlists()[0] != "Classic" {
-		t.Fatalf("expected YGOPro override on EDOPro server, got core=%v banlists=%v", cfg.Core, a.serverBanlists())
+	a.launchSelectedServerRoom(0, "M#123", "online-ygo", nil)
+	if cfg.Core != duel.CoreYGOPro || a.serverDB() != a.DB || a.serverBanlists()[0] != "Classic" {
+		t.Fatalf("expected Fluorohydride YGOPro core on SrvPro server, got core=%v banlists=%v", cfg.Core, a.serverBanlists())
 	}
 
-	// Override to EDOPro (ocgcore64) even when a SrvPro server is selected.
-	a.SelectedServer.Set(1)
-	a.OnlineCore.Set(onlineCoreEDO)
-	a.launchSelectedServerRoom(0, "M#123", "override-edo", nil)
-	if cfg.Core != duel.CoreEDOPro || a.serverDB() != a.DB || a.serverBanlists()[0] != "Ignis" {
-		t.Fatalf("expected EDOPro override on SrvPro server, got core=%v banlists=%v", cfg.Core, a.serverBanlists())
-	}
-
-	// Local hosted room (ygopro-room.exe) still uses CoreYGOPro regardless of remote override.
-	a.YGOProDB.Banlists = []*data.Banlist{{Name: data.January2027OCG}}
+	// Local hosted room (ygopro-room.exe) uses CoreYGOPro.
+	a.DB.Banlists = []*data.Banlist{{Name: data.January2027OCG}}
 	a.startLocalRoom()
 	if cfg.Core != duel.CoreYGOPro || cfg.LocalRoom == nil {
-		t.Fatalf("local hosted room must remain CoreYGOPro, got %+v", cfg)
+		t.Fatalf("local hosted room must use CoreYGOPro, got %+v", cfg)
 	}
 
-	// Persist online_core in system.conf and verify round-trip.
-	a.Config.OnlineCore = onlineCoreConfigKey(onlineCoreEDO)
+	// OnlineCore always normalizes to ygopro when persisted and reloaded.
+	a.Config.OnlineCore = "edopro"
 	if err := a.Config.Save(); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
 	reloaded := data.LoadSystemConfig(root)
-	if reloaded.OnlineCore != "edopro" {
-		t.Fatalf("reloaded OnlineCore = %q, want edopro", reloaded.OnlineCore)
-	}
-
-	// Startup regression guard: applyLoadedDB with SrvPro preset rooms must not trigger a synchronous YGOProDB load.
-	a.OnlineCore.Set(onlineCoreAuto)
-	a.SelectedServer.Set(1)
-	a.YGOProDB = nil
-	a.Rooms.Set([]data.RoomInfo{{IsPreset: true, Mode: "Match", Banlist: "Standard"}})
-	a.applyLoadedDB(a.DB)
-	if a.YGOProDB != nil {
-		t.Fatal("applyLoadedDB unexpectedly loaded YGOProDB synchronously for SrvPro preset rooms")
+	if reloaded.OnlineCore != "ygopro" {
+		t.Fatalf("reloaded OnlineCore = %q, want ygopro", reloaded.OnlineCore)
 	}
 }
 

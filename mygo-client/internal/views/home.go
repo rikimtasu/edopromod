@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"edopromod/mygo-client/internal/data"
@@ -12,6 +13,47 @@ import (
 )
 
 const lobbyWidth float32 = 1344
+
+// Keep the star chart fixed behind the scrolling lobby. The outer orbits are
+// visible beside the panels on wide screens and through the gaps on laptops.
+func paintLobbySky(p *ui.Painter, r ui.Rect) {
+	p.FillGradient(r, ui.LinearGradient{From: s.Hex("#302B54"), To: s.Hex("#09142C"), Angle: 150}, 0)
+	p.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.88, Y: 0.29},
+		Stops: []ui.GradientStop{
+			{Color: s.Hex("#17608A"), At: 0},
+			{Color: s.RGBA(26, 67, 112, 0.68), At: 0.42},
+			{Color: s.RGBA(13, 29, 57, 0), At: 1},
+		},
+	}, 0)
+	gold, ice := s.Hex("#F6CE83"), s.Hex("#98DFFF")
+	for i := 1; i <= 180; i++ {
+		x := r.X + r.W*float32(i*317%997)/997
+		y := r.Y + r.H*float32(i*i*43%991)/991
+		if i%11 == 0 {
+			paintDiamond(p, x, y, 2.6, gold.Alpha(0.75))
+		} else {
+			p.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: 1.5}, ice.Alpha(0.55), 0)
+		}
+	}
+	for side, ink := range []s.Color{gold, ice} {
+		cx := r.X + r.W*(0.18+0.64*float32(side))
+		cy := r.Y + r.H*(0.67-0.36*float32(side))
+		rad := min32(r.W*0.26, r.H*0.48)
+		for _, k := range []float32{0.58, 0.94, 1} {
+			p.StrokePath(polygonPath(cx, cy, rad*k, 144, 0), 1, ink.Alpha(0.24))
+		}
+		p.StrokePath(polygonPath(cx, cy, rad, 6, 0), 1, ink.Alpha(0.19))
+		for i := range 36 {
+			a := float64(i) * math.Pi / 18
+			dx, dy := rad*float32(math.Cos(a)), rad*float32(math.Sin(a))
+			p.Line(cx+0.96*dx, cy+0.96*dy, cx+dx, cy+dy, 1, ink.Alpha(0.36))
+			if i%6 == 0 {
+				paintDiamond(p, cx+dx, cy+dy, 4, ink)
+			}
+		}
+	}
+}
 
 func (a *App) renderHome() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {

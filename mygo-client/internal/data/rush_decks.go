@@ -7,7 +7,7 @@ import (
 )
 
 // RushStarterDeck describes a curated, ready-to-play 40-card Rush Duel starter deck
-// using verified ProjectIgnis/BabelCDB cards-rush.cdb passcodes (1 Legend Monster,
+// using standard Rush Duel passcodes (1 Legend Monster,
 // 1 Legend Spell, and 1 Legend Trap each).
 type RushStarterDeck struct {
 	Name string

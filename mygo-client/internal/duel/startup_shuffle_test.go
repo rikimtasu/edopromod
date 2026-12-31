@@ -16,8 +16,8 @@ import (
 
 func TestNativeDiceAndSoloReplayShuffle(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skip("native test runtime unavailable")
+	if !HasYGOProCore(root) {
+		t.Skip("Fluorohydride ygopro-core runtime unavailable")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil {
@@ -34,7 +34,10 @@ e:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
 e:SetCode(EVENT_PREDRAW)
 e:SetOperation(function(e)
  e:Reset()
- for i=1,32 do Duel.TossDice(0,5,1) end
+ for i=1,32 do
+  Duel.TossDice(0,5)
+  Duel.TossDice(1,1)
+ end
  Duel.Win(0,0)
 end)
 Duel.RegisterEffect(e,0)`
@@ -67,8 +70,8 @@ Duel.RegisterEffect(e,0)`
 		if rolls != [2]int{160, 32} {
 			t.Fatalf("rolls %v, log %v", rolls, s.State.Log)
 		}
-		if len(s.State.PairedDiceResults) != 5 || len(s.State.LastDiceResults) != 1 || s.State.LastDicePlayer != 1 {
-			t.Fatalf("paired roll lost: %v / %v", s.State.PairedDiceResults, s.State.LastDiceResults)
+		if len(s.State.LastDiceResults) != 1 || s.State.LastDicePlayer != 1 {
+			t.Fatalf("last dice result lost: %v (player=%d)", s.State.LastDiceResults, s.State.LastDicePlayer)
 		}
 		for _, count := range faces {
 			if count == 0 {
@@ -81,7 +84,7 @@ Duel.RegisterEffect(e,0)`
 		if err != nil {
 			t.Skip(err)
 		}
-		s, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{Core: CoreEDOPro, PlayerDeck: deck, BotDeck: deck, BotEngine: "builtin", GoFirstMode: "second", DualControl: true}, nil)
+		s, err := StartLocalSoloWithOptions(root, db, nil, SoloOptions{Core: CoreYGOPro, PlayerDeck: deck, BotDeck: deck, BotEngine: "builtin", GoFirstMode: "second", DualControl: true}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,8 +177,8 @@ func TestShuffleDeckMainRandomizesWithoutMutatingSource(t *testing.T) {
 
 func TestOpeningHandRandomizationAndInstantStart(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skip("build/gframe/ocgcore64.dll not present in environment")
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	deckPath := filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk")
 	deck, err := data.LoadDeck(deckPath)

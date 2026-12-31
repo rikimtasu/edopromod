@@ -132,29 +132,15 @@ func (init *handTestSnapshot) start(root string, peekOpp, takeOverOpp bool) (*Du
 	st.TakeOverOpponent = takeOverOpp
 	log := func(msg string) { st.AddLog("[core] " + msg) }
 	lp, hand := uint32(init.startLP), uint32(init.startHand)
-	var nd DuelEngine
-	var err error
-	if NormalizeCoreKind(init.coreKind) == CoreYGOPro {
-		core, loadErr := LoadYGOProCore(root)
-		if loadErr != nil {
-			return nil, nil, loadErr
-		}
-		var seed [ygoSeedCount]uint32
-		for i := range seed {
-			seed[i] = binary.LittleEndian.Uint32(init.seed[4*i:])
-		}
-		nd, err = core.NewDuelWithSeeds(root, init.db, seed, ygoDuelOptionsFromFlags(init.flags), lp, hand, 1, log)
-	} else {
-		core, loadErr := LoadOCGCore(root)
-		if loadErr != nil {
-			return nil, nil, loadErr
-		}
-		var seed [4]uint64
-		for i := range seed {
-			seed[i] = binary.LittleEndian.Uint64(init.seed[8*i:])
-		}
-		nd, err = core.NewDuelWithSeed(root, init.db, seed, init.flags, lp, hand, 1, log)
+	core, loadErr := LoadYGOProCore(root)
+	if loadErr != nil {
+		return nil, nil, loadErr
 	}
+	var seed [ygoSeedCount]uint32
+	for i := range seed {
+		seed[i] = binary.LittleEndian.Uint32(init.seed[4*i:])
+	}
+	nd, err := core.NewDuelWithSeeds(root, init.db, seed, ygoDuelOptionsFromFlags(init.flags), lp, hand, 1, log)
 	if err != nil {
 		return nil, nil, err
 	}

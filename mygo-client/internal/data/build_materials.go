@@ -91,6 +91,19 @@ func (s *buildStrategy) synchroCheck(line string, level uint32) func(uint64) boo
 	}
 }
 
+// A Main Deck swap must not remove the last known route to an Extra Deck card.
+func (s buildStrategy) losesRoute(alt buildStrategy, extra []uint32) bool {
+	s.hands, alt.hands = nil, nil
+	return slices.ContainsFunc(extra, func(id uint32) bool {
+		_, why := alt.materialHits(s.db.Cards[id], extra)
+		if why == "" {
+			return false
+		}
+		_, before := s.materialHits(s.db.Cards[id], extra)
+		return before == ""
+	})
+}
+
 func (s *buildStrategy) materialScore(c *Card, extra []uint32) (int, string) {
 	hits, reason := s.materialHits(c, extra)
 	return 40 * max(0, hits) / max(1, len(s.hands)), reason

@@ -112,6 +112,11 @@ func (s *buildStrategy) matching(spec string) uint64 {
 	mentions := strings.Contains(spec, "mentions")
 	if quoted != nil {
 		named = s.db.FindByName(quoted[1])
+		// "Code Talker" names one card; "Code Talker" monster names the
+		// family and can also be satisfied by e.g. Decode Talker Heatsoul.
+		if !mentions && (strings.Contains(spec, quoted[0]+" monster") || strings.Contains(spec, quoted[0]+" card")) {
+			named = nil
+		}
 		if named == nil {
 			sets = resolveTermSetcodes(quoted[1], s.db, true)
 		}
@@ -131,6 +136,17 @@ func (s *buildStrategy) matching(spec string) uint64 {
 	for i, race := range AllRaces()[1:] {
 		if containsWordBoundary(spec, strings.ToLower(race)) {
 			races |= 1 << i
+		}
+	}
+	var summonType uint32
+	for _, kind := range []struct {
+		name string
+		flag uint32
+	}{
+		{"fusion monster", TypeFusion}, {"synchro monster", TypeSynchro}, {"xyz monster", TypeXyz}, {"link monster", TypeLink},
+	} {
+		if strings.Contains(spec, kind.name) {
+			summonType |= kind.flag
 		}
 	}
 	for i, c := range s.main {
@@ -153,7 +169,7 @@ func (s *buildStrategy) matching(spec string) uint64 {
 				}
 			}
 		}
-		if attrs != 0 && c.Attribute&attrs == 0 || races != 0 && uint32(c.Race)&races == 0 {
+		if attrs != 0 && c.Attribute&attrs == 0 || races != 0 && uint32(c.Race)&races == 0 || summonType != 0 && c.Type&summonType == 0 {
 			continue
 		}
 		if strings.Contains(spec, "monster") && !c.IsMonster() || strings.Contains(spec, "effect monster") && c.Type&TypeEffect == 0 {
@@ -191,12 +207,25 @@ type engineCard struct {
 
 func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 	text := cardLowerText(c)
+	// A choice of effects needs one live branch. For example Eternal Soul
+	// can summon Dark Magician without either of its optional search targets.
+	if intro, options, ok := strings.Cut(text, "●"); ok && strings.Contains(intro, "1 of these effects") {
+		for _, branch := range strings.Split(options, "●") {
+			if target := targetSpec.FindStringSubmatch(branch); target != nil && s.matching(target[2]) != 0 {
+				text = intro + branch
+				break
+			}
+		}
+	}
 	role := InferDefaultCardRole(c, s.db)
 	starter := role == RoleStarter || strings.Contains(text, "special summon") && (strings.Contains(text, "from your deck") || strings.Contains(text, "from your extra deck") || strings.Contains(text, "token"))
 	if strings.Contains(text, "banish 1 ") && strings.Contains(text, "from your deck") {
 		starter = true
 	}
-	if c.IsTrap() || role == RoleHandtrap || c.IsMonster() && (c.Level() > 4 || c.Type&(TypeRitual|TypeSpecialSum) != 0) && !strings.Contains(text, "special summon this card") {
+	handSearch := strings.Contains(text, "reveal this card in your hand; add") && strings.Contains(text, "from your deck")
+	if handSearch {
+		starter = true
+	} else if c.IsTrap() || role == RoleHandtrap || c.IsMonster() && (c.Level() > 4 || c.Type&(TypeRitual|TypeSpecialSum) != 0) && !strings.Contains(text, "special summon this card") {
 		starter = false
 	}
 	e := engineCard{starter: starter, score: min(12, cardBestSetcodeFreq(c, s.sets))}
@@ -206,7 +235,7 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 	if role == RoleExtender {
 		e.score += 8
 	}
-	if c.IsMonster() && c.Type&TypeRitual != 0 {
+	if c.IsMonster() && c.Type&TypeRitual != 0 && !handSearch {
 		hasRitual := slices.ContainsFunc(s.main, func(other *Card) bool {
 			return other != nil && other != c && (other.IsSpell() && other.Type&TypeRitual != 0 || strings.Contains(cardLowerText(other), "ritual summon"))
 		})
@@ -242,6 +271,12 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 		if slot >= 0 {
 			mask &^= 1 << slot
 		}
+		// Control conditions can be enabled by an Extra Deck summon. It is
+		// still a conditional follow-up, not an independent opening starter.
+		if mask == 0 && (m[1] == "you control" || m[3] == " you control" || m[3] == " in your gy" || m[3] == " in your graveyard") && s.extra != nil && s.extra.matching(spec) != 0 {
+			e.starter = false
+			continue
+		}
 		if strings.Contains(m[3], "gy") || strings.Contains(m[3], "graveyard") {
 			// A card in hand doesn't satisfy a graveyard prerequisite on turn one.
 			e.starter = false
@@ -258,13 +293,35 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 }
 
 type openingResult struct {
-	playable, dead, synergy int
-	missing                 []string
+	playable, covered, dead, synergy int
+	missing                          []string
+}
+
+// Prefer openings that can start the engine and still contest the opponent's
+// turn. Count a separate piece of interaction, never the starter itself.
+func openingInteraction(c *Card, db *CardDB) bool {
+	if slices.Contains(handtrapPackageCodes, c.CanonicalID()) || InferDefaultCardRole(c, db) == RoleHandtrap {
+		return true
+	}
+	if !c.IsTrap() && c.Type&TypeQuickPlay == 0 {
+		return false
+	}
+	text := cardLowerText(c)
+	return strings.Contains(text, "negate") || strings.Contains(text, "banish it") || strings.Contains(text, "destroy it") || strings.Contains(text, "return it to the hand")
+}
+
+func (e engineCard) liveIn(hand uint64) bool {
+	for _, req := range e.requires {
+		if req.fromDeck && req.targets&^hand == 0 || !req.fromDeck && req.targets&hand == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *buildStrategy) openings() openingResult {
 	var result openingResult
-	var starters uint64
+	var starters, responses uint64
 	engine := make([]engineCard, len(s.main))
 	for i, c := range s.main {
 		if c == nil {
@@ -276,23 +333,26 @@ func (s *buildStrategy) openings() openingResult {
 		if e.missing != "" {
 			result.dead++
 			result.missing = appendUnique(result.missing, c.DisplayName("en")+" needs "+e.missing)
-		} else if e.starter {
-			starters |= 1 << i
+		} else {
+			if e.starter {
+				starters |= 1 << i
+			}
+			if openingInteraction(c, s.db) {
+				responses |= 1 << i
+			}
 		}
 	}
 	for _, hand := range s.hands {
-		for cand := hand & starters; cand != 0; cand &= cand - 1 {
-			e := engine[bits.TrailingZeros64(cand)]
-			ok := true
-			for _, req := range e.requires {
-				if req.fromDeck && req.targets&^hand == 0 || !req.fromDeck && req.targets&hand == 0 {
-					ok = false
-					break
-				}
+		var live uint64
+		for cand := hand & (starters | responses); cand != 0; cand &= cand - 1 {
+			if engine[bits.TrailingZeros64(cand)].liveIn(hand) {
+				live |= cand & -cand
 			}
-			if ok {
-				result.playable++
-				break
+		}
+		if live&starters != 0 {
+			result.playable++
+			if live&responses != 0 && bits.OnesCount64(live) > 1 {
+				result.covered++
 			}
 		}
 	}
@@ -358,7 +418,7 @@ func improveOpenings(d *Deck, db *CardDB, bl *Banlist, pools [][]buildCandidate,
 			next := strategyFor(d.Main, db, hands).openings()
 			d.Main[weak] = old
 			// A missing requirement outweighs a marginal improvement in draws.
-			delta := next.playable - base.playable + (base.dead-next.dead)*len(hands) + next.synergy - base.synergy
+			delta := next.playable - base.playable + next.covered - base.covered + (base.dead-next.dead)*len(hands) + next.synergy - base.synergy
 			if next.dead <= base.dead && delta > gain {
 				best, gain = id, delta
 			}
@@ -383,7 +443,7 @@ func BuildReadiness(d *Deck, db *CardDB) string {
 	s.extra = strategyFor(d.Extra, db, nil)
 	r := s.openings()
 	var lines []string
-	lines = append(lines, fmt.Sprintf("%d five-card hands: %.1f%% with a playable starter (estimate) · %d potentially dead copies", len(s.hands), 100*float64(r.playable)/float64(len(s.hands)), r.dead))
+	lines = append(lines, fmt.Sprintf("%d five-card hands: %.1f%% with a playable starter · %.1f%% with a starter and interaction (estimates) · %d potentially dead copies", len(s.hands), 100*float64(r.playable)/float64(len(s.hands)), 100*float64(r.covered)/float64(len(s.hands)), r.dead))
 	lines = append(lines, r.missing...)
 	if len(d.Extra) > 0 {
 		lines = append(lines, "Extra Deck · estimated opening material access, before combos:")

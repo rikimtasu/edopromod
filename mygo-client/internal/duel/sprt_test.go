@@ -2,7 +2,6 @@ package duel
 
 import (
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,17 +154,17 @@ func TestPentanomialSPRTBlockBoundaryAndMcNemar(t *testing.T) {
 
 func TestDuplicateDealCRNLiveCoreDeterminismAndSPRT(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "build", "gframe")
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skipf("ocgcore64.dll not present at %s: %v", root, err)
+	if !HasYGOProCore(root) {
+		t.Skipf("Fluorohydride ygopro-core DLL or scripts not present at %s", root)
 	}
 
 	db, err := data.LoadCardDB(root)
 	if err != nil || db == nil || len(db.Sorted) == 0 {
 		t.Skipf("card database unavailable at %s: %v", root, err)
 	}
-	core, err := LoadOCGCore(root)
+	core, err := LoadYGOProCore(root)
 	if err != nil {
-		t.Fatalf("LoadOCGCore: %v", err)
+		t.Fatalf("LoadYGOProCore: %v", err)
 	}
 
 	// Build a clean 40-card Level 4 Normal Monster beatdown deck guaranteed to exist in cards.cdb.

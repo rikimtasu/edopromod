@@ -1,12 +1,9 @@
 package data
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,41 +11,7 @@ import (
 	"time"
 )
 
-func makeTestZip(t *testing.T, topDir string, files map[string]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for rel, content := range files {
-		w, err := zw.Create(topDir + "/" + rel)
-		if err != nil {
-			t.Fatalf("zip create %s: %v", rel, err)
-		}
-		if _, err := w.Write([]byte(content)); err != nil {
-			t.Fatalf("zip write %s: %v", rel, err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("zip close: %v", err)
-	}
-	return buf.Bytes()
-}
-
 func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
-	deltaZip := makeTestZip(t, "DeltaBagooska-master", map[string]string{
-		"strings.conf":  "!system 500 Select card\n",
-		"script/c1.lua": "-- delta script\n",
-	})
-	lflistZip := makeTestZip(t, "LFLists-master", map[string]string{
-		"0TCG.lflist.conf": "![2026.01 TCG]\n89631139 3\n",
-	})
-	scriptsZip := makeTestZip(t, "CardScripts-master", map[string]string{
-		"constant.lua": "TYPE_MONSTER = 0x1\n",
-		"utility.lua":  "Auxiliary = {}\n",
-	})
-	puzzlesZip := makeTestZip(t, "Puzzles-master", map[string]string{
-		"01-Basics/intro.lua": "-- puzzle\n",
-	})
-
 	var etagHits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		etag := `"v1-` + r.URL.Path + `"`
@@ -59,26 +22,20 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 		}
 		w.Header().Set("ETag", etag)
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/babel/"):
-			_, _ = w.Write([]byte("SQLite format 3\x00dummy-cdb"))
-		case r.URL.Path == "/delta.zip":
-			_, _ = w.Write(deltaZip)
-		case r.URL.Path == "/lflists.zip":
-			_, _ = w.Write(lflistZip)
-		case r.URL.Path == "/scripts.zip":
-			_, _ = w.Write(scriptsZip)
-		case r.URL.Path == "/puzzles.zip":
-			_, _ = w.Write(puzzlesZip)
-		case r.URL.Path == "/ja/cards.cdb":
-			_, _ = w.Write([]byte("SQLite format 3\x00dummy-ja"))
 		case r.URL.Path == "/ygopro/cards.cdb":
 			_, _ = w.Write([]byte("SQLite format 3\x00dummy-ygopro-en"))
 		case r.URL.Path == "/ygopro/strings.conf":
 			_, _ = w.Write([]byte("!system 1 Normal Summon\n!setname 0x1ca Yummy\n"))
-		case strings.HasPrefix(r.URL.Path, "/dist/"):
-			_, _ = w.Write([]byte("dummy-asset-" + r.URL.Path))
-		case strings.HasPrefix(r.URL.Path, "/delta-raw/"):
-			_, _ = w.Write([]byte(`{"mappings":[]}`))
+		case r.URL.Path == "/ygopro/lflist.conf":
+			_, _ = w.Write([]byte("![2027.01 OCG]\n89631139 3\n"))
+		case r.URL.Path == "/ja/cards.cdb":
+			_, _ = w.Write([]byte("SQLite format 3\x00dummy-ja"))
+		case r.URL.Path == "/zh/cards.cdb":
+			_, _ = w.Write([]byte("SQLite format 3\x00dummy-zh"))
+		case r.URL.Path == "/zh/strings.conf":
+			_, _ = w.Write([]byte("!system 1 通常召唤\n"))
+		case strings.HasPrefix(r.URL.Path, "/sound/"):
+			_, _ = w.Write([]byte("RIFFdummy-wav-" + r.URL.Path))
 		default:
 			http.NotFound(w, r)
 		}
@@ -86,109 +43,86 @@ func TestBootstrapRuntimeAssetsAndEtagCaching(t *testing.T) {
 	defer srv.Close()
 
 	defaults := DefaultBootstrapSources()
-	if !strings.HasSuffix(defaults.YGOProCDBURL, "/locales/en-US/cards.cdb") {
-		t.Fatalf("unexpected default YGOProCDBURL: %q", defaults.YGOProCDBURL)
-	}
-	if !strings.HasSuffix(defaults.YGOProStringsURL, "/locales/en-US/strings.conf") {
-		t.Fatalf("unexpected default YGOProStringsURL: %q", defaults.YGOProStringsURL)
+	if !strings.Contains(defaults.YGOProCDBURL, "mycard/ygopro-database") || !strings.Contains(defaults.YGOProLFListURL, "Fluorohydride/ygopro") {
+		t.Fatalf("unexpected default bootstrap sources: %+v", defaults)
 	}
 
 	root := t.TempDir()
 	if !NeedsInitialBootstrap(root) {
-		t.Fatalf("expected empty dir to need initial bootstrap")
+		t.Fatal("empty root must report NeedsInitialBootstrap == true")
 	}
 
-	sources := BootstrapSources{
-		IgnisDistBase:    srv.URL + "/dist/",
-		BabelCDBBase:     srv.URL + "/babel/",
-		DeltaBagooskaZip: srv.URL + "/delta.zip",
-		LFListsZip:       srv.URL + "/lflists.zip",
-		EDOProScriptsZip: srv.URL + "/scripts.zip",
-		PuzzlesZip:       srv.URL + "/puzzles.zip",
-		YGOProCDBURL:     srv.URL + "/ygopro/cards.cdb",
-		YGOProStringsURL: srv.URL + "/ygopro/strings.conf",
-		JapaneseCDBURL:   srv.URL + "/ja/cards.cdb",
-		DeltaRawBase:     srv.URL + "/delta-raw/",
+	src := BootstrapSources{
+		YGOProCDBURL:      srv.URL + "/ygopro/cards.cdb",
+		YGOProStringsURL:  srv.URL + "/ygopro/strings.conf",
+		YGOProLFListURL:   srv.URL + "/ygopro/lflist.conf",
+		YGOProSoundBase:   srv.URL + "/sound/",
+		JapaneseCDBURL:    srv.URL + "/ja/cards.cdb",
+		ChineseCDBURL:     srv.URL + "/zh/cards.cdb",
+		ChineseStringsURL: srv.URL + "/zh/strings.conf",
 	}
 
 	var dbReady, extrasReady, audioReady atomic.Bool
 	res := BootstrapRuntimeAssets(context.Background(), root, BootstrapOptions{
+		Force:         true,
 		Client:        srv.Client(),
-		Sources:       sources,
+		Sources:       src,
 		OnDBReady:     func() { dbReady.Store(true) },
 		OnExtrasReady: func() { extrasReady.Store(true) },
 		OnAudioReady:  func() { audioReady.Store(true) },
 	})
-	if res.Skipped || res.Failed != 0 || res.Downloaded == 0 {
-		t.Fatalf("unexpected initial bootstrap result: %+v", res)
+	if res.Failed != 0 {
+		t.Fatalf("first bootstrap had %d failures (first=%v)", res.Failed, res.FirstErr)
+	}
+	if res.Downloaded == 0 {
+		t.Fatal("expected downloaded assets on first bootstrap")
 	}
 	if !dbReady.Load() || !extrasReady.Load() || !audioReady.Load() {
-		t.Fatalf("expected all stage callbacks to fire (db=%v extras=%v audio=%v)", dbReady.Load(), extrasReady.Load(), audioReady.Load())
+		t.Fatalf("expected all stage callbacks: db=%v extras=%v audio=%v", dbReady.Load(), extrasReady.Load(), audioReady.Load())
 	}
 	if NeedsInitialBootstrap(root) {
-		t.Fatalf("expected NeedsInitialBootstrap to be false after successful bootstrap")
+		t.Fatal("NeedsInitialBootstrap should be false after first bootstrap")
 	}
 
-	// Verify key files exist in expected runtime locations.
-	mustExist := []string{
-		"expansions/cards.cdb",
+	for _, rel := range []string{
 		"profiles/ygopro/cards.cdb",
-		"profiles/ygopro/.cards.cdb.etag",
 		"profiles/ygopro/config/strings.conf",
-		"profiles/ygopro/config/.strings.conf.etag",
+		"profiles/ygopro/lflist.conf",
 		"config/strings.conf",
-		"config/mappings.json",
 		"config/languages/ja/cards.cdb",
-		"repositories/delta-bagooska/script/c1.lua",
-		"repositories/lflists/0TCG.lflist.conf",
-		"script/constant.lua",
-		"puzzles/Canon collection/01-Basics/intro.lua",
+		"config/languages/zh-CN/cards.cdb",
+		"config/languages/zh-CN/strings.conf",
 		"sound/summon.wav",
-		"sound/BGM/deck/Chad_Crouch_Bon_Journe.mp3",
-		"deck/[Tactical-Try Deck] Eldlich the Conqueror.ydk",
-	}
-	for _, rel := range mustExist {
+		"config/.last_sync",
+	} {
 		if !nonEmptyFile(filepath.Join(root, filepath.FromSlash(rel))) {
-			t.Fatalf("expected bootstrapped file to exist: %s", rel)
+			t.Errorf("expected bootstrapped file %s to exist and be non-empty", rel)
 		}
 	}
 
-	// Second launch within cooldown should skip immediately.
+	// Second pass with cooldown should skip without hitting the server.
 	res2 := BootstrapRuntimeAssets(context.Background(), root, BootstrapOptions{
-		Cooldown: 6 * time.Hour,
+		Cooldown: time.Hour,
 		Client:   srv.Client(),
-		Sources:  sources,
+		Sources:  src,
 	})
 	if !res2.Skipped {
-		t.Fatalf("expected second bootstrap within cooldown to be skipped, got %+v", res2)
+		t.Fatal("expected second bootstrap within cooldown to be skipped")
 	}
 
-	// Forced re-sync should hit ETag 304 Not Modified with zero re-downloads.
+	// Forced pass should hit ETag 304 and download nothing new.
 	res3 := BootstrapRuntimeAssets(context.Background(), root, BootstrapOptions{
 		Force:   true,
 		Client:  srv.Client(),
-		Sources: sources,
+		Sources: src,
 	})
-	if res3.Skipped || res3.Failed != 0 || res3.Downloaded != 0 {
-		t.Fatalf("expected forced ETag re-sync to get 304 for all assets, got %+v", res3)
+	if res3.Failed != 0 {
+		t.Fatalf("forced re-sync had %d failures (first=%v)", res3.Failed, res3.FirstErr)
 	}
-	if etagHits.Load() < 10 {
-		t.Fatalf("expected >= 10 ETag 304 hits, got %d", etagHits.Load())
+	if res3.Downloaded != 0 {
+		t.Fatalf("expected 0 downloads on ETag 304 pass, got %d", res3.Downloaded)
 	}
-
-	// Custom user BGM in a scene folder must never be overwritten or supplemented.
-	customDir := filepath.Join(root, "sound", "BGM", "duel")
-	_ = os.Remove(filepath.Join(customDir, "Chad_Crouch_Algorithms.mp3"))
-	customTrack := filepath.Join(customDir, "my_custom_theme.ogg")
-	if err := os.WriteFile(customTrack, []byte("custom-ogg"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_ = BootstrapRuntimeAssets(context.Background(), root, BootstrapOptions{
-		Force:   true,
-		Client:  srv.Client(),
-		Sources: sources,
-	})
-	if nonEmptyFile(filepath.Join(customDir, "Chad_Crouch_Algorithms.mp3")) {
-		t.Fatalf("bootstrap should not download default BGM when user custom track exists")
+	if etagHits.Load() < 5 {
+		t.Fatalf("expected at least 5 ETag 304 hits, got %d", etagHits.Load())
 	}
 }

@@ -297,7 +297,7 @@ func canReachSum(cards []CardChoice, idx int, acc uint32, target uint32, mode ui
 	return false
 }
 
-// applyUpdateData decodes MSG_UPDATE_DATA for both native EDOPro (TLV) and SrvPro compat (bitfield) formats.
+// applyUpdateData decodes MSG_UPDATE_DATA for both TLV and classic YGOPro/SrvPro bitfield formats.
 func (s *DuelState) applyUpdateData(player int, loc uint32, payload []byte, compat bool) {
 	if player < 0 || player > 1 || len(payload) == 0 {
 		return
@@ -745,7 +745,7 @@ func (s *DuelState) parseCompatQueryCard(player int, loc uint32, seq int, buf []
 	if flags&0x100000 != 0 { // QUERY_IS_DISABLED
 		fc.Disabled = r.u32() != 0
 	}
-	if flags&0x200000 != 0 { // QUERY_IS_PUBLIC (YGOPro) / QUERY_STATUS (EDOPro)
+	if flags&0x200000 != 0 { // QUERY_IS_PUBLIC (YGOPro) / QUERY_STATUS (TLV)
 		if v := r.u32(); v != 0 {
 			if fc.Status == 0 && v > 1 {
 				fc.Status = v

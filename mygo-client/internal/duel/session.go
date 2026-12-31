@@ -211,6 +211,7 @@ type SoloOptions struct {
 	BotStyle             string
 	BotExplain           bool
 	BotTraceDir          string   // optional EDOPBot -trace-dir for per-decision JSONL traces
+	PlayerBotTraceDir    string   // optional separate CPU vs CPU candidate traces
 	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
 	PaceScale            float64  // 0 = instant (tests); >0 = step-by-step action pacing multiplier
 	PlayerStartingHand   []uint32 // optional card codes guaranteed at top of player's deck
@@ -412,14 +413,8 @@ func StartLocalSoloWithOptions(
 	if err := CheckSoloBanlist("Player", opts.PlayerDeck, db, opts.Banlist); err != nil {
 		return nil, err
 	}
-	if coreKind == CoreYGOPro {
-		if _, err := LoadYGOProCore(root); err != nil {
-			return nil, err
-		}
-	} else {
-		if _, err := LoadOCGCore(root); err != nil {
-			return nil, err
-		}
+	if _, err := LoadYGOProCore(root); err != nil {
+		return nil, err
 	}
 	if opts.StartLP <= 0 {
 		opts.StartLP = 8000
@@ -505,7 +500,6 @@ func StartLocalSoloWithOptions(
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			res := r.Run(ctx, deckopt.Request{
-				EDOPro:     coreKind == CoreEDOPro,
 				Action:     deckopt.ActionAutoBuild,
 				Query:      botArch,
 				LflistsDir: casualListDir,
@@ -691,6 +685,8 @@ func StartLocalSoloWithOptions(
 
 	var playerBridge *BotBridge
 	if opts.CPUvsCPU && useEDOPBot {
+		playerTraceDir:=opts.PlayerBotTraceDir
+		if playerTraceDir=="" {playerTraceDir=opts.BotTraceDir}
 		pDeckPath := writeTempBotDeck("solo_cpu_p1", playerDeck)
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		pb, pbErr := StartBotBridge(ctx, BotBridgeConfig{
@@ -710,7 +706,7 @@ func StartLocalSoloWithOptions(
 			ForbiddenTypes: forbiddenTypes,
 			DuelRule:       duelRule,
 			ThinkMs:        opts.BotThinkMs,
-			TraceDir:       opts.BotTraceDir,
+			TraceDir:       playerTraceDir,
 		})
 		cancel()
 		if pbErr == nil && pb != nil {
@@ -724,7 +720,6 @@ func StartLocalSoloWithOptions(
 	if botDeck == nil && botArch != "" && runner != nil && runner.Available() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res := runner.Run(ctx, deckopt.Request{
-			EDOPro:     coreKind == CoreEDOPro,
 			Action:     deckopt.ActionAutoBuild,
 			Query:      botArch,
 			LflistsDir: listDir,
@@ -793,7 +788,7 @@ func StartLocalSoloWithOptions(
 	st.DeckCount[1] = len(botDeck.Main)
 	st.ExtraCount[1] = len(botDeck.Extra)
 
-	// Vanilla EDOPro shuffles main decks host-side before OCG_DuelNewCard (unless NoShuffle is checked).
+	// Shuffle main decks host-side before loading into ygopro-core (unless NoShuffle is checked).
 	// When custom starting hands are specified, matched cards are placed at Main[0..] while remaining cards still shuffle.
 	var shuffle *openingShuffle
 	var dealPlayer, dealBot *data.Deck
@@ -926,7 +921,7 @@ func StartHandTestWithOptions(
 	return StartHandTestWithCore(CoreYGOPro, root, db, playerName, deck, startLP, startHand, rule, noShuffle, onChange)
 }
 
-// StartHandTestWithCore launches a solitaire hand test on either EDOPro or Fluorohydride core.
+// StartHandTestWithCore launches a solitaire hand test on Fluorohydride ygopro-core.
 func StartHandTestWithCore(
 	coreKind CoreKind,
 	root string,
@@ -1029,7 +1024,7 @@ func StartHandTest(
 	return StartHandTestWithOptions(root, db, playerName, deck, 8000, 5, "MR5", noShuffle, onChange)
 }
 
-// StartPuzzle launches a vanilla EDOPro .lua Duel Puzzle natively on ocgcore64.dll!
+// StartPuzzle launches a YGOPro .lua Duel Puzzle natively on Fluorohydride ygopro-core.
 func StartPuzzle(
 	root string,
 	db *data.CardDB,
@@ -1037,12 +1032,13 @@ func StartPuzzle(
 	puzzle data.PuzzleEntry,
 	onChange func(),
 ) (*Session, error) {
-	core, err := LoadOCGCore(root)
+	core, err := LoadYGOProCore(root)
 	if err != nil {
 		return nil, err
 	}
 	st := NewDuelState(db, "Puzzle · "+puzzle.Name, playerName, "Puzzle AI", 8000)
 	st.SetScriptRoot(root)
+	st.CompatMode = true
 	if puzzle.Description != "" {
 		st.HintBanner = puzzle.Description
 	}
@@ -1058,7 +1054,7 @@ func StartPuzzle(
 	sess := &Session{
 		Root:      root,
 		Mode:      "puzzle",
-		CoreKind:  CoreEDOPro,
+		CoreKind:  CoreYGOPro,
 		State:     st,
 		native:    nd,
 		stopCh:    make(chan struct{}),
@@ -1070,7 +1066,7 @@ func StartPuzzle(
 	return sess, nil
 }
 
-// StartReplay opens and plays back a vanilla EDOPro .yrpX or legacy .yrp (YRP1) replay file!
+// StartReplay opens and plays back a .yrpX, .yrp (YRP1), .yrp2 (YRP2), or .yrp3d replay file.
 func StartReplay(
 	root string,
 	db *data.CardDB,
@@ -1110,7 +1106,7 @@ func (s *Session) ReplayPreview() (*ReplayFile, error) {
 }
 
 // EnsureSimulatedPackets synthesizes the packet stream for seed+decks+responses replays
-// (.yrp YRP1 via ocgcore64.dll and .yrp2 YRP2 via ocgcore_ygopro64.dll) when not yet populated.
+// (.yrp YRP1 and .yrp2 YRP2 via Fluorohydride ocgcore_ygopro64.dll) when not yet populated.
 func (rf *ReplayFile) EnsureSimulatedPackets(root string, db *data.CardDB) error {
 	if rf == nil || len(rf.Packets) > 0 || (!rf.IsYRP1 && !rf.IsYRP2) || len(rf.Decks) < 2 {
 		return nil
@@ -1132,7 +1128,7 @@ func (rf *ReplayFile) EnsureSimulatedPackets(root string, db *data.CardDB) error
 
 // StartPlayback plays an already loaded recording, including unsaved previews.
 func (rf *ReplayFile) StartPlayback(root string, db *data.CardDB, onChange func(), dispatch func(func())) (*Session, error) {
-	// Synthesize YRP1/YRP2 packet stream natively on ocgcore64.dll / ocgcore_ygopro64.dll so legacy replays play with full VFX!
+	// Synthesize YRP1/YRP2 packet stream natively on Fluorohydride ocgcore_ygopro64.dll so legacy replays play with full VFX!
 	if err := rf.EnsureSimulatedPackets(root, db); err != nil {
 		return nil, err
 	}
@@ -1172,8 +1168,8 @@ func legacyReplayDeck(d ReplayDeck) *data.Deck {
 	return deck
 }
 
-// simulateLegacyReplay replays a seed+decks+responses file (.yrp YRP1 on ocgcore64.dll,
-// or YGOPro2 .yrp2 on Fluorohydride ocgcore_ygopro64.dll).
+// simulateLegacyReplay replays a seed+decks+responses file (.yrp YRP1 or .yrp2 YRP2
+// natively on Fluorohydride ocgcore_ygopro64.dll).
 func simulateLegacyReplay(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, int, error) {
 	if rf != nil && rf.IsYRP2 {
 		return simulateYRP2(root, db, rf)
@@ -1253,29 +1249,34 @@ func simulateYRP2(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, in
 	return packets, turns, nil
 }
 
-// simulateYRP1 replays a legacy .yrp seed+decks+responses file natively on ocgcore64.dll.
+// simulateYRP1 replays a legacy .yrp seed+decks+responses file natively on Fluorohydride ocgcore_ygopro64.dll.
 func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, int, error) {
-	core, err := LoadOCGCore(root)
+	ycore, err := LoadYGOProCore(root)
 	if err != nil {
 		return nil, 0, err
 	}
-	flags := rf.DuelFlags
-	if flags == 0 {
-		flags = DUEL_MODE_MR5
+	opts := uint32(rf.DuelFlags)
+	if opts == 0 {
+		opts = ygoDefaultDuelOptions
 	}
-	nd, err := core.NewDuelWithSeed(root, db, rf.Seed, flags, rf.StartLP, rf.StartHand, rf.DrawCount, nil)
+	yd, err := ycore.NewDuelWithLegacySeed(root, db, uint32(rf.Seed[0]), opts, rf.StartLP, rf.StartHand, rf.DrawCount, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer nd.Close()
+	defer yd.Close()
 
 	d0 := legacyReplayDeck(rf.Decks[0])
 	d1 := legacyReplayDeck(rf.Decks[1])
-	nd.AddDeck(0, d0)
-	nd.AddDeck(1, d1)
-	nd.Start()
+	yd.AddDeck(0, d0)
+	yd.AddDeck(1, d1)
+	yd.Start()
 
-	packets := []RawPacket{{Type: MsgStart, Data: startPayload(0, false, 0, rf.StartLP, uint16(len(d0.Main)), uint16(len(d0.Extra)), uint16(len(d1.Main)), uint16(len(d1.Extra)))}}
+	rule := uint8((opts >> 16) & 0xff)
+	if rule == 0 {
+		rule = 5
+	}
+	rf.IsCompatStream = true
+	packets := []RawPacket{{Type: MsgStart, Data: startPayload(0, true, rule, rf.StartLP, uint16(len(d0.Main)), uint16(len(d0.Extra)), uint16(len(d1.Main)), uint16(len(d1.Extra)))}}
 	respIdx := 0
 	turns := 0
 	// A single long duel can take thousands of process calls. Bound a
@@ -1284,13 +1285,15 @@ func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, in
 		if sinceResponse > 4096 {
 			return nil, 0, fmt.Errorf("replay stopped progressing after response %d", respIdx)
 		}
-		status := nd.Process()
-		msgs := nd.PopMessages()
+		status := yd.Process()
+		msgs := yd.PopMessages()
+		hasPrompt := false
 		for _, m := range msgs {
 			if m.Type == MsgRetry {
 				return nil, 0, fmt.Errorf("duel core rejected replay response %d on turn %d", respIdx, turns)
 			}
 			if replayPrompt(m.Type) {
+				hasPrompt = true
 				continue
 			}
 			if m.Type == MsgNewTurn {
@@ -1301,11 +1304,11 @@ func simulateYRP1(root string, db *data.CardDB, rf *ReplayFile) ([]RawPacket, in
 		if status == OCG_DUEL_STATUS_END {
 			break
 		}
-		if status == OCG_DUEL_STATUS_AWAITING {
+		if status == OCG_DUEL_STATUS_AWAITING && hasPrompt {
 			if respIdx >= len(rf.Responses) {
 				break
 			}
-			nd.SetResponse(rf.Responses[respIdx])
+			yd.SetResponse(rf.Responses[respIdx])
 			respIdx++
 			sinceResponse = 0
 		}
@@ -1869,7 +1872,7 @@ func scaleOnlinePaceForBacklog(base time.Duration, backlog int) time.Duration {
 	}
 }
 
-// StartOnline connects to a live EDOPro or MyCard/SrvPro TCP server.
+// StartOnline connects to a live YGOPro / MyCard / SrvPro TCP or WebSocket server.
 func StartOnline(
 	db *data.CardDB,
 	title, host string,
@@ -1890,7 +1893,7 @@ func StartOnline(
 	)
 }
 
-// StartOnlineWithDispatch connects to a live EDOPro or MyCard/SrvPro server and, when uiDispatch
+// StartOnlineWithDispatch connects to a live YGOPro / MyCard / SrvPro server and, when uiDispatch
 // is provided, serializes all DuelState and LobbyState mutations onto the UI thread so live
 // rendering and nested dynamic views never race with incoming network packets.
 func StartOnlineWithDispatch(
@@ -2500,7 +2503,7 @@ func (sess *Session) runOnlinePresentation(
 			if sess.Lobby.SelfSlot == 7 {
 				return
 			}
-			// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
+			// Auto-confirm single-option MSG_SELECT_POSITION.
 			if st.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(st.ActivePrompt.PosMask) == 1 {
 				posVal := uint32(st.ActivePrompt.PosMask)
 				st.ActivePrompt = Prompt{Kind: PromptNone}
@@ -3308,7 +3311,7 @@ func encodeCardSelection(indices []int, compat bool) []byte {
 	return buf
 }
 
-// SendCardSelection encodes selected card indices in EDOPro/SrvPro wire format.
+// SendCardSelection encodes selected card indices in YGOPro/SrvPro wire format.
 func (s *Session) SendCardSelection(indices []int, cancel bool) {
 	if cancel {
 		s.SendInt(-1)
@@ -3420,7 +3423,7 @@ func (s *Session) SendSumSelection(mustCount int, optIndices []int) {
 	s.SendBytes(encodeSumResponse(mustCount, optIndices, compat))
 }
 
-// SendAnnounceRace encodes a declared monster-type bitmask (32-bit for SrvPro compat, 64-bit for native EDOPro).
+// SendAnnounceRace encodes a declared monster-type bitmask (32-bit for YGOPro/SrvPro compat, 64-bit for extended).
 func (s *Session) SendAnnounceRace(mask uint64) {
 	s.mu.Lock()
 	compat := s.State.CompatMode
@@ -3772,7 +3775,7 @@ func (s *Session) LobbyToDuelist() {
 }
 
 // LobbyMoveSteps returns how many CTOS_HS_TODUELIST packets are required to move from
-// the player's current lobby position into targetSlot following standard YGOPro/EDOPro
+// the player's current lobby position into targetSlot following standard YGOPro
 // slot-cycling semantics (lowest empty slot for observers; next empty slot wrapping
 // modulo PlayerCount for unready duelists in rooms with >2 slots). Returns 0 if the
 // move is not currently possible.
@@ -4484,7 +4487,7 @@ func (s *Session) pumpLocal() {
 					s.native.SetResponseInt(-1)
 					continue
 				}
-				// Auto-confirm single-option MSG_SELECT_POSITION just like vanilla EDOPro (duelclient.cpp:2346).
+				// Auto-confirm single-option MSG_SELECT_POSITION.
 				if s.State.ActivePrompt.Kind == PromptSelectPosition && bits.OnesCount8(s.State.ActivePrompt.PosMask) == 1 {
 					posVal := int32(s.State.ActivePrompt.PosMask)
 					s.State.LastPrompt = s.State.ActivePrompt

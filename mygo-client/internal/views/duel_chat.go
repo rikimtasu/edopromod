@@ -41,7 +41,7 @@ func (dc *DuelController) renderChat(st *duel.DuelState, title string) {
 			if m.Sender == st.PlayerNames[0] {
 				col = s.Hex("#70DBB0")
 				sender = dc.App.DisplayPlayerName(m.Sender, true)
-			} else if m.Sender == "System" || m.Sender == "EDOPro" {
+			} else if m.Sender == "System" || m.Sender == "YGOPro" {
 				col = theme.ColorAccentBright
 			} else if m.Sender != "" {
 				sender = dc.App.DisplayPlayerName(m.Sender, false)

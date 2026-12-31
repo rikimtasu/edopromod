@@ -10,6 +10,3 @@
 	path = subprojects/ygopro-room
 	url = https://github.com/mycard/ygopro.git
 	branch = server
-[submodule "ocgcore"]
-	path = subprojects/ocgcore
-	url = https://github.com/edo9300/ygopro-core.git

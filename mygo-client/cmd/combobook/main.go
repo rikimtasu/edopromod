@@ -35,10 +35,7 @@ func resolveCoreRoot(explicit string, core duel.CoreKind) string {
 		if err != nil {
 			continue
 		}
-		if core == duel.CoreYGOPro && duel.HasYGOProCore(abs) {
-			return abs
-		}
-		if _, err := os.Stat(filepath.Join(abs, "ocgcore64.dll")); err == nil {
+		if duel.HasYGOProCore(abs) {
 			return abs
 		}
 	}
@@ -47,8 +44,8 @@ func resolveCoreRoot(explicit string, core duel.CoreKind) string {
 
 func main() {
 	var (
-		rootFlag    = flag.String("root", "", "Path to EDOProMod runtime/gframe root (auto-detected if empty)")
-		coreFlag    = flag.String("core", "ygopro", "Simulation core: ygopro or edopro")
+		rootFlag    = flag.String("root", "", "Path to YGOPro runtime/gframe root (auto-detected if empty)")
+		coreFlag    = flag.String("core", "ygopro", "Simulation core (Fluorohydride ygopro)")
 		archesFlag  = flag.String("archetypes", "Blue-Eyes,Sky Striker,Maliss,Labrynth,Ryzeal,Branded", "Comma-separated meta archetypes to auto-build and compile")
 		decksFlag   = flag.String("decks", "", "Optional comma-separated .ydk paths or glob directory")
 		handsFlag   = flag.Int("hands", 16, "Sampled opening hands per deck")
@@ -137,7 +134,6 @@ func main() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		res := runner.Run(ctx, deckopt.Request{
-			EDOPro:   core == duel.CoreEDOPro,
 			Action:   deckopt.ActionAutoBuild,
 			Query:    arch,
 			Format:   "ocg",

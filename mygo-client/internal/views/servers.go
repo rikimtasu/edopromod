@@ -206,46 +206,12 @@ func (a *App) renderCompactServerBar() {
 	})
 }
 
-const (
-	onlineCoreAuto = "Auto (Server)"
-	onlineCoreYGO  = "Fluorohydride (YGOPro)"
-	onlineCoreEDO  = "EDOPro (ocgcore64)"
-)
-
-func onlineCoreOptions() []string {
-	return []string{onlineCoreAuto, onlineCoreYGO, onlineCoreEDO}
-}
-
-func onlineCoreLabel(raw string) string {
-	switch data.NormalizeOnlineCore(raw) {
-	case "edopro":
-		return onlineCoreEDO
-	case "ygopro":
-		return onlineCoreYGO
-	default:
-		return onlineCoreAuto
-	}
-}
-
-func onlineCoreConfigKey(label string) string {
-	return data.NormalizeOnlineCore(label)
-}
-
 func (a *App) onlineCoreKind(isSrvPro bool) duel.CoreKind {
-	if a != nil && a.OnlineCore != nil {
-		switch data.NormalizeOnlineCore(a.OnlineCore.Get()) {
-		case "edopro":
-			return duel.CoreEDOPro
-		case "ygopro":
-			return duel.CoreYGOPro
-		}
-	}
-	return duel.ServerCore(isSrvPro)
+	return duel.CoreYGOPro
 }
 
 func (a *App) serverDB() *data.CardDB {
-	srv, _ := a.selectedServerConfig()
-	return a.GetDBForProfile(a.onlineCoreKind(srv.IsSrvPro()).DBProfile())
+	return a.GetDB()
 }
 
 func (a *App) serverBanlists() []string {
@@ -403,7 +369,7 @@ func (a *App) renderRoomsToolbar(compact bool) {
 			})
 		})
 
-		// Row 2: Vanilla EDOPro Filter Bar (Allowed Cards, Forbidden List, Relay, Show locked/started rooms)
+		// Row 2: Room Filter Bar (Allowed Cards, Forbidden List, Relay, Show locked/started rooms)
 		ui.Dynamic(func() {
 			if compact && !a.RoomFiltersOpen.Get() {
 				return
@@ -432,11 +398,6 @@ func (a *App) renderRoomsToolbar(compact bool) {
 						banOpts = append(banOpts, bn)
 					}
 					ui.Select(a.RoomBanlistFilter, banOpts).Style(s.Width(176))
-				})
-
-				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Tooltip(a.T("servers.core_override_hint")).Children(func() {
-					ui.Text(a.T("servers.core")).Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary), s.Shrink(0))
-					ui.Select(a.OnlineCore, onlineCoreOptions()).Style(s.Width(176))
 				})
 
 				ui.Dynamic(func() {
@@ -485,7 +446,7 @@ func (a *App) renderRoomsList(compact bool) {
 				ui.Text(source).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.InkSecondary))
 			})
 		})
-		// Sticky Vanilla EDOPro Column Headers (desktop)
+		// Sticky Column Headers (desktop)
 		if !compact {
 			ui.Row().Style(
 				s.Width(s.Fill),
@@ -635,7 +596,7 @@ func (a *App) renderRoomRow(room data.RoomInfo, compact bool) {
 		return
 	}
 
-	// Match vanilla EDOPro row color semantics: Started = dimmed, Custom = accent highlight, Normal MR5 = primary ink
+	// Room row color semantics: Started = dimmed, Custom = accent highlight, Normal MR5 = primary ink
 	primaryCol := theme.ColorInk
 	secondaryCol := theme.InkSecondary
 	ruleCol := theme.ColorInk
@@ -713,7 +674,7 @@ func (a *App) joinRoomInfo(room data.RoomInfo) {
 		a.joinSelectedServerRoom(0, room.Pass, room.Mode)
 		return
 	}
-	// Vanilla EDOPro server: join by numeric roomid (GameID) with empty password for unlocked rooms.
+	// Join by numeric roomid (GameID) with empty password for unlocked rooms.
 	a.joinSelectedServerRoom(room.NumericID, "", room.Mode)
 }
 
@@ -1191,7 +1152,7 @@ func (a *App) renderHostRoomModal() {
 					})
 				})
 
-				// Vanilla EDOPro 3-Tab Switcher: Duel | Deck Options | Custom Rule
+				// 3-Tab Switcher: Duel | Deck Options | Custom Rule
 				ui.Dynamic(func() {
 					curTab := a.HostTab.Get()
 					tabs := []struct{ id, label string }{
@@ -1229,7 +1190,7 @@ func (a *App) renderHostRoomModal() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2), s.Padding(0, theme.Sp2, theme.Sp3, 0)).Children(func() {
 							switch tab {
 							case "deck":
-								// EDOPro Deck Options tab
+								// Deck Options tab
 								ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
 									ui.Checkbox(a.HostNoShuffle, a.T("host.no_shuffle"))
 									ui.Checkbox(a.HostNoCheck, a.T("host.no_check"))
@@ -1261,7 +1222,7 @@ func (a *App) renderHostRoomModal() {
 								})
 
 							case "custom":
-								// EDOPro Custom Rule tab: ==Game rules== (32 flags) & ==Card Type filter== (5 flags)
+								// Custom Rule tab: ==Game rules== (32 flags) & ==Card Type filter== (5 flags)
 								curFlags := a.HostCustomFlags.Get()
 								curForb := a.HostForbiddenTypes.Get()
 								ui.Text("==Game rules==").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Bold), s.TextColor(theme.ColorAccent))
@@ -1336,10 +1297,7 @@ func (a *App) renderHostRoomModal() {
 								})
 
 							default:
-								// EDOPro Duel tab
-								formRow(a.T("servers.core"), func() {
-									ui.Select(a.OnlineCore, onlineCoreOptions()).Tooltip(a.T("servers.core_override_hint")).Style(ctrlW)
-								})
+								// Duel tab
 								formRow(a.T("host.banlist"), func() {
 									ui.Dynamic(func() {
 										lists := a.serverBanlists()
@@ -1695,9 +1653,6 @@ func (a *App) renderDirectConnectModal() {
 				})
 				formRow(a.T("direct.srvpro"), func() {
 					ui.Switch(a.DirectCompat, "")
-				})
-				formRow(a.T("servers.core"), func() {
-					ui.Select(a.OnlineCore, onlineCoreOptions()).Tooltip(a.T("servers.core_override_hint")).Style(s.Width(210))
 				})
 
 				// Save Bookmark row

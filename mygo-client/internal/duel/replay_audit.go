@@ -17,7 +17,7 @@ const (
 
 // ReplayHandtrapHit represents a potential meta handtrap choke point detected in a replay.
 // Inspired by kiraqjx/ygo-combo's replayHandtraps.ts, generalized to work directly on
-// EDOPro/YGOPro RawPacket streams for both players with chain-blocking ("Dodged") awareness.
+// YGOPro RawPacket streams for both players with chain-blocking ("Dodged") awareness.
 type ReplayHandtrapHit struct {
 	ID         string // "ash", "dominus-impulse", "imperm", "ghost-belle", "ghost-ogre", "droll", "nibiru"
 	Name       string // human-readable handtrap name

@@ -60,7 +60,11 @@ def main() -> None:
     base = read_archive(args.base)
     current = read_archive(args.current)
     changed = {name: data for name, data in current.items() if base.get(name) != data}
-    deleted = sorted(set(base) - set(current))
+    # The switch to profiles/ygopro retires entire asset trees. Old installs
+    # may contain local edits to these files; leave them in place instead of
+    # scheduling tens of thousands of deletions in the Windows updater.
+    retired = ("script/", "expansions/", "repositories/", "puzzles/")
+    deleted = sorted(name for name in base if name not in current and not name.startswith(retired))
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     version_slug = re.sub(r"[^A-Za-z0-9.-]", "_", args.version)

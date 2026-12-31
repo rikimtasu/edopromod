@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,12 @@ import (
 )
 
 const (
+	DUEL_MODE_MR5         uint64 = 0x2E800
+	DUEL_MODE_MR4         uint64 = 0x26800
+	DUEL_MODE_MR3         uint64 = 0x20800
+	DUEL_PSEUDO_SHUFFLE   uint64 = 0x10
+	DUEL_ATTACK_FIRST_TRN uint64 = 0x20
+
 	ygoSizeSetcode = 16
 	ygoSeedCount   = 8
 
@@ -46,8 +53,7 @@ type ygoCardData struct {
 
 var _ DuelEngine = (*YGOProDuel)(nil)
 
-// YGOProCore dynamically loads Fluorohydride's ygopro-core DLL via pure-Go syscall
-// (zero CGO, fully isolated from EDOPro's ocgcore64.dll).
+// YGOProCore dynamically loads Fluorohydride's ygopro-core DLL via pure-Go syscall (zero CGO).
 type YGOProCore struct {
 	dll              *syscall.LazyDLL
 	pSetScriptReader *syscall.LazyProc
@@ -95,10 +101,108 @@ var (
 	ygoCBCardReader   uintptr
 	ygoCBScriptReader uintptr
 	ygoCBMsgHandler   uintptr
+
+	kernel32DLL     = syscall.NewLazyDLL("kernel32.dll")
+	pGetProcessHeap = kernel32DLL.NewProc("GetProcessHeap")
+	pHeapAlloc      = kernel32DLL.NewProc("HeapAlloc")
+	pHeapFree       = kernel32DLL.NewProc("HeapFree")
+	processHeapOnce sync.Once
+	processHeap     uintptr
+
+	scriptCacheMu   sync.RWMutex
+	scriptFileCache = map[string][]byte{} // fullPath -> raw lua bytes
 )
 
-// FindYGOProCoreDLL searches for a Fluorohydride ygopro-core DLL without colliding
-// with EDOPro's ocgcore64.dll.
+// ShuffleDeckMain returns a cloned deck whose Main deck has been Fisher-Yates shuffled
+// using crypto/rand before adding cards to ygopro-core.
+func ShuffleDeckMain(deck *data.Deck) *data.Deck {
+	if deck == nil {
+		return nil
+	}
+	out := deck.Clone()
+	n := len(out.Main)
+	for i := n - 1; i > 0; i-- {
+		r, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			continue
+		}
+		j := int(r.Int64())
+		out.Main[i], out.Main[j] = out.Main[j], out.Main[i]
+	}
+	return out
+}
+
+func readCachedScriptFile(fullPath string) []byte {
+	scriptCacheMu.RLock()
+	raw, ok := scriptFileCache[fullPath]
+	scriptCacheMu.RUnlock()
+	if ok {
+		return raw
+	}
+	raw, err := os.ReadFile(fullPath)
+	if err != nil {
+		return nil
+	}
+	scriptCacheMu.Lock()
+	if len(scriptFileCache) > 8192 {
+		scriptFileCache = make(map[string][]byte, 1024)
+	}
+	scriptFileCache[fullPath] = raw
+	scriptCacheMu.Unlock()
+	return raw
+}
+
+// WarmOCGCore preloads Fluorohydride's ygopro-core DLL and caches constant.lua / utility.lua
+// in memory so the first duel starts quickly.
+func WarmOCGCore(root string) {
+	if root == "" {
+		return
+	}
+	_, _ = LoadYGOProCore(root)
+	dirs := resolveYGOProScriptDirs(root)
+	ctx := &ygoCoreContext{scriptDirs: dirs}
+	_ = ctx.readScript("constant.lua")
+	_ = ctx.readScript("utility.lua")
+	_ = ctx.readScript("procedure.lua")
+}
+
+func getProcessHeap() uintptr {
+	processHeapOnce.Do(func() {
+		processHeap, _, _ = pGetProcessHeap.Call()
+	})
+	return processHeap
+}
+
+// cNativePtr converts a C/Win32 heap or DLL address (outside Go's GC heap) into an unsafe.Pointer.
+func cNativePtr(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
+}
+
+func cStringToGo(ptr uintptr) string {
+	if ptr == 0 {
+		return ""
+	}
+	raw := unsafe.Slice((*byte)(cNativePtr(ptr)), 512)
+	for i, ch := range raw {
+		if ch == 0 {
+			return string(raw[:i])
+		}
+	}
+	return string(raw)
+}
+
+func compactCards(in []*FieldCard) []*FieldCard {
+	out := make([]*FieldCard, 0, len(in))
+	for _, c := range in {
+		if c != nil {
+			c.Seq = len(out)
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// FindYGOProCoreDLL searches for a Fluorohydride ygopro-core DLL under profiles/ygopro.
 func FindYGOProCoreDLL(root string) string {
 	candidates := []string{
 		filepath.Join(root, "profiles", "ygopro", "ocgcore_ygopro64.dll"),
@@ -455,6 +559,75 @@ func (y *YGOProCore) NewDuelWithSeeds(root string, db *data.CardDB, seeds [ygoSe
 	}, nil
 }
 
+// NewDuelWithLegacySeed creates a Fluorohydride ygopro-core duel using a 32-bit legacy seed
+// (for classic YGOPro .yrp YRP1 replay playback).
+func (y *YGOProCore) NewDuelWithLegacySeed(root string, db *data.CardDB, seed uint32, options uint32, startLP, startHand, drawCount uint32, onLog func(string)) (*YGOProDuel, error) {
+	dirs := resolveYGOProScriptDirs(root)
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("missing Fluorohydride scripts under profiles/ygopro/script")
+	}
+	y.ensureCallbacks()
+
+	if startLP == 0 {
+		startLP = 8000
+	}
+	if options == 0 {
+		options = ygoDefaultDuelOptions
+	}
+
+	ctx := &ygoCoreContext{
+		core:           y,
+		db:             db,
+		scriptDirs:     dirs,
+		virtualScripts: map[string][]byte{},
+		onLog:          onLog,
+	}
+
+	ygoCallMu.Lock()
+	ygoActiveMu.Lock()
+	prevCtx := ygoActiveCtx
+	ygoActiveCtx = ctx
+	ygoActiveMu.Unlock()
+
+	handle, _, _ := y.pCreateDuel.Call(uintptr(seed))
+	if handle == 0 {
+		ygoActiveMu.Lock()
+		ygoActiveCtx = prevCtx
+		ygoActiveMu.Unlock()
+		ygoCallMu.Unlock()
+		ctx.freeScriptAllocs()
+		return nil, fmt.Errorf("Fluorohydride create_duel failed")
+	}
+
+	y.pSetPlayerInfo.Call(handle, 0, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
+	y.pSetPlayerInfo.Call(handle, 1, uintptr(startLP), uintptr(startHand), uintptr(drawCount))
+	ygoCallMu.Unlock()
+
+	return &YGOProDuel{
+		core:    y,
+		handle:  handle,
+		options: options,
+		ctx:     ctx,
+	}, nil
+}
+
+// NewPuzzleDuel runs a YGOPro .lua puzzle script natively on Fluorohydride's ygopro-core DLL.
+func (y *YGOProCore) NewPuzzleDuel(root string, db *data.CardDB, scriptPath string, onLog func(string)) (*YGOProDuel, error) {
+	raw, err := os.ReadFile(scriptPath)
+	if err != nil {
+		return nil, fmt.Errorf("read puzzle script: %w", err)
+	}
+	yd, err := y.NewDuelWithOptions(root, db, ygoDefaultDuelOptions, 8000, 0, 1, onLog)
+	if err != nil {
+		return nil, err
+	}
+	if !yd.LoadScriptBytes(raw, filepath.Base(scriptPath)) {
+		yd.Close()
+		return nil, fmt.Errorf("failed executing puzzle script %s", filepath.Base(scriptPath))
+	}
+	return yd, nil
+}
+
 // CompatMode reports true because Fluorohydride ygopro-core emits classic YGOPro/SrvPro wire format.
 func (yd *YGOProDuel) CompatMode() bool { return true }
 
@@ -643,8 +816,10 @@ func splitYGOProMessages(buf []byte) []RawPacket {
 				end = p + 6 + cnt*9
 			}
 		case MsgSelectSum:
-			if p+8 <= n {
-				q := p + 7
+			// Classic mode, player, uint32 target, min and max precede the two
+			// counted lists of 11-byte materials.
+			if p+9 <= n {
+				q := p + 8
 				c1 := int(buf[q])
 				q += 1 + c1*11
 				if q < n {
@@ -887,7 +1062,7 @@ func (yd *YGOProDuel) Close() {
 	}
 }
 
-// ygoDuelOptionsFromFlags translates EDOPro duel flags into Fluorohydride ygopro-core uint32 options.
+// ygoDuelOptionsFromFlags translates duel rule flags into Fluorohydride ygopro-core uint32 options.
 func ygoDuelOptionsFromFlags(flags uint64) uint32 {
 	var opts uint32
 	noShuffle := flags &^ DUEL_PSEUDO_SHUFFLE
@@ -922,7 +1097,7 @@ func ygoDuelOptionsFromFlags(flags uint64) uint32 {
 	return opts
 }
 
-// NewLocalDuelEngine creates a local DuelEngine backed by either EDOPro or Fluorohydride's DLL.
+// NewLocalDuelEngine creates a local DuelEngine backed by Fluorohydride's ygopro-core DLL.
 func NewLocalDuelEngine(
 	kind CoreKind,
 	root string,
@@ -931,18 +1106,9 @@ func NewLocalDuelEngine(
 	startLP, startHand, drawCount uint32,
 	onLog func(string),
 ) (DuelEngine, error) {
-	switch NormalizeCoreKind(kind) {
-	case CoreYGOPro:
-		core, err := LoadYGOProCore(root)
-		if err != nil {
-			return nil, err
-		}
-		return core.NewDuelWithOptions(root, db, ygoDuelOptionsFromFlags(flags), startLP, startHand, drawCount, onLog)
-	default:
-		core, err := LoadOCGCore(root)
-		if err != nil {
-			return nil, err
-		}
-		return core.NewDuelWithOptions(root, db, flags, startLP, startHand, drawCount, onLog)
+	core, err := LoadYGOProCore(root)
+	if err != nil {
+		return nil, err
 	}
+	return core.NewDuelWithOptions(root, db, ygoDuelOptionsFromFlags(flags), startLP, startHand, drawCount, onLog)
 }

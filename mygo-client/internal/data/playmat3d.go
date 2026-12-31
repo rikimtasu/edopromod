@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// WarpPlaymat3D projects a flat playmat image onto an EDOPro-style 3D tilted perspective
+// WarpPlaymat3D projects a flat playmat image onto a 3D tilted perspective
 // duel table trapezoid with bilinear filtering, projective depth foreshortening, subtle
 // horizon depth shading, and a 3D front table edge bevel.
 func WarpPlaymat3D(src image.Image, outW, outH int) *image.RGBA {
@@ -191,7 +191,7 @@ func WarpPlaymat3D(src image.Image, outW, outH int) *image.RGBA {
 	return dst
 }
 
-// RenderDefaultPlaymat3D generates a sleek EDOPro-style dark 3D tilted duel mat texture
+// RenderDefaultPlaymat3D generates a sleek dark 3D tilted duel mat texture
 // used when 3D Field mode is active and no custom playmat image is configured.
 func RenderDefaultPlaymat3D(outW, outH int) *image.RGBA {
 	base := image.NewRGBA(image.Rect(0, 0, 512, 320))

@@ -15,7 +15,7 @@ import (
 	"github.com/ebitengine/oto/v3"
 )
 
-// SFX names matching EDOPro's sound/ directory.
+// SFX names matching YGOPro's sound/ directory.
 const (
 	SFXActivate      = "activate"
 	SFXAddCounter    = "addcounter"
@@ -38,7 +38,7 @@ const (
 	SFXSpecialSummon = "specialsummon"
 	SFXSummon        = "summon"
 
-	// Granular Master Duel-style SFX hooks (automatically fall back to standard EDOPro SFX if absent).
+	// Granular Master Duel-style SFX hooks (automatically fall back to standard YGOPro SFX if absent).
 	SFXSummonFusion   = "summon_fusion"
 	SFXSummonSynchro  = "summon_synchro"
 	SFXSummonXyz      = "summon_xyz"
@@ -55,7 +55,7 @@ const (
 	SFXDirectAttack   = "directattack"
 )
 
-// sfxFallbackChain maps granular Master Duel-style SFX keys to standard EDOPro SFX
+// sfxFallbackChain maps granular Master Duel-style SFX keys to standard YGOPro SFX
 // so users without a custom pack still hear crisp sound effects with zero silence.
 var sfxFallbackChain = map[string]string{
 	SFXSummonFusion:   SFXSpecialSummon,
@@ -101,7 +101,7 @@ func isHeroDuckSFX(key string) bool {
 	}
 }
 
-// BGMCategory names matching EDOPro's sound/BGM/ subdirectories.
+// BGMCategory names matching sound/BGM/ subdirectories.
 type BGMCategory string
 
 const (

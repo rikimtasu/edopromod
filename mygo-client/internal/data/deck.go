@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// Deck represents a standard YGOPro/EDOPro .ydk deck.
+// Deck represents a standard YGOPro .ydk deck.
 type Deck struct {
 	Name  string
 	Path  string
@@ -99,7 +99,7 @@ func SaveDeck(d *Deck) error {
 	return SaveDeckWithOptions(d, nil, false)
 }
 
-// SaveDeckWithOptions writes a Deck to disk, optionally including "# Card Name" comments like vanilla EDOPro.
+// SaveDeckWithOptions writes a Deck to disk, optionally including "# Card Name" comments.
 func SaveDeckWithOptions(d *Deck, db *CardDB, addNames bool) error {
 	if d == nil || d.Path == "" {
 		return fmt.Errorf("deck path is empty")

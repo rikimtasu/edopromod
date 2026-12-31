@@ -28,7 +28,6 @@ const (
 )
 
 type Request struct {
-	EDOPro     bool   // use the v11 profile only when explicitly requested
 	LflistsDir string // optional Solo-specific list directory
 	Action     Action
 	Query      string
@@ -86,7 +85,15 @@ func (r *Runner) Available() bool {
 }
 
 func (r *Runner) cdbPath() string {
-	return filepath.Join(r.Root, "expansions", "cards.cdb")
+	for _, cand := range []string{
+		filepath.Join(r.Root, "profiles", "ygopro", "cards.cdb"),
+		filepath.Join(r.Root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"),
+	} {
+		if fileExists(cand) {
+			return cand
+		}
+	}
+	return filepath.Join(r.Root, "profiles", "ygopro", "cards.cdb")
 }
 
 func (r *Runner) jaCdbPath() string {
@@ -99,8 +106,8 @@ func (r *Runner) jaCdbPath() string {
 
 func (r *Runner) scriptsDir() string {
 	for _, cand := range []string{
-		filepath.Join(r.Root, "repositories", "delta-bagooska", "script"),
-		filepath.Join(r.Root, "script"),
+		filepath.Join(r.Root, "profiles", "ygopro", "script"),
+		filepath.Join(r.Root, "ygopro-scripts"),
 	} {
 		if st, err := os.Stat(cand); err == nil && st.IsDir() {
 			return cand
@@ -111,7 +118,8 @@ func (r *Runner) scriptsDir() string {
 
 func (r *Runner) lflistsDir() string {
 	for _, cand := range []string{
-		filepath.Join(r.Root, "repositories", "lflists"),
+		filepath.Join(r.Root, "profiles", "ygopro", "lflists"),
+		filepath.Join(r.Root, "profiles", "ygopro"),
 		filepath.Join(r.Root, "lflists"),
 	} {
 		if st, err := os.Stat(cand); err == nil && st.IsDir() {
@@ -122,7 +130,7 @@ func (r *Runner) lflistsDir() string {
 }
 
 func (r *Runner) indexPath() string {
-	return filepath.Join(r.Root, "config", "card_index.db")
+	return filepath.Join(r.Root, "config", "card_index_ygopro.db")
 }
 
 // ListMergedArchetypes merges edopbot meta deck presets + all official strings.conf archetypes A-Z.
@@ -218,18 +226,10 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 		}
 	}
 
-	// Ensure card_index.db exists
+	// Ensure Fluorohydride/YGOPro card_index_ygopro.db exists
 	idxPath, scripts, cdb := r.indexPath(), r.scriptsDir(), r.cdbPath()
-	if !req.EDOPro {
-		profile := filepath.Join(r.Root, "profiles", "ygopro")
-		scripts = filepath.Join(profile, "script")
-		if !fileExists(filepath.Join(scripts, "constant.lua")) {
-			return Result{Report: "Fluorohydride scripts are missing. Sync repositories in Settings."}
-		}
-		idxPath = filepath.Join(r.Root, "config", "card_index_ygopro.db")
-		if path := filepath.Join(profile, "cards.cdb"); fileExists(path) {
-			cdb = path
-		}
+	if scripts == "" || !fileExists(filepath.Join(scripts, "constant.lua")) {
+		return Result{Report: "Fluorohydride scripts are missing. Sync repositories in Settings."}
 	}
 	r.indexMu.Lock()
 	if data.NeedsCardIndexRebuildWithIndexer(idxPath, cdb, scripts, indexerExe) {
@@ -284,8 +284,14 @@ func (r *Runner) Run(ctx context.Context, req Request) Result {
 	if ja := r.jaCdbPath(); ja != "" {
 		args = append(args, "-cdb-ja", ja)
 	}
-	if st := filepath.Join(r.Root, "config", "strings.conf"); fileExists(st) {
-		args = append(args, "-strings-en", st)
+	for _, st := range []string{
+		filepath.Join(r.Root, "profiles", "ygopro", "config", "strings.conf"),
+		filepath.Join(r.Root, "config", "strings.conf"),
+	} {
+		if fileExists(st) {
+			args = append(args, "-strings-en", st)
+			break
+		}
 	}
 	if stJa := filepath.Join(r.Root, "config", "languages", "ja", "strings.conf"); fileExists(stJa) {
 		args = append(args, "-strings-ja", stJa)

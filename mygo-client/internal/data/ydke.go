@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// ExportYDKE encodes a deck into the standard EDOPro / YGOProDeck YDKE URI:
+// ExportYDKE encodes a deck into the standard YGOPro / YGOProDeck YDKE URI:
 // ydke://<base64 LE uint32 main>!<base64 LE uint32 extra>!<base64 LE uint32 side>!
 func ExportYDKE(d *Deck) string {
 	if d == nil {
@@ -55,7 +55,7 @@ func ExportYDKText(d *Deck) string {
 	return b.String()
 }
 
-// ExportCardNames formats a deck as human-readable card counts & names (matching EDOPro Shift+Export).
+// ExportCardNames formats a deck as human-readable card counts & names.
 func ExportCardNames(d *Deck, db *CardDB) string {
 	if d == nil {
 		return ""
@@ -156,7 +156,7 @@ func ImportYDKE(raw string) (*Deck, error) {
 	}, nil
 }
 
-// ImportOmegaBase64 decodes YGO Omega base64 + raw DEFLATE deck codes (matching EDOPro's ImportDeckBase64Omega).
+// ImportOmegaBase64 decodes YGO Omega base64 + raw DEFLATE deck codes.
 func ImportOmegaBase64(raw string, db *CardDB) (*Deck, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.ContainsAny(s, " \t\r\n") {

@@ -1319,7 +1319,7 @@ func (dc *DuelController) renderSaveReplayModal() {
 			renderSmallPill(extPill, theme.DuelCyan, theme.DuelCyan.Alpha(0.1), theme.DuelCyan.Alpha(0.3))
 		})
 		ui.TextInput(dc.SaveReplayName).Placeholder(dc.App.T("duel.replay_filename")).Style(s.Width(s.Fill))
-		// Format selector (.yrpX EDOPro vs .yrp3d Neos/MDPro3)
+		// Format selector (.yrpX Stream vs .yrp3d Neos/MDPro3)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 			ui.Text("Format").Style(s.FontSize(theme.TypeXS), s.FontWeight(s.Semibold), s.TextColor(theme.InkMuted))
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -1327,7 +1327,7 @@ func (dc *DuelController) renderSaveReplayModal() {
 					id  string
 					lbl string
 				}{
-					{"yrpX", ".yrpX (EDOPro)"},
+					{"yrpX", ".yrpX (Stream)"},
 					{"yrp3d", ".yrp3d (Neos / MDPro3)"},
 				} {
 					o := opt
@@ -1605,6 +1605,7 @@ func (dc *DuelController) renderDuelSettingsModal() {
 					matchSettingRow(dc.App.T("duel.hand_arrangement"), dc.App.renderHandArrangement)
 					matchSettingRow(dc.App.T("duel.perspective"), func() { dc.App.duelChoicePair(dc.App.SetField3D, dc.App.T("duel.field_2d"), dc.App.T("duel.field_3d")) })
 					matchSettingRow(dc.App.T("duel.show_field_icons"), dc.App.renderFieldIconsSwitch)
+					dc.App.renderFieldAppearance(matchSettingRow)
 					matchSettingRow(dc.App.T("settings.show_fps"), dc.App.renderShowFPSSwitch)
 					dc.App.matchToggle(dc.App.T("duel.field_spell_backdrop_3d"), dc.App.SetFieldSpellBackdrop, false)
 					ui.Dynamic(func() {
@@ -2591,6 +2592,11 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 	field3D := dc.App.SetField3D.Get()
 	layout := dc.App.duelLayout()
 	grid := gridForLayout(layout, compact, field3D)
+	tint := dc.App.playmatTint()
+	var dim float32
+	if dc.App.SetFieldDimming != nil {
+		dim = float32(dc.App.SetFieldDimming.Get()) / 100
+	}
 	showFieldSpellBackdrop := dc.App.SetFieldSpellBackdrop.Get()
 	showIcons := dc.App.showFieldIcons()
 	sz := ui.Current().Size().Get()
@@ -2606,8 +2612,11 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 	}
 	sc := grid.scale(arenaW, arenaH)
 	playerH, opponentH := duelHandHeights(arenaW, arenaH, sc, compact, field3D)
-	if !compact && !field3D && (layout == data.LayoutOmega || layout == data.LayoutNexus) {
-		opponentH = min32(arenaH*0.128, arenaH/2-262*sc-12)
+	if !compact && !field3D && (layout == data.LayoutOmega || layout == data.LayoutMinimalist) {
+		opponentH = min32(arenaH*0.128, arenaH/2-grid.height/2*sc-12)
+	}
+	if !compact && layout == data.LayoutMinimalist {
+		playerH = min32(playerH, arenaH*0.16)
 	}
 
 	slotGap := grid.gap * sc
@@ -2641,16 +2650,21 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 				}}, 0)
 			})
 		} else {
-			if bgBM := dc.App.Art.Texture("bg.png"); bgBM != nil {
-				opacity := float32(0.13)
-				if layout == data.LayoutEDOPro {
-					opacity = 0.58
+			if layout != data.LayoutMinimalist {
+				if bgBM := dc.App.Art.Texture("bg.png"); bgBM != nil {
+					opacity := float32(0.13)
+					if layout == data.LayoutClassic {
+						opacity = 0.58
+					}
+					ui.Image(bgBM).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(opacity))
 				}
-				ui.Image(bgBM).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(opacity))
 			}
 			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				paintLayoutBackground(p, r, layout)
 			})
+		}
+		if dim > 0 {
+			ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, dim)))
 		}
 
 		// Layer 1: Main Vertical Arena Stack (Opponent Hand -> True 3D Perspective Duel Table -> Action Ribbon & Player Hand)
@@ -2799,7 +2813,19 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 							})
 						}
 
-						// Table Layer B: Official 5 Rows x 7 Columns EDOPro / Master Rule Duel Grid (180-deg rotational symmetry)
+						// Keep artwork adjustments below the zones, card faces and action cues.
+						if tint.A > 0 || dim > 0 {
+							ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+								if tint.A > 0 {
+									p.Fill(r, tint, 10)
+								}
+								if dim > 0 {
+									p.Fill(r, s.RGBA(0, 0, 0, dim), 10)
+								}
+							})
+						}
+
+						// Table Layer B: Official 5 Rows x 7 Columns Master Rule Duel Grid (180-deg rotational symmetry)
 						padTop, padBot, padSide := float32(10)*sc, float32(14)*sc, float32(14)*sc
 						if !field3D {
 							padBot = 10 * sc
@@ -2925,7 +2951,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 						})
 					})
 
-					// Opponent Hand anchored directly to the top rim of the duel table (EDOPro layout)
+					// Opponent Hand anchored directly to the top rim of the duel table (Classic layout)
 					dc.renderOpponentHandOverlay(st, compact, sc, field3D, opponentH)
 				})
 			})
@@ -3219,7 +3245,7 @@ func (dc *DuelController) renderLiveActionSpotlight(st *duel.DuelState, _ bool) 
 		})
 	}
 
-	// 3. Lightweight EDOPro-style On-Hover Card Tooltip + Live Combat Math Preview (100% click-through)
+	// 3. Lightweight On-Hover Card Tooltip + Live Combat Math Preview (100% click-through)
 	if dc.HoveredCard != nil {
 		ui.Dynamic(func() {
 			hc := dc.HoveredCard.Get()
@@ -3659,7 +3685,7 @@ func defaultDuelTableSurfaceBitmap() *ui.Bitmap {
 	return defaultTableSurfaceBM
 }
 
-// paintDefaultDuelTableSurface renders an ornate EDOPro-style carved stone-and-gold 3D arena tabletop
+// paintDefaultDuelTableSurface renders an ornate carved stone-and-gold 3D arena tabletop
 // that is projected by the GPU perspective matrix along with every zone and card on the board.
 func paintDefaultDuelTableSurface(p *ui.Painter, r ui.Rect, field3D, showIcons bool, backdrop fieldSpellBackdropArt) {
 	// Pre-baked gradient texture collapses two full-table perspective-transformed gradient passes into one.
@@ -3852,10 +3878,13 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		bg = s.RGBA(6, 8, 16, 0.68)
 		border = fieldAccent(layout, con).Alpha(0.68)
 		radius = 1
-		if layout == data.LayoutOmega {
+		if layout == data.LayoutMinimalist {
+			radius = 5 * scale
+			bg, border = s.RGBA(18, 22, 26, 0.38), s.RGBA(188, 200, 211, 0.27)
+		} else if layout == data.LayoutOmega {
 			radius = 12 * scale
 			bg = fieldAccent(layout, con).Alpha(0.055)
-		} else if layout == data.LayoutEDOPro && label != "FLD" && label != "EMZ" {
+		} else if layout == data.LayoutClassic && label != "FLD" && label != "EMZ" {
 			border = fieldAccent(layout, con).Alpha(0.28)
 			bg = s.RGBA(8, 10, 16, 0.30)
 		}
@@ -3906,10 +3935,13 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 		border = s.Hex("#B388FF")
 		bg = s.RGBA(110, 62, 210, 0.28)
 		bw = 2.2
-	} else if card != nil && layout == data.LayoutArena {
-		border = theme.NeosRimTop
-	} else if card != nil {
-		border = s.RGBA(224, 185, 110, 0.72)
+	} else {
+		if card != nil && layout == data.LayoutArena {
+			border = theme.NeosRimTop
+		} else if card != nil && layout != data.LayoutMinimalist {
+			border = s.RGBA(224, 185, 110, 0.72)
+		}
+		border, bw = dc.App.zoneOutline(border, bw)
 	}
 
 	slotW, slotH := grid.slot*scale, grid.row*scale
@@ -4466,6 +4498,9 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 			borderCol = theme.NeosRim.Alpha(0.22)
 		}
 		rad = 5
+	case layout == data.LayoutMinimalist:
+		bg, borderCol = s.RGBA(18, 22, 26, 0.38), s.RGBA(188, 200, 211, 0.27)
+		accent, rad = fieldAccent(layout, player), 5*scale
 	default:
 		bg = s.RGBA(6, 9, 19, 0.75)
 		borderCol = fieldAccent(layout, player).Alpha(0.60)
@@ -4478,8 +4513,14 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 		}
 		rad = 2
 	}
+	borderWidth := float32(1.2)
+	if isRoundSocket {
+		borderWidth = 1.8
+	}
 	if pileActCount > 0 {
-		borderCol = theme.MillenniumGoldBright
+		borderCol, borderWidth = theme.MillenniumGoldBright, 3
+	} else {
+		borderCol, borderWidth = dc.App.zoneOutline(borderCol, borderWidth)
 	}
 
 	boxAttrs := []s.Attr{
@@ -4487,15 +4528,7 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 		s.Height(ph),
 		s.Radius(rad),
 		s.Background(bg),
-		s.BorderWidth(func() float32 {
-			if pileActCount > 0 {
-				return 3.0
-			}
-			if isRoundSocket {
-				return 1.8
-			}
-			return 1.2
-		}()),
+		s.BorderWidth(borderWidth),
 		s.BorderColor(borderCol),
 		s.Direction(s.Stacked),
 		s.Align(s.Center),
@@ -4605,6 +4638,9 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 			if label == "BAN" {
 				glyph, tint = banishedGlyph, s.Hex("#C0A5FF")
 			}
+			if layout == data.LayoutMinimalist {
+				tint = accent
+			}
 			if showIcons && !hasArt {
 				d := min32(pw, ph) * 0.40
 				ui.Icon(glyph).Style(s.Width(d), s.Height(d), s.Y(-ph*0.115), s.TextColor(tint.Alpha(0.90)))
@@ -4673,9 +4709,6 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 		return
 	}
 	playerColor, opponentColor := fieldAccent(layout, 0), fieldAccent(layout, 1)
-	if layout == data.LayoutNexus {
-		playerColor, opponentColor = theme.DuelCyan, theme.DuelViolet
-	}
 	turnCol := playerColor
 	if st.TurnPlayer == 1 {
 		turnCol = opponentColor
@@ -4694,7 +4727,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 			score := ui.Row().PassThrough(true).Style(s.Shrink(0), s.Align(s.Center), s.Gap(6), s.Width(s.Fill), s.Justify(s.SpaceBetween))
 			score.Children(func() {
 				dc.renderFloatingLPPill(dc.App.DisplayPlayerName(st.PlayerNames[0], false), st.LP, 0, st.StartLP, playerColor, st.TurnPlayer == 0, mode != "replay")
-				if layout == data.LayoutEDOPro {
+				if layout == data.LayoutClassic {
 					ui.Column().Style(
 						s.MinWidth(46),
 						s.Background(theme.NeosFieldGlass),
@@ -4742,7 +4775,7 @@ func (dc *DuelController) renderDuelSidebarControls(st *duel.DuelState) {
 				}
 				_ = dc.App.SetUILang.Get()
 				cm := dc.ChainMode.Get()
-				// Clean EDOPro-style 3-state chain control (Auto / On / Off); advanced timing toggles stay in Settings.
+				// Clean 3-state chain control (Auto / On / Off); advanced timing toggles stay in Settings.
 				presets := []struct {
 					id    string
 					label string
@@ -5366,7 +5399,7 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 				if dc.solver != nil {
 					ui.Button(dc.App.T("solver.title")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() { dc.solver.open.Set(true) })
 				}
-				// Export current board state as a runnable EDOPro .lua Duel Puzzle
+				// Export current board state as a runnable YGOPro .lua Duel Puzzle
 				ui.Box().Style(
 					s.Padding(padV, padH),
 					s.Radius(4),
@@ -6264,7 +6297,7 @@ func handFanPose(index, count int, compact bool) (arcY float32, rotDeg float32) 
 }
 
 // renderOpponentHandOverlay anchors the opponent's hand strip directly to the top rim
-// of the duel table so it hugs Opponent Backrow (EDOPro layout) at every viewport size.
+// of the duel table so it hugs Opponent Backrow (Classic layout) at every viewport size.
 func (dc *DuelController) renderOpponentHandOverlay(st *duel.DuelState, compact bool, sc float32, field3D bool, oppCardH float32) {
 	showN := min(8, len(st.Hand[1]))
 	if showN == 0 {
@@ -6275,17 +6308,17 @@ func (dc *DuelController) renderOpponentHandOverlay(st *duel.DuelState, compact 
 	oppAnchorY := 23*sc - oppCardH
 	layout := dc.App.duelLayout()
 	rowWidth := gridForLayout(layout, compact, field3D).width * sc
-	if !compact && (layout == data.LayoutNexus || layout == data.LayoutOmega) {
+	if !compact && (layout == data.LayoutOmega || layout == data.LayoutMinimalist) {
 		// Leave both corner life bars clear when overlapping a large hand.
 		available := ui.Current().Size().Get().Width - dc.duelRailWidth() - 2*(178*dc.duelScale()+18)
 		rowWidth = min32(rowWidth, available)
 	}
 	if !field3D {
 		oppAnchorY = -(oppCardH + 2*sc)
-	} else if layout == data.LayoutArena && !compact {
+	} else if (layout == data.LayoutArena || layout == data.LayoutMinimalist) && !compact {
 		// Separate the opponent's hand from the far row of the shallower Arena.
 		oppAnchorY -= 12 * sc
-	} else if layout == data.LayoutEDOPro && !compact {
+	} else if layout == data.LayoutClassic && !compact {
 		oppAnchorY += 16 * sc
 	}
 	stride := min32(oppCardW+theme.Sp1, (rowWidth-oppCardW-60)/float32(max(1, showN-1)))
@@ -6514,7 +6547,7 @@ func (dc *DuelController) renderDuelSideRail(st *duel.DuelState, fullWidth bool)
 			ui.Dynamic(preview)
 		}
 
-		// 2. Classic EDOPro Tab Bar: Card | Log | LP | Deck (Chat is pinned & always visible below on desktop)
+		// 2. Classic Tab Bar: Card | Log | LP | Deck (Chat is pinned & always visible below on desktop)
 		ui.Row().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
@@ -7984,7 +8017,7 @@ func shouldGuardRightClickPrompt(now, appearedAt time.Time) bool {
 }
 
 // handleRightClickCancel cancels/declines the active cancelable prompt, action ribbon, pile drawer,
-// or in-progress multi-zone pick on right-click (or Escape), matching vanilla EDOPro UX.
+// or in-progress multi-zone pick on right-click (or Escape).
 func (dc *DuelController) handleRightClickCancel(st *duel.DuelState) {
 	now := time.Now()
 	if now.Sub(dc.lastRightClick) < 50*time.Millisecond {

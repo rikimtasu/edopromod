@@ -50,7 +50,7 @@ func RepairBuild(d *Deck, db *CardDB, bl *Banlist, policy BuildPolicy, weakHands
 	cutIDs := map[uint32]bool{}
 	value := func(c *Card, e engineCard) int {
 		score := e.score - 5*weak[c.CanonicalID()] + protection[c.ID]
-		if InferDefaultCardRole(c, db) == RoleHandtrap || c.ID == 10045474 {
+		if openingInteraction(c, db) {
 			score += 15
 		}
 		return score
@@ -112,18 +112,10 @@ func RepairBuild(d *Deck, db *CardDB, bl *Banlist, policy BuildPolicy, weakHands
 			if r.dead > base.dead || r.playable < base.playable {
 				continue
 			}
-			// Reject a change that invalidates an existing summon route.
-			if slices.ContainsFunc(work.Extra, func(id uint32) bool {
-				_, why := trial.materialHits(db.Cards[id], work.Extra)
-				if why == "" {
-					return false
-				}
-				_, before := s.materialHits(db.Cards[id], work.Extra)
-				return before == ""
-			}) {
+			if s.losesRoute(*trial,work.Extra) {
 				continue
 			}
-			delta := (base.dead-r.dead)*openingTrials + r.playable - base.playable + choice.score - lowest
+			delta := (base.dead-r.dead)*openingTrials + r.playable - base.playable + r.covered - base.covered + choice.score - lowest
 			if delta > gain {
 				best, gain = choice.c.ID, delta
 			}

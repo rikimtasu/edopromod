@@ -145,7 +145,7 @@ func (d deckStack) paint(p *ui.Painter, r ui.Rect) {
 	w, h, dx, dy, baseRelY, u := d.metrics(r.W, r.H)
 
 	// Ground the base of the deck on the slot pad so adding/drawing cards raises or lowers
-	// the top of the stack naturally, matching EDOPro's Z-stacked card layers.
+	// the top of the stack naturally, matching Z-stacked card layers.
 	baseY := r.Y + baseRelY
 	baseX := r.X + (r.W-w)*0.5 + dx*0.5
 	face := ui.Rect{X: baseX - dx, Y: baseY - dy, W: w, H: h}
@@ -192,7 +192,7 @@ func (d deckStack) packet(p *ui.Painter, face ui.Rect, dx, dy, u float32, compac
 	}
 	p.Fill(ui.Rect{X: base.X + shOffX, Y: base.Y + shOffY, W: base.W, H: base.H}, s.RGBA(0, 0, 0, shAlpha), 0)
 
-	// Draw stacked card-back layers from bottom to top (just like EDOPro's Z-stacked card
+	// Draw stacked card-back layers from bottom to top (Z-stacked card
 	// meshes) as unclipped rectangular quads so there is zero per-layer clip-mask overhead.
 	if d.count > 1 && (dy > 0.35 || float32(math.Abs(float64(dx))) > 0.2) {
 		dist := float32(math.Hypot(float64(dx), float64(dy)))

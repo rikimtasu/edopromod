@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// PuzzleEntry describes a vanilla EDOPro Lua puzzle script from puzzles/ or single/.
+// PuzzleEntry describes a YGOPro Lua puzzle script from puzzles/ or single/.
 type PuzzleEntry struct {
 	Name        string
 	Category    string

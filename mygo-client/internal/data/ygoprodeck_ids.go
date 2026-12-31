@@ -1,9 +1,9 @@
 package data
 
-// Exceptions verified against YGOPRODeck v148.59 (cardinfo.php?misc=yes)
-// and Project Ignis. Names are the local English titles before localization.
+// Fallback ID mappings verified against YGOPRODeck v148.59 (cardinfo.php?misc=yes).
+// Names are the local English titles before localization.
 // The first two image IDs share a card with an existing printed passcode;
-// the remaining IDs correspond to pre-release entries in DeltaBagooska.
+// the remaining IDs map legacy/pre-release entries.
 var ygoprodeckFallbacks = [...]struct {
 	external, local uint32
 	name            string

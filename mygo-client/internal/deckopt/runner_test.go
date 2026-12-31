@@ -38,7 +38,15 @@ func testRunner(t *testing.T, mode string) *Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Runner{Root: t.TempDir(), DeckOptExe: exe}
+	root := t.TempDir()
+	scriptDir := filepath.Join(root, "profiles", "ygopro", "script")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptDir, "constant.lua"), []byte("TYPE_MONSTER = 0x1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return &Runner{Root: root, DeckOptExe: exe}
 }
 
 func TestOptimizeIsolatesRequestFiles(t *testing.T) {
@@ -48,7 +56,7 @@ func TestOptimizeIsolatesRequestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	deck := &data.Deck{Name: "Original", Path: "original.ydk", Main: []uint32{13, 57}}
-	res := r.Run(t.Context(), Request{Action: ActionOptimize, EDOPro: true, InputDeck: deck})
+	res := r.Run(t.Context(), Request{Action: ActionOptimize, InputDeck: deck})
 	if !res.Success || res.OutputDeck == nil || !slices.Equal(res.OutputDeck.Main, deck.Main) {
 		t.Fatalf("wrong deck returned: %+v", res)
 	}
@@ -63,7 +71,7 @@ func TestOptimizeIsolatesRequestFiles(t *testing.T) {
 func TestRunnerRejectsMissingInputOrOutput(t *testing.T) {
 	r := testRunner(t, "no-output")
 	for _, action := range []Action{ActionAnalyze, ActionOptimize, ActionAutoBuildFromDeck, ActionAutoBuild, ActionBrew} {
-		res := r.Run(t.Context(), Request{Action: action, EDOPro: true})
+		res := r.Run(t.Context(), Request{Action: action})
 		if res.Success || res.OutputDeck != nil || res.Report == "" {
 			t.Errorf("%s reported success or omitted the error for missing deck: %+v", action, res)
 		}

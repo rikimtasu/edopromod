@@ -289,13 +289,13 @@ func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint3
 	switch {
 	case linked || label == "EMZ":
 		icon, tint = linkGlyph, s.Hex("#6AD9FF").Alpha(0.82)
-		if layout == data.LayoutEDOPro {
+		if layout == data.LayoutClassic {
 			tint = s.Hex("#CEB1FF")
 		}
 		if linked {
 			tint = s.Hex("#9FF5FF")
 		}
-		if layout != data.LayoutArena {
+		if layout != data.LayoutArena && layout != data.LayoutMinimalist {
 			p.Fill(r, tint.Alpha(0.09), 6)
 		}
 		scale = 0.61
@@ -310,7 +310,13 @@ func paintLayoutSlot(p *ui.Painter, r ui.Rect, layout string, con int, loc uint3
 	default:
 		return
 	}
-	if layout == data.LayoutArena && !linked {
+	if layout == data.LayoutMinimalist && !linked {
+		scale *= 0.64
+		tint = s.RGBA(200, 214, 222, 0.32)
+		if label == "FLD" || label == "EMZ" || icon == pendulumLeft || icon == pendulumRight {
+			tint = fieldAccent(layout, con).Alpha(0.58)
+		}
+	} else if layout == data.LayoutArena && !linked {
 		scale *= .72
 		tint = tint.Alpha(.3)
 	} else if (icon == monsterGlyph || icon == spellTrapGlyph) && layout != data.LayoutArena {

@@ -15,17 +15,17 @@ import (
 
 func TestBuildEdopbotArgsAutobuildAndDeck(t *testing.T) {
 	paths := EdopbotPaths{
-		CDBPath:         "expansions/cards.cdb",
-		ScriptsDir:      "script",
-		LflistsDir:      "lflists",
-		IndexDB:         "config/card_index.db",
+		CDBPath:         "profiles/ygopro/cards.cdb",
+		ScriptsDir:      "profiles/ygopro/script",
+		LflistsDir:      "profiles/ygopro",
+		IndexDB:         "config/card_index_ygopro.db",
 		DeckTypesPath:   "runtime/sidecars/edopbot/data/deck_types.json",
 		ComboBookPath:   "runtime/sidecars/edopbot/data/combo_book.json",
 		ChokePointsPath: "runtime/sidecars/edopbot/data/chokepoints.json",
 	}
 
 	args := BuildEdopbotArgs("127.0.0.1", 7911, "secret12", BotBridgeConfig{
-		Core:         CoreEDOPro,
+		Core:         CoreYGOPro,
 		BotArchetype: "Sky Striker",
 		Format:       "tcg",
 		GoFirstMode:  "second",
@@ -36,16 +36,17 @@ func TestBuildEdopbotArgsAutobuildAndDeck(t *testing.T) {
 		"-host 127.0.0.1",
 		"-port 7911",
 		"-mode join",
-		"-protocol edopro",
+		"-protocol ygopro",
+		"-core ygopro",
 		"-pass secret12",
 		"-go-first=true",
 		"-think 1200ms",
 		"-autobuild Sky Striker",
 		"-format tcg",
-		"-cdb expansions/cards.cdb",
-		"-scripts script",
-		"-lflists lflists",
-		"-index config/card_index.db",
+		"-cdb profiles/ygopro/cards.cdb",
+		"-scripts profiles/ygopro/script",
+		"-lflists profiles/ygopro",
+		"-index config/card_index_ygopro.db",
 		"-deck-types runtime/sidecars/edopbot/data/deck_types.json",
 		"-combo-book runtime/sidecars/edopbot/data/combo_book.json",
 		"-chokepoints runtime/sidecars/edopbot/data/chokepoints.json",
@@ -205,10 +206,9 @@ func TestBotBridgeHandshakeAndResponseRoundTrip(t *testing.T) {
 			clientErrCh <- err
 			return
 		}
-		join := make([]byte, 52)
-		binary.LittleEndian.PutUint16(join[0:2], 0x1353)
+		join := make([]byte, 48)
+		binary.LittleEndian.PutUint16(join[0:2], SrvProClientVersion)
 		copy(join[8:48], encodeUTF16Fixed(pass, 20))
-		binary.LittleEndian.PutUint32(join[48:52], EDOProClientVersion)
 		if err := writeFrame(clientConn, CTOSJoinGame, join); err != nil {
 			clientErrCh <- err
 			return
@@ -288,7 +288,7 @@ func TestBotBridgeHandshakeAndResponseRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	bridge, err := NewBotBridgeFromConn(ctx, serverConn, BotBridgeConfig{
-		Core:        CoreEDOPro,
+		Core:        CoreYGOPro,
 		PlayerName:  "Hero",
 		StartLP:     8000,
 		GoFirstMode: "second",

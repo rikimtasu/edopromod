@@ -8,15 +8,17 @@ import (
 	"strings"
 )
 
-// Project Ignis scripts can still use temporary IDs when tournament lists and
+// Scripts can occasionally use temporary IDs when tournament lists and
 // the Japanese database have already switched to printed passcodes. Keep the
 // playable ID in the editor and use the passcode for artwork and sharing.
 func (db *CardDB) loadDeckIDs(jaNames map[uint32]string) {
-	delta := filepath.Join(db.Root, "repositories", "delta-bagooska")
 	db.localIDs = make(map[uint32]uint32)
 	db.passcodes = make(map[uint32]uint32)
 	// Once a release lands, previously saved decks can contain the old ID.
-	for _, path := range []string{filepath.Join(db.Root, "config", "mappings.json"), filepath.Join(delta, "mappings.json")} {
+	for _, path := range []string{
+		filepath.Join(db.Root, "profiles", "ygopro", "mappings.json"),
+		filepath.Join(db.Root, "config", "mappings.json"),
+	} {
 		var data struct{ Mappings [][2]uint32 }
 		raw, err := os.ReadFile(path)
 		if err != nil || json.Unmarshal(raw, &data) != nil {
@@ -51,7 +53,7 @@ func (db *CardDB) loadDeckIDs(jaNames map[uint32]string) {
 		if c.OT&0x100 == 0 || !isSyntheticCardID(id) || c.IsRush() || c.Type&TypeToken != 0 {
 			continue
 		}
-		if name := prereleaseScriptName(delta, db.Root, id); name != "" {
+		if name := prereleaseScriptName(db.Root, id); name != "" {
 			addUniqueID(byName, name, id)
 		}
 	}
@@ -70,10 +72,13 @@ func (db *CardDB) loadDeckIDs(jaNames map[uint32]string) {
 	}
 }
 
-func prereleaseScriptName(delta, root string, id uint32) string {
+func prereleaseScriptName(root string, id uint32) string {
 	file := fmt.Sprintf("c%d.lua", id)
-	for _, base := range []string{delta, root} {
-		raw, err := os.ReadFile(filepath.Join(base, "script", "pre-release", file))
+	for _, p := range []string{
+		filepath.Join(root, "profiles", "ygopro", "script", file),
+		filepath.Join(root, "profiles", "ygopro", "script", "pre-release", file),
+	} {
+		raw, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}

@@ -29,9 +29,9 @@ func (a *App) renderDuelLayoutPicker() {
 					angled    bool
 				}{
 					{data.LayoutArena, "Arena", true},
-					{data.LayoutNexus, "Dueling Nexus", false},
+					{data.LayoutMinimalist, a.T("duel.minimalist"), false},
 					{data.LayoutOmega, "YGO Omega", false},
-					{data.LayoutEDOPro, "EDOPro", true},
+					{data.LayoutClassic, "Classic", true},
 				} {
 					button := ui.Button[string]
 					if item.id == current {
@@ -59,7 +59,7 @@ type duelGrid struct {
 	slot, pile, row, gap      float32
 	width, height             float32
 	perspective, tilt, offset float32
-	compact, phaseRail        bool
+	compact                   bool
 }
 
 func gridForLayout(layout string, compact, field3D bool) duelGrid {
@@ -67,11 +67,12 @@ func gridForLayout(layout string, compact, field3D bool) duelGrid {
 	switch layout {
 	case data.LayoutArena:
 		g.slot, g.pile, g.tilt, g.offset = 94, 76, 12, -8
-	case data.LayoutNexus:
-		g.slot, g.pile, g.phaseRail = 76, 76, true
+	case data.LayoutMinimalist:
+		// Spend the space between rows on card art, keeping the same seven columns.
+		g.slot, g.pile, g.row, g.gap, g.height, g.tilt = 100, 80, 100, 3, 536, 12
 	case data.LayoutOmega:
 		g.slot, g.pile = 94, 82
-	case data.LayoutEDOPro:
+	case data.LayoutClassic:
 		g.slot, g.pile, g.tilt = 102, 84, 30
 	}
 	g.width = 5*g.slot + 2*g.pile + 6*g.gap + 52
@@ -80,6 +81,9 @@ func gridForLayout(layout string, compact, field3D bool) duelGrid {
 	}
 	if compact {
 		g = duelGrid{slot: 50, pile: 44, row: 62, gap: 3, width: 376, height: 356, perspective: 560, tilt: 22, offset: -4, compact: true}
+		if layout == data.LayoutMinimalist {
+			g.row, g.gap = 65, 2
+		}
 	}
 	if !field3D {
 		g.tilt = 0
@@ -91,8 +95,6 @@ func (g duelGrid) scale(width, height float32) float32 {
 	pad, budget := float32(32), float32(824)
 	if g.compact {
 		pad, budget = 12, 570
-	} else if g.phaseRail {
-		pad = 138 // matching gutters keep the board centered beside the phase rail
 	}
 	near := 1 - (g.height/2)*float32(math.Sin(float64(g.tilt)*math.Pi/180))/g.perspective
 	return clampFloat(min32((width-pad)*near/g.width, height/budget), 0.5, 1.5)
@@ -101,12 +103,10 @@ func (g duelGrid) scale(width, height float32) float32 {
 func (dc *DuelController) duelRailWidth() float32 {
 	w := float32(348)
 	switch dc.App.duelLayout() {
-	case data.LayoutEDOPro:
+	case data.LayoutClassic, data.LayoutMinimalist:
 		w = 288
 	case data.LayoutOmega:
 		w = 308
-	case data.LayoutNexus:
-		w = 322
 	}
 	return w * dc.duelScale()
 }
@@ -114,11 +114,12 @@ func (dc *DuelController) duelRailWidth() float32 {
 func paintLayoutBackground(p *ui.Painter, r ui.Rect, layout string) {
 	var glow s.Color
 	switch layout {
-	case data.LayoutNexus:
-		glow = s.Hex("#532879")
+	case data.LayoutMinimalist:
+		p.Fill(r, s.Hex("#14181C"), 0)
+		return
 	case data.LayoutOmega:
 		glow = s.Hex("#164555")
-	case data.LayoutEDOPro:
+	case data.LayoutClassic:
 		glow = s.Hex("#69351B")
 	default:
 		paintArenaSky(p, r)
@@ -131,18 +132,21 @@ func paintLayoutBackground(p *ui.Painter, r ui.Rect, layout string) {
 
 func fieldAccent(layout string, con int) s.Color {
 	switch layout {
+	case data.LayoutMinimalist:
+		if con == 1 {
+			return s.Hex("#E4C6B5")
+		}
+		return s.Hex("#A2DECE")
 	case data.LayoutOmega:
 		if con == 1 {
 			return s.Hex("#F484C6")
 		}
 		return s.Hex("#5BE6EF")
-	case data.LayoutEDOPro:
+	case data.LayoutClassic:
 		if con == 1 {
 			return s.Hex("#FA887D")
 		}
 		return s.Hex("#75AEFF")
-	case data.LayoutNexus:
-		return s.Hex("#B4B5DA")
 	}
 	return theme.ColorAccent
 }
@@ -158,9 +162,6 @@ type duelPhaseButton struct {
 func (dc *DuelController) renderLayoutPhases(st *duel.DuelState, layout string, g duelGrid, sc float32, phases []duelPhaseButton) {
 	turn := dc.App.Tf("duel.turn_fmt", max(1, st.Turn))
 	accent := fieldAccent(layout, st.TurnPlayer)
-	if layout == data.LayoutNexus {
-		accent = theme.DuelEmerald
-	}
 	chip := func(ph duelPhaseButton, w, h, rad float32) {
 		fg, bg, border := theme.TextSecondary, s.RGBA(7, 11, 23, 0.94), accent.Alpha(0.34)
 		if ph.match {
@@ -174,6 +175,13 @@ func (dc *DuelController) renderLayoutPhases(st *duel.DuelState, layout string, 
 				fg, border = theme.ColorInk, theme.DuelCyan
 			}
 		}
+		if layout == data.LayoutMinimalist && !ph.match {
+			bg = s.Hex("#1B2126")
+			if ph.can {
+				fg, border = accent, accent
+				bg = bg.Mix(accent, 0.12)
+			}
+		}
 		el := ui.Box().Style(s.Width(w), s.Height(h), s.Radius(rad), s.Align(s.Center), s.Justify(s.Center), s.Background(bg), s.BorderWidth(1.3), s.BorderColor(border))
 		if layout == data.LayoutOmega {
 			el = el.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -185,29 +193,19 @@ func (dc *DuelController) renderLayoutPhases(st *duel.DuelState, layout string, 
 		}
 		el.Children(func() {
 			ui.Text(ph.lbl).Style(s.FontSize(clampFloat(w*0.36, 11, 16)), s.FontWeight(s.Bold), s.TextColor(fg))
-			if layout == data.LayoutOmega && ph.match {
-				ui.Text(turn).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(theme.TextSecondary))
+			if (layout == data.LayoutOmega || layout == data.LayoutMinimalist) && ph.match {
+				turnColor := theme.TextSecondary
+				if layout == data.LayoutMinimalist {
+					turnColor = fg
+				}
+				ui.Text(turn).Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(turnColor))
 			}
 		})
 	}
 	sub, _ := st.BattleSubPhaseLabel()
-	if layout == data.LayoutNexus {
-		arenaW := ui.Current().Size().Get().Width - dc.duelRailWidth()
-		left := max32(9, (arenaW-g.width*sc)/2-66)
-		ui.Column().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(left), s.Gap(4), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(turn).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
-			for _, ph := range phases {
-				chip(ph, 46, clampFloat(30*sc, 26, 38), 3)
-			}
-			if sub != "" {
-				ui.Text(sub).Style(s.FontSize(10), s.TextColor(accent))
-			}
-		})
-		return
-	}
 	step := (g.slot + g.gap) * sc
 	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Direction(s.Stacked), s.Justify(s.Center), s.Align(s.Center), s.Y((g.offset-2)*sc)).Children(func() {
-		if layout == data.LayoutOmega {
+		if layout == data.LayoutOmega || layout == data.LayoutMinimalist {
 			// During battle the left action advances to Main 2.
 			left := phases[3]
 			if st.IsBattlePhase() || phases[4].can {
@@ -217,8 +215,12 @@ func (dc *DuelController) renderLayoutPhases(st *duel.DuelState, layout string, 
 			right := phases[5]
 			right.match = false
 			d := min32(step*0.74, 88)
+			h, radius := d, d/2
+			if layout == data.LayoutMinimalist {
+				h, radius = 38, 6
+			}
 			for i, ph := range []duelPhaseButton{left, {lbl: st.PhaseLabel(), match: true}, right} {
-				ui.Box().Style(s.X(float32(i-1) * 2 * step)).Children(func() { chip(ph, d, d, d/2) })
+				ui.Box().Style(s.X(float32(i-1) * 2 * step)).Children(func() { chip(ph, d, h, radius) })
 			}
 		} else {
 			for i := 0; i < 3; i++ {
@@ -238,7 +240,9 @@ func (dc *DuelController) renderLayoutPhases(st *duel.DuelState, layout string, 
 // Draw only behind the cards. Custom playmats and field spell art can still
 // occupy the full surface, and selectable/targeted slots keep their own cues.
 func paintLayoutMat(p *ui.Painter, r ui.Rect, layout string) {
-	if layout == data.LayoutEDOPro {
+	if layout == data.LayoutMinimalist {
+		p.Fill(r, s.RGBA(36, 42, 48, 0.66), 10)
+	} else if layout == data.LayoutClassic {
 		for con := range 2 {
 			y := r.Y + r.H*0.025
 			if con == 0 {

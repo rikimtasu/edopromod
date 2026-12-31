@@ -24,7 +24,7 @@ type ServerConfig struct {
 	RoomAddress      string `json:"roomaddress"`
 	RoomListProtocol string `json:"roomlistprotocol"`
 	RoomListPort     int    `json:"roomlistport"`
-	Protocol         string `json:"protocol"`            // "srvpro" or "edopro"
+	Protocol         string `json:"protocol"`            // "srvpro" (YGOPro/SrvPro)
 	Transport        string `json:"transport,omitempty"` // "tcp" (default), "ws", or "wss"
 	SrvProVersion    uint16 `json:"srvpro_version"`
 	RoomListType     string `json:"roomlist_type"` // "preset_only", "http_srvpro", "mycard_watch", or ""
@@ -36,19 +36,15 @@ type ServerConfig struct {
 }
 
 func (s ServerConfig) DisplayName() string {
-	tag := "[EDOPRO]"
-	if strings.EqualFold(s.Protocol, "srvpro") {
-		if s.IsWebSocket() {
-			tag = "[SRVPRO WS]"
-		} else {
-			tag = "[SRVPRO]"
-		}
+	tag := "[SRVPRO]"
+	if s.IsWebSocket() {
+		tag = "[SRVPRO WS]"
 	}
 	return tag + " " + s.Name
 }
 
 func (s ServerConfig) IsSrvPro() bool {
-	return strings.EqualFold(s.Protocol, "srvpro")
+	return true
 }
 
 // IsWebSocket reports whether this server uses ws:// or wss:// transport.
@@ -108,7 +104,7 @@ type RoomInfo struct {
 	Name         string
 	Pass         string
 	AllowedCards string
-	AllowedRule  int // raw EDOPro rule index (0=OCG, 1=TCG, 2=OCG/TCG, 3=Prerelease, 4=Anything goes)
+	AllowedRule  int // raw rule index (0=OCG, 1=TCG, 2=OCG/TCG, 3=Prerelease, 4=Anything goes)
 	Mode         string
 	Team1        int
 	Team2        int
@@ -126,7 +122,7 @@ type RoomInfo struct {
 	IsPreset     bool
 }
 
-// Vanilla EDOPro duel flag & forbidden type bitmasks (matching gframe/ocgapi_constants.h).
+// Duel flag & forbidden type bitmasks.
 const (
 	duelUseTrapsInNewChain     uint64 = 0x04
 	duel6StepBattleStep        uint64 = 0x08
@@ -183,9 +179,9 @@ const (
 	duelModeMR5Forb uint32 = 0
 )
 
-// FormatEDOProRule decodes an EDOPro room's (duel_flag, forbidden_types) into the exact vanilla EDOPro Rule column string
-// (MR 1..5, TCG MR 1..5, GOAT, Rush, Speed, Custom) and returns the numeric master rule (1..5, or 6 for non-MR).
-func FormatEDOProRule(duelFlag uint64, forbidden uint32) (string, int) {
+// FormatDuelRule decodes a room's (duel_flag, forbidden_types) into the Rule column string
+// (MR 1..5, TCG MR 1..5, GOAT, Speed, Custom) and returns the numeric master rule (1..5, or 6 for non-MR).
+func FormatDuelRule(duelFlag uint64, forbidden uint32) (string, int) {
 	if duelFlag == 0 {
 		return "MR 5", 5
 	}
@@ -233,7 +229,7 @@ func FormatEDOProRule(duelFlag uint64, forbidden uint32) (string, int) {
 	return fmt.Sprintf("%sMR %d", prefix, rule), rule
 }
 
-// FormatAllowedCards maps EDOPro's room.rule integer to vanilla strings.conf !system (1900 + rule).
+// FormatAllowedCards maps a room's rule integer to strings.conf !system (1900 + rule).
 func FormatAllowedCards(rule int) string {
 	switch rule {
 	case 0:
@@ -257,12 +253,12 @@ func FormatAllowedCards(rule int) string {
 	}
 }
 
-// AllowedCardsOptions returns the vanilla EDOPro Allowed Cards options for room creation.
+// AllowedCardsOptions returns the selectable Allowed Cards options for room creation.
 func AllowedCardsOptions() []string {
-	return []string{"OCG/TCG", "OCG", "TCG", "Prerelease", "Anything goes", "Speed", "Rush", "Legend"}
+	return []string{"OCG/TCG", "OCG", "TCG", "Prerelease", "Anything goes"}
 }
 
-// AllowedCardsToRule converts a human-readable Allowed Cards label to EDOPro's HostInfo.rule byte.
+// AllowedCardsToRule converts a human-readable Allowed Cards label to HostInfo.rule byte.
 func AllowedCardsToRule(allowed string) uint8 {
 	switch strings.TrimSpace(allowed) {
 	case "OCG":
@@ -289,13 +285,13 @@ func MasterRuleOptions() []string {
 	return []string{"MR5", "TCG MR5", "MR4", "MR3", "MR2", "MR1", "Edison", "GOAT", "Speed", "Rush", "Custom"}
 }
 
-// CustomDuelRule describes a single EDOPro Custom Rule bitmask checkbox.
+// CustomDuelRule describes a single Custom Rule bitmask checkbox.
 type CustomDuelRule struct {
 	Mask  uint64
 	Label string
 }
 
-// CustomDuelRules returns all 32 EDOPro custom game rule checkboxes in vanilla order.
+// CustomDuelRules returns all 32 custom game rule checkboxes.
 func CustomDuelRules() []CustomDuelRule {
 	return []CustomDuelRule{
 		{duelOCGObsoleteIgnition, "OCG Ignition Priority"},
@@ -333,13 +329,13 @@ func CustomDuelRules() []CustomDuelRule {
 	}
 }
 
-// CardTypeFilter describes a single EDOPro Card Type filter checkbox.
+// CardTypeFilter describes a single Card Type filter checkbox.
 type CardTypeFilter struct {
 	Mask  uint32
 	Label string
 }
 
-// CardTypeFilters returns all 5 EDOPro forbidden Extra Deck card type filters.
+// CardTypeFilters returns all 5 forbidden Extra Deck card type filters.
 func CardTypeFilters() []CardTypeFilter {
 	return []CardTypeFilter{
 		{TypeFusion, "No Fusion"},
@@ -350,13 +346,13 @@ func CardTypeFilters() []CardTypeFilter {
 	}
 }
 
-// ExtraRuleOption describes an EDOPro HostInfo extra_rules bitmask toggle.
+// ExtraRuleOption describes a HostInfo extra_rules bitmask toggle.
 type ExtraRuleOption struct {
 	Mask  uint16
 	Label string
 }
 
-// ExtraRuleOptions returns EDOPro Extra Rules toggles.
+// ExtraRuleOptions returns Extra Rules toggles.
 func ExtraRuleOptions() []ExtraRuleOption {
 	return []ExtraRuleOption{
 		{0x0001, "Sealed Duel"},
@@ -404,25 +400,25 @@ func HostMasterRuleFlags(rule string) (uint64, uint32) {
 	}
 }
 
-// DuelFlagRelay returns the EDOPro DUEL_RELAY bitmask.
+// DuelFlagRelay returns the DUEL_RELAY bitmask.
 func DuelFlagRelay() uint64 { return duelRelay }
 
-// DuelFlagTCGSegoc returns the EDOPro DUEL_TCG_SEGOC_NONPUBLIC bitmask.
+// DuelFlagTCGSegoc returns the DUEL_TCG_SEGOC_NONPUBLIC bitmask.
 func DuelFlagTCGSegoc() uint64 { return duelTCGSegocNonPublic }
 
-// DuelFlag3Columns returns the EDOPro DUEL_3_COLUMNS_FIELD bitmask (Speed / Rush Duel).
+// DuelFlag3Columns returns the DUEL_3_COLUMNS_FIELD bitmask (Speed / Rush Duel).
 func DuelFlag3Columns() uint64 { return duel3ColumnsField }
 
-// DuelFlagEMZone returns the EDOPro DUEL_EMZONE bitmask.
+// DuelFlagEMZone returns the DUEL_EMZONE bitmask.
 func DuelFlagEMZone() uint64 { return duelEMZone }
 
-// DuelFlagDrawUntil5 returns the EDOPro DUEL_DRAW_UNTIL_5 bitmask (Rush Duel).
+// DuelFlagDrawUntil5 returns the DUEL_DRAW_UNTIL_5 bitmask (Rush Duel).
 func DuelFlagDrawUntil5() uint64 { return duelDrawUntil5 }
 
-// DuelFlagUnlimitedSummons returns the EDOPro DUEL_UNLIMITED_SUMMONS bitmask (Rush Duel).
+// DuelFlagUnlimitedSummons returns the DUEL_UNLIMITED_SUMMONS bitmask (Rush Duel).
 func DuelFlagUnlimitedSummons() uint64 { return duelUnlimitedSummons }
 
-// DuelFlagExtraDeckRitual returns the EDOPro DUEL_EXTRA_DECK_RITUAL bitmask (Rush Duel / Custom).
+// DuelFlagExtraDeckRitual returns the DUEL_EXTRA_DECK_RITUAL bitmask (Rush Duel / Custom).
 func DuelFlagExtraDeckRitual() uint64 { return duelExtraDeckRitual }
 
 // RoomCodeChip represents a single server-scoped room-code toggle chip.
@@ -432,7 +428,7 @@ type RoomCodeChip struct {
 }
 
 // RoomCodeProfile classifies which password room-code dialect this server supports.
-// Returns "evolution", "ygo233", "koishi", "srvpro", or "" (none, e.g. ProjectIgnis EDOPro).
+// Returns "evolution", "ygo233", "koishi", "srvpro", or "".
 func (s ServerConfig) RoomCodeProfile() string {
 	addr := strings.ToLower(strings.TrimSpace(s.Address))
 	switch {
@@ -610,27 +606,49 @@ type configsFile struct {
 func serverMergeKey(s ServerConfig) string {
 	proto := strings.ToLower(strings.TrimSpace(s.Protocol))
 	if proto == "" {
-		proto = "edopro"
+		proto = "srvpro"
 	}
 	return fmt.Sprintf("%s:%d:%s", strings.ToLower(strings.TrimSpace(s.Address)), s.DuelPort, proto)
 }
 
+func isYGOProServerConfig(s ServerConfig) bool {
+	if strings.TrimSpace(s.Address) == "" || s.DuelPort <= 0 {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(s.Protocol), "edopro") {
+		return false
+	}
+	lowHost := strings.ToLower(strings.TrimSpace(s.Address))
+	if strings.Contains(lowHost, "projectignis") || strings.Contains(lowHost, "ignis-") {
+		return false
+	}
+	return true
+}
+
 // LoadServers parses config/configs.json, merges config/user_configs.json if present,
-// and sorts pinned_top servers first.
+// filters out legacy non-YGOPro server entries, and sorts pinned_top servers first.
 func LoadServers(root string) []ServerConfig {
 	var servers []ServerConfig
 	p := filepath.Join(root, "config", "configs.json")
 	if raw, err := os.ReadFile(p); err == nil {
 		var cf configsFile
 		if err := json.Unmarshal(raw, &cf); err == nil && len(cf.Servers) > 0 {
-			servers = cf.Servers
+			for _, sv := range cf.Servers {
+				if !isYGOProServerConfig(sv) {
+					continue
+				}
+				if strings.TrimSpace(sv.Protocol) == "" {
+					sv.Protocol = "srvpro"
+				}
+				servers = append(servers, sv)
+			}
 		}
 	}
 	if len(servers) == 0 {
 		servers = defaultServers()
 	}
 
-	// Merge vanilla EDOPro user_configs.json (e.g. EvolutionYGO generator output) without overwriting configs.json.
+	// Merge user_configs.json without overwriting configs.json.
 	userPath := filepath.Join(root, "config", "user_configs.json")
 	if raw, err := os.ReadFile(userPath); err == nil {
 		var ucf configsFile
@@ -640,11 +658,11 @@ func LoadServers(root string) []ServerConfig {
 				idxByKey[serverMergeKey(sv)] = i
 			}
 			for _, usv := range ucf.Servers {
-				if strings.TrimSpace(usv.Address) == "" || usv.DuelPort <= 0 {
+				if !isYGOProServerConfig(usv) {
 					continue
 				}
 				if strings.TrimSpace(usv.Protocol) == "" {
-					usv.Protocol = "edopro"
+					usv.Protocol = "srvpro"
 				}
 				key := serverMergeKey(usv)
 				if idx, exists := idxByKey[key]; exists {
@@ -695,15 +713,6 @@ func defaultServers() []ServerConfig {
 			Transport:    "wss",
 			RoomListType: "preset_only",
 			PinnedTop:    true,
-		},
-		{
-			Name:             "EU Central (Casual)",
-			Address:          "eu.projectignis.org",
-			DuelPort:         7912,
-			RoomAddress:      "eu.projectignis.org",
-			RoomListProtocol: "http",
-			RoomListPort:     7923,
-			Protocol:         "edopro",
 		},
 	}
 }
@@ -850,7 +859,7 @@ func SrvProPresets() []RoomInfo {
 	}
 }
 
-type edoproRoomJSON struct {
+type lobbyRoomJSON struct {
 	RoomID      json.RawMessage `json:"roomid"`
 	RoomName    string          `json:"roomname"`
 	RoomNotes   string          `json:"roomnotes"`
@@ -883,14 +892,14 @@ type edoproRoomJSON struct {
 	} `json:"users"`
 }
 
-type edoproRoomListResp struct {
-	Rooms []edoproRoomJSON `json:"rooms"`
+type lobbyRoomListResp struct {
+	Rooms []lobbyRoomJSON `json:"rooms"`
 }
 
-// Evolution serializes some banlist IDs as signed 32-bit integers. Preserve
-// the same 32 bits used by EDOPro when looking up a local banlist.
-func (r *edoproRoomJSON) UnmarshalJSON(raw []byte) error {
-	type room edoproRoomJSON
+// Some servers serialize banlist IDs as signed 32-bit integers. Preserve
+// the raw 32 bits when looking up a local banlist.
+func (r *lobbyRoomJSON) UnmarshalJSON(raw []byte) error {
+	type room lobbyRoomJSON
 	wire := struct {
 		*room
 		Hash int64 `json:"banlist_hash"`
@@ -1002,7 +1011,7 @@ func ParseMyCardWatchJSON(raw []byte) ([]RoomInfo, error) {
 	return out, nil
 }
 
-// FetchRooms queries live EDOPro JSON rooms, MyCard watch rooms, or returns SrvPro quick-join presets.
+// FetchRooms queries MyCard watch rooms, HTTP room lists, or returns SrvPro quick-join presets.
 func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, string, error) {
 	if srv.IsSrvPro() && strings.EqualFold(srv.RoomListType, "preset_only") {
 		label := "Quick-join presets · TCP"
@@ -1091,7 +1100,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 		return nil, "", err
 	}
 
-	var parsed edoproRoomListResp
+	var parsed lobbyRoomListResp
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		if srv.IsSrvPro() {
 			return PresetsForServer(srv), "Invalid room list · Quick-join presets", nil
@@ -1099,7 +1108,7 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 		return nil, "", err
 	}
 
-	rooms := ParseEDOProRoomsJSON(parsed.Rooms, db)
+	rooms := ParseLobbyRoomsJSON(parsed.Rooms, db)
 
 	if len(rooms) == 0 && srv.IsSrvPro() {
 		return PresetsForServer(srv), "No live rooms · Quick-join presets", nil
@@ -1107,9 +1116,8 @@ func FetchRooms(ctx context.Context, srv ServerConfig, db *CardDB) ([]RoomInfo, 
 	return rooms, fmt.Sprintf("%d live rooms", len(rooms)), nil
 }
 
-// ParseEDOProRoomsJSON converts raw EDOPro /api/getrooms entries into display-ready RoomInfo rows
-// matching vanilla gframe/server_lobby.cpp (rule, banlist hash lookup, relay flag, custom-room detection).
-func ParseEDOProRoomsJSON(rawRooms []edoproRoomJSON, db *CardDB) []RoomInfo {
+// ParseLobbyRoomsJSON converts raw /api/getrooms entries into display-ready RoomInfo rows.
+func ParseLobbyRoomsJSON(rawRooms []lobbyRoomJSON, db *CardDB) []RoomInfo {
 	rooms := make([]RoomInfo, 0, len(rawRooms))
 	for _, r := range rawRooms {
 		idStr := strings.Trim(string(r.RoomID), `"`)
@@ -1153,10 +1161,10 @@ func ParseEDOProRoomsJSON(rawRooms []edoproRoomJSON, db *CardDB) []RoomInfo {
 				ban = "???"
 			}
 		}
-		ruleStr, ruleNum := FormatEDOProRule(r.DuelFlag, r.Forbidden)
+		ruleStr, ruleNum := FormatDuelRule(r.DuelFlag, r.Forbidden)
 		allowed := FormatAllowedCards(r.Rule)
 
-		// Vanilla EDOPro custom-room check (server_lobby.cpp:145)
+		// Custom-room check
 		noShuffle := r.NoShuffle || (r.DuelFlag&duelPseudoShuffle) != 0
 		normalSizes := (r.MainMin == 0 || r.MainMin == 40) &&
 			(r.MainMax == 0 || r.MainMax == 60) &&

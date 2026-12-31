@@ -10,7 +10,7 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
-// PuzzleExportOptions configures how a DuelState snapshot is exported to an EDOPro .lua puzzle script.
+// PuzzleExportOptions configures how a DuelState snapshot is exported to a YGOPro .lua puzzle script.
 type PuzzleExportOptions struct {
 	Title                string
 	Description          string
@@ -43,7 +43,7 @@ func luaPosConst(pos uint32, isMonsterZone bool) string {
 }
 
 // GeneratePuzzleLua converts any live DuelState (Solo, Hand Test, or Replay snapshot) into a valid
-// EDOPro-compatible .lua puzzle script loadable by core.NewPuzzleDuel.
+// YGOPro-compatible .lua puzzle script loadable by core.NewPuzzleDuel.
 func GeneratePuzzleLua(st *DuelState, opts PuzzleExportOptions) string {
 	if st == nil {
 		return ""
@@ -222,8 +222,8 @@ func SavePuzzleLua(root, name, luaContent string) (string, error) {
 	return dest, nil
 }
 
-// StartTakeOverFromReplay snapshots the current replay board state into a temporary EDOPro
-// .lua script and boots a live playable local duel on ocgcore64.dll with Peek & Take Over enabled.
+// StartTakeOverFromReplay snapshots the current replay board state into a temporary YGOPro
+// .lua script and boots a live playable local duel on Fluorohydride ygopro-core with Peek & Take Over enabled.
 func StartTakeOverFromReplay(
 	root string,
 	db *data.CardDB,
@@ -234,7 +234,7 @@ func StartTakeOverFromReplay(
 	if snap == nil {
 		return nil, fmt.Errorf("no replay state to take over")
 	}
-	core, err := LoadOCGCore(root)
+	core, err := LoadYGOProCore(root)
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +267,7 @@ func StartTakeOverFromReplay(
 	st := NewDuelState(db, "Take Over · "+snap.Title, p0, p1, snap.LP[0])
 	st.LP[0] = snap.LP[0]
 	st.LP[1] = snap.LP[1]
+	st.CompatMode = true
 	st.PeekOpponentHand = true
 	st.TakeOverOpponent = true
 	st.HintBanner = fmt.Sprintf("Took over from Replay (Turn %d) — you control both sides!", snap.Turn)
@@ -282,7 +283,7 @@ func StartTakeOverFromReplay(
 
 	sess := &Session{
 		Mode:      "solo",
-		CoreKind:  CoreEDOPro,
+		CoreKind:  CoreYGOPro,
 		State:     st,
 		native:    nd,
 		stopCh:    make(chan struct{}),

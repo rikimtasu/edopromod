@@ -44,7 +44,7 @@ type LegacyImportResult struct {
 	Failed            int
 }
 
-// DetectYGOProPaths searches standard MyCard / YGOPro / EDOPro install locations
+// DetectYGOProPaths searches standard MyCard / YGOPro install locations
 // and returns existing directories containing importable decks or replays.
 func DetectYGOProPaths() []string {
 	var candidates []string
@@ -66,12 +66,10 @@ func DetectYGOProPaths() []string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		add(filepath.Join(home, "Documents", "MyCardLibrary", "ygopro"))
 		add(filepath.Join(home, "Desktop", "YGOPro"))
-		add(filepath.Join(home, "ProjectIgnis"))
 	}
 	for _, drive := range []string{"C:", "D:", "E:"} {
 		add(filepath.Join(drive+string(os.PathSeparator), "MyCardLibrary", "ygopro"))
 		add(filepath.Join(drive+string(os.PathSeparator), "MyCardLibrary", "ygopro2"))
-		add(filepath.Join(drive+string(os.PathSeparator), "ProjectIgnis"))
 		add(filepath.Join(drive+string(os.PathSeparator), "YGOPro"))
 	}
 
@@ -173,7 +171,7 @@ func collectExistingHashes(dir string, matchExt func(string) bool, maxBytes int6
 	return hashes
 }
 
-// ScanLegacyYGOPro inspects srcRoot for YGOPro/MyCard/EDOPro decks (.ydk) and replays (.yrp/.yrpX/.yrp3d),
+// ScanLegacyYGOPro inspects srcRoot for YGOPro/MyCard decks (.ydk) and replays (.yrp/.yrp2/.yrpX/.yrp3d),
 // deduplicating by SHA-256 content hash against destRoot's existing deck/ and replay/ directories.
 func ScanLegacyYGOPro(destRoot, srcRoot string) (*LegacyImportPlan, error) {
 	srcRoot = strings.TrimSpace(srcRoot)

@@ -42,7 +42,7 @@ type DuelLaunchConfig struct {
 	Title                string
 	Host                 string
 	Port                 int
-	GameID               uint32 // EDOPro roomid when joining an existing EDOPro room
+	GameID               uint32 // Optional numeric room ID when joining a room
 	Pass                 string
 	IsSrvPro             bool
 	SrvProVersion        uint16
@@ -110,14 +110,11 @@ type App struct {
 
 	mu        sync.RWMutex
 	DB        *data.CardDB
-	YGOProDB  *data.CardDB
-	ygoLang   string
 	dbRequest uint64
 
 	// Servers & Rooms
 	Servers           *ui.Signal[[]data.ServerConfig]
 	SelectedServer    *ui.Signal[int]
-	OnlineCore        *ui.Signal[string]
 	Rooms             *ui.Signal[[]data.RoomInfo]
 	RoomFilter        *ui.Signal[string]
 	RoomAllowedFilter *ui.Signal[string]
@@ -300,7 +297,7 @@ type App struct {
 	SearchGridRows       *ui.Signal[[][]*data.Card]
 	DeckDirty            *ui.Signal[bool]
 
-	// Hand Test Settings Dialog (Vanilla EDOPro parity + Custom Starting Hand)
+	// Hand Test Settings Dialog (+ Custom Starting Hand)
 	HandTestOpen        *ui.Signal[bool]
 	HandTestHand        *ui.Signal[string]
 	HandTestLP          *ui.Signal[string]
@@ -428,6 +425,9 @@ type App struct {
 	SetAutoUpdateBot       *ui.Signal[bool]
 	SetField3D             *ui.Signal[bool]
 	SetDuelLayout          *ui.Signal[string]
+	SetPlaymatTint         *ui.Signal[string]
+	SetFieldDimming        *ui.Signal[int]
+	SetZoneOutline         *ui.Signal[string]
 	SetFanHands            *ui.Signal[bool]
 	SetShowFieldIcons      *ui.Signal[bool]
 	SetFieldSpellBackdrop  *ui.Signal[bool]
@@ -451,7 +451,7 @@ type App struct {
 	PackImportCutIns       *ui.Signal[bool]
 	AssetPacksVersion      *ui.Signal[int]
 	SetPlayerAvatar        *ui.Signal[string]
-	// EDOPro Quick Settings: Client
+	// Client Quick Settings
 	SetShowScopeLabels    *ui.Signal[bool]
 	SetHideArchetypes     *ui.Signal[bool]
 	SetFilterBotsByMR     *ui.Signal[bool]
@@ -463,7 +463,7 @@ type App struct {
 	SetNoCheckUpdates     *ui.Signal[bool]
 	SetConfirmClearDeck   *ui.Signal[bool]
 	DeckClearConfirmOpen  *ui.Signal[bool]
-	// EDOPro Quick Settings: Duel
+	// Duel Quick Settings
 	SetMuteOpponents         *ui.Signal[bool]
 	SetMuteSpectators        *ui.Signal[bool]
 	SetQuickAnimations       *ui.Signal[bool]
@@ -701,7 +701,6 @@ func NewApp(root string, dispatch func(func())) *App {
 
 		Servers:           newSliceSignal(servers),
 		SelectedServer:    ui.NewSignal(0),
-		OnlineCore:        ui.NewSignal(onlineCoreLabel(cfg.OnlineCore)),
 		Rooms:             newSliceSignal(initialRooms),
 		RoomFilter:        ui.NewSignal(""),
 		RoomAllowedFilter: ui.NewSignal("All Cards"),
@@ -986,6 +985,9 @@ func NewApp(root string, dispatch func(func())) *App {
 		SetAutoUpdateBot:         ui.NewSignal(cfg.AutoUpdateBot),
 		SetField3D:               ui.NewSignal(cfg.Field3D),
 		SetDuelLayout:            ui.NewSignal(cfg.DuelLayout),
+		SetPlaymatTint:           ui.NewSignal(cfg.PlaymatTint),
+		SetFieldDimming:          ui.NewSignal(cfg.FieldDimming),
+		SetZoneOutline:           ui.NewSignal(cfg.ZoneOutline),
 		SetFanHands:              ui.NewSignal(cfg.FanHands),
 		SetShowFieldIcons:        ui.NewSignal(cfg.ShowFieldIcons),
 		SetFieldSpellBackdrop:    ui.NewSignal(cfg.FieldSpellBackdrop),
@@ -1235,32 +1237,20 @@ func (a *App) GetDB() *data.CardDB {
 	return a.DB
 }
 
-// GetDBForProfile returns the CardDB for the requested simulator profile (EDOPro or YGOPro/SrvPro).
-// The YGOPro loader uses the shared base cards.cdb if no private profile is installed.
+// GetDBForProfile returns the active Fluorohydride/YGOPro CardDB.
 func (a *App) GetDBForProfile(profile data.DBProfile) *data.CardDB {
-	return a.dbForLanguage(profile, a.SetLanguage.Get())
+	return a.GetDB()
 }
 
 // Background room requests take their language from the UI before starting.
 func (a *App) dbForLanguage(profile data.DBProfile, lang string) *data.CardDB {
-	if data.NormalizeDBProfile(profile) != data.DBProfileYGOPro {
-		return a.GetDB()
-	}
-	a.mu.RLock()
-	base, ydb, cachedLang := a.DB, a.YGOProDB, a.ygoLang
-	a.mu.RUnlock()
-	if ydb != nil && (cachedLang == "" || cachedLang == lang) {
-		return ydb
+	if db := a.GetDB(); db != nil {
+		return db
 	}
 	loaded, err := data.LoadCardDBWithProfile(a.Root, lang, data.DBProfileYGOPro)
-	if err != nil || loaded == nil {
+	if err != nil {
 		return nil
 	}
-	a.mu.Lock()
-	if a.DB == base && a.YGOProDB == ydb {
-		a.YGOProDB, a.ygoLang = loaded, lang
-	}
-	a.mu.Unlock()
 	return loaded
 }
 
@@ -1779,7 +1769,6 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 	a.dbRequest++
 	a.mu.Lock()
 	a.DB = db
-	a.YGOProDB, a.ygoLang = nil, ""
 	a.mu.Unlock()
 	if a.Art != nil && db != nil {
 		a.Art.SetFallbackResolver(db.ArtFallbackID)
@@ -1804,17 +1793,7 @@ func (a *App) applyLoadedDB(db *data.CardDB) {
 			}
 		}
 		if needsResolve {
-			// Use an already-loaded DB on the UI thread instead of triggering a synchronous cold
-			// YGOPro SQLite load during startup.
-			resolveDB := db
-			if srv, ok := a.selectedServerConfig(); ok && a.onlineCoreKind(srv.IsSrvPro()).DBProfile() == data.DBProfileYGOPro {
-				a.mu.RLock()
-				if a.YGOProDB != nil {
-					resolveDB = a.YGOProDB
-				}
-				a.mu.RUnlock()
-			}
-			a.Rooms.Set(data.ResolveRoomBanlists(curRooms, resolveDB))
+			a.Rooms.Set(data.ResolveRoomBanlists(curRooms, db))
 		}
 	}
 	if len(db.AllSetnames) > 0 {
@@ -2332,27 +2311,7 @@ func (a *App) SyncOBSOverlay() {
 }
 
 func (a *App) coreForDuel(cfg DuelLaunchConfig) duel.CoreKind {
-	switch cfg.Mode {
-	case "online":
-		if cfg.Core != "" {
-			return duel.NormalizeCoreKind(cfg.Core)
-		}
-		if cfg.LocalRoom != nil {
-			return duel.CoreYGOPro
-		}
-		return a.onlineCoreKind(cfg.IsSrvPro)
-	case "puzzle", "replay":
-		// Puzzle scripts and legacy replay simulation require the v11 API.
-		return duel.CoreEDOPro
-	}
-	if strings.EqualFold(strings.TrimSpace(cfg.Format), "rush") {
-		// Rush Duel flags & card scripts require the EDOPro v11 core.
-		return duel.CoreEDOPro
-	}
-	if cfg.Core != "" {
-		return duel.NormalizeCoreKind(cfg.Core)
-	}
-	return a.soloCoreKind()
+	return duel.CoreYGOPro
 }
 
 func (a *App) LaunchDuel(cfg DuelLaunchConfig) {
@@ -2421,20 +2380,6 @@ func (a *App) View() {
 		nick := strings.TrimSpace(a.SetNickname.Get())
 		if a.Config != nil && nick != "" && a.Config.Nickname != nick {
 			a.Config.Nickname = nick
-			_ = a.Config.Save()
-		}
-	})
-
-	// Persist online YGO core selection whenever changed on the Online Servers view.
-	lastOnlineCore := onlineCoreConfigKey(a.OnlineCore.Peek())
-	ui.Effect(func() {
-		key := onlineCoreConfigKey(a.OnlineCore.Get())
-		if key == lastOnlineCore {
-			return
-		}
-		lastOnlineCore = key
-		if a.Config != nil && a.Config.OnlineCore != key {
-			a.Config.OnlineCore = key
 			_ = a.Config.Save()
 		}
 	})
@@ -2567,6 +2512,8 @@ func (a *App) View() {
 			}
 			if bm := a.Art.CustomBackground(); bm != nil {
 				ui.Image(bm).Fit(ui.Cover).IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.28))
+			} else if tab == TabHome {
+				ui.Box().IgnoreInput(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(paintLobbySky)
 			}
 		})
 

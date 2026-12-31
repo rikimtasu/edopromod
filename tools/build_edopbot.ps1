@@ -87,7 +87,7 @@ if (-not (Test-Path $WorkDir)) {
 $CoreDst = Join-Path $WorkDir "third_party\ygopro-core"
 if (-not (Test-Path $CoreDst)) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $CoreDst) | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $Root "subprojects\ocgcore") $CoreDst
+    Copy-Item -Recurse -Force (Join-Path $Root "subprojects\ygopro-core") $CoreDst
 }
 
 Push-Location $WorkDir

@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,12 +202,12 @@ func TestVisualPhase1Views(t *testing.T) {
 	saveShot(t, tr, outDir, "02_deck_studio_1024.png")
 }
 
-// TestVanillaPuzzleHandTestAndReplay verifies real ocgcore64.dll Lua Puzzle execution,
+// TestVanillaPuzzleHandTestAndReplay verifies native YGOPro Lua puzzle execution,
 // Deck Test Hand solitaire mode, and vanilla .yrpX Replay playback!
 func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 	root := data.ResolveRuntimeRoot()
-	if duel.FindOCGCoreDLL(root) == "" {
-		t.Skip("native puzzle test requires ocgcore64.dll")
+	if duel.FindYGOProCoreDLL(root) == "" {
+		t.Skip("native puzzle test requires the YGOPro core")
 	}
 	app := newVisualApp(t, root)
 	avatarPath := writeAvatarFixture(t)
@@ -221,17 +222,29 @@ func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 	tr := ui.NewTester(app.View, 1440, 900)
 	defer tr.Close()
 
-	// 1. Live Lua Puzzle on ocgcore64.dll
-	puzzles := app.Puzzles.Get()
-	if len(puzzles) == 0 {
-		t.Fatalf("expected official Project Ignis puzzles under %s/puzzles", root)
+	// 1. Live Lua Puzzle on Fluorohydride ygopro-core
+	puzzleScript := strings.Join([]string{
+		"--[[message",
+		"Fluorohydride live puzzle smoke test.",
+		"]]",
+		"Debug.SetAIName(\"Puzzle AI\")",
+		"Debug.ReloadFieldBegin(DUEL_ATTACK_FIRST_TURN+DUEL_SIMPLE_AI,5)",
+		"Debug.SetPlayerInfo(0,8000,0,0)",
+		"Debug.SetPlayerInfo(1,3000,0,0)",
+		"Debug.AddCard(89631139,0,0,LOCATION_HAND,0,POS_FACEDOWN)",
+		"Debug.AddCard(14558127,0,0,LOCATION_HAND,0,POS_FACEDOWN)",
+		"Debug.AddCard(89631139,0,0,LOCATION_MZONE,2,POS_FACEUP_ATTACK,true)",
+		"Debug.ReloadFieldEnd()",
+		"aux.BeginPuzzle()",
+	}, "\n") + "\n"
+	puzzlePath := filepath.Join(t.TempDir(), "ygopro_smoke_puzzle.lua")
+	if err := os.WriteFile(puzzlePath, []byte(puzzleScript), 0o644); err != nil {
+		t.Fatalf("write puzzle fixture: %v", err)
 	}
-	chosen := puzzles[0]
-	for _, pz := range puzzles {
-		if pz.Name == "Naim_DuelLinks_1_1" {
-			chosen = pz
-			break
-		}
+	chosen := data.PuzzleEntry{
+		Name:        "YGOPro Smoke Puzzle",
+		Path:        puzzlePath,
+		Description: "Fluorohydride live puzzle smoke test.",
 	}
 	app.LaunchDuel(views.DuelLaunchConfig{
 		Mode:       "puzzle",
@@ -251,7 +264,7 @@ func TestVanillaPuzzleHandTestAndReplay(t *testing.T) {
 	saveShot(t, tr, outDir, "09_puzzle_live.png")
 	dc.Leave()
 
-	// 2. Live Test Hand solitaire on ocgcore64.dll
+	// 2. Live Test Hand solitaire on the YGOPro core
 	d := app.CurrentDeck.Get()
 	if d != nil && len(d.Main) >= 40 {
 		app.LaunchDuel(views.DuelLaunchConfig{

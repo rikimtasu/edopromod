@@ -389,7 +389,7 @@ func SyncFluorohydride(ctx context.Context, root string, client *http.Client) (s
 }
 
 // SyncFluorohydrideScripts updates just the Lua tree, without touching the
-// installed or pending core, card databases, or Project Ignis repositories.
+// installed or pending core or card databases.
 func SyncFluorohydrideScripts(ctx context.Context, root string, client *http.Client) (string, error) {
 	return syncFluorohydride(ctx, root, client, false)
 }

@@ -3,7 +3,6 @@ package duel
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -82,9 +81,9 @@ func TestComboMaterialChoices(t *testing.T) {
 
 func TestComboSolverNative(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	for _, core := range []CoreKind{CoreEDOPro, CoreYGOPro} {
+	for _, core := range []CoreKind{CoreYGOPro} {
 		t.Run(string(core), func(t *testing.T) {
-			if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil || core == CoreYGOPro && FindYGOProCoreDLL(root) == "" {
+			if !HasYGOProCore(root) {
 				t.Skip("local core unavailable")
 			}
 			db, err := data.LoadCardDBWithProfile(root, "en", core.DBProfile())

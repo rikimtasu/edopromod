@@ -30,6 +30,8 @@ func (key soloBuildKey) candidate(ctx context.Context, runner *deckopt.Runner) (
 		build = data.AutoBuildArchetypeNativeWithOCGMeta
 	case "tcg":
 		build = data.AutoBuildArchetypeNativeWithTCGMeta
+	case "md":
+		build = data.AutoBuildArchetypeNativeWithMDMeta
 	}
 	d, _ := build(key.archetype, key.db, key.bl, 40, 15, false)
 	// Catalog aliases and small engines may only have a complete deckopt list.

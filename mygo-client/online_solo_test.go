@@ -45,9 +45,6 @@ func TestOnlineSoloScreens(t *testing.T) {
 			a.HostOpen.Set(false)
 		}
 		if tab == views.TabSolo {
-			if !tr.HasExactText("Fluorohydride (YGOPro)") {
-				t.Error("default core missing from Solo selector")
-			}
 			if err := tr.Click("N/A (Unlimited)"); err != nil {
 				t.Fatal(err)
 			}

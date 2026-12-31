@@ -1,7 +1,6 @@
 package duel
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,8 +9,8 @@ import (
 
 func TestHandTestUndoLastAction(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skip("ocgcore64.dll not present in test root")
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil {

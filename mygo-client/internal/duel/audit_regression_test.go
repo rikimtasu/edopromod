@@ -33,24 +33,19 @@ func TestSplitYGOProMessagesMultiPacketBurst(t *testing.T) {
 	}
 }
 
-func TestMaskDrawForOpponentCoreEDOPro8ByteStride(t *testing.T) {
-	// Native EDOPro MSG_DRAW: [player:u8][count:u32] + count * ([code:u32][pos:u32]).
-	payload := make([]byte, 5+3*8)
+func TestMaskDrawForOpponentCoreYGOPro4ByteStride(t *testing.T) {
+	// Classic YGOPro MSG_DRAW: [player:u8][count:u8] + count * [code:u32].
+	payload := make([]byte, 2+3*4)
 	payload[0] = 0
-	binary.LittleEndian.PutUint32(payload[1:5], 3)
+	payload[1] = 3
 	for i := 0; i < 3; i++ {
-		binary.LittleEndian.PutUint32(payload[5+i*8:], uint32(1000+i))
-		binary.LittleEndian.PutUint32(payload[5+i*8+4:], PosFaceDownAttack)
+		binary.LittleEndian.PutUint32(payload[2+i*4:], uint32(1000+i))
 	}
-	masked := maskDrawForOpponentCore(payload, CoreEDOPro)
+	masked := maskDrawForOpponentCore(payload, CoreYGOPro)
 	for i := 0; i < 3; i++ {
-		gotCode := binary.LittleEndian.Uint32(masked[5+i*8:])
-		gotPos := binary.LittleEndian.Uint32(masked[5+i*8+4:])
+		gotCode := binary.LittleEndian.Uint32(masked[2+i*4:])
 		if gotCode != 0 {
 			t.Fatalf("card %d code leaked: %d", i, gotCode)
-		}
-		if gotPos != PosFaceDownAttack {
-			t.Fatalf("card %d pos corrupted: %d", i, gotPos)
 		}
 	}
 }

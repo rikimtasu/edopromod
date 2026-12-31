@@ -19,15 +19,11 @@ import (
 )
 
 const (
-	soloCoreEDO   = "EDOPro (ocgcore64)"
 	soloCoreYGO   = "Fluorohydride (YGOPro)"
 	soloUnlimited = "N/A (Unlimited)"
 )
 
 func (a *App) soloCoreKind() duel.CoreKind {
-	if a.SoloCore.Get() == soloCoreEDO {
-		return duel.CoreEDOPro
-	}
 	return duel.CoreYGOPro
 }
 
@@ -464,18 +460,13 @@ func (a *App) renderSoloBotOptions() {
 							})
 						})
 
-						// Right column: Engine, Core & Format Rules
+						// Right column: Engine & Format Rules
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp3)).Children(func() {
 							soloSectionHeading(theme.IconSliders, a.T("solo.rules"))
-							formRow(a.T("solo.core"), func() {
-								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
-									ui.Select(a.SoloCore, []string{soloCoreYGO, soloCoreEDO}).Style(s.Width(s.Fill))
-									ui.Dynamic(func() {
-										if a.soloCoreKind() == duel.CoreYGOPro && !duel.HasYGOProCore(a.Root) {
-											ui.Text(a.T("solo.ygopro_core_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
-										}
-									})
-								})
+							ui.Dynamic(func() {
+								if !duel.HasYGOProCore(a.Root) {
+									ui.Text(a.T("solo.ygopro_core_hint")).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.ColorAccent))
+								}
 							})
 							formRow(a.T("solo.ai_engine"), func() {
 								engineOpts := []string{"EDOPBot", "CPU vs CPU (EDOPBot)", "Built-in AI", "Dual-Control", "Pass-Only Wall"}
@@ -510,7 +501,7 @@ func (a *App) renderSoloBotOptions() {
 							formRow(a.T("solo.format_order"), func() {
 								ui.Column().Style(ctrlW, s.Gap(theme.Sp1)).Children(func() {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
-										ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md", "goat", "edison", "rush"}).Style(s.Grow(1), s.MinWidth(0))
+										ui.Select(a.SoloFormat, []string{"ocg", "tcg", "md", "goat", "edison"}).Style(s.Grow(1), s.MinWidth(0))
 										ui.Select(a.SoloTurnOrder, []string{"Go First", "Go Second", "Random"}).Style(s.Grow(1), s.MinWidth(0))
 									})
 									ui.Dynamic(func() {

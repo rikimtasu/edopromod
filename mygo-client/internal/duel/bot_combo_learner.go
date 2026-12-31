@@ -98,13 +98,7 @@ func canDiscoverDeckCombos(root string, core CoreKind, db *data.CardDB, deck *da
 	if data.HasRushCards(deck, db) {
 		return false
 	}
-	switch NormalizeCoreKind(core) {
-	case CoreYGOPro:
-		return HasYGOProCore(root)
-	default:
-		st, err := os.Stat(filepath.Join(root, "ocgcore64.dll"))
-		return err == nil && !st.IsDir()
-	}
+	return HasYGOProCore(root)
 }
 
 func learnedComboConfigDir(root, baseBookPath string) string {

@@ -15,7 +15,7 @@ import (
 // Use the actual core and card scripts. No fixture calls Duel.Win itself.
 func TestNativeSpecialWins(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
+	if !HasYGOProCore(root) {
 		t.Skip("native test runtime unavailable")
 	}
 	db, err := data.LoadCardDB(root)
@@ -42,7 +42,7 @@ func TestNativeSpecialWins(t *testing.T) {
 			t.Errorf("final prompt=%v reason=%q, want %q", st.ActivePrompt.Kind, sum.WinReasonText, label)
 		}
 	}
-	for _, kind := range []CoreKind{CoreEDOPro, CoreYGOPro} {
+	for _, kind := range []CoreKind{CoreYGOPro} {
 		if kind == CoreYGOPro && FindYGOProCoreDLL(root) == "" {
 			continue
 		}
@@ -56,10 +56,7 @@ func TestNativeSpecialWins(t *testing.T) {
 		t.Run(string(kind)+"/pot_of_greed", func(t *testing.T) {
 			// Four pieces, Pot of Greed and the last piece on top. Exercise
 			// the default and explicit EDOPro override with the same format.
-			var override CoreKind
-			if kind == CoreEDOPro {
-				override = CoreEDOPro
-			}
+			var override CoreKind = CoreYGOPro
 			d := deck([]uint32{33396948, 8124921, 44519536, 70903634, 55144522, 7902349})
 			s, err := StartLocalSoloWithOptions(root, profileDB, nil, SoloOptions{Core: override, Format: "tcg", PlayerDeck: d, BotDeck: deck(ordinary), BotEngine: "builtin", NoShuffle: true, DisableAutoSave: true}, nil)
 			if err != nil {
@@ -145,7 +142,7 @@ func TestNativeSpecialWins(t *testing.T) {
 		winner, reason int
 		label          string
 	}{
-		{"true_exodia", "MZONE", []uint32{37984331, 8124921, 44519536, 70903634, 7902349}, 1, 0x21, "True Exodia"},
+		{"true_exodia", "MZONE", []uint32{37984331, 8124921, 44519536, 70903634, 7902349}, 1, 0x20, "True Exodia"},
 		{"destiny_board", "SZONE", []uint32{94212438, 31893528, 67287533, 94772232, 30170981}, 0, 0x15, "Destiny Board"},
 		{"fifth_piece_drawn", "HAND", exodia[:4], 0, 0x10, "Exodia"},
 	} {

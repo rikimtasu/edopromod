@@ -923,7 +923,7 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	})
 }
 
-// paintPosChange renders an EDOPro-style in-place card flip and/or ATK<->DEF
+// paintPosChange renders an in-place card flip and/or ATK<->DEF
 // 90-degree rotation with a subtle vertical lift and specular reveal glint.
 func (fx *DuelFX) paintPosChange(p *ui.Painter, r ui.Rect, it fxEvent, t float32, reduce bool, anchor func(int, uint32, int) (float32, float32), zones map[duel.ZoneRef]ui.Element) {
 	cx, cy := anchor(it.ev.ToCon, it.ev.ToLoc, it.ev.ToSeq)

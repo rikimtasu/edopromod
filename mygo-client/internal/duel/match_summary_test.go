@@ -14,7 +14,7 @@ func TestSpecialWinReasonsAndMalformedResults(t *testing.T) {
 			t.Fatalf("bad packet %x ended the duel", raw)
 		}
 	}
-	for reason, name := range map[byte]string{0x10: "Exodia the Forbidden One", 0x11: "Final Countdown", 0x15: "Destiny Board", 0x19: "Jackpot 7", 0x1d: "F.A. Winners", 0x1e: "Flying Elephant", 0x1f: "Exodia, the Legendary Defender", 0x21: "True Exodia", 0x22: "Final Draw", 0x59: "Summer Schoolwork Successful!"} {
+	for reason, name := range map[byte]string{0x10: "Exodia the Forbidden One", 0x11: "Final Countdown", 0x15: "Destiny Board", 0x19: "Jackpot 7", 0x1d: "F.A. Winners", 0x1e: "Flying Elephant", 0x1f: "Exodia, the Legendary Defender", 0x20: "True Exodia", 0x21: "Number iC1000: Numerounius Numerounia", 0x22: "Musical Sumo Dice Games", 0x23: "Summer Schoolwork Successful!"} {
 		st.ApplyMessage(MsgStart, startPayload(1, false, 0, 8000, 40, 0, 40, 0), false)
 		st.ApplyMessage(MsgWin, []byte{1, reason}, false)
 		sum := ComputeMatchSummary(st, false)

@@ -93,7 +93,7 @@ func (l ComboLine) IdleActionKeys() []string {
 }
 
 // ConvertIdleKeyDialect translates an "idle:5:<code>:<loc>:<seq>:<desc>" activation key between
-// EDOPro 64-bit card string descriptors ((cardID << 20) | idx) and Classic YGOPro / Fluorohydride
+// 64-bit card string descriptors ((cardID << 20) | idx) and Classic YGOPro / Fluorohydride
 // 32-bit card string descriptors ((cardID << 4) | idx). System string IDs (< 65536, e.g. 0 or 1160)
 // and non-activation idle keys are preserved unchanged.
 func ConvertIdleKeyDialect(key string, toYGOPro bool) string {
@@ -110,7 +110,7 @@ func ConvertIdleKeyDialect(key string, toYGOPro bool) string {
 		return key
 	}
 	if toYGOPro {
-		// EDOPro 64-bit card string ID: (cardID << 20) | idx (where idx in 0..15).
+		// Extended 64-bit card string ID: (cardID << 20) | idx (where idx in 0..15).
 		if desc64 >= (1<<20) && (desc64>>20) >= 1000 {
 			cardID := desc64 >> 20
 			idx := desc64 & 0xFFFFF
@@ -121,7 +121,7 @@ func ConvertIdleKeyDialect(key string, toYGOPro bool) string {
 		}
 		return key
 	}
-	// Classic YGOPro 32-bit card string ID: (cardID << 4) | idx -> EDOPro 64-bit (cardID << 20) | idx.
+	// Classic YGOPro 32-bit card string ID: (cardID << 4) | idx -> 64-bit (cardID << 20) | idx.
 	if desc64 < (1 << 20) {
 		// Small passcode (< 65536, e.g. 2511 Labrynth Cooclock -> 40176).
 		cardID := desc64 >> 4
@@ -133,21 +133,20 @@ func ConvertIdleKeyDialect(key string, toYGOPro bool) string {
 		return key
 	}
 	// Standard passcode (>= 65536) in 32-bit YGOPro fits below (100000000 << 4) = 1.6e9,
-	// whereas EDOPro 64-bit for any passcode >= 2000 is >= (2000 << 20) = 2.097e9.
+	// whereas 64-bit extended IDs for any passcode >= 2000 are >= (2000 << 20) = 2.097e9.
 	if desc64 < (100000000<<4) && ((desc64>>4) == code64 || (desc64>>20) < 1600) {
 		cardID := desc64 >> 4
 		idx := desc64 & 0xF
 		if cardID >= 1000 {
-			edoproDesc := (cardID << 20) | idx
-			return fmt.Sprintf("idle:5:%s:%s:%s:%d", parts[2], parts[3], parts[4], edoproDesc)
+			wideDesc := (cardID << 20) | idx
+			return fmt.Sprintf("idle:5:%s:%s:%s:%d", parts[2], parts[3], parts[4], wideDesc)
 		}
 	}
 	return key
 }
 
-// ExpandComboLineDualDialect emits both EDOPro (64-bit desc) and Classic YGOPro (32-bit desc)
-// variants of a ComboLine when any idle:5 action carries a card-specific string descriptor,
-// ensuring edopbot's exact-string ComboBook lookup matches under both -protocol edopro and -protocol ygopro.
+// ExpandComboLineDualDialect emits both 64-bit desc and Classic YGOPro (32-bit desc)
+// variants of a ComboLine when any idle:5 action carries a card-specific string descriptor.
 func ExpandComboLineDualDialect(line EdopbotComboLine) []EdopbotComboLine {
 	if len(line.Actions) == 0 {
 		return nil
@@ -181,7 +180,7 @@ func ExpandComboLineDualDialect(line EdopbotComboLine) []EdopbotComboLine {
 }
 
 // MergeEdopbotComboBooks merges lines from src into dst, expanding every line to support both
-// EDOPro and Fluorohydride/YGOPro dialects, deduplicating identical action sequences,
+// 64-bit and Fluorohydride/YGOPro dialects, deduplicating identical action sequences,
 // intersecting minimal required starter subsets, and sorting by EndboardScore then Hits.
 func MergeEdopbotComboBooks(dst, src *EdopbotComboBook, maxLines int) *EdopbotComboBook {
 	var allSrc []EdopbotComboLine

@@ -27,7 +27,7 @@ func RenameFile(oldPath, newPath string) error {
 	return os.Rename(oldPath, newPath)
 }
 
-// ResolveRuntimeRoot locates the EDOProMod asset root directory containing expansions/, config/, deck/, pics/.
+// ResolveRuntimeRoot locates the YGOPro runtime asset root directory containing profiles/ygopro/, config/, deck/, pics/.
 func ResolveRuntimeRoot() string {
 	candidates := []string{
 		".",
@@ -50,8 +50,9 @@ func ResolveRuntimeRoot() string {
 		if err != nil {
 			continue
 		}
-		if fileExists(filepath.Join(abs, "expansions", "cards.cdb")) &&
-			fileExists(filepath.Join(abs, "config", "strings.conf")) {
+		if fileExists(filepath.Join(abs, "profiles", "ygopro", "cards.cdb")) &&
+			(fileExists(filepath.Join(abs, "profiles", "ygopro", "config", "strings.conf")) ||
+				fileExists(filepath.Join(abs, "config", "strings.conf"))) {
 			return abs
 		}
 	}

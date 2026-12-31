@@ -103,7 +103,7 @@ func TestBattleShots(t *testing.T) {
 	dc.RailTab.Set("log")
 	dc.SelectedCard.Set(defender)
 	shot("log", 0)
-	app.SetDuelLayout.Set(data.LayoutEDOPro)
+	app.SetDuelLayout.Set(data.LayoutClassic)
 	tr.Resize(1024, 700)
 	shot("log-narrow", 0)
 	app.SetDuelLayout.Set(data.LayoutArena)
@@ -118,9 +118,9 @@ func TestBattleShots(t *testing.T) {
 	dc.FX.PushAt(attack, start)
 	shot("aim", 350)
 	attack.Kind, attack.ATK = duel.VisualBattle, attacker.ATK
-	for _, layout := range []string{data.LayoutEDOPro, data.LayoutOmega, data.LayoutNexus, data.LayoutArena} {
+	for _, layout := range []string{data.LayoutClassic, data.LayoutOmega, data.LayoutMinimalist, data.LayoutArena} {
 		app.SetDuelLayout.Set(layout)
-		app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutEDOPro)
+		app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutClassic)
 		dc.FX.Clear()
 		dc.FX.PushAt(attack, start)
 		shot(layout, 225)
@@ -176,22 +176,32 @@ func TestDuelLayoutShots(t *testing.T) {
 	app.ActiveTab.Set(views.TabDuel)
 	app.SetAlignPhaseRight.Set(false)
 	app.SetFanHands.Set(false)
+	app.SetPlaymatTint.Set(data.MatTintOff)
+	app.SetFieldDimming.Set(0)
+	app.SetZoneOutline.Set(data.OutlineDefault)
 	out := filepath.Join("..", "build", "mygo_shots")
 	if err := os.MkdirAll(out, 0755); err != nil {
 		t.Fatal(err)
 	}
 	tr := ui.NewTester(app.View, 1440, 900)
 	defer tr.Close()
-	for _, layout := range []string{data.LayoutArena, data.LayoutNexus, data.LayoutOmega, data.LayoutEDOPro} {
+	for _, layout := range []string{data.LayoutArena, data.LayoutOmega, data.LayoutClassic, data.LayoutMinimalist} {
 		app.SetDuelLayout.Set(layout)
-		app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutEDOPro)
+		app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutClassic)
 		tr.Frame()
 		saveShot(t, tr, out, "layout-"+layout+".png")
 	}
+	app.SetPlaymatTint.Set(data.MatTintTeal)
+	app.SetFieldDimming.Set(25)
+	app.SetZoneOutline.Set(data.OutlineBold)
+	saveShot(t, tr, out, "layout-minimalist-custom.png")
 	dc.SettingsOpen.Set(true)
 	tr.Frame()
 	saveShot(t, tr, out, "layout-settings.png")
 	dc.SettingsOpen.Set(false)
+	app.SetPlaymatTint.Set(data.MatTintOff)
+	app.SetFieldDimming.Set(0)
+	app.SetZoneOutline.Set(data.OutlineDefault)
 	app.SetDuelLayout.Set(data.LayoutArena)
 	app.SetField3D.Set(true)
 	st.DeckShuffledAt[0], st.ExtraShuffledAt[1] = tr.Now(), tr.Now()

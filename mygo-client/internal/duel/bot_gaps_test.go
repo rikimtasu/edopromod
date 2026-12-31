@@ -53,7 +53,7 @@ func TestSyncSidecarDataToConfigUpdatesEvenWhenDstHasNewerMtime(t *testing.T) {
 }
 
 func TestBotBridgeStartHandEncodedInHostInfo(t *testing.T) {
-	for _, core := range []CoreKind{CoreEDOPro, CoreYGOPro} {
+	for _, core := range []CoreKind{CoreYGOPro} {
 		serverConn, clientConn := net.Pipe()
 		gotHandCh := make(chan uint8, 1)
 		errCh := make(chan error, 1)
@@ -152,39 +152,7 @@ func TestMaskOpponentPacketsForBot(t *testing.T) {
 		t.Fatalf("expected face-up compat card preserved, got code=%d atk=%d", cards[1].Code, cards[1].ATK)
 	}
 
-	// 2. Native EDOPro TLV MSG_UPDATE_DATA: face-down card stripped to qPosition + qEnd.
-	var tlvBody []byte
-	appendTLV := func(tag uint32, val *uint32) {
-		if val == nil {
-			tlvBody = binary.LittleEndian.AppendUint16(tlvBody, 4)
-			tlvBody = binary.LittleEndian.AppendUint32(tlvBody, tag)
-			return
-		}
-		tlvBody = binary.LittleEndian.AppendUint16(tlvBody, 8)
-		tlvBody = binary.LittleEndian.AppendUint32(tlvBody, tag)
-		tlvBody = binary.LittleEndian.AppendUint32(tlvBody, *val)
-	}
-	c1, p1 := uint32(10045474), uint32(PosFaceDownDefense)
-	appendTLV(0x1, &c1)
-	appendTLV(0x2, &p1)
-	appendTLV(0x80000000, nil)
-	c2, p2 := uint32(89631139), uint32(PosFaceUpAttack)
-	appendTLV(0x1, &c2)
-	appendTLV(0x2, &p2)
-	appendTLV(0x80000000, nil)
-	rawNative := binary.LittleEndian.AppendUint32(nil, uint32(len(tlvBody)))
-	rawNative = append(rawNative, tlvBody...)
-	maskedNative := maskUpdateDataForOpponent(rawNative, LocMZone, CoreEDOPro)
-	bodyLen := int(binary.LittleEndian.Uint32(maskedNative[0:4]))
-	if bodyLen != len(maskedNative)-4 {
-		t.Fatalf("native TLV length prefix mismatch: %d vs %d", bodyLen, len(maskedNative)-4)
-	}
-	nativeCards := st.parseNativeTLVList(1, LocMZone, maskedNative[4:])
-	if len(nativeCards) != 2 || nativeCards[0].Code != 0 || nativeCards[0].Pos != PosFaceDownDefense || nativeCards[1].Code != 89631139 {
-		t.Fatalf("unexpected masked native TLV cards: %+v / %+v", nativeCards[0], nativeCards[1])
-	}
-
-	// 3. MsgSet: masks opponent's code, preserves bot's own code.
+	// 2. MsgSet: masks opponent's code, preserves bot's own code.
 	setOpp := make([]byte, 8)
 	binary.LittleEndian.PutUint32(setOpp[0:4], 10045474)
 	setOpp[4] = 0 // opponent (botTeam = 1)

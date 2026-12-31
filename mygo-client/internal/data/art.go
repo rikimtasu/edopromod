@@ -1171,7 +1171,7 @@ func (ac *ArtCache) Playmat() *ui.Bitmap {
 	return ac.customPlaymat
 }
 
-// Playmat3D returns the 3D perspective-warped custom playmat (or the default 3D EDOPro duel mat).
+// Playmat3D returns the 3D perspective-warped custom playmat (or the default 3D duel mat).
 func (ac *ArtCache) Playmat3D() *ui.Bitmap {
 	ac.mu.Lock()
 	if ac.customPlaymat3D != nil {
@@ -1637,13 +1637,13 @@ type artDownloadTarget struct {
 }
 
 // isSyntheticCardID reports whether id is outside official 8-digit Konami passcodes
-// (e.g. EDOPro beta/prerelease 100xxxxxx/101xxxxxx, Rush 160xxxxxx, Skills 300xxxxxx).
+// (e.g. beta/prerelease 100xxxxxx/101xxxxxx, Rush 160xxxxxx, Skills 300xxxxxx).
 // Momobako only indexes official passcodes and frequently stalls/404s on synthetic IDs.
 func isSyntheticCardID(id uint32) bool {
 	return id >= 100_000_000
 }
 
-// isRushCardID reports whether id uses the EDOPro Rush Duel passcode range (160xxxxxx).
+// isRushCardID reports whether id uses the Rush Duel passcode range (160xxxxxx).
 func isRushCardID(id uint32) bool {
 	return id >= 160_000_000 && id < 170_000_000
 }

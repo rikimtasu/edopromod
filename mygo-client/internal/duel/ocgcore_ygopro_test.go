@@ -15,6 +15,21 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
+func TestSplitYGOProSelectSumKeepsAllMaterials(t *testing.T) {
+	// Mode, player, target, min, max, one mandatory and two optional materials.
+	body := []byte{0, 1, 8, 0, 0, 0, 1, 3, 1}
+	material := []byte{1, 0, 0, 0, 1, byte(LocMZone), 0, 4, 0, 0, 0}
+	body = append(body, material...)
+	body = append(body, 2)
+	body = append(body, material...)
+	body = append(body, material...)
+	buf := append([]byte{MsgSelectSum}, body...)
+	pkts := splitYGOProMessages(append(buf, MsgNewTurn, 0))
+	if len(pkts) != 2 || pkts[0].Type != MsgSelectSum || len(pkts[0].Data) != len(body) || pkts[1].Type != MsgNewTurn {
+		t.Fatalf("expected %d-byte selection followed by new turn, got %+v", len(body), pkts)
+	}
+}
+
 func TestYGOCardDataABILayout(t *testing.T) {
 	// Fluorohydride/ygopro-core card_data.h:
 	// code(4) + alias(4) + setcode[16](32) + 10*u32/i32(40) = 80 bytes.
@@ -85,10 +100,7 @@ func TestFindYGOProCoreDLLAvoidsEDOProDLL(t *testing.T) {
 }
 
 func TestNormalizeCoreKindAndFlagMapping(t *testing.T) {
-	if got := NormalizeCoreKind("edopro"); got != CoreEDOPro {
-		t.Fatalf("explicit EDOPro selection = %q, want %q", got, CoreEDOPro)
-	}
-	for _, raw := range []CoreKind{"", "ygopro", "Fluorohydride", "srvpro"} {
+	for _, raw := range []CoreKind{"", "ygopro", "Fluorohydride", "srvpro", "edopro"} {
 		if got := NormalizeCoreKind(raw); got != CoreYGOPro {
 			t.Fatalf("NormalizeCoreKind(%q) = %q, want %q", raw, got, CoreYGOPro)
 		}

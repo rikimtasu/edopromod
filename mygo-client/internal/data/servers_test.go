@@ -8,23 +8,23 @@ import (
 )
 
 func TestEvolutionRoomListSignedBanlist(t *testing.T) {
-	var list edoproRoomListResp
+	var list lobbyRoomListResp
 	if err := json.Unmarshal([]byte(`{"rooms":[{"roomid":5,"banlist_hash":-1955926822},{"roomid":"6","banlist_hash":2339040474}]}`), &list); err != nil {
 		t.Fatal(err)
 	}
-	rooms := ParseEDOProRoomsJSON(list.Rooms, nil)
+	rooms := ParseLobbyRoomsJSON(list.Rooms, nil)
 	if len(rooms) != 2 || rooms[0].NumericID != 5 || rooms[1].NumericID != 6 || rooms[0].BanlistHash != rooms[1].BanlistHash || rooms[0].BanlistHash != 2339040474 {
 		t.Fatalf("inconsistent room list: %+v", rooms)
 	}
 	for _, raw := range []string{`{"banlist_hash":-2147483649}`, `{"banlist_hash":4294967296}`} {
-		var room edoproRoomJSON
+		var room lobbyRoomJSON
 		if json.Unmarshal([]byte(raw), &room) == nil {
 			t.Fatalf("accepted invalid ID: %s", raw)
 		}
 	}
 }
 
-func TestFormatEDOProRuleMatchesVanilla(t *testing.T) {
+func TestFormatDuelRuleMatchesMasterRules(t *testing.T) {
 	cases := []struct {
 		name     string
 		flag     uint64
@@ -45,15 +45,15 @@ func TestFormatEDOProRuleMatchesVanilla(t *testing.T) {
 		{"Custom", 0xd0000, 0x5000000, "Custom", 6},
 	}
 	for _, tc := range cases {
-		gotRule, gotNum := FormatEDOProRule(tc.flag, tc.forb)
+		gotRule, gotNum := FormatDuelRule(tc.flag, tc.forb)
 		if gotRule != tc.wantRule || gotNum != tc.wantNum {
-			t.Errorf("%s: FormatEDOProRule(%#x, %#x) = (%q, %d), want (%q, %d)",
+			t.Errorf("%s: FormatDuelRule(%#x, %#x) = (%q, %d), want (%q, %d)",
 				tc.name, tc.flag, tc.forb, gotRule, gotNum, tc.wantRule, tc.wantNum)
 		}
 	}
 }
 
-func TestBanlistHashAndParseEDOProRoomsJSON(t *testing.T) {
+func TestBanlistHashAndParseLobbyRoomsJSON(t *testing.T) {
 	// Build a temp lflist.conf with a known card entry and verify hash resolution matches vanilla EDOPro
 	dir := t.TempDir()
 	lfPath := filepath.Join(dir, "test.lflist.conf")
@@ -84,7 +84,7 @@ func TestBanlistHashAndParseEDOProRoomsJSON(t *testing.T) {
 		t.Fatalf("BanlistNameByHash(unknown) = %q, want ???", got)
 	}
 
-	raw := []edoproRoomJSON{
+	raw := []lobbyRoomJSON{
 		{
 			RoomID:      json.RawMessage("1"),
 			Rule:        2,
@@ -140,7 +140,7 @@ func TestBanlistHashAndParseEDOProRoomsJSON(t *testing.T) {
 		},
 	}
 
-	rooms := ParseEDOProRoomsJSON(raw, db)
+	rooms := ParseLobbyRoomsJSON(raw, db)
 	if len(rooms) != 3 {
 		t.Fatalf("expected 3 rooms, got %d", len(rooms))
 	}
@@ -208,8 +208,8 @@ func TestUserConfigsMergeServersAndRepos(t *testing.T) {
 	}
 	baseJSON := `{
 		"servers": [
-			{"name": "Base EDOPro", "address": "127.0.0.1", "duelport": 7911, "protocol": "edopro"},
-			{"name": "Base SrvPro", "address": "127.0.0.2", "duelport": 233, "protocol": "srvpro", "pinned_top": true}
+			{"name": "Base SrvPro 1", "address": "127.0.0.1", "duelport": 7911, "protocol": "srvpro"},
+			{"name": "Base SrvPro 2", "address": "127.0.0.2", "duelport": 233, "protocol": "srvpro", "pinned_top": true}
 		],
 		"repos": [
 			{"url": "git-base-repo", "repo_name": "Base Repo", "repo_path": "./repositories/base"}
@@ -217,8 +217,8 @@ func TestUserConfigsMergeServersAndRepos(t *testing.T) {
 	}`
 	userJSON := `{
 		"servers": [
-			{"name": "Base EDOPro Override", "address": "127.0.0.1", "duelport": 7911},
-			{"name": "Evolution Custom", "address": "server.evolutionygo.com", "duelport": 7911, "roomaddress": "server.evolutionygo.com", "roomlistprotocol": "http", "roomlistport": 7922}
+			{"name": "Base SrvPro Override", "address": "127.0.0.1", "duelport": 7911},
+			{"name": "Evolution Custom", "address": "server.evolutionygo.com", "duelport": 7711, "roomaddress": "server.evolutionygo.com", "roomlistprotocol": "http", "roomlistport": 7922}
 		],
 		"repos": [
 			{"url": "git-evo-lflist", "repo_name": "Evolution Banlists", "repo_path": "./repositories/evo"}
@@ -235,13 +235,13 @@ func TestUserConfigsMergeServersAndRepos(t *testing.T) {
 	if len(srvs) != 3 {
 		t.Fatalf("expected 3 merged servers, got %d: %+v", len(srvs), srvs)
 	}
-	if srvs[0].Name != "Base SrvPro" {
+	if srvs[0].Name != "Base SrvPro 2" {
 		t.Fatalf("expected pinned_top server first, got %q", srvs[0].Name)
 	}
-	if srvs[1].Name != "Base EDOPro Override" || srvs[1].Protocol != "edopro" {
-		t.Fatalf("expected overridden server with default edopro protocol, got %+v", srvs[1])
+	if srvs[1].Name != "Base SrvPro Override" || srvs[1].Protocol != "srvpro" {
+		t.Fatalf("expected overridden server with default srvpro protocol, got %+v", srvs[1])
 	}
-	if srvs[2].Name != "Evolution Custom" || srvs[2].Protocol != "edopro" {
+	if srvs[2].Name != "Evolution Custom" || srvs[2].Protocol != "srvpro" {
 		t.Fatalf("expected appended Evolution server, got %+v", srvs[2])
 	}
 
@@ -255,10 +255,10 @@ func TestUserConfigsMergeServersAndRepos(t *testing.T) {
 }
 
 func TestServerScopedRoomCodeProfilesAndToggle(t *testing.T) {
-	evo := ServerConfig{Address: "server." + "evolutionygo" + ".com", DuelPort: 7911, Protocol: "edopro"}
+	evo := ServerConfig{Address: "server." + "evolutionygo" + ".com", DuelPort: 7711, Protocol: "srvpro"}
 	s233 := ServerConfig{Address: "s1." + "ygo233" + ".com", DuelPort: 233, Protocol: "srvpro"}
 	koishi := ServerConfig{Address: "koishi." + "momobako" + ".com", DuelPort: 7210, Protocol: "srvpro"}
-	ignis := ServerConfig{Address: "eu." + "projectignis" + ".org", DuelPort: 7912, Protocol: "edopro"}
+	generic := ServerConfig{Address: "mygo.superpre.pro", DuelPort: 888, Protocol: "srvpro"}
 
 	if !evo.SupportsRoomCodeBar() || evo.RoomCodeProfile() != "evolution" {
 		t.Fatalf("expected evolution profile, got %q", evo.RoomCodeProfile())
@@ -269,8 +269,8 @@ func TestServerScopedRoomCodeProfilesAndToggle(t *testing.T) {
 	if !koishi.SupportsRoomCodeBar() || koishi.RoomCodeProfile() != "koishi" {
 		t.Fatalf("expected koishi profile, got %q", koishi.RoomCodeProfile())
 	}
-	if ignis.SupportsRoomCodeBar() {
-		t.Fatalf("expected ProjectIgnis EDOPro to not show room-code bar")
+	if !generic.SupportsRoomCodeBar() || generic.RoomCodeProfile() != "srvpro" {
+		t.Fatalf("expected generic srvpro profile, got %q", generic.RoomCodeProfile())
 	}
 
 	hasChip := func(srv ServerConfig, code string) bool {
@@ -291,8 +291,8 @@ func TestServerScopedRoomCodeProfilesAndToggle(t *testing.T) {
 	if !hasChip(koishi, "AI") || hasChip(koishi, "BO5") {
 		t.Fatal("Koishi server should expose AI chip and not Evolution BO5")
 	}
-	if _, chips := RoomCodeChipsForServer(ignis); len(chips) != 0 {
-		t.Fatalf("expected 0 chips for ProjectIgnis, got %d", len(chips))
+	if _, chips := RoomCodeChipsForServer(generic); len(chips) == 0 {
+		t.Fatalf("expected standard SrvPro chips for generic server, got 0")
 	}
 
 	p := ToggleRoomCode("", "TCG")

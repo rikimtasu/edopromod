@@ -70,14 +70,11 @@ const (
 	PlayerChangeNotReady uint8 = 0x0a
 	PlayerChangeLeave    uint8 = 0x0b
 
-	// EDOPro v41.0.2 core client version (client 41.0, core 11.0 -> 0x000b0029) & PRO_VERSION 0x1354
-	EDOProProVersion    uint16 = 0x1354
-	EDOProClientVersion uint32 = 41 | (0 << 8) | (11 << 16) | (0 << 24)
 	SrvProWireV1361     uint16 = 0x1361
 	SrvProClientVersion uint16 = 0x1362
 )
 
-// LobbyState mirrors vanilla EDOPro's Host/Join Waiting Room & Side Decking state.
+// LobbyState mirrors the YGOPro/SrvPro Host/Join Waiting Room & Side Decking state.
 type LobbyState struct {
 	InLobby        bool
 	IsHost         bool
@@ -85,7 +82,7 @@ type LobbyState struct {
 	IsMatch        bool
 	IsTag          bool
 	BestOf         int    // Best-of-N match length (1=Single, 3=Bo3, etc.)
-	DuelFlags      uint64 // EDOPro HostInfo duel flags (3-column, Rush, Speed, ExtraDeckRitual, etc.)
+	DuelFlags      uint64 // HostInfo duel flags
 	CatchingUp     bool   // true while server is fast-forwarding an in-progress duel via STOC_CATCHUP
 	MatchGame      int    // 1-based game number in Bo-3 match
 	MatchScore     [2]int // [0]=local wins, [1]=opponent wins
@@ -134,13 +131,13 @@ type queuedPacket struct {
 	probeRTT bool
 }
 
-// NetClient implements the YGOPro / EDOPro / SrvPro TCP duel protocol in pure Go.
+// NetClient implements the YGOPro / SrvPro TCP & WebSocket duel protocol in pure Go.
 type NetClient struct {
 	Root          string
 	Host          string
 	Port          int
 	WSURL         string // Optional ws:// or wss:// URL (auto-detected if Host starts with ws:// or wss://)
-	GameID        uint32 // EDOPro roomid when joining an existing room on an EDOPro server
+	GameID        uint32 // Optional numeric room ID when joining a room
 	Pass          string
 	IsSrvPro      bool
 	SrvProVersion uint16
@@ -402,34 +399,22 @@ func (c *NetClient) ConnectContext(ctx context.Context) error {
 	}
 
 	var secondFrame []byte
-	if c.CreateRoom != nil && !c.IsSrvPro {
-		payload := encodeCreateGamePayload(c.Name, c.Pass, *c.CreateRoom)
-		secondFrame, err = buildPacketFrame(CTOSCreateGame, payload)
-	} else {
-		// On SrvPro servers, room creation is encoded into the CTOS_JOIN_GAME password string (e.g. M,OO#pass).
-		joinPass := c.Pass
-		if c.CreateRoom != nil && c.IsSrvPro {
-			joinPass = encodeSrvProCreateRoomPass(c.Pass, *c.CreateRoom)
-		}
-		passBuf := encodeUTF16Fixed(joinPass, 20)
-		var join []byte
-		if c.IsSrvPro {
-			if c.SrvProVersion == 0 {
-				c.SrvProVersion = SrvProClientVersion
-			}
-			join = make([]byte, 48)
-			binary.LittleEndian.PutUint16(join[0:2], c.SrvProVersion)
-			binary.LittleEndian.PutUint32(join[4:8], c.GameID)
-			copy(join[8:48], passBuf)
-		} else {
-			join = make([]byte, 52)
-			binary.LittleEndian.PutUint16(join[0:2], EDOProProVersion)
-			binary.LittleEndian.PutUint32(join[4:8], c.GameID)
-			copy(join[8:48], passBuf)
-			binary.LittleEndian.PutUint32(join[48:52], EDOProClientVersion)
-		}
-		secondFrame, err = buildPacketFrame(CTOSJoinGame, join)
+	// On YGOPro/SrvPro servers, room creation is encoded into the CTOS_JOIN_GAME password string (e.g. M,OO#pass).
+	c.IsSrvPro = true
+	c.compatMode = true
+	joinPass := c.Pass
+	if c.CreateRoom != nil {
+		joinPass = encodeSrvProCreateRoomPass(c.Pass, *c.CreateRoom)
 	}
+	passBuf := encodeUTF16Fixed(joinPass, 20)
+	if c.SrvProVersion == 0 {
+		c.SrvProVersion = SrvProClientVersion
+	}
+	join := make([]byte, 48)
+	binary.LittleEndian.PutUint16(join[0:2], c.SrvProVersion)
+	binary.LittleEndian.PutUint32(join[4:8], c.GameID)
+	copy(join[8:48], passBuf)
+	secondFrame, err = buildPacketFrame(CTOSJoinGame, join)
 	if err != nil {
 		return failHandshake(err)
 	}
@@ -484,7 +469,7 @@ func encodeCreateGamePayload(playerName, fallbackPass string, preset data.RoomPr
 	const notesOffset = passOffset + 40
 	buf := make([]byte, notesOffset+200)
 
-	// CTOS_CreateGame begins with the 68-byte EDOPro HostInfo structure (gframe/network.h).
+	// CTOS_CreateGame begins with the 68-byte HostInfo structure.
 	binary.LittleEndian.PutUint32(buf[0:4], preset.BanlistHash)
 	buf[4] = data.AllowedCardsToRule(preset.AllowedCards)
 
@@ -1567,7 +1552,7 @@ func encodeUTF16Fixed(s string, codeUnits int) []byte {
 	return out
 }
 
-// formatErrorMsg decodes YGOPro/EDOPro STOC_ERROR_MSG payloads (deck errors, card IDs, version mismatches).
+// formatErrorMsg decodes YGOPro/SrvPro STOC_ERROR_MSG payloads (deck errors, card IDs, version mismatches).
 func (c *NetClient) formatErrorMsg(payload []byte) string {
 	msg, _, _ := c.parseErrorMsg(payload)
 	return msg

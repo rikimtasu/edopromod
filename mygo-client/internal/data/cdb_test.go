@@ -109,7 +109,7 @@ func TestJapaneseModeSearchWithEnglishText(t *testing.T) {
 		},
 	}
 
-	createTestCDB(t, filepath.Join(tmp, "expansions", "cards.cdb"), enRows)
+	createTestCDB(t, filepath.Join(tmp, "profiles", "ygopro", "cards.cdb"), enRows)
 	createTestCDB(t, filepath.Join(tmp, "config", "languages", "ja", "cards.cdb"), jaRows)
 
 	db, err := LoadCardDBWithLang(tmp, "Japanese (ja)")
@@ -227,7 +227,7 @@ func TestChineseModeAndListLanguages(t *testing.T) {
 		},
 	}
 
-	createTestCDB(t, filepath.Join(tmp, "expansions", "cards.cdb"), enRows)
+	createTestCDB(t, filepath.Join(tmp, "profiles", "ygopro", "cards.cdb"), enRows)
 	createTestCDB(t, filepath.Join(tmp, "config", "languages", "zh-CN", "cards.cdb"), zhRows)
 
 	langs := ListLanguages(tmp)

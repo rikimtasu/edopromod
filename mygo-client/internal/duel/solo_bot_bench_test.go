@@ -106,18 +106,23 @@ func TestComputeLatencySummaryAndSessionTelemetry(t *testing.T) {
 
 // SoloBenchDuelResult records one live Solo duel executed through EDOProMod's full BotBridge + battle-guard stack.
 type SoloBenchDuelResult struct {
-	DealSeed      uint64           `json:"deal_seed"`
-	Archetype     string           `json:"archetype"`
-	Mode          string           `json:"mode"`
-	Round         int              `json:"round"`
-	GoFirstMode   string           `json:"go_first_mode"`
-	Winner        int              `json:"winner"` // 0=Player seat, 1=Bot seat, -1=Incomplete
-	BotWon        bool             `json:"bot_won"`
-	Turns         int              `json:"turns"`
-	FinalLP       [2]int           `json:"final_lp"`
-	WallSeconds   float64          `json:"wall_seconds"`
-	Telemetry     SoloBotTelemetry `json:"telemetry"`
-	RecordedRetry int              `json:"recorded_retries"`
+	DealSeed      uint64            `json:"deal_seed"`
+	Archetype     string            `json:"archetype"`
+	Candidate     string            `json:"candidate,omitempty"`
+	Opponent      string            `json:"opponent,omitempty"`
+	Mode          string            `json:"mode"`
+	Round         int               `json:"round"`
+	GoFirstMode   string            `json:"go_first_mode"`
+	Winner        int               `json:"winner"` // 0=candidate, 1=opponent, 2=draw, -1=incomplete
+	OpponentTypes benchMonsterTypes `json:"opponent_special_summoning_card_types"`
+	OpponentDeck  string            `json:"opponent_deck"`
+	CandidateWon  bool              `json:"candidate_won"`
+	BotWon        bool              `json:"bot_won"`
+	Turns         int               `json:"turns"`
+	FinalLP       [2]int            `json:"final_lp"`
+	WallSeconds   float64           `json:"wall_seconds"`
+	Telemetry     SoloBotTelemetry  `json:"telemetry"`
+	RecordedRetry int               `json:"recorded_retries"`
 }
 
 // SoloBenchArchetypeSummary aggregates paired going-first / going-second outcomes per deck.
@@ -132,28 +137,94 @@ type SoloBenchArchetypeSummary struct {
 	WinCI95Pct [2]float64 `json:"win_ci95_pct"`
 }
 
+// SoloBenchOpponentSummary aggregates the candidate's paired results against
+// one opponent deck. First/second are relative to the candidate seat.
+type SoloBenchOpponentSummary struct {
+	Draws      int        `json:"draws"`
+	Incomplete int        `json:"incomplete"`
+	Opponent   string     `json:"opponent"`
+	Wins       int        `json:"wins"`
+	Games      int        `json:"games"`
+	FirstWins  int        `json:"first_wins"`
+	FirstGames int        `json:"first_games"`
+	SecWins    int        `json:"second_wins"`
+	SecGames   int        `json:"second_games"`
+	WinCI95Pct [2]float64 `json:"win_ci95_pct"`
+}
+
 // SoloBenchReport captures a full live 400ms Solo benchmark run for A/B comparison across EDOPBot releases.
 type SoloBenchReport struct {
-	Timestamp     string                      `json:"timestamp"`
-	BotVersion    string                      `json:"bot_version"`
-	Core          CoreKind                    `json:"core"`
-	ThinkMs       int                         `json:"think_ms"`
-	Mode          string                      `json:"mode"`
-	TotalDuels    int                         `json:"total_duels"`
-	Completed     int                         `json:"completed"`
-	BotWins       int                         `json:"bot_wins"`
-	WinRatePct    float64                     `json:"win_rate_pct"`
-	WinCI95Pct    [2]float64                  `json:"win_ci95_pct"`
-	BotFirstWins  int                         `json:"bot_first_wins"`
-	BotFirstGames int                         `json:"bot_first_games"`
-	BotSecWins    int                         `json:"bot_second_wins"`
-	BotSecGames   int                         `json:"bot_second_games"`
-	TotalRetries  int                         `json:"total_retries"`
-	TotalTimeouts int                         `json:"total_timeouts"`
-	TotalOverride int                         `json:"total_battle_overrides"`
-	AllLatency    BotLatencySummary           `json:"all_latency"`
-	ByArchetype   []SoloBenchArchetypeSummary `json:"by_archetype,omitempty"`
-	Duels         []SoloBenchDuelResult       `json:"duels"`
+	Timestamp           string                      `json:"timestamp"`
+	BotVersion          string                      `json:"bot_version"`
+	Core                CoreKind                    `json:"core"`
+	ThinkMs             int                         `json:"think_ms"`
+	Mode                string                      `json:"mode"`
+	TotalDuels          int                         `json:"total_duels"`
+	Completed           int                         `json:"completed"`
+	BotWins             int                         `json:"bot_wins"`
+	WinRatePct          float64                     `json:"win_rate_pct"`
+	WinCI95Pct          [2]float64                  `json:"win_ci95_pct"`
+	BotFirstWins        int                         `json:"bot_first_wins"`
+	BotFirstGames       int                         `json:"bot_first_games"`
+	BotSecWins          int                         `json:"bot_second_wins"`
+	BotSecGames         int                         `json:"bot_second_games"`
+	CandidateWins       int                         `json:"candidate_wins"`
+	CandidateWinRate    float64                     `json:"candidate_win_rate_pct"`
+	CandidateWinCI95    [2]float64                  `json:"candidate_win_ci95_pct"`
+	CandidateFirstWins  int                         `json:"candidate_first_wins"`
+	CandidateFirstGames int                         `json:"candidate_first_games"`
+	CandidateSecWins    int                         `json:"candidate_second_wins"`
+	CandidateSecGames   int                         `json:"candidate_second_games"`
+	TotalRetries        int                         `json:"total_retries"`
+	TotalTimeouts       int                         `json:"total_timeouts"`
+	TotalOverride       int                         `json:"total_battle_overrides"`
+	AllLatency          BotLatencySummary           `json:"all_latency"`
+	ByArchetype         []SoloBenchArchetypeSummary `json:"by_archetype,omitempty"`
+	ByOpponent          []SoloBenchOpponentSummary  `json:"by_opponent,omitempty"`
+	Duels               []SoloBenchDuelResult       `json:"duels"`
+}
+
+type soloBenchMatchup struct {
+	CandidateLabel string
+	CandidateDeck  *data.Deck
+	OpponentLabel  string
+	OpponentDeck   *data.Deck
+}
+
+// MSG_SPSUMMONING describes a card, not the summoning procedure. A revived
+// Synchro still counts here; a hybrid card can contribute to two columns.
+type benchMonsterTypes struct {
+	Synchro  int `json:"synchro"`
+	Xyz      int `json:"xyz"`
+	Pendulum int `json:"pendulum"`
+	Link     int `json:"link"`
+}
+
+func benchOpponentTypes(db *data.CardDB, packets []RawPacket, local int, compat bool) (counts benchMonsterTypes) {
+	for _, pkt := range packets {
+		if pkt.Type != MsgSpSummoning {
+			continue
+		}
+		r := byteReader{b: pkt.Data}
+		card := db.Cards[r.u32()]
+		loc := r.readLoc(compat)
+		if card == nil || int(loc.con) != 1-local || loc.pos&PosFaceDown != 0 {
+			continue
+		}
+		if card.Type&data.TypeSynchro != 0 {
+			counts.Synchro++
+		}
+		if card.IsXyz() {
+			counts.Xyz++
+		}
+		if card.IsPendulum() {
+			counts.Pendulum++
+		}
+		if card.IsLink() {
+			counts.Link++
+		}
+	}
+	return counts
 }
 
 // WilsonInterval95 returns the 95% Wilson score confidence interval (in percent),
@@ -200,7 +271,7 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 	if _, err := LoadYGOProCore(root); err != nil {
 		t.Fatal(err)
 	}
-	db, err := data.LoadCardDB(root)
+	db, err := data.LoadCardDBWithProfile(root, "en", data.DBProfileYGOPro)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,6 +315,13 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		}
 	}
 	outPath := strings.TrimSpace(os.Getenv("EDOPROMOD_BENCH_OUT"))
+	opponentSpecs, err := ParseSoloBenchOpponentSpecs(os.Getenv("EDOPROMOD_BENCH_OPPONENT_DECKS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opponentSpecs) > 0 && deckPath == "" {
+		t.Fatal("EDOPROMOD_BENCH_DECK is required when EDOPROMOD_BENCH_OPPONENT_DECKS is set")
+	}
 
 	botMeta, _, _ := data.LoadInstalledBotVersion(root)
 	botVer := botMeta.Version
@@ -261,44 +339,82 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 	var allLatencies []float64
 
 	runner := deckopt.NewRunner(root)
-	for _, arch := range archetypes {
-		// Resolve one decklist per archetype up front so paired going-first / going-second seats
-		// play a true mirror on the exact same list.
-		var mirrorDeck *data.Deck
-		if deckPath != "" {
-			mirrorDeck, err = data.LoadDeck(deckPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-		} else if strings.EqualFold(arch, "Blue-Eyes") {
-			if d, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "Blue Eye.ydk")); err == nil && d != nil && len(d.Main) >= 40 {
-				mirrorDeck = d
-			}
+	var matchups []soloBenchMatchup
+	if len(opponentSpecs) > 0 {
+		candidateDeck, loadErr := data.LoadDeck(deckPath)
+		if loadErr != nil {
+			t.Fatal(loadErr)
 		}
-		if mirrorDeck == nil && runner != nil && runner.Available() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			res := runner.Run(ctx, deckopt.Request{
-				EDOPro:   false,
-				Action:   deckopt.ActionAutoBuild,
-				Query:    arch,
-				Format:   "ocg",
-				MainSize: 40,
-				SideSize: 0,
-				SimHands: 8,
+		candidateLabel := candidateDeck.Name
+		if len(candidateDeck.Main) < 40 || len(candidateDeck.Main) > 60 {
+			t.Fatalf("candidate %s must have 40–60 main deck cards", candidateLabel)
+		}
+		for _, spec := range opponentSpecs {
+			opponentDeck, loadErr := data.LoadDeck(spec.Path)
+			if loadErr != nil {
+				t.Fatalf("load opponent %s: %v", spec.Label, loadErr)
+			}
+			if len(opponentDeck.Main) < 40 || len(opponentDeck.Main) > 60 {
+				t.Fatalf("opponent %s must have 40–60 main deck cards", spec.Label)
+			}
+			matchups = append(matchups, soloBenchMatchup{
+				CandidateLabel: candidateLabel,
+				CandidateDeck:  candidateDeck,
+				OpponentLabel:  spec.Label,
+				OpponentDeck:   opponentDeck,
 			})
-			cancel()
-			if res.Success && res.OutputDeck != nil && len(res.OutputDeck.Main) >= 40 {
-				mirrorDeck = res.OutputDeck
+		}
+	} else {
+		for _, arch := range archetypes {
+			// Resolve one decklist per archetype up front so paired going-first / going-second seats
+			// play a true mirror on the exact same list.
+			var mirrorDeck *data.Deck
+			if deckPath != "" {
+				mirrorDeck, err = data.LoadDeck(deckPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if strings.EqualFold(arch, "Blue-Eyes") {
+				if d, err := data.LoadDeck(filepath.Join(data.DeckDir(root), "Blue Eye.ydk")); err == nil && d != nil && len(d.Main) >= 40 {
+					mirrorDeck = d
+				}
 			}
+			if mirrorDeck == nil && runner != nil && runner.Available() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				res := runner.Run(ctx, deckopt.Request{
+					Action:   deckopt.ActionAutoBuild,
+					Query:    arch,
+					Format:   "ocg",
+					MainSize: 40,
+					SideSize: 0,
+					SimHands: 8,
+				})
+				cancel()
+				if res.Success && res.OutputDeck != nil && len(res.OutputDeck.Main) >= 40 {
+					mirrorDeck = res.OutputDeck
+				}
+			}
+			if mirrorDeck == nil {
+				t.Fatalf("could not load or auto-build mirror deck for %s", arch)
+			}
+			matchups = append(matchups, soloBenchMatchup{
+				CandidateLabel: arch,
+				CandidateDeck:  mirrorDeck,
+				OpponentLabel:  arch,
+				OpponentDeck:   mirrorDeck,
+			})
 		}
-		if mirrorDeck == nil {
-			t.Fatalf("could not load or auto-build mirror deck for %s", arch)
-		}
+	}
 
+	for _, matchup := range matchups {
 		for r := 1; r <= rounds; r++ {
 			dealSeed := seed + uint64(r-1)
 			for _, goFirst := range []string{"first", "second"} {
-				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(arch, " ", "_"), r, goFirst)
+				label := matchup.CandidateLabel
+				if len(opponentSpecs) > 0 {
+					label += "_vs_" + matchup.OpponentLabel
+				}
+				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(label, " ", "_"), r, goFirst)
 				t.Run(name, func(t *testing.T) {
 					traceDir := ""
 					if traceRoot != "" {
@@ -308,8 +424,8 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					opts := SoloOptions{
 						Title:           "Solo400Bench · " + name,
 						PlayerName:      "BenchmarkP1",
-						PlayerDeck:      benchDeal(mirrorDeck, dealSeed, 0),
-						BotDeck:         benchDeal(mirrorDeck, dealSeed, 1),
+						PlayerDeck:      benchDeal(matchup.CandidateDeck, dealSeed, 0),
+						BotDeck:         benchDeal(matchup.OpponentDeck, dealSeed, 1),
 						NoShuffle:       true,
 						Core:            CoreYGOPro,
 						BotEngine:       "edopbot",
@@ -330,7 +446,9 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					}
 					defer sess.Close()
 
-					// If EDOPBot built an archetype deck on this run, mirror it on subsequent rounds via cache.
+					if opts.CPUvsCPU && sess.playerBotBridge == nil {
+						t.Fatal("candidate EDOPBot failed to start")
+					}
 					timeout := 150 * time.Second
 					if thinkMs > 400 {
 						timeout = 240 * time.Second
@@ -369,6 +487,7 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					winner := sess.State.Winner
 					turns := sess.State.Turn
 					lp := sess.State.LP
+					types := benchOpponentTypes(db, sess.Recorded, sess.State.LocalPlayer, sess.State.CompatMode)
 					recRetries := 0
 					for _, pkt := range sess.Recorded {
 						if pkt.Type == MsgRetry {
@@ -378,39 +497,26 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					allLatencies = append(allLatencies, sess.botLatenciesMs...)
 					sess.mu.Unlock()
 
-					botWon := winner == 1
 					res := SoloBenchDuelResult{
+						OpponentTypes: types,
+						OpponentDeck:  matchup.OpponentDeck.Name,
 						DealSeed:      dealSeed,
-						Archetype:     arch,
+						Archetype:     matchup.OpponentLabel,
+						Candidate:     matchup.CandidateLabel,
+						Opponent:      matchup.OpponentLabel,
 						Mode:          mode,
 						Round:         r,
 						GoFirstMode:   goFirst,
 						Winner:        winner,
-						BotWon:        botWon,
 						Turns:         turns,
 						FinalLP:       lp,
 						WallSeconds:   math.Round(wall*100) / 100,
 						Telemetry:     tel,
 						RecordedRetry: recRetries,
 					}
-					report.Duels = append(report.Duels, res)
-					report.TotalDuels++
-					if winner >= 0 {
-						report.Completed++
-					}
-					if botWon {
-						report.BotWins++
-					}
-					if goFirst == "second" {
-						report.BotFirstGames++
-						if botWon {
-							report.BotFirstWins++
-						}
-					} else {
-						report.BotSecGames++
-						if botWon {
-							report.BotSecWins++
-						}
+					report.record(res)
+					if winner < 0 {
+						t.Error("duel did not finish before the time or step limit")
 					}
 					report.TotalRetries += recRetries
 					report.TotalTimeouts += tel.SidecarTimeouts
@@ -439,6 +545,48 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 	}
 
 	report.AllLatency = ComputeLatencySummary(allLatencies)
+	report.summarize()
+	report.logSummary(t)
+	if outPath != "" {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("Wrote benchmark report to %s", outPath)
+	}
+}
+
+func (report *SoloBenchReport) record(d SoloBenchDuelResult) {
+	d.CandidateWon = d.Winner == 0
+	d.BotWon = d.Winner == 1
+	report.Duels = append(report.Duels, d)
+	report.TotalDuels++
+	if d.Winner >= 0 {
+		report.Completed++
+	}
+	if d.BotWon {
+		report.BotWins++
+	}
+	if d.GoFirstMode == "second" {
+		report.BotFirstGames++
+		if d.BotWon {
+			report.BotFirstWins++
+		}
+	} else {
+		report.BotSecGames++
+		if d.BotWon {
+			report.BotSecWins++
+		}
+	}
+}
+
+func (report *SoloBenchReport) summarize() {
 	if report.TotalDuels > 0 {
 		report.WinRatePct = math.Round(1000*float64(report.BotWins)/float64(report.TotalDuels)) / 10
 		lo, hi := WilsonInterval95(report.BotWins, report.TotalDuels)
@@ -475,6 +623,61 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		s.WinCI95Pct = [2]float64{lo, hi}
 		report.ByArchetype = append(report.ByArchetype, *s)
 	}
+	opponentMap := map[string]*SoloBenchOpponentSummary{}
+	var opponentOrder []string
+	for _, d := range report.Duels {
+		name := d.Opponent
+		if name == "" {
+			name = d.Archetype
+		}
+		s, ok := opponentMap[name]
+		if !ok {
+			s = &SoloBenchOpponentSummary{Opponent: name}
+			opponentMap[name] = s
+			opponentOrder = append(opponentOrder, name)
+		}
+		if d.Winner < 0 {
+			s.Incomplete++
+			continue
+		}
+		if d.Winner == 2 {
+			s.Draws++
+		}
+		s.Games++
+		if d.CandidateWon {
+			s.Wins++
+		}
+		if d.GoFirstMode == "first" {
+			s.FirstGames++
+			if d.CandidateWon {
+				s.FirstWins++
+			}
+		} else {
+			s.SecGames++
+			if d.CandidateWon {
+				s.SecWins++
+			}
+		}
+	}
+	for _, name := range opponentOrder {
+		s := opponentMap[name]
+		report.CandidateWins += s.Wins
+		report.CandidateFirstGames += s.FirstGames
+		report.CandidateFirstWins += s.FirstWins
+		report.CandidateSecGames += s.SecGames
+		report.CandidateSecWins += s.SecWins
+		lo, hi := WilsonInterval95(s.Wins, s.Games)
+		s.WinCI95Pct = [2]float64{lo, hi}
+		report.ByOpponent = append(report.ByOpponent, *s)
+	}
+	if report.Completed > 0 {
+		report.CandidateWinRate = math.Round(1000*float64(report.CandidateWins)/float64(report.Completed)) / 10
+		lo, hi := WilsonInterval95(report.CandidateWins, report.Completed)
+		report.CandidateWinCI95 = [2]float64{lo, hi}
+	}
+}
+
+func (report *SoloBenchReport) logSummary(t *testing.T) {
 	t.Logf("SUMMARY (%s @ %dms, %s): completed=%d/%d botWins=%d/%d (%.1f%%, 95%% Wilson CI [%.1f%%, %.1f%%]; bot1st=%d/%d bot2nd=%d/%d) latency[p50=%.1fms p95=%.1fms max=%.1fms mean=%.1fms] retries=%d timeouts=%d battleOverrides=%d",
 		report.BotVersion, report.ThinkMs, report.Mode,
 		report.Completed, report.TotalDuels, report.BotWins, report.TotalDuels,
@@ -482,15 +685,13 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		report.BotFirstWins, report.BotFirstGames, report.BotSecWins, report.BotSecGames,
 		report.AllLatency.P50Ms, report.AllLatency.P95Ms, report.AllLatency.MaxMs, report.AllLatency.MeanMs,
 		report.TotalRetries, report.TotalTimeouts, report.TotalOverride)
-
-	if outPath != "" {
-		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
-		if raw, err := json.MarshalIndent(report, "", "  "); err == nil {
-			if wErr := os.WriteFile(outPath, append(raw, '\n'), 0o644); wErr != nil {
-				t.Errorf("failed writing benchmark report %s: %v", outPath, wErr)
-			} else {
-				t.Logf("Wrote benchmark report to %s", outPath)
-			}
+	if len(report.ByOpponent) > 0 {
+		t.Logf("CANDIDATE SUMMARY (%s): wins=%d/%d (%.1f%%, 95%% Wilson CI [%.1f%%, %.1f%%]; first=%d/%d second=%d/%d)",
+			report.Mode, report.CandidateWins, report.Completed,
+			report.CandidateWinRate, report.CandidateWinCI95[0], report.CandidateWinCI95[1],
+			report.CandidateFirstWins, report.CandidateFirstGames, report.CandidateSecWins, report.CandidateSecGames)
+		for _, s := range report.ByOpponent {
+			t.Logf("  vs %s: %d/%d (first=%d/%d second=%d/%d)", s.Opponent, s.Wins, s.Games, s.FirstWins, s.FirstGames, s.SecWins, s.SecGames)
 		}
 	}
 }

@@ -972,7 +972,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 				})
 			})
 
-			// Collapsible Vanilla EDOPro Advanced Filter Drawer (Attribute, Race, Subtype, Limit, Lv/Scale, ATK/DEF)
+			// Collapsible Advanced Filter Drawer (Attribute, Race, Subtype, Limit, Lv/Scale, ATK/DEF)
 			ui.Dynamic(func() {
 				if !a.FiltersOpen.Get() {
 					return
@@ -1012,7 +1012,7 @@ func (a *App) renderCardPool(fullWidth bool) {
 						})
 					})
 
-					// Vanilla EDOPro Link Marker 3x3 Grid & Effect Category Selector
+					// Link Marker 3x3 Grid & Effect Category Selector
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
 						ui.Dynamic(func() {
 							lm := a.SearchLinkMask.Get()
@@ -1883,7 +1883,7 @@ func (a *App) renderDeckAIModal() {
 				q := a.effectiveDeckAIQuery()
 				terms := data.ParseArchetypeComboTerms(q)
 				pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
-				if q != "" && (pure || a.DeckAIFormat.Get() == "tcg" || a.DeckAIFormat.Get() == "ocg" || len(terms) >= 3) {
+				if q != "" && (pure || a.DeckAIFormat.Get() == "tcg" || a.DeckAIFormat.Get() == "ocg" || a.DeckAIFormat.Get() == "md" || len(terms) >= 3) {
 					a.runOfflineNativeAutoBuildWithPure(pure)
 					return
 				}
@@ -2219,6 +2219,8 @@ func (a *App) runOfflineNativeAutoBuildWithPure(pure bool) {
 		out, rep = data.AutoBuildArchetypeNativeWithTCGMeta(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, false)
 	} else if !pure && a.DeckAIFormat.Get() == "ocg" {
 		out, rep = data.AutoBuildArchetypeNativeWithOCGMeta(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, false)
+	} else if !pure && a.DeckAIFormat.Get() == "md" {
+		out, rep = data.AutoBuildArchetypeNativeWithMDMeta(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, false)
 	} else {
 		out, rep = data.AutoBuildArchetypeNative(q, a.GetDB(), a.activeDeckBanlist(), mainSz, sideSz, pure)
 	}

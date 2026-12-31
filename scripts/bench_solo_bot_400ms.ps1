@@ -4,6 +4,8 @@ param(
     [ValidateSet("vs_builtin", "cpu_vs_cpu")]
     [string]$Mode = "vs_builtin",
     [string]$Archetypes = "Blue-Eyes,Sky Striker,Maliss,Labrynth",
+    [string]$CandidateDeck = "",
+    [string]$OpponentDecks = "",
     [switch]$SaveTraces,
     [string]$OutDir = ""
 )
@@ -17,6 +19,7 @@ if (-not $OutDir) {
     $OutDir = Join-Path $RepoRoot "research\benchmarks\solo-${ThinkMs}ms-$stamp"
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $ReportPath = Join-Path $OutDir "report.json"
 
 $env:EDOPROMOD_BENCH_SOLO_400MS = "1"
@@ -25,13 +28,33 @@ $env:EDOPROMOD_BENCH_ROUNDS = "$Rounds"
 $env:EDOPROMOD_BENCH_MODE = $Mode
 $env:EDOPROMOD_BENCH_ARCHETYPES = $Archetypes
 $env:EDOPROMOD_BENCH_OUT = $ReportPath
+if ($CandidateDeck) {
+    $env:EDOPROMOD_BENCH_DECK = (Resolve-Path -LiteralPath $CandidateDeck).Path
+} else {
+    Remove-Item Env:EDOPROMOD_BENCH_DECK -ErrorAction SilentlyContinue
+}
+if ($OpponentDecks) {
+    if (-not $CandidateDeck) { throw 'OpponentDecks requires CandidateDeck' }
+    $entries = foreach ($entry in $OpponentDecks.Split([IO.Path]::PathSeparator)) {
+        $parts = $entry -split '=', 2
+        $path = (Resolve-Path -LiteralPath $parts[-1].Trim()).Path
+        if ($parts.Count -eq 2) { "$($parts[0])=$path" } else { $path }
+    }
+    $env:EDOPROMOD_BENCH_OPPONENT_DECKS = $entries -join [IO.Path]::PathSeparator
+} else {
+    Remove-Item Env:EDOPROMOD_BENCH_OPPONENT_DECKS -ErrorAction SilentlyContinue
+}
 if ($SaveTraces) {
     $env:EDOPROMOD_BENCH_TRACE_DIR = Join-Path $OutDir "traces"
 } else {
     Remove-Item Env:EDOPROMOD_BENCH_TRACE_DIR -ErrorAction SilentlyContinue
 }
 
-Write-Host "Running live EDOProMod Solo benchmark (${ThinkMs}ms, mode=$Mode, rounds=$Rounds, archetypes=$Archetypes)..."
+if ($OpponentDecks) {
+    Write-Host "Running live EDOProMod opponent-pool benchmark (${ThinkMs}ms, mode=$Mode, rounds=$Rounds, candidate=$CandidateDeck, opponents=$OpponentDecks)..."
+} else {
+    Write-Host "Running live EDOProMod Solo benchmark (${ThinkMs}ms, mode=$Mode, rounds=$Rounds, archetypes=$Archetypes)..."
+}
 Push-Location $ClientDir
 try {
     & go test -v -timeout 20m ./internal/duel -run TestSoloBot400msBenchmark -count=1
@@ -52,6 +75,9 @@ if (Test-Path $ReportPath) {
         $r.all_latency.p50_ms, $r.all_latency.p95_ms, $r.all_latency.max_ms, $r.all_latency.mean_ms, $r.all_latency.count)
     Write-Host ("Health: retries={0}  timeouts={1}  battle_guard_overrides={2}" -f `
         $r.total_retries, $r.total_timeouts, $r.total_battle_overrides)
+    foreach ($row in $r.by_opponent) {
+        Write-Host ("Candidate vs {0}: {1}/{2} wins, {3} draws, {4} incomplete" -f $row.opponent, $row.wins, $row.games, $row.draws, $row.incomplete)
+    }
     Write-Host ("Report saved: {0}" -f $ReportPath)
 }
 

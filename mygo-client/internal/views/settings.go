@@ -640,6 +640,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 								ui.Switch(a.SetField3D, "")
 							})
 							formRow(a.T("duel.show_field_icons"), a.renderFieldIconsSwitch)
+							a.renderFieldAppearance(formRow)
 							formRow(a.T("settings.field_spell_backdrop"), func() {
 								ui.Switch(a.SetFieldSpellBackdrop, "")
 							})
@@ -875,7 +876,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 											id  string
 											lbl string
 										}{
-											{"yrpX", ".yrpX (EDOPro)"},
+											{"yrpX", ".yrpX (Stream)"},
 											{"yrp3d", ".yrp3d (Neos / MDPro3)"},
 										} {
 											o := opt
@@ -898,7 +899,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 							ui.Text(a.Root).Style(s.FontSize(theme.TypeXS), s.TextColor(theme.InkSecondary), s.SingleLine(true))
 						})
 
-						// Section 2B: EDOPro Client Quick Settings
+						// Section 2B: Client Quick Settings
 						ui.Column().Style(
 							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
 							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
@@ -958,7 +959,7 @@ func (a *App) renderSettingsContents(anchors *[settingsSectionCount]ui.Element) 
 					})
 
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp4)).Children(func() {
-						// Section 2C: EDOPro Duel Quick Settings
+						// Section 2C: Duel Quick Settings
 						duelOptions := ui.Column().Style(
 							s.Width(s.Fill), s.Background(theme.WorkspaceGlass), s.BorderWidth(1),
 							s.BorderColor(theme.NeosRim), s.Radius(12), s.Padding(cardPad), s.Gap(theme.Sp3), s.Shadow(theme.SoftCardShadow),
@@ -1748,6 +1749,9 @@ func (a *App) saveSettings() {
 	}
 	a.Config.Field3D = a.SetField3D.Get()
 	a.Config.DuelLayout = a.SetDuelLayout.Get()
+	a.Config.PlaymatTint = a.SetPlaymatTint.Get()
+	a.Config.FieldDimming = a.SetFieldDimming.Get()
+	a.Config.ZoneOutline = a.SetZoneOutline.Get()
 	a.Config.FanHands = a.SetFanHands.Get()
 	a.Config.ShowFieldIcons = a.showFieldIcons()
 	a.Config.FieldSpellBackdrop = a.SetFieldSpellBackdrop.Get()
@@ -1762,7 +1766,7 @@ func (a *App) saveSettings() {
 	a.Config.CustomPlaymatP2 = a.SetCustomPlaymatP2.Get()
 	a.Config.ActiveAssetPack = a.SetActiveAssetPack.Get()
 	a.Config.PlayerAvatar = a.SetPlayerAvatar.Get()
-	// EDOPro Client Quick Settings
+	// Client Quick Settings
 	a.Config.ShowScopeLabels = a.SetShowScopeLabels.Get()
 	a.Config.HideArchetypes = a.SetHideArchetypes.Get()
 	a.Config.FilterBotsByMR = a.SetFilterBotsByMR.Get()
@@ -1779,7 +1783,7 @@ func (a *App) saveSettings() {
 	a.Config.IgnoreDeckLimits = a.SetIgnoreDeckLimits.Get()
 	a.Config.NoCheckUpdates = a.SetNoCheckUpdates.Get()
 	a.Config.ConfirmClearDeck = a.SetConfirmClearDeck.Get()
-	// EDOPro Duel Quick Settings
+	// Duel Quick Settings
 	a.Config.MuteOpponents = a.SetMuteOpponents.Get()
 	a.Config.MuteSpectators = a.SetMuteSpectators.Get()
 	a.Config.QuickAnimations = a.SetQuickAnimations.Get()

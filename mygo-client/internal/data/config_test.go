@@ -7,6 +7,34 @@ import (
 	"testing"
 )
 
+func TestRetiredDuelLayoutFallsBackToArena(t *testing.T) {
+	root := t.TempDir()
+	cfg := LoadSystemConfig(root)
+	cfg.DuelLayout = "nexus"
+	cfg.Field3D = false
+	cfg.FanHands = true
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadSystemConfig(root)
+	if loaded.DuelLayout != LayoutArena || loaded.Field3D || !loaded.FanHands {
+		t.Fatalf("got layout=%q 3D=%v fan=%v, want Arena with 2D and fanned hands", loaded.DuelLayout, loaded.Field3D, loaded.FanHands)
+	}
+}
+
+func TestInvalidFieldAppearanceUsesDefaults(t *testing.T) {
+	root := t.TempDir()
+	cfg := LoadSystemConfig(root)
+	cfg.PlaymatTint, cfg.FieldDimming, cfg.ZoneOutline = "unknown", 100, "invalid"
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadSystemConfig(root)
+	if loaded.PlaymatTint != MatTintOff || loaded.FieldDimming != 0 || loaded.ZoneOutline != OutlineDefault {
+		t.Fatalf("unexpected appearance: tint=%q dim=%d outlines=%q", loaded.PlaymatTint, loaded.FieldDimming, loaded.ZoneOutline)
+	}
+}
+
 func TestHandPreferencePreservesLegacySkin(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "config", "system.conf")

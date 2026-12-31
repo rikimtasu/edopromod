@@ -889,7 +889,7 @@ func locationDisplayName(loc uint32) string {
 	}
 }
 
-// formatPromptDesc replaces EDOPro strings.conf C-style %ls / %s / %d placeholders with readable card & zone names.
+// formatPromptDesc replaces strings.conf C-style %ls / %s / %d placeholders with readable card & zone names.
 func formatPromptDesc(tmpl, cardName, locName string) string {
 	out := strings.TrimSpace(tmpl)
 	if out == "" {
@@ -1426,7 +1426,7 @@ func (r *byteReader) rem() int { return len(r.b) - r.off }
 
 // probeIdleCmdTail validates whether the remainder of a non-compat MSG_SELECT_IDLECMD
 // starting at the reposition entries matches either 7-byte (u8 seq, v11 ocgcore) or
-// 10-byte (u32 seq, widened EDOPro) reposition layout with exact frame end and 0/1 flags.
+// 10-byte (u32 seq, widened) reposition layout with exact frame end and 0/1 flags.
 func probeIdleCmdTail(rest []byte, reposCnt int, reposWideSeq bool) bool {
 	entrySize := 7
 	if reposWideSeq {
@@ -3030,7 +3030,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		// 2: Reposition
 		cnt = r.count(compat)
 		// v11 ocgcore writes a 7-byte reposition entry (u8 seq), while some widened
-		// EDOPro streams use a 10-byte entry (u32 seq). Probe the remaining IdleCmd
+		// Extended streams use a 10-byte entry (u32 seq). Probe the remaining IdleCmd
 		// frame length so both wire layouts align cleanly.
 		reposWideSeq := !compat
 		if !compat && cnt > 0 && r.off <= len(r.b) {

@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-// Link marker bitmask constants matching YGOPro/EDOPro (stored in Card.DEF for Link Monsters).
+// Link marker bitmask constants matching YGOPro (stored in Card.DEF for Link Monsters).
 const (
 	LinkBL uint32 = 0x001 // Bottom-Left
 	LinkB  uint32 = 0x002 // Bottom

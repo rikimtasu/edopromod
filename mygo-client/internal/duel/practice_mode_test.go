@@ -1,7 +1,6 @@
 package duel
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -68,8 +67,8 @@ func TestPrepareDeckWithStartingHand(t *testing.T) {
 
 func TestHandTestCustomStartingHandsBothPlayers(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skipf("ocgcore64.dll not available in test environment: %v", err)
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil {
@@ -125,8 +124,8 @@ func TestHandTestCustomStartingHandsBothPlayers(t *testing.T) {
 
 func TestPeekAndTakeOverOpponentLive(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skipf("ocgcore64.dll not available in test environment: %v", err)
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	db, err := data.LoadCardDB(root)
 	if err != nil {

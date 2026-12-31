@@ -16,13 +16,13 @@ func TestYDKEReleasedPasscodesWithPrereleaseScripts(t *testing.T) {
 	// YGOPRODeck 751496, reduced to its two unknown cards and a side copy.
 	const uri = "ydke://6l5oBQ==!y2VzBQ==!6l5oBQ==!"
 	root := t.TempDir()
-	delta := filepath.Join(root, "repositories", "delta-bagooska")
+	ygoDir := filepath.Join(root, "profiles", "ygopro")
 	type row = struct {
 		id, typ    uint32
 		atk, def   int32
 		name, desc string
 	}
-	pre := filepath.Join(delta, "prerelease-others.cdb")
+	pre := filepath.Join(ygoDir, "prerelease-others.cdb")
 	createTestCDB(t, pre, []row{
 		{id: 100462004, typ: TypeMonster, name: "Magistus Witchcrafter Aruru"},
 		{id: 100462001, typ: TypeMonster | TypeLink, name: "Trinitas Magistus"},
@@ -39,7 +39,7 @@ func TestYDKEReleasedPasscodesWithPrereleaseScripts(t *testing.T) {
 		{id: 90726122, name: "結晶の魔女神アルル"},
 		{id: 91448779, name: "大いなる三賢者"},
 	})
-	scripts := filepath.Join(delta, "script", "pre-release")
+	scripts := filepath.Join(ygoDir, "script", "pre-release")
 	if err := os.MkdirAll(scripts, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -101,9 +101,9 @@ func TestYDKEReleasedPasscodesWithPrereleaseScripts(t *testing.T) {
 		t.Fatalf("ambiguous or unknown passcode replaced: %+v, %v", got, err)
 	}
 
-	// After an update, resolve saved temporary IDs through Project Ignis's
-	// mapping while leaving native passcodes and still-installed IDs intact.
-	if err := os.WriteFile(filepath.Join(delta, "mappings.json"), []byte(`{"mappings":[[100462004,90726122],[100462001,91448779]]}`), 0644); err != nil {
+	// After an update, resolve saved temporary IDs through mappings.json
+	// while leaving native passcodes and still-installed IDs intact.
+	if err := os.WriteFile(filepath.Join(ygoDir, "mappings.json"), []byte(`{"mappings":[[100462004,90726122],[100462001,91448779]]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	delete(db.Cards, 100462004)

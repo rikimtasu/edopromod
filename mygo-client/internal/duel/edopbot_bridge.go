@@ -42,7 +42,7 @@ type EdopbotPaths struct {
 	ChokePointsPath string
 }
 
-// ResolveEdopbotPaths locates edopbot.exe and live EDOPro assets under root.
+// ResolveEdopbotPaths locates edopbot.exe and live Fluorohydride/YGOPro assets under root.
 func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 	p := EdopbotPaths{
 		BotExe:     data.FindSidecarBinary(root, "edopbot"),
@@ -83,9 +83,9 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 	p.ComboBookPath = findSidecarData("combo_book.json")
 	p.ChokePointsPath = findSidecarData("chokepoints.json")
 	for _, cand := range []string{
-		filepath.Join(root, "expansions", "cards.cdb"),
+		filepath.Join(root, "profiles", "ygopro", "cards.cdb"),
+		filepath.Join(root, "config", "languages", "ja", "locales", "en-US", "cards.cdb"),
 		filepath.Join(root, "cards.cdb"),
-		filepath.Join(root, "repositories", "delta-bagooska", "cards.cdb"),
 	} {
 		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 			p.CDBPath = cand
@@ -93,8 +93,8 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 		}
 	}
 	for _, cand := range []string{
-		filepath.Join(root, "repositories", "delta-bagooska", "script"),
-		filepath.Join(root, "script"),
+		filepath.Join(root, "profiles", "ygopro", "script"),
+		filepath.Join(root, "ygopro-scripts"),
 	} {
 		if st, err := os.Stat(cand); err == nil && st.IsDir() {
 			p.ScriptsDir = cand
@@ -102,7 +102,8 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 		}
 	}
 	for _, cand := range []string{
-		filepath.Join(root, "repositories", "lflists"),
+		filepath.Join(root, "profiles", "ygopro", "lflists"),
+		filepath.Join(root, "profiles", "ygopro"),
 		filepath.Join(root, "lflists"),
 	} {
 		if st, err := os.Stat(cand); err == nil && st.IsDir() {
@@ -110,6 +111,7 @@ func ResolveEdopbotPaths(root string, runner *deckopt.Runner) EdopbotPaths {
 			break
 		}
 	}
+	p.IndexDB = filepath.Join(root, "config", "card_index_ygopro.db")
 	return p
 }
 
@@ -210,17 +212,11 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	}
 	// When human chooses "second", tell edopbot to prefer going first upon winning RPS.
 	botGoFirst := cfg.GoFirstMode != "first"
-	isYGOPro := NormalizeCoreKind(cfg.Core) == CoreYGOPro
-	protoName := "edopro"
-	if isYGOPro {
-		protoName = "ygopro"
-	}
-
 	args := []string{
 		"-host", host,
 		"-port", strconv.Itoa(port),
 		"-mode", "join",
-		"-protocol", protoName,
+		"-protocol", "ygopro",
 		"-name", "EDOPBot",
 		"-wait=true",
 		"-rematch=false",
@@ -234,15 +230,13 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 		args = append(args, "-go-first=false")
 	}
 	args = append(args, "-think", fmt.Sprintf("%dms", thinkMs))
-	if isYGOPro {
-		dllPath := strings.TrimSpace(paths.CoreDLLPath)
-		if dllPath == "" {
-			dllPath = FindYGOProCoreDLL(cfg.Root)
-		}
-		args = append(args, "-core", "ygopro")
-		if dllPath != "" {
-			args = append(args, "-core-dll", dllPath)
-		}
+	dllPath := strings.TrimSpace(paths.CoreDLLPath)
+	if dllPath == "" {
+		dllPath = FindYGOProCoreDLL(cfg.Root)
+	}
+	args = append(args, "-core", "ygopro")
+	if dllPath != "" {
+		args = append(args, "-core-dll", dllPath)
 	}
 
 	if strings.TrimSpace(cfg.BotArchetype) != "" {
@@ -254,7 +248,7 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 	}
 
 	cdbPath := paths.CDBPath
-	if isYGOPro && cfg.Root != "" {
+	if cfg.Root != "" {
 		profCDB := filepath.Join(cfg.Root, "profiles", "ygopro", "cards.cdb")
 		if st, err := os.Stat(profCDB); err == nil && !st.IsDir() {
 			cdbPath = profCDB
@@ -264,7 +258,7 @@ func BuildEdopbotArgs(host string, port int, pass string, cfg BotBridgeConfig, p
 		args = append(args, "-cdb", cdbPath)
 	}
 	scriptsDir := paths.ScriptsDir
-	if isYGOPro && cfg.Root != "" {
+	if cfg.Root != "" {
 		profScr := filepath.Join(cfg.Root, "profiles", "ygopro", "script")
 		if st, err := os.Stat(profScr); err == nil && st.IsDir() {
 			scriptsDir = profScr
@@ -347,12 +341,12 @@ func ComputeLatencySummary(samplesMs []float64) BotLatencySummary {
 	}
 }
 
-// EncodeHostInfo encodes the 68-byte EDOPro HostInfo wire struct (matching gframe/network.h) with MR5 defaults.
+// EncodeHostInfo encodes the 68-byte HostInfo wire struct with MR5 defaults.
 func EncodeHostInfo(startLP uint32, noShuffle bool) []byte {
 	return EncodeHostInfoWithRules(startLP, noShuffle, DUEL_MODE_MR5, 0, 5)
 }
 
-// EncodeHostInfoWithRules encodes the 68-byte EDOPro HostInfo wire struct with custom Master Rule flags.
+// EncodeHostInfoWithRules encodes the 68-byte HostInfo wire struct with custom Master Rule flags.
 func EncodeHostInfoWithRules(startLP uint32, noShuffle bool, duelFlags uint64, forbiddenTypes uint32, duelRule uint8) []byte {
 	if startLP == 0 {
 		startLP = 8000
@@ -466,7 +460,7 @@ func DecodeUpdateDeck(payload []byte, db *data.CardDB) *data.Deck {
 	return d
 }
 
-// BotBridge hosts a loopback-only EDOPro server for a managed edopbot.exe process.
+// BotBridge hosts a loopback-only YGOPro server for a managed edopbot.exe process.
 type BotBridge struct {
 	mu        sync.Mutex
 	writeMu   sync.Mutex
@@ -490,27 +484,25 @@ type BotBridge struct {
 	BotTeam    uint8
 }
 
-// StartBotBridge binds 127.0.0.1:0, launches edopbot.exe, and completes the EDOPro lobby/RPS handshake.
+// StartBotBridge binds 127.0.0.1:0, launches edopbot.exe, and completes the YGOPro lobby/RPS handshake.
 func StartBotBridge(ctx context.Context, cfg BotBridgeConfig) (*BotBridge, error) {
 	paths := ResolveEdopbotPaths(cfg.Root, cfg.Runner)
-	if NormalizeCoreKind(cfg.Core) == CoreYGOPro {
-		if dirs := resolveYGOProScriptDirs(cfg.Root); len(dirs) > 0 {
-			paths.ScriptsDir = dirs[0]
-		} else {
-			return nil, fmt.Errorf("missing Fluorohydride card scripts under profiles/ygopro/script")
-		}
-		dllPath := FindYGOProCoreDLL(cfg.Root)
-		if dllPath == "" {
-			return nil, fmt.Errorf("missing Fluorohydride ygopro-core DLL under profiles/ygopro")
-		}
-		paths.CoreDLLPath = dllPath
-		profile := filepath.Join(cfg.Root, "profiles", "ygopro")
-		cdb := filepath.Join(profile, "cards.cdb")
-		if st, err := os.Stat(cdb); err == nil && !st.IsDir() {
-			paths.CDBPath = cdb
-		}
-		paths.IndexDB = filepath.Join(cfg.Root, "config", "card_index_ygopro.db")
+	if dirs := resolveYGOProScriptDirs(cfg.Root); len(dirs) > 0 {
+		paths.ScriptsDir = dirs[0]
+	} else {
+		return nil, fmt.Errorf("missing Fluorohydride card scripts under profiles/ygopro/script")
 	}
+	dllPath := FindYGOProCoreDLL(cfg.Root)
+	if dllPath == "" {
+		return nil, fmt.Errorf("missing Fluorohydride ygopro-core DLL under profiles/ygopro")
+	}
+	paths.CoreDLLPath = dllPath
+	profile := filepath.Join(cfg.Root, "profiles", "ygopro")
+	cdb := filepath.Join(profile, "cards.cdb")
+	if st, err := os.Stat(cdb); err == nil && !st.IsDir() {
+		paths.CDBPath = cdb
+	}
+	paths.IndexDB = filepath.Join(cfg.Root, "config", "card_index_ygopro.db")
 	if paths.BotExe == "" {
 		return nil, fmt.Errorf("edopbot.exe not found under ./runtime/sidecars/edopbot/ or ./sidecars/edopbot/")
 	}
@@ -820,7 +812,7 @@ func (b *BotBridge) performHandshake(ctx context.Context, cfg BotBridgeConfig, e
 		}
 	}
 
-	// RPS rules in EDOPro: 1=Scissors, 2=Rock, 3=Paper (2 beats 1, 3 beats 2, 1 beats 3).
+	// RPS rules in YGOPro: 1=Scissors, 2=Rock, 3=Paper (2 beats 1, 3 beats 2, 1 beats 3).
 	beat := func(h uint8) uint8 { return (h % 3) + 1 }
 	lose := func(h uint8) uint8 { return ((h + 1) % 3) + 1 }
 
@@ -1113,7 +1105,7 @@ func generateRandomPass(n int) string {
 	return string(out)
 }
 
-// maskDrawForOpponentCore masks hidden opponent draw card codes for either EDOPro or classic YGOPro.
+// maskDrawForOpponentCore masks hidden opponent draw card codes.
 func maskDrawForOpponentCore(payload []byte, core CoreKind) []byte {
 	if NormalizeCoreKind(core) == CoreYGOPro {
 		if len(payload) < 2 {
@@ -1129,7 +1121,7 @@ func maskDrawForOpponentCore(payload []byte, core CoreKind) []byte {
 	if len(payload) < 5 {
 		return payload
 	}
-	// Native EDOPro MSG_DRAW encodes each drawn card as 8 bytes (uint32 code + uint32 pos).
+	// Extended MSG_DRAW encodes each drawn card as 8 bytes (uint32 code + uint32 pos).
 	out := append([]byte(nil), payload...)
 	count := int(binary.LittleEndian.Uint32(out[1:5]))
 	for i := 0; i < count && 5+(i+1)*8 <= len(out); i++ {
@@ -1154,7 +1146,7 @@ func maskShuffleHandForOpponentCore(payload []byte, core CoreKind) []byte {
 	if len(payload) < 5 {
 		return payload
 	}
-	// Native EDOPro MSG_SHUFFLE_HAND encodes each card as 4 bytes (uint32 code).
+	// Extended MSG_SHUFFLE_HAND encodes each card as 4 bytes (uint32 code).
 	out := append([]byte(nil), payload...)
 	count := int(binary.LittleEndian.Uint32(out[1:5]))
 	for i := 0; i < count && 5+(i+1)*4 <= len(out); i++ {
@@ -1219,7 +1211,7 @@ func maskMoveForOpponentCore(payload []byte, botTeam uint8, core CoreKind) []byt
 }
 
 // maskUpdateDataForOpponent strips private card fields from opponent face-down cards in
-// raw MSG_UPDATE_DATA payloads for both classic YGOPro (bitfield) and EDOPro (TLV) cores.
+// raw MSG_UPDATE_DATA payloads for both classic YGOPro (bitfield) and extended (TLV) formats.
 func maskUpdateDataForOpponent(raw []byte, loc uint32, core CoreKind) []byte {
 	if len(raw) == 0 || loc == LocGrave {
 		return raw

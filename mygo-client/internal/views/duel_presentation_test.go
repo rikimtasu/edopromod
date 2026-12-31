@@ -14,13 +14,13 @@ import (
 )
 
 func TestBothHandsCenteredAndInteractive(t *testing.T) {
-	for _, layout := range []string{data.LayoutArena, data.LayoutNexus, data.LayoutOmega, data.LayoutEDOPro} {
+	for _, layout := range []string{data.LayoutArena, data.LayoutMinimalist, data.LayoutOmega, data.LayoutClassic} {
 		t.Run(layout, func(t *testing.T) {
 			for _, size := range []struct{ w, h float32 }{{390, 844}, {1024, 768}, {1280, 720}, {1920, 1080}} {
 				app := NewApp(t.TempDir(), nil)
 				app.Art.SetAllowNetwork(false)
 				app.SetDuelLayout.Set(layout)
-				app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutEDOPro)
+				app.SetField3D.Set(layout == data.LayoutArena || layout == data.LayoutClassic)
 				dc := AttachDuelController(app)
 				st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)
 				st.ActivePrompt = duel.Prompt{Kind: duel.PromptIdleCmd, Actions: []duel.ActionOption{{Loc: duel.LocHand, Seq: 2, Label: "Normal Summon"}}}
@@ -100,7 +100,7 @@ func TestDuelLayoutSwitchDuringMatch(t *testing.T) {
 		label, id string
 		angled    bool
 	}{
-		{"Dueling Nexus", data.LayoutNexus, false}, {"EDOPro", data.LayoutEDOPro, true}, {"YGO Omega", data.LayoutOmega, false}, {"Arena", data.LayoutArena, true},
+		{"Minimalist", data.LayoutMinimalist, false}, {"Classic", data.LayoutClassic, true}, {"YGO Omega", data.LayoutOmega, false}, {"Arena", data.LayoutArena, true},
 	} {
 		for _, label := range []string{"Settings", item.label, "Done"} {
 			if err := tr.Click(label); err != nil {
@@ -146,10 +146,45 @@ func TestDuelLayoutSwitchDuringMatch(t *testing.T) {
 	}
 }
 
+func TestDuelFieldAppearance(t *testing.T) {
+	root := t.TempDir()
+	app := NewApp(root, nil)
+	app.Art.SetAllowNetwork(false)
+	app.SetDuelLayout.Set(data.LayoutMinimalist)
+	app.SetField3D.Set(false)
+	dc := AttachDuelController(app)
+	st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)
+	dc.Session = &duel.Session{Mode: "solo", State: st}
+	tr := ui.NewTester(dc.Render, 1280, 800)
+	defer tr.Close()
+	tr.Frame()
+	before := tr.Image()
+	ref := duel.ZoneRef{Loc: duel.LocMZone, Seq: 2}
+	center := dc.windowZoneAnchors()[ref]
+	for _, label := range []string{"Settings", "Teal", "50%", "Bold", "Done"} {
+		if err := tr.Click(label); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		tr.Advance(300 * time.Millisecond)
+	}
+	after := tr.Image()
+	if dc.windowZoneAnchors()[ref] != center {
+		t.Fatal("field appearance changed the zone position")
+	}
+	x, y := int(center.X), int(center.Y)
+	if changedPixelCount(before, after, image.Rect(x-30, y-30, x+30, y+30)) < 3000 {
+		t.Fatal("playmat did not update in the current duel")
+	}
+	cfg := data.LoadSystemConfig(root)
+	if cfg.PlaymatTint != data.MatTintTeal || cfg.FieldDimming != 50 || cfg.ZoneOutline != data.OutlineBold {
+		t.Fatalf("saved appearance: tint=%q dim=%d outlines=%q", cfg.PlaymatTint, cfg.FieldDimming, cfg.ZoneOutline)
+	}
+}
+
 func TestDuelFanAndPositionChoices(t *testing.T) {
 	app := NewApp(t.TempDir(), nil)
 	app.Art.SetAllowNetwork(false)
-	app.SetDuelLayout.Set(data.LayoutNexus)
+	app.SetDuelLayout.Set(data.LayoutOmega)
 	dc := AttachDuelController(app)
 	st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)
 	dc.Session = &duel.Session{Mode: "solo", State: st}

@@ -3,7 +3,6 @@
 package duel
 
 import (
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -86,8 +85,8 @@ func TestPacketActionDelayClassification(t *testing.T) {
 
 func TestStepByStepTurnPacingAndInstantClose(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if _, err := os.Stat(filepath.Join(root, "ocgcore64.dll")); err != nil {
-		t.Skip("build/gframe/ocgcore64.dll not present in environment")
+	if !HasYGOProCore(root) {
+		t.Skip("YGOPro core and scripts required")
 	}
 	deckPath := filepath.Join(data.DeckDir(root), "[Tactical-Try Deck] Decisive Strike Cyber Dragon.ydk")
 	deck, err := data.LoadDeck(deckPath)

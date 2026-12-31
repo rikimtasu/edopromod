@@ -63,7 +63,7 @@ func BuiltInRoomPresets() []RoomPreset {
 	}
 }
 
-// BuildRoomCode formats a RoomPreset into the standard SrvPro/EDOPro room pass string.
+// BuildRoomCode formats a RoomPreset into the standard SrvPro room pass string.
 func BuildRoomCode(p RoomPreset) string {
 	var parts []string
 	switch p.Mode {

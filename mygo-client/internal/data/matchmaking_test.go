@@ -50,18 +50,18 @@ func TestFilterMatchmakingServersHonorsSelectionAndPingCap(t *testing.T) {
 		t.Fatalf("expected server_offline, got %q", errCode)
 	}
 
-	// TCG format prefers EDOPro over OCG-focused 233 even if 233 had lower ping
+	// TCG format prefers Evolution over OCG-focused 233 even if 233 had lower ping
 	serversTCG := []ServerConfig{
 		{Name: "233", Address: "s1.ygo233.com", Protocol: "srvpro", Online: true, PingMs: 35},
-		{Name: "EU Central", Address: "eu.projectignis.org", Protocol: "edopro", Online: true, PingMs: 90},
+		{Name: "Evolution", Address: "server.evolutionygo.com", Protocol: "srvpro", Online: true, PingMs: 90},
 	}
 	got, errCode = FilterMatchmakingServers(serversTCG, MatchmakingRequest{
 		Format:     MatchFormatTCG,
 		ServerName: MatchServerAny,
 		MaxPingMs:  150,
 	})
-	if errCode != "" || len(got) != 2 || got[0].Name != "EU Central" {
-		t.Fatalf("expected EU Central first for TCG, got (%v, %q)", got, errCode)
+	if errCode != "" || len(got) != 2 || got[0].Name != "Evolution" {
+		t.Fatalf("expected Evolution first for TCG, got (%v, %q)", got, errCode)
 	}
 }
 
