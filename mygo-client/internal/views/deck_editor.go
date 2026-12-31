@@ -2241,7 +2241,7 @@ func (a *App) stageAutoBuildResult(out *data.Deck, name, report string, pure boo
 			report += fmt.Sprintf("\nExtra Deck: added %d (%d/15).", added, len(out.Extra))
 		}
 	}
-	a.stageGeneratedDeck(out, name, report)
+	a.stageGeneratedDeck(out, name, report, pure)
 }
 
 func (a *App) runWildHybridDNA() {
@@ -2272,7 +2272,7 @@ func (a *App) runWildHybridDNA() {
 		a.ShowToast(rep)
 		return
 	}
-	a.stageGeneratedDeck(out, out.Name, rep)
+	a.stageGeneratedDeck(out, out.Name, rep, casual)
 }
 
 func (a *App) runSmallWorldSolver() {
@@ -2366,7 +2366,7 @@ func (a *App) runDeckOpt(act deckopt.Action) {
 					pure := a.DeckAICasual != nil && a.DeckAICasual.Get()
 					a.stageAutoBuildResult(res.OutputDeck, res.SuggestedDeckName, report, pure)
 				} else {
-					a.stageGeneratedDeck(res.OutputDeck, res.SuggestedDeckName, report)
+					a.stageGeneratedDeck(res.OutputDeck, res.SuggestedDeckName, report, a.DeckAICasual != nil && a.DeckAICasual.Get())
 				}
 				return
 			}

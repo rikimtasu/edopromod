@@ -61,13 +61,20 @@ func TestLiveAutoBuildPool(t *testing.T) {
 	d, report := data.AutoBuildArchetypeNativeWithOCGMeta("Exosister", db, bl, 40, 15, false)
 	t.Log(report)
 	t.Log(data.BuildReadiness(d, db))
-	result, err := ValidateAutoBuild(t.Context(), root, db, bl, d, func(msg string) { t.Log(msg) })
+	approved, result, err := ValidateAndRepair(t.Context(), root, db, bl, d, data.BuildPolicy{}, func(msg string) { t.Log(msg) })
 	t.Log(result)
 	// The live search is time-limited. Assert the gate against the actual
 	// outcomes, independently of whether this particular deck wins a game.
-	wins := strings.Count(result, ": win\n")
-	completed := wins + strings.Count(result, ": loss\n") + strings.Count(result, ": draw\n")
-	if completed != 8 || (err == nil) != (wins > 0) {
+	final, original, repaired := strings.Cut(result, "Original candidate:\n")
+	if repaired && (strings.Count(original, ": loss\n")+strings.Count(original, ": draw\n") != 8 || strings.Contains(original, ": win\n")) {
+		t.Fatal("rebuild did not follow a completed winless run")
+	}
+	if !strings.Contains(final, "Fixed openings:") {
+		t.Fatal("missing combo execution report")
+	}
+	wins := strings.Count(final, ": win\n")
+	completed := wins + strings.Count(final, ": loss\n") + strings.Count(final, ": draw\n")
+	if completed != 8 || (err == nil) != (wins > 0) || (approved != nil) != (wins > 0) {
 		t.Fatalf("completed=%d wins=%d validation error=%v", completed, wins, err)
 	}
 	if err != nil {

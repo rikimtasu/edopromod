@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,11 +115,28 @@ func TestSoloDeckSourceSelection(t *testing.T) {
 	a.OnLaunchDuel = func(c DuelLaunchConfig) { cfg = c }
 	a.SoloBotArchetype.Set("Blue-Eyes")
 	a.SoloMetaRival.Set("Maliss (Auto-Build)")
+	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
+	a.YGOProDB = a.DB
+	a.SoloBotMode.Set("AI Auto-Build")
+	next := queuedUI(t, a)
+	a.startSoloDuel()
+	next()()
+	if cfg.Mode != "" || a.soloBuild.Get() != nil || !strings.Contains(a.SoloStatus.Get(), "rejected") {
+		t.Fatal("unverified opponent launched or validation did not finish")
+	}
+	approved := &data.Deck{Name: "Approved", Main: []uint32{89631139}}
+	a.soloApproved = &soloApprovedDeck{key: soloBuildKey{db: a.DB, archetype: "Blue-Eyes", format: "ocg"}, deck: approved}
 	for _, tc := range []struct{ mode, arch string }{{"Deck File", ""}, {"AI Auto-Build", "Blue-Eyes"}, {"Meta Rival", "Maliss"}} {
 		a.DuelActive.Set(false)
 		cfg = DuelLaunchConfig{}
 		a.SoloBotMode.Set(tc.mode)
 		a.startSoloDuel()
+		if tc.mode == "AI Auto-Build" {
+			if cfg.Mode != "solo" || cfg.BotArchetype != "" || cfg.BotDeckPath != "" || cfg.BotDeck == nil || cfg.BotDeck == approved || cfg.BotDeck.Fingerprint() != approved.Fingerprint() {
+				t.Errorf("expected a copy of the validated deck, got %+v", cfg.BotDeck)
+			}
+			continue
+		}
 		if cfg.Mode != "solo" || cfg.BotArchetype != tc.arch || (cfg.BotDeckPath != "") != (tc.arch == "") {
 			t.Errorf("%s: got archetype %q, file %q", tc.mode, cfg.BotArchetype, cfg.BotDeckPath)
 		}
@@ -130,6 +148,26 @@ func TestSoloDeckSourceSelection(t *testing.T) {
 	a.startSoloDuel()
 	if cfg.Mode != "" || a.SoloStatus.Get() == "" {
 		t.Error("missing opponent deck did not block launch")
+	}
+}
+
+func TestSoloBuildCandidateProfiles(t *testing.T) {
+	root := os.Getenv("EDOPROMOD_TEST_BUILD_ROOT")
+	if root == "" {
+		t.Skip("requires the local card databases")
+	}
+	for _, profile := range []data.DBProfile{data.DBProfileEDOPro, data.DBProfileYGOPro} {
+		db, err := data.LoadCardDBWithProfile(root, "en", profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, format := range []string{"ocg", "tcg", "md"} {
+			key := soloBuildKey{db: db, format: format, archetype: "Blue-Eyes"}
+			d, err := key.candidate(t.Context(), nil)
+			if err != nil || !data.ValidateDeck(d, db, nil).Legal || len(d.Extra) != 15 {
+				t.Errorf("%s/%s auto-build: %+v, %v", profile, format, d, err)
+			}
+		}
 	}
 }
 

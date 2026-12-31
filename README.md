@@ -101,7 +101,11 @@ These estimates use English card text and common summoning patterns. A hand cont
 
 Validation runs EDOPBot on both sides with the installed YGOPro core at 100 ms per decision. Each opponent plays two games with the same deal and reversed starting order: Swordsoul (Synchro), Exosister (Xyz), Zefra (Pendulum), and Cyberse Combo (Link). The candidate must be legal under the selected banlist. The reference decks use fixed benchmark lists. This pool supports standard decks only.
 
-**Apply** and **Save as New** unlock after all eight games finish successfully and the candidate wins at least once. This is a basic playability check; eight games give little precision about competitive strength. Discarding a preview cancels validation. Manual card edits and staple packages remain available without a benchmark.
+Before the duels, the turn-one solver checks the four seeded opening hands for a win or a board with interaction. It replays each promising sequence against Ash Blossom, Infinite Impermanence, Droll & Lock Bird and Nibiru separately. It follows the same decisions until the trap activates, then explores continuations. A trap that never activates contributes nothing to the recovery count. The search has a time and branch limit, so it can miss legal lines. Lost games include a description of the first board and any opposing response observed during that turn.
+
+**Apply** and **Save as New** unlock after all eight games finish successfully and the candidate wins at least once. A winless result can trigger one rebuild of up to two duplicate Main Deck slots. The revised deck must pass its own complete check. This can take 16 games in total. Discarding a preview cancels validation. Manual card edits and staple packages remain available without a benchmark. Eight games give little precision about competitive strength.
+
+Solo **AI Auto-Build** runs the same checks for OCG, TCG and Master Duel. Validation uses the standard YGOPro benchmark even when the play session uses the EDOPro core. Solo remembers the latest approved list while its archetype, format, card database, banlist and Casual AI setting are unchanged. You can cancel during preparation. Deck files, Meta Rival, Random, retro formats and Rush Duel keep their existing selection rules.
 
 ## Deck Studio shortcuts
 

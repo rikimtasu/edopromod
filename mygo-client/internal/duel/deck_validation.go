@@ -2,6 +2,7 @@ package duel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -52,6 +53,57 @@ func benchDeal(deck *data.Deck, seed, seat uint64) *data.Deck {
 // ValidateAutoBuild plays the exact candidate in both seats against each fixed
 // reference list. Only the candidate is subject to the editor's current banlist.
 func ValidateAutoBuild(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string)) (string, error) {
+	var audit openingAudit
+	return validateCandidate(ctx, root, db, bl, candidate, progress, &audit)
+}
+
+var errWinless = errors.New("no wins in the live pool; revise the build")
+
+// ValidateAndRepair retries a winless build once, with a changed deck. A core
+// error, timeout, cancellation or incomplete run never triggers a retry.
+func ValidateAndRepair(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, policy data.BuildPolicy, progress func(string)) (*data.Deck, string, error) {
+	return validateWithRepair(ctx, db, bl, candidate, policy, progress, func(d *data.Deck, a *openingAudit) (string, error) {
+		return validateCandidate(ctx, root, db, bl, d, progress, a)
+	})
+}
+
+func validateWithRepair(ctx context.Context, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, policy data.BuildPolicy, progress func(string), validate func(*data.Deck, *openingAudit) (string, error)) (*data.Deck, string, error) {
+	var audit openingAudit
+	report, err := validate(candidate, &audit)
+	if ctx.Err() != nil {
+		return nil, report, ctx.Err()
+	}
+	if err == nil {
+		return candidate, report, nil
+	}
+	if !errors.Is(err, errWinless) {
+		return nil, report, err
+	}
+	if progress != nil {
+		progress("Winless build · testing replacement cards")
+	}
+	next, changes := data.RepairBuild(candidate, db, bl, policy, audit.weakHands, audit.blockedBy)
+	if next == nil {
+		return nil, report + "\nNo suitable legal replacement found.", err
+	}
+	if ctx.Err() != nil {
+		return nil, report, ctx.Err()
+	}
+	if progress != nil {
+		progress("Rebuilt deck · validating again")
+	}
+	second, err := validate(next, &openingAudit{})
+	report = "Rebuilt: " + strings.Join(changes, ", ") + "\n" + second + "\nOriginal candidate:\n" + report
+	if ctx.Err() != nil {
+		return nil, report, ctx.Err()
+	}
+	if err != nil {
+		return nil, report, err
+	}
+	return next, report, nil
+}
+
+func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string), audit *openingAudit) (string, error) {
 	if db == nil || !data.ValidateDeck(candidate, db, bl).Legal || data.HasRushCards(candidate, db) {
 		return "", fmt.Errorf("requires a legal standard deck under the active banlist")
 	}
@@ -63,7 +115,13 @@ func ValidateAutoBuild(ctx context.Context, root string, db *data.CardDB, bl *da
 			return "", fmt.Errorf("check installed card data for %s", summonPool[i].Name)
 		}
 	}
-	return playSummonPool(ctx, candidate, progress, func(ctx context.Context, opts SoloOptions) (int, error) {
+	var err error
+	*audit, err = auditOpenings(ctx, root, db, candidate, progress)
+	if err != nil {
+		return "", err
+	}
+	var losses []string
+	result, err := playSummonPool(ctx, candidate, progress, func(ctx context.Context, opts SoloOptions) (int, error) {
 		s, err := StartLocalSoloWithOptions(root, db, nil, opts, nil)
 		if err != nil {
 			return -1, err
@@ -88,11 +146,18 @@ func ValidateAutoBuild(ctx context.Context, root string, db *data.CardDB, bl *da
 					if t.SidecarResponses == 0 || t.SidecarTimeouts != 0 || t.RetryRecoveries != 0 {
 						return -1, fmt.Errorf("unreliable duel: %d bot responses, %d timeouts, %d retries", t.SidecarResponses, t.SidecarTimeouts, t.RetryRecoveries)
 					}
+					if winner == 1 {
+						s.mu.Lock()
+						packets, local, compat := s.Recorded, s.State.LocalPlayer, s.State.CompatMode
+						s.mu.Unlock()
+						losses = append(losses, opts.BotDeck.Name+" ("+opts.GoFirstMode+"): "+classifyBuildLoss(db, packets, local, compat))
+					}
 					return winner, nil // State maps the local candidate to 0 in both seats.
 				}
 			}
 		}
 	})
+	return result + "\n" + audit.summary() + "\n" + strings.Join(losses, "\n"), err
 }
 
 func playSummonPool(ctx context.Context, candidate *data.Deck, progress func(string), play func(context.Context, SoloOptions) (int, error)) (string, error) {
@@ -137,7 +202,7 @@ func playSummonPool(ctx context.Context, candidate *data.Deck, progress func(str
 	}
 	fmt.Fprintf(&report, "Live validation (W–L–D): %d–%d–%d", wins, games-wins-draws, draws)
 	if wins == 0 {
-		return report.String(), fmt.Errorf("no wins in %d games; revise the build", games)
+		return report.String(), errWinless
 	}
 	return report.String(), nil
 }

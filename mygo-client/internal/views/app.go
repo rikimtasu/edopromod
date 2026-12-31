@@ -364,6 +364,8 @@ type App struct {
 	SoloPeekOppHand     *ui.Signal[bool]
 	SoloTakeOverOpp     *ui.Signal[bool]
 	SoloStatus          *ui.Signal[string]
+	soloBuild           *ui.Signal[*soloBuildJob]
+	soloApproved        *soloApprovedDeck
 	Puzzles             *ui.Signal[[]data.PuzzleEntry]
 	PuzzleCategories    *ui.Signal[[]string]
 	PuzzleCategory      *ui.Signal[string]
@@ -920,6 +922,7 @@ func NewApp(root string, dispatch func(func())) *App {
 		SoloPeekOppHand:     ui.NewSignal(false),
 		SoloTakeOverOpp:     ui.NewSignal(false),
 		SoloStatus:          ui.NewSignal(""),
+		soloBuild:           ui.NewSignal[*soloBuildJob](nil),
 		Puzzles:             newSliceSignal([]data.PuzzleEntry{}),
 		PuzzleCategories:    newSliceSignal([]string{"All"}),
 		PuzzleCategory:      ui.NewSignal("All"),

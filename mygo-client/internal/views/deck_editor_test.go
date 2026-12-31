@@ -56,7 +56,7 @@ func TestDeckPreviewRequiresValidationOfExactBuild(t *testing.T) {
 	a := editorFixture(t, "Original")
 	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
 	before := a.CurrentDeck.Get().Fingerprint()
-	a.stageGeneratedDeck(&data.Deck{Main: []uint32{21, 22, 23, 24, 25}}, "Blocked", "")
+	a.stageGeneratedDeck(&data.Deck{Main: []uint32{21, 22, 23, 24, 25}}, "Blocked", "", false)
 	d := a.DeckAIPending.Get()
 	a.applyPendingDeckAI(false)
 	a.applyPendingDeckAI(true)

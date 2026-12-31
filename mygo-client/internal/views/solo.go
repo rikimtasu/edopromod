@@ -592,7 +592,13 @@ func (a *App) renderSoloLaunchControls(compact bool) {
 		if compact {
 			width = s.Width(s.Fill)
 		}
-		ui.PrimaryButton(a.T("solo.start_duel")).Style(width, s.MinHeight(36), s.FontWeight(s.Semibold)).OnClick(a.startSoloDuel)
+		ui.Dynamic(func() {
+			if job := a.soloBuild.Get(); job != nil {
+				ui.Button("Cancel validation").Style(width, s.MinHeight(36)).OnClick(func() { job.cancel() })
+				return
+			}
+			ui.PrimaryButton(a.T("solo.start_duel")).Style(width, s.MinHeight(36), s.FontWeight(s.Semibold)).OnClick(a.startSoloDuel)
+		})
 	})
 }
 
@@ -982,6 +988,9 @@ func (a *App) soloOpponent() (path, archetype string) {
 }
 
 func (a *App) startSoloDuel() {
+	if a.soloBuild.Get() != nil {
+		return
+	}
 	if a.cancelDeckCheck != nil {
 		a.SoloStatus.Set("Finish or discard the deck validation before starting a duel.")
 		return
@@ -1111,7 +1120,7 @@ func (a *App) startSoloDuel() {
 	if randomOpp && randomLabel != "" {
 		title = pDeckName + " vs " + randomLabel
 	}
-	a.LaunchDuel(DuelLaunchConfig{
+	cfg := DuelLaunchConfig{
 		Mode:                 "solo",
 		Title:                title,
 		PlayerName:           a.SetNickname.Get(),
@@ -1141,7 +1150,21 @@ func (a *App) startSoloDuel() {
 		PassOnlyWall:         passOnlyWall,
 		CPUvsCPU:             cpuVsCPU,
 		CasualAI:             a.SoloCasualAI != nil && a.SoloCasualAI.Get(),
-	})
+	}
+	if a.SoloBotMode.Get() == "AI Auto-Build" && cfg.BotDeck == nil && cfg.BotArchetype != "" && (format == "ocg" || format == "tcg" || format == "md") {
+		key := soloBuildKey{db: db, bl: list, archetype: cfg.BotArchetype, format: format, casual: cfg.CasualAI}
+		if a.soloApproved == nil || a.soloApproved.key != key {
+			a.prepareSoloBuild(key)
+			return
+		}
+		cfg.BotDeck = a.soloApproved.deck.Clone()
+		cfg.BotMode, cfg.BotArchetype, cfg.BotDeckPath = "deck", "", ""
+		cfg.CasualAI = false // trimming was applied before validation
+		if !injectOpp {
+			cfg.OpponentStartingHand = filterHandForDeck(cfg.BotDeck, a.SoloBotStartHand.Get())
+		}
+	}
+	a.LaunchDuel(cfg)
 }
 
 func filterHandForDeck(deck *data.Deck, wanted []uint32) []uint32 {

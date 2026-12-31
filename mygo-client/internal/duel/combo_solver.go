@@ -63,6 +63,7 @@ type ComboResult struct {
 	Baseline                            *ComboLine
 	setup                               handTestSnapshot
 	source                              *data.Deck
+	trapPlayed, replayMismatch          bool
 }
 
 type ComboRate struct{ Hits, Hands int }
@@ -83,6 +84,7 @@ type comboSearch struct {
 	seen   map[string]int
 	queue  [][]comboChoice
 	limit  int
+	follow []comboChoice // exact baseline until the first legal interruption
 }
 
 // SolveCombos always starts at the deal, never the live board. Each worker owns
@@ -165,10 +167,14 @@ func (s *Session) SolveCombos(ctx context.Context, opts ComboOptions) (*ComboRes
 }
 
 func searchOpening(ctx context.Context, root string, init handTestSnapshot, opts ComboOptions, limit int, timeout time.Duration) (*ComboResult, error) {
+	return searchContinuation(ctx, root, init, opts, limit, timeout, nil)
+}
+
+func searchContinuation(ctx context.Context, root string, init handTestSnapshot, opts ComboOptions, limit int, timeout time.Duration, follow []comboChoice) (*ComboResult, error) {
 	work, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	r := &ComboResult{setup: init, Opening: init.opening()}
-	q := comboSearch{root: root, opts: opts, result: r, seen: map[string]int{}, queue: [][]comboChoice{nil}, limit: limit}
+	q := comboSearch{root: root, opts: opts, result: r, seen: map[string]int{}, queue: [][]comboChoice{nil}, limit: limit, follow: follow}
 	for len(q.queue) > 0 && r.Runs < limit && work.Err() == nil {
 		path := q.queue[0]
 		q.queue = q.queue[1:]
@@ -223,6 +229,29 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 				return nil
 			}
 			sendComboChoice(st, engine, prefix[depth])
+			continue
+		}
+		// A different opening line can dodge a trap. Only branch *after* the
+		// opponent commits it, so a dodge is never counted as recovery.
+		if len(q.follow) > 0 && !r.trapPlayed {
+			if depth >= len(q.follow) {
+				return nil
+			}
+			choice := q.follow[depth]
+			if choice.prompt != prompt {
+				r.replayMismatch = true
+				return nil
+			}
+			if st.ActivePrompt.Player == 1 {
+				options := comboChoices(st, q.opts.HandTrap, nil)
+				if len(options) > 0 && options[0].step.CardCode == q.opts.HandTrap && options[0].step.Kind == "activate" {
+					choice = options[0]
+					choice.prompt = prompt
+					r.trapPlayed = true
+				}
+			}
+			path = append(path, choice)
+			sendComboChoice(st, engine, choice)
 			continue
 		}
 		if idle {
