@@ -16,8 +16,8 @@ func TestSummonHandoff(t *testing.T) {
 	fx.PushAt(ev, start.Add(-220*time.Millisecond))
 	ev.Kind = duel.VisualSummon
 	fx.PushAt(ev, start)
-	if fx.ActiveCount(start) != 1 {
-		t.Fatal("incoming move still drawn during the reveal")
+	if fx.ActiveCount(start) != 2 {
+		t.Fatal("incoming move should remain visible alongside the summon transition")
 	}
 	if !fx.hasSummon(1, 3, 123) || fx.hasSummon(0, 3, 123) || fx.hasSummon(1, 2, 123) || fx.hasSummon(1, 3, 0) {
 		t.Fatal("summon matched the wrong slot or hidden card")
@@ -43,6 +43,29 @@ func TestSummonHandoff(t *testing.T) {
 	fx.PushAt(duel.VisualEvent{Kind: duel.VisualChain, Code: 456}, start.Add(300*time.Millisecond))
 	if read(350) != 1 {
 		t.Fatal("another preview interrupted the summon and left the slot empty")
+	}
+}
+
+func TestMovementContinuesIntoSummonHandoff(t *testing.T) {
+	start := time.Unix(30, 0)
+	fx := NewDuelFX(nil)
+	move := duel.VisualEvent{
+		Kind: duel.VisualMove, Code: 123,
+		FromCon: 0, FromLoc: duel.LocHand, FromSeq: 0,
+		ToCon: 0, ToLoc: duel.LocMZone, ToSeq: 2, ToPos: duel.PosFaceUpAttack,
+	}
+	fx.PushAt(move, start)
+	summon := move
+	summon.Kind = duel.VisualSummon
+	fx.PushAt(summon, start.Add(60*time.Millisecond))
+	if fx.ActiveCount(start.Add(60*time.Millisecond)) != 2 {
+		t.Fatal("incoming flight should continue while the summon handoff starts")
+	}
+	if got := fx.events[0].duration; got != 480*time.Millisecond {
+		t.Fatalf("movement duration = %v, want 480ms", got)
+	}
+	if got := fx.events[1].duration; got != 1250*time.Millisecond {
+		t.Fatalf("summon handoff duration = %v, want 1250ms", got)
 	}
 }
 
@@ -96,7 +119,7 @@ func TestSlotMoveAndPosChangeHandoff(t *testing.T) {
 	if op := readOpacity(0, duel.LocMZone, 2, 89631139, 250); op != 0 {
 		t.Fatalf("destination slot must stay hidden mid-flight, got opacity=%v", op)
 	}
-	if op := readOpacity(0, duel.LocMZone, 2, 89631139, 520); op <= 0 || op >= 1 {
+	if op := readOpacity(0, duel.LocMZone, 2, 89631139, 430); op <= 0 || op >= 1 {
 		t.Fatalf("destination slot must cross-fade during landing, got opacity=%v", op)
 	}
 	if op := readOpacity(0, duel.LocMZone, 2, 89631139, 600); op != 1 {

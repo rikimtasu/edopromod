@@ -7,7 +7,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"edopromod/mygo-client/internal/data"
@@ -105,9 +107,29 @@ func validateWithRepair(ctx context.Context, db *data.CardDB, bl *data.Banlist, 
 	return next, report, nil
 }
 
+// CPU vs CPU starts both bots synchronously. Keep the shared index, config and
+// temporary deck files exclusive until both handshakes have consumed them.
+var validationStartup = make(chan struct{}, 1)
+
+func startValidationDuel(ctx context.Context, root string, db *data.CardDB, opts SoloOptions) (*Session, error) {
+	select {
+	case validationStartup <- struct{}{}:
+		defer func() { <-validationStartup }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return StartLocalSoloWithOptions(root, db, nil, opts, nil)
+}
+
 func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string), audit *openingAudit) (string, error) {
 	if db == nil || !data.ValidateDeck(candidate, db, bl).Legal || data.HasRushCards(candidate, db) {
 		return "", fmt.Errorf("requires a legal standard deck under the active banlist")
+	}
+	if err := data.CheckBuildTargets(candidate, db); err != nil {
+		return "", err
 	}
 	if !HasYGOProCore(root) {
 		return "", fmt.Errorf("install the YGOPro core to test this deck")
@@ -130,8 +152,10 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 	if err != nil {
 		return "", err
 	}
-	var losses []string
-	result, err := playSummonPool(ctx, candidate, progress, func(ctx context.Context, opts SoloOptions) (int, error) {
+	// Each duel runs two EDOPBot processes alongside the local core.
+	parallel := min(4, max(1, runtime.GOMAXPROCS(0)/3))
+	losses := make([]string, 2*len(summonPool))
+	result, err := playSummonPool(ctx, candidate, parallel, progress, func(ctx context.Context, index int, opts SoloOptions) (int, error) {
 		if dir:=os.Getenv("EDOPROMOD_BOT_TRACE_DIR");dir!="" {
 			// Both processes name their traces by start time to the second.
 			// Give each seat its own directory even on a fast startup.
@@ -139,7 +163,7 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 			opts.BotTraceDir=filepath.Join(match,"opponent")
 			opts.PlayerBotTraceDir=filepath.Join(match,"candidate")
 		}
-		s, err := StartLocalSoloWithOptions(root, db, nil, opts, nil)
+		s, err := startValidationDuel(ctx, root, db, opts)
 		if err != nil {
 			return -1, err
 		}
@@ -169,32 +193,49 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 						s.mu.Lock()
 						packets, local, compat := s.Recorded, s.State.LocalPlayer, s.State.CompatMode
 						s.mu.Unlock()
-						losses = append(losses, opts.BotDeck.Name+" ("+opts.GoFirstMode+"): "+classifyBuildLoss(db, packets, local, compat))
+						losses[index] = opts.BotDeck.Name+" ("+opts.GoFirstMode+"): "+classifyBuildLoss(db, packets, local, compat)
 					}
 					return winner, nil // State maps the local candidate to 0 in both seats.
 				}
 			}
 		}
 	})
-	return result + "\n" + audit.summary() + "\n" + strings.Join(losses, "\n"), err
+	result += "\n" + audit.summary()
+	for _, loss := range losses {
+		if loss != "" {
+			result += "\n" + loss
+		}
+	}
+	return result, err
 }
 
-func playSummonPool(ctx context.Context, candidate *data.Deck, progress func(string), play func(context.Context, SoloOptions) (int, error)) (string, error) {
-	var report strings.Builder
-	wins, draws, games := 0, 0, 0
-	for i := range summonPool {
-		opp := &summonPool[i]
-		seed := uint64(i + 1)
-		for _, seat := range []string{"first", "second"} {
-			if err := ctx.Err(); err != nil {
-				return report.String(), err
-			}
-			label := fmt.Sprintf("%d/%d · %s · going %s", games+1, 2*len(summonPool), opp.Name, seat)
-			if progress != nil {
-				progress(label)
-			}
+func playSummonPool(ctx context.Context, candidate *data.Deck, parallel int, progress func(string), play func(context.Context, int, SoloOptions) (int, error)) (string, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	labels := make([]string, 2*len(summonPool))
+	winners := make([]int, len(labels))
+	slots := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	// Schedule in report order and publish progress from this goroutine only.
+	for i := range labels {
+		winners[i] = -1
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		opp := &summonPool[i/2]
+		seat := [...]string{"first", "second"}[i%2]
+		seed := uint64(i/2 + 1)
+		label := fmt.Sprintf("%d/%d · %s · going %s", i+1, len(labels), opp.Name, seat)
+		labels[i] = label
+		if progress != nil {
+			progress(label)
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
 			game, cancel := context.WithTimeout(ctx, 150*time.Second)
-			winner, err := play(game, SoloOptions{
+			defer cancel()
+			winner, err := play(game, i, SoloOptions{
 				Title: "Deck validation", PlayerName: "Candidate", PlayerDeck: benchDeal(candidate, seed, 0), BotDeck: benchDeal(opp, seed, 1),
 				NoShuffle: true, Core: CoreYGOPro, BotEngine: "edopbot", Format: "ocg", GoFirstMode: seat,
 				StartLP: 8000, BotThinkMs: 100, CPUvsCPU: true, AsyncPump: true, DisableAutoSave: true,
@@ -202,22 +243,34 @@ func playSummonPool(ctx context.Context, candidate *data.Deck, progress func(str
 			if err == nil {
 				err = game.Err()
 			}
-			cancel()
+			if err == nil && (winner < 0 || winner > 2) {
+				err = errors.New("incomplete duel")
+			}
 			if err != nil {
-				return report.String(), fmt.Errorf("%s: %w", label, err)
+				stop(fmt.Errorf("%s: %w", label, err))
+				return
 			}
-			switch winner {
-			case 0:
-				wins++
-			case 1:
-			case 2:
-				draws++
-			default:
-				return report.String(), fmt.Errorf("%s: incomplete duel", label)
-			}
-			games++
-			fmt.Fprintf(&report, "%s: %s\n", label, [...]string{"win", "loss", "draw"}[winner])
+			winners[i] = winner
+		})
+	}
+	wg.Wait()
+	var report strings.Builder
+	wins, draws, games := 0, 0, 0
+	for i, winner := range winners {
+		if labels[i] == "" || winner < 0 {
+			continue
 		}
+		switch winner {
+		case 0:
+			wins++
+		case 2:
+			draws++
+		}
+		games++
+		fmt.Fprintf(&report, "%s: %s\n", labels[i], [...]string{"win", "loss", "draw"}[winner])
+	}
+	if err := context.Cause(ctx); err != nil {
+		return report.String(), err
 	}
 	fmt.Fprintf(&report, "Live validation (W–L–D): %d–%d–%d", wins, games-wins-draws, draws)
 	if wins == 0 {

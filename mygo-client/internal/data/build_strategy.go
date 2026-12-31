@@ -16,11 +16,45 @@ const openingTrials = 4096
 
 type buildStrategy struct {
 	db                               *CardDB
+	analysis                         *buildAnalysis
+	matches                          map[string]uint64
 	main                             []*Card
 	extra                            *buildStrategy // set only when evaluating a finished list
 	sets                             map[uint16]int
 	hands                            []uint64
 	monsters, tuners, fusion, bodies uint64
+}
+
+// Share text parsing across trial swaps within one build. Slot masks belong
+// to a single list: even a one-card swap can invalidate a search target.
+type buildAnalysis struct {
+	texts   map[*Card]string
+	targets map[string][][]string
+	sets    map[string]map[uint16]bool
+}
+
+func (a *buildAnalysis) text(c *Card) string {
+	if text, ok := a.texts[c]; ok {
+		return text
+	}
+	if a.texts == nil {
+		a.texts = make(map[*Card]string)
+	}
+	text := cardLowerText(c)
+	a.texts[c] = text
+	return text
+}
+
+func (a *buildAnalysis) requirements(text string) [][]string {
+	if targets, ok := a.targets[text]; ok {
+		return targets
+	}
+	if a.targets == nil {
+		a.targets = make(map[string][][]string)
+	}
+	targets := targetSpec.FindAllStringSubmatch(text, -1)
+	a.targets[text] = targets
+	return targets
 }
 
 func openingDeals(size int) []uint64 {
@@ -38,7 +72,11 @@ func openingDeals(size int) []uint64 {
 }
 
 func strategyFor(main []uint32, db *CardDB, hands []uint64) *buildStrategy {
-	s := &buildStrategy{db: db, sets: map[uint16]int{}, hands: hands, main: make([]*Card, len(main))}
+	return new(buildAnalysis).strategyFor(main, db, hands)
+}
+
+func (a *buildAnalysis) strategyFor(main []uint32, db *CardDB, hands []uint64) *buildStrategy {
+	s := &buildStrategy{db: db, analysis: a, sets: map[uint16]int{}, hands: hands, main: make([]*Card, len(main))}
 	for i, id := range main {
 		c := db.Cards[id]
 		if c == nil {
@@ -48,7 +86,7 @@ func strategyFor(main []uint32, db *CardDB, hands []uint64) *buildStrategy {
 		for _, sc := range c.SetcodeList() {
 			s.sets[sc]++
 		}
-		text := cardLowerText(c)
+		text := a.text(c)
 		if strings.Contains(text, "fusion summon") || id == 24094653 {
 			s.fusion |= 1 << i
 		}
@@ -102,6 +140,18 @@ func rankEnginePieces(pool []buildCandidate, db *CardDB) {
 // matching interprets common English material/target descriptions. Unrecognized
 // qualifiers stay permissive; the live core decides actual summon legality.
 func (s *buildStrategy) matching(spec string) uint64 {
+	if mask, ok := s.matches[spec]; ok {
+		return mask
+	}
+	if s.matches == nil {
+		s.matches = make(map[string]uint64)
+	}
+	mask := s.matchSlots(spec)
+	s.matches[spec] = mask
+	return mask
+}
+
+func (s *buildStrategy) matchSlots(spec string) uint64 {
 	if left, right, ok := strings.Cut(spec, " or "); ok && !strings.HasPrefix(right, "lower") && !strings.HasPrefix(right, "higher") {
 		return s.matching(left) | s.matching(right)
 	}
@@ -118,7 +168,14 @@ func (s *buildStrategy) matching(spec string) uint64 {
 			named = nil
 		}
 		if named == nil {
-			sets = resolveTermSetcodes(quoted[1], s.db, true)
+			sets = s.analysis.sets[quoted[1]]
+			if sets == nil {
+				if s.analysis.sets == nil {
+					s.analysis.sets = make(map[string]map[uint16]bool)
+				}
+				sets = resolveTermSetcodes(quoted[1], s.db, true)
+				s.analysis.sets[quoted[1]] = sets
+			}
 		}
 		spec = strings.ReplaceAll(spec, quoted[0], "")
 	}
@@ -156,7 +213,7 @@ func (s *buildStrategy) matching(spec string) uint64 {
 		if quoted != nil {
 			switch {
 			case mentions:
-				if !strings.Contains(cardLowerText(c), quoted[0]) {
+				if !strings.Contains(s.analysis.text(c), quoted[0]) {
 					continue
 				}
 			case named != nil:
@@ -206,7 +263,7 @@ type engineCard struct {
 }
 
 func (s *buildStrategy) engine(c *Card, slot int) engineCard {
-	text := cardLowerText(c)
+	text := s.analysis.text(c)
 	// A choice of effects needs one live branch. For example Eternal Soul
 	// can summon Dark Magician without either of its optional search targets.
 	if intro, options, ok := strings.Cut(text, "●"); ok && strings.Contains(intro, "1 of these effects") {
@@ -244,7 +301,7 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 			e.score -= 100
 		}
 	}
-	for _, m := range targetSpec.FindAllStringSubmatch(text, -1) {
+	for _, m := range s.analysis.requirements(text) {
 		spec := strings.TrimSpace(m[2])
 		fromDeck := strings.HasSuffix(m[3], "deck")
 		if !fromDeck && !strings.Contains(m[3], "your") && !slices.Contains([]string{"you control", "you have", "target", "reveal", "revealing", "discard", "tribute"}, m[1]) {
@@ -365,8 +422,9 @@ func improveOpenings(d *Deck, db *CardDB, bl *Banlist, pools [][]buildCandidate,
 	if len(hands) == 0 {
 		return
 	}
+	var analysis buildAnalysis
 	for pass := 0; pass < 10; pass++ {
-		s := strategyFor(d.Main, db, hands)
+		s := analysis.strategyFor(d.Main, db, hands)
 		base := s.openings()
 		if pass >= 4 && base.dead == 0 {
 			break
@@ -415,7 +473,7 @@ func improveOpenings(d *Deck, db *CardDB, bl *Banlist, pools [][]buildCandidate,
 				continue
 			}
 			d.Main[weak] = id
-			next := strategyFor(d.Main, db, hands).openings()
+			next := analysis.strategyFor(d.Main, db, hands).openings()
 			d.Main[weak] = old
 			// A missing requirement outweighs a marginal improvement in draws.
 			delta := next.playable - base.playable + next.covered - base.covered + (base.dead-next.dead)*len(hands) + next.synergy - base.synergy

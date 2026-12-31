@@ -18,6 +18,10 @@ func (a *App) duelLayout() string {
 	return a.SetDuelLayout.Get()
 }
 
+func (dc *DuelController) duelRenderLayout() string {
+	return dc.App.duelLayout()
+}
+
 func (a *App) renderDuelLayoutPicker() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Shrink(0)).Children(func() {
 		ui.Text(a.T("duel.field_layout")).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(theme.ColorInk))
@@ -102,7 +106,7 @@ func (g duelGrid) scale(width, height float32) float32 {
 
 func (dc *DuelController) duelRailWidth() float32 {
 	w := float32(348)
-	switch dc.App.duelLayout() {
+	switch dc.duelRenderLayout() {
 	case data.LayoutClassic, data.LayoutMinimalist:
 		w = 288
 	case data.LayoutOmega:

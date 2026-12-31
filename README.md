@@ -1,10 +1,16 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.41.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.42.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.41 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.41/EDOProMod-v0.1.41-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.41) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.42 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.42/EDOProMod-v0.1.42-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.42) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.41
+## What changed in v0.1.42
+
+- Open **Solo → Board Sim** to choose an opening hand and practice a line while the opposing player passes automatically.
+- Auto-Build checks that cards have the targets they need. Deck validation can run multiple test duels in parallel.
+- The Solo CPU weighs potential finishing attacks, defensive plays and Link materials, including follow-up plays for Maliss.
+
+## YGOPro compatibility
 
 The project started as a fork of [EDOPro](https://github.com/edo9300/edopro). This version retires the EDOPro v11 engine, its server protocol and the Project Ignis asset feeds. The client now uses one YGOPro profile for card IDs, effect scripts, banlists and local play. The server browser lists YGOPro/SrvPro endpoints, including MyCard and KoishiPro.
 
@@ -21,7 +27,7 @@ The project started as a fork of [EDOPro](https://github.com/edo9300/edopro). Th
 ## Install or upgrade
 
 1. Extract the **full Windows x64 ZIP** into a new writable folder. Keep `edopromod-mygo.exe`, `profiles/`, `config/` and `sidecars/` together. The GitHub source archives and the executable-only ZIP omit the runtime.
-2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.20.0. The client downloads missing artwork on demand and caches it in `pics/`.
+2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.21.0. The client downloads missing artwork on demand and caches it in `pics/`.
 3. Open **Deck Studio**, select a sample deck and choose **Test Hand**. For a CPU opponent, open **Solo Mode → Bot Duel**.
 
 **Coming from an earlier release?** Back up `deck/`, `replay/`, `config/` and any custom assets first. A fresh folder gives you the current server presets. The cumulative in-app update supports v0.1.24 and later and leaves your settings, decks and replays in place. Unused files from the old engine may remain on disk.

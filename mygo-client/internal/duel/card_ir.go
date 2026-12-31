@@ -14,7 +14,9 @@ import (
 // CardEffectIR holds Layer-2/3 static analysis for a single CreateEffect/Clone..RegisterEffect block
 // parsed from a card's Lua script (c<code>.lua).
 type CardEffectIR struct {
-	EffectID        string
+	EffectID string
+	// FreeExtension requires a resolved summon operation with no visible cost or lock.
+	FreeExtension   bool
 	EffectTypes     []string
 	EventCodes      []string
 	LockCodes       []string
@@ -293,18 +295,18 @@ var (
 		97045737: true, // Dominus Purge
 	}
 
-	irCategoryRE      = regexp.MustCompile(`\bCATEGORY_([A-Z0-9_]+)\b`)
-	irRangeCallRE     = regexp.MustCompile(`SetRange\s*\(([^)]*)\)`)
-	irLocRE           = regexp.MustCompile(`\b(LOCATION_(?:HAND|MZONE|MMZONE|EMZONE|SZONE|STZONE|PZONE|GRAVE|REMOVED|FZONE|DECK|EXTRA|ONFIELD))\b`)
-	irSetCodeCallRE   = regexp.MustCompile(`SetCode\s*\(([^)]*)\)`)
-	irSetTypeCallRE   = regexp.MustCompile(`SetType\s*\(([^)]*)\)`)
-	irSetCatCallRE    = regexp.MustCompile(`SetCategory\s*\(([^)]*)\)`)
-	irTargetRangeRE   = regexp.MustCompile(`SetTargetRange\s*\(\s*([^,)]+)\s*,\s*([^)]+)\)`)
-	irBattleCondRE    = regexp.MustCompile(`Attack|Battle|PHASE_DAMAGE`)
-	irEventRE         = regexp.MustCompile(`\b(EVENT_[A-Z0-9_]+)\b`)
-	irHOPTRE          = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\d{4,}\b|\{[^}]*\bid\b)`)
-	irCreateEffectRE  = regexp.MustCompile(`(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:Effect\.CreateEffect\s*\(|([A-Za-z_][A-Za-z0-9_]*):Clone\s*\()`)
-	irFuncHeaderRE    = regexp.MustCompile(`^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
+	irCategoryRE     = regexp.MustCompile(`\bCATEGORY_([A-Z0-9_]+)\b`)
+	irRangeCallRE    = regexp.MustCompile(`SetRange\s*\(([^)]*)\)`)
+	irLocRE          = regexp.MustCompile(`\b(LOCATION_(?:HAND|MZONE|MMZONE|EMZONE|SZONE|STZONE|PZONE|GRAVE|REMOVED|FZONE|DECK|EXTRA|ONFIELD))\b`)
+	irSetCodeCallRE  = regexp.MustCompile(`SetCode\s*\(([^)]*)\)`)
+	irSetTypeCallRE  = regexp.MustCompile(`SetType\s*\(([^)]*)\)`)
+	irSetCatCallRE   = regexp.MustCompile(`SetCategory\s*\(([^)]*)\)`)
+	irTargetRangeRE  = regexp.MustCompile(`SetTargetRange\s*\(\s*([^,)]+)\s*,\s*([^)]+)\)`)
+	irBattleCondRE   = regexp.MustCompile(`Attack|Battle|PHASE_DAMAGE`)
+	irEventRE        = regexp.MustCompile(`\b(EVENT_[A-Z0-9_]+)\b`)
+	irHOPTRE         = regexp.MustCompile(`SetCountLimit\s*\([^)]*,\s*(?:id\b|c\d+\b|\d{4,}\b|\{[^}]*\bid\b)`)
+	irCreateEffectRE = regexp.MustCompile(`(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:Effect\.CreateEffect\s*\(|([A-Za-z_][A-Za-z0-9_]*):Clone\s*\()`)
+	irFuncHeaderRE   = regexp.MustCompile(`^\s*(?:local\s+)?function\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
 	irOpenBlockRE    = regexp.MustCompile(`\b(?:function|if|for|while|repeat)\b`)
 	irCloseBlockRE   = regexp.MustCompile(`\b(?:end|until)\b`)
 	irStringLitRE    = regexp.MustCompile(`"[^"]*"|'[^']*'`)
@@ -634,6 +636,22 @@ func extractLuaOpActions(body string) []string {
 	return sortedKeys(actSet)
 }
 
+// Match only a summon to the activating player's field. Treat unknown or
+// mixed operations conservatively; the parser doesn't execute Lua helpers.
+var irOwnSummon = regexp.MustCompile(`Duel\.SpecialSummon\s*\([^,]+,\s*0\s*,\s*tp\s*,\s*tp\s*,`)
+
+func safeExtensionOperation(target, operation string, actions map[string]bool) bool {
+	if len(actions) != 1 || !irOwnSummon.MatchString(operation) {
+		return false
+	}
+	for _, token := range []string{"EFFECT_CANNOT_", "Duel.RegisterEffect", "Duel.PayLPCost", "Duel.Damage", "Duel.Release", "Duel.Discard", "Duel.SendtoDeck", "Duel.SendtoExtra", "REASON_COST", "Duel.SkipPhase"} {
+		if strings.Contains(operation, token) || strings.Contains(target, token) {
+			return false
+		}
+	}
+	return true
+}
+
 func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffectIR, string) {
 	matches := irCreateEffectRE.FindAllStringSubmatchIndex(luaText, -1)
 	if len(matches) == 0 {
@@ -815,6 +833,7 @@ func extractLuaEffectBlocks(luaText string, funcs map[string]string) ([]CardEffe
 
 		eff := CardEffectIR{
 			EffectID:        eid,
+			FreeExtension:   !isClone && effTypes["IGNITION"] && cats["SPECIAL_SUMMON"] && !strings.Contains(block, "SetCost") && safeExtensionOperation(tgBody, opBody, opSet),
 			EffectTypes:     sortedKeys(effTypes),
 			EventCodes:      sortedKeys(evCodes),
 			LockCodes:       sortedKeys(lockCodes),

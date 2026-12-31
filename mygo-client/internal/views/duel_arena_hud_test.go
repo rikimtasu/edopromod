@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 	"github.com/egoist/mygo/ui"
 )
@@ -47,6 +48,7 @@ func TestArenaPhaseMenu(t *testing.T) {
 		t.Run(fmt.Sprintf("%gx%g/right=%v", tc.size.X, tc.size.Y, tc.right), func(t *testing.T) {
 			app := NewApp(t.TempDir(), nil)
 			app.Art.SetAllowNetwork(false)
+			app.SetDuelLayout.Set(data.LayoutArena)
 			app.SetAlignPhaseRight.Set(tc.right)
 			dc := AttachDuelController(app)
 			st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)

@@ -172,9 +172,11 @@ func catalogBuild(term, format string, db *CardDB, bl *Banlist, targetMain, targ
 // Compare flexible slots using identical deals. Preserve the established core
 // unless a required target is missing, and never go over the observed ratios.
 func refineCatalogSlots(d *Deck, db *CardDB, bl *Banlist, pool []catalogCard, weights map[uint32]int, hands []uint64) {
+	var analysis buildAnalysis
+	extra := analysis.strategyFor(d.Extra, db, nil)
 	for range 3 {
-		s := strategyFor(d.Main, db, hands)
-		s.extra = strategyFor(d.Extra, db, nil)
+		s := analysis.strategyFor(d.Main, db, hands)
+		s.extra = extra
 		base := s.openings()
 		cut, lowest := -1, 650
 		for i, id := range d.Main {
@@ -197,7 +199,7 @@ func refineCatalogSlots(d *Deck, db *CardDB, bl *Banlist, pool []catalogCard, we
 				continue
 			}
 			d.Main[cut] = item.ID
-			alt := strategyFor(d.Main, db, hands)
+			alt := analysis.strategyFor(d.Main, db, hands)
 			alt.extra = s.extra
 			trial := alt.openings()
 			d.Main[cut] = old

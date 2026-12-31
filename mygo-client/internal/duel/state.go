@@ -374,6 +374,7 @@ type Prompt struct {
 	Options         []uint64
 	OptionLabels    []string
 	EffectCode      uint32
+	EffectLoc       uint32 // origin of a SelectEffectYN offer
 }
 
 // Replay card visibility modes (YgoMaster-style Fog-of-War POV switcher).
@@ -495,6 +496,7 @@ type DuelState struct {
 	pendingSummonMethod string
 	activeAttackValid   bool
 	activeAttackAtt     ZoneRef
+	activeAttackDef     ZoneRef // Loc == 0 for a direct attack
 
 	// OnAudio is an optional callback triggered for duel SFX and BGM mood cues.
 	OnAudio func(sfx, bgmHint string)
@@ -2225,6 +2227,13 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			}
 			s.UsedThisTurn[code]++
 			s.botReads.turn[con].activate(code)
+			if baseChainLoc == LocRemoved {
+				turn := &s.botReads.turn[con]
+				if turn.banishedEffect == nil {
+					turn.banishedEffect = make(map[uint32]bool)
+				}
+				turn.banishedEffect[botPrint(s, code)] = true
+			}
 		}
 		name := s.cardName(code)
 		linkNo := len(s.ChainStack) + 1
@@ -2867,6 +2876,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			atkSFX = "directattack"
 		}
 		attRef := ZoneRef{Con: pAtt, Loc: uint32(att.loc), Seq: int(att.seq)}
+		s.activeAttackDef = ZoneRef{Con: toCon, Loc: toLoc, Seq: toSeq}
 		if !s.activeAttackValid || s.activeAttackAtt != attRef {
 			s.activeAttackValid = true
 			s.activeAttackAtt = attRef
@@ -3323,6 +3333,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Player:     rp,
 			Title:      title,
 			EffectCode: code,
+			EffectLoc:  uint32(wl.loc),
 			Options:    []uint64{desc},
 		}
 		return true, rp

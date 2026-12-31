@@ -100,7 +100,7 @@ func (t *botTactics) learnedContinuation(st *DuelState, me int) (ActionOption, b
 			continue
 		}
 		for _, a := range st.ActivePrompt.Actions {
-			if botPrint(st, a.Code) == line[p.steps] && !st.botReads.turn[me].redirected[a.Code] && t.starter(st, me, a) {
+			if botPrint(st, a.Code) == line[p.steps] && !st.botReads.turn[me].redirected[a.redirectKey()] && t.starter(st, me, a) {
 				return a, true
 			}
 		}

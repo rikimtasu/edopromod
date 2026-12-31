@@ -81,6 +81,7 @@ func TestAutoBuildRealPool(t *testing.T) {
 				if d == nil {
 					t.Fatal(msg)
 				}
+				t.Logf("snapshot %s %s %s", format, q, d.Fingerprint())
 				t.Log(BuildReadiness(d, db))
 				if q == "Blue-Eyes" && !slices.ContainsFunc(d.Main, func(id uint32) bool { return deckCopyID(db, id) == 89631139 }) {
 					t.Error("missing Blue-Eyes White Dragon from the engine")

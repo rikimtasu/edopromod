@@ -714,6 +714,9 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 	nTerms := len(terms)
 	if !pure && nTerms == 1 && !isRushBanlist(bl) {
 		if d, report := catalogBuild(terms[0], format, db, bl, targetMain, targetSide); d != nil {
+			if err := CheckBuildTargets(d, db); err != nil {
+				return nil, err.Error()
+			}
 			return d, report
 		}
 	}
@@ -1042,6 +1045,9 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		for i, term := range terms {
 			fmt.Fprintf(&b, "\n  • %s: %d Main, %d Extra", term, mainByTerm[i], extraByTerm[i])
 		}
+	}
+	if err := CheckBuildTargets(d, db); err != nil {
+		return nil, err.Error()
 	}
 	return d, b.String()
 }

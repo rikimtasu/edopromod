@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"edopromod/mygo-client/internal/data"
 	"edopromod/mygo-client/internal/duel"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,6 +25,7 @@ func TestShufflePerspective(t *testing.T) {
 func TestStackShuffleSettles(t *testing.T) {
 	a := NewApp(t.TempDir(), nil)
 	a.Art.SetAllowNetwork(false)
+	a.SetDuelLayout.Set(data.LayoutArena)
 	dc := AttachDuelController(a)
 	st := duel.NewDuelState(nil, "", "Player", "Opponent", 8000)
 	tr := ui.NewTester(func() {

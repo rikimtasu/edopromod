@@ -89,6 +89,7 @@ type Session struct {
 	pumpContinues        int
 	botSidecarResponses  int
 	botTactics           botTactics
+	openingCompared      bool
 	botFallbackResponses int
 	botRetryRecoveries   int
 	botSidecarTimeouts   int
@@ -4628,12 +4629,17 @@ func (s *Session) pumpLocal() {
 					waitTimeout = 35 * time.Second
 				}
 				s.native.SyncFromCore(s.State)
+				opening := s.boardOpeningLocked()
 				s.State.BotThinking = true
 				s.State.BotThinkLabel = thinkLabel
 				s.State.LastBanner = thinkLabel
 				s.mu.Unlock()
 				if cb != nil {
 					cb()
+				}
+				var route []string
+				if opening != nil {
+					route = compareOpenings(s.Root, *opening, thinkStart.Add(80*time.Millisecond))
 				}
 				botResp, err := bridge.WaitResponseWithStop(waitTimeout, stopCh)
 				elapsedMs := float64(time.Since(thinkStart).Microseconds()) / 1000.0
@@ -4643,6 +4649,10 @@ func (s *Session) pumpLocal() {
 					bridge.Close()
 				}
 				s.mu.Lock()
+				if opening != nil {
+					s.botTactics.route = route
+					s.botTactics.openingSteps = len(route)
+				}
 				s.State.BotThinking = false
 				s.State.BotThinkLabel = ""
 				if s.closed || s.native == nil {

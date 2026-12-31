@@ -23,7 +23,7 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 	turn := &st.botReads.turn[me]
 	foes, _ := botFieldMonsterSummary(st, opp)
 	own, _ := botFieldMonsterSummary(st, me)
-	protection, attack := false, 0
+	protection := false
 	for _, fc := range st.MZone[me] {
 		if !fc.IsFaceUp() {
 			continue
@@ -31,12 +31,9 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 		if !fc.Disabled && !turn.activated[fc.Code] && botMonsterNegate(st, fc.Code) {
 			protection = true
 		}
-		if !fc.IsDefense() && fc.ATK > 0 {
-			attack += int(fc.ATK)
-		}
 	}
 	for _, a := range p.Actions {
-		if a.Con != me || a.Category != 5 || turn.activated[a.Code] || turn.redirected[a.Code] {
+		if a.Con != me || a.Category != 5 || turn.activated[a.Code] || turn.redirected[a.redirectKey()] {
 			continue
 		}
 		if botPrint(st, a.Code) == 12014404 && a.Loc == LocMZone && st.LP[opp] > 0 && st.LP[opp] <= 800 {
@@ -46,9 +43,32 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 			}
 		}
 	}
-	if ending || chosen.Category == 1 {
-		if foes == 0 && p.CanBP && (attack >= st.LP[opp] || (t.style == "Aggressive" && ending && attack > 0)) && st.LP[opp] > 0 && st.Phase == PhaseMain1 {
+	checkBlocker := t.style == "Combo" && t.level >= 400 && foes == 1 && checkBlockerOffer(st, chosen, own, ending)
+	if (ending || chosen.Category == 1 || checkBlocker) && p.CanBP && st.Phase == PhaseMain1 && st.LP[opp] > 0 {
+		plan := projectedBattle(st, me)
+		if plan.Lethal {
+			return 6, "Attack now: the current attackers can deal lethal damage."
+		}
+		if checkBlocker {
+			if cmd, why := t.breakBlocker(st, me, plan, ending); why != "" {
+				return cmd, why
+			}
+		}
+		if foes == 0 && plan.TotalDamage > 0 && t.style == "Aggressive" && ending {
 			return 6, "Take the available direct attacks before committing more cards."
+		}
+		if foes == 0 && !ending && linkLosesDamage(st, me, chosen) {
+			return 6, "Attack before trading away damage for a Link Summon in Main Phase 2."
+		}
+	}
+	if ending && foes > 0 && st.LP[me] > 0 && projectedBattle(st, opp).Lethal {
+		if a, ok := preventLethal(st, me); ok {
+			return idleWire(a), "Prevent lethal damage from the opponent's visible attackers."
+		}
+	}
+	if t.level >= 400 && !st.botReads.turn[opp].maxxC {
+		if cmd, why := malissContinuation(st, me, chosen, ending); why != "" {
+			return cmd, why
 		}
 	}
 	if ending || t.level < 400 {
@@ -56,7 +76,7 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 	}
 	if (chosen.Category == 0 || chosen.Category == 3) && exodiaPiece(botPrint(st, chosen.Code)) != 0 {
 		for _, a := range p.Actions {
-			if a.Con == me && a.Category == 5 && a.Loc == LocHand && !turn.redirected[a.Code] && !turn.activated[a.Code] && st.DeckCount[me] >= 2 && (a.Code == 55144522 || a.Code == 70368879) {
+			if a.Con == me && a.Category == 5 && a.Loc == LocHand && !turn.redirected[a.redirectKey()] && !turn.activated[a.Code] && st.DeckCount[me] >= 2 && (a.Code == 55144522 || a.Code == 70368879) {
 				return idleWire(a), "Draw before committing an Exodia piece to the field."
 			}
 		}
@@ -65,7 +85,7 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 		// Clear a developed board before investing our first resource. Never
 		// use a two-sided wipe here or reveal identities of set cards.
 		for _, a := range p.Actions {
-			if a.Con != me || a.Category != 5 || a.Loc != LocHand || turn.redirected[a.Code] {
+			if a.Con != me || a.Category != 5 || a.Loc != LocHand || turn.redirected[a.redirectKey()] {
 				continue
 			}
 			switch botPrint(st, a.Code) {
@@ -94,7 +114,7 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 	if !protection && st.TurnSummons[me] >= 4 && !st.botReads.turn[opp].activated[CardNibiru] &&
 		(st.botReads.revealed[opp] == CardNibiru || (len(st.Hand[opp]) > 0 && (t.level >= 1200 || t.style == "Defensive" || t.style == "Competitive"))) {
 		for _, a := range p.Actions {
-			if a.Con == me && a.Category == 1 && a.Loc == LocExtra && !turn.redirected[a.Code] && botMonsterNegate(st, a.Code) {
+			if a.Con == me && a.Category == 1 && a.Loc == LocExtra && !turn.redirected[a.redirectKey()] && botMonsterNegate(st, a.Code) {
 				return idleWire(a), "Prioritize a monster negate at the fifth-summon Nibiru window."
 			}
 		}
@@ -109,7 +129,7 @@ func (t *botTactics) opening(st *DuelState, me int) (ActionOption, bool) {
 	bestScore := 0
 	turn := &st.botReads.turn[me]
 	for _, a := range st.ActivePrompt.Actions {
-		if a.Con != me || a.Loc != LocHand || turn.activated[a.Code] || turn.redirected[a.Code] {
+		if a.Con != me || a.Loc != LocHand || turn.activated[a.Code] || turn.redirected[a.redirectKey()] {
 			continue
 		}
 		code := botPrint(st, a.Code)

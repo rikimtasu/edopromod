@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"edopromod/mygo-client/internal/data"
 )
@@ -18,12 +19,12 @@ func TestSummonPoolAcceptance(t *testing.T) {
 			defer cancel()
 			games := 0
 			var first SoloOptions
-			_, err := playSummonPool(ctx, &summonPool[0], nil, func(ctx context.Context, o SoloOptions) (int, error) {
+			_, err := playSummonPool(ctx, &summonPool[0], 1, nil, func(ctx context.Context, _ int, o SoloOptions) (int, error) {
 				games++
 				if games%2 == 1 {
 					first = o
 				} else if first.GoFirstMode != "first" || o.GoFirstMode != "second" || !slices.Equal(first.PlayerDeck.Main, o.PlayerDeck.Main) || !slices.Equal(first.BotDeck.Main, o.BotDeck.Main) {
-					t.Fatal("expected paired seats with the same deals")
+					t.Error("expected paired seats with the same deals")
 				}
 				if scenario == "cancel" {
 					cancel()
@@ -44,6 +45,31 @@ func TestSummonPoolAcceptance(t *testing.T) {
 				t.Fatalf("games=%d, err=%v", games, err)
 			}
 		})
+	}
+}
+
+func TestSummonPoolOverlap(t *testing.T) {
+	// The first duel can only finish once another duel has started.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	second := make(chan struct{})
+	report, err := playSummonPool(ctx, &summonPool[0], 2, nil, func(ctx context.Context, _ int, o SoloOptions) (int, error) {
+		if o.BotDeck.Name == summonPool[0].Name {
+			if o.GoFirstMode == "second" {
+				close(second)
+				return 1, nil
+			}
+			select {
+			case <-second:
+				return 0, nil
+			case <-ctx.Done():
+				return -1, ctx.Err()
+			}
+		}
+		return 2, nil
+	})
+	if err != nil || !strings.HasPrefix(report, "1/8 · Synchro / Swordsoul · going first: win\n2/8 · Synchro / Swordsoul · going second: loss\n") || !strings.HasSuffix(report, "1–1–6") {
+		t.Fatalf("expected overlapping duels and ordered results: %v\n%s", err, report)
 	}
 }
 

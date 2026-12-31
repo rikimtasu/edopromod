@@ -74,12 +74,18 @@ type botChoke struct {
 }
 
 type botTactics struct {
-	openings [][]uint32
-	chokes   map[uint32]botChoke
-	style    string
-	level    int
-	log      bool
-	changes  int
+	openings      [][]uint32
+	chokes        map[uint32]botChoke
+	style         string
+	level         int
+	log           bool
+	changes       int
+	extensions    [2]int // reviewed Main Phase commands, by seat
+	boardChanges  [2]int
+	breakthroughs [2]int
+	blockerSetups [2]int
+	openingSteps  int
+	route         []string // idle action keys only; never replay simulated response bytes
 }
 
 func newBotTactics(path string, opts SoloOptions) botTactics {
@@ -125,6 +131,29 @@ func (s *Session) SetOnlineCPU(level, style string) {
 func (t *botTactics) decide(st *DuelState, original []byte, reviewCommand bool) []byte {
 	resp := original
 	var reason string
+	if !st.IsRushDuel() {
+		var next []byte
+		var why string
+		combo := t.style == "Combo" && t.level >= 400
+		switch st.ActivePrompt.Kind {
+		case PromptSelectCard:
+			next, why = malissSelection(st, original)
+			if why == "" && combo {
+				next, why = subtractionTarget(st, original)
+			}
+		case PromptBattleCmd:
+			if combo {
+				next, why = transcodeAttack(st, original)
+			}
+		}
+		if why != "" {
+			t.changes++
+			if t.log {
+				st.AddLog("CPU · " + why)
+			}
+			return next
+		}
+	}
 	if reviewCommand {
 		switch st.ActivePrompt.Kind {
 		case PromptSelectCard:
@@ -134,6 +163,12 @@ func (t *botTactics) decide(st *DuelState, original []byte, reviewCommand bool) 
 			resp = reviewBotChain(st, resp)
 			reason = "Adjusted the response to the current chain and expected follow-up."
 		case PromptIdleCmd:
+			// Check a proposed pass before routine end-of-turn sets or position changes.
+			if len(resp) == 4 && binary.LittleEndian.Uint32(resp) == 7 {
+				if next := t.review(st, resp); !bytes.Equal(next, resp) {
+					return next
+				}
+			}
 			resp = reviewBotIdle(st, resp)
 			reason = "Adjusted the Main Phase play to preserve resources or avoid a poor battle."
 		}
@@ -157,6 +192,8 @@ func (t *botTactics) review(st *DuelState, resp []byte) []byte {
 	var result uint32
 	var reason string
 	switch st.ActivePrompt.Kind {
+	case PromptSelectEffectYN:
+		result, reason = malissTrigger(st, me, raw)
 	case PromptSelectChain:
 		result, reason = t.chain(st, me, raw)
 	case PromptIdleCmd:
@@ -171,13 +208,13 @@ func (t *botTactics) review(st *DuelState, resp []byte) []byte {
 			if idleWire(a) != result {
 				continue
 			}
-			if turn.redirected[a.Code] {
+			if turn.redirected[a.redirectKey()] {
 				return resp
 			}
 			if turn.redirected == nil {
-				turn.redirected = make(map[uint32]bool)
+				turn.redirected = make(map[botRedirect]bool)
 			}
-			turn.redirected[a.Code] = true
+			turn.redirected[a.redirectKey()] = true
 			break
 		}
 	}
@@ -191,7 +228,17 @@ func (t *botTactics) review(st *DuelState, resp []byte) []byte {
 func (t *botTactics) chain(st *DuelState, me int, raw uint32) (uint32, string) {
 	p := st.ActivePrompt
 	const pass = ^uint32(0)
-	if !p.Cancelable || p.Forced || p.SpeCount == 0x7f || len(st.ChainStack) != 1 || (raw != pass && raw >= uint32(len(p.Cards))) {
+	if !p.Cancelable || p.Forced || (raw != pass && raw >= uint32(len(p.Cards))) {
+		return raw, ""
+	}
+	if raw == pass && len(st.ChainStack) == 0 && lethalAttack(st, me) {
+		for i, c := range p.Cards {
+			if c.Con == me && c.ClientMode == 0 && battleStop(st, c.Code, c.Loc) {
+				return uint32(i), "Stop an attack that would take the last LP."
+			}
+		}
+	}
+	if p.SpeCount == 0x7f || len(st.ChainStack) != 1 {
 		return raw, ""
 	}
 	top := st.ChainStack[0]
@@ -300,6 +347,18 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 	opp := 1 - me
 	if cmd, reason := t.pressure(st, me, chosen, ending); reason != "" {
 		return cmd, reason
+	}
+	if t.style == "Combo" && t.level >= 400 && !st.botReads.turn[opp].maxxC {
+		if a, ok := t.nextBoardPlay(st, me, chosen, ending); ok {
+			if idleWire(a) != raw {
+				t.boardChanges[me]++
+			}
+			return idleWire(a), "Choose " + st.cardName(a.Code) + " after comparing damage, interruptions and follow-up."
+		}
+		if a, ok := extensionBeforeCommit(st, me, chosen, ending); ok {
+			t.extensions[me]++
+			return idleWire(a), "Use " + st.cardName(a.Code) + " while its Special Summon effect is available."
+		}
 	}
 	// A failed starter is a reason to try a different line, never to loop on
 	// the same effect. Consume the recovery window once, even after a cancel.

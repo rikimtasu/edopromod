@@ -31,12 +31,22 @@ type botMoveHistory struct {
 // Keep activations separate by seat: an opponent using a card in a mirror
 // match does not spend our copy. Only a resolved Maxx "C" imposes a cost.
 type botTurn struct {
-	activated  map[uint32]bool
-	redirected map[uint32]bool // do not retry a suggested action after cancellation
-	attacked   [7]bool
-	negated    uint32
-	maxxC      bool
+	activated      map[uint32]bool
+	redirected     map[botRedirect]bool // do not retry a suggested action after cancellation
+	attacked       [7]bool
+	banishedEffect map[uint32]bool // separate from the same monster's field effect
+	negated        uint32
+	maxxC          bool
 }
+
+// A summon and a subsequent ignition effect are distinct decisions.
+type botRedirect struct {
+	code     uint32
+	category int
+	loc      uint32
+}
+
+func (a ActionOption) redirectKey() botRedirect { return botRedirect{a.Code, a.Category, a.Loc} }
 
 func (t *botTurn) activate(code uint32) {
 	if t.activated == nil {

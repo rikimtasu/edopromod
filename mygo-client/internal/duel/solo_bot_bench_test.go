@@ -114,7 +114,14 @@ type SoloBenchDuelResult struct {
 	Round         int               `json:"round"`
 	GoFirstMode   string            `json:"go_first_mode"`
 	Winner        int               `json:"winner"` // 0=candidate, 1=opponent, 2=draw, -1=incomplete
+	Extensions    [2]int            `json:"extension_overrides"`
+	BoardChanges  [2]int            `json:"board_overrides"`
+	Breakthroughs [2]int            `json:"blocker_link_overrides"`
+	BlockerSetups [2]int            `json:"blocker_setup_overrides"`
+	TurnTwoDamage [2]int            `json:"turn_two_damage_taken"`
+	OpeningSteps  int               `json:"planned_opening_steps"`
 	OpponentTypes benchMonsterTypes `json:"opponent_special_summoning_card_types"`
+	LinkMonsters  [2]map[uint32]int `json:"link_monster_special_summon_attempts"` // candidate, opponent; includes revivals
 	OpponentDeck  string            `json:"opponent_deck"`
 	CandidateWon  bool              `json:"candidate_won"`
 	BotWon        bool              `json:"bot_won"`
@@ -416,27 +423,30 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 				}
 				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(label, " ", "_"), r, goFirst)
 				t.Run(name, func(t *testing.T) {
-					traceDir := ""
+					traceDir, playerTraceDir := "", ""
 					if traceRoot != "" {
-						traceDir = filepath.Join(traceRoot, name)
+						traceDir = filepath.Join(traceRoot, name, "opponent")
+						playerTraceDir = filepath.Join(traceRoot, name, "candidate")
 					}
 
 					opts := SoloOptions{
-						Title:           "Solo400Bench · " + name,
-						PlayerName:      "BenchmarkP1",
-						PlayerDeck:      benchDeal(matchup.CandidateDeck, dealSeed, 0),
-						BotDeck:         benchDeal(matchup.OpponentDeck, dealSeed, 1),
-						NoShuffle:       true,
-						Core:            CoreYGOPro,
-						BotEngine:       "edopbot",
-						Format:          "ocg",
-						GoFirstMode:     goFirst,
-						StartLP:         8000,
-						BotThinkMs:      thinkMs,
-						BotTraceDir:     traceDir,
-						CPUvsCPU:        mode == "cpu_vs_cpu",
-						AsyncPump:       mode == "cpu_vs_cpu",
-						DisableAutoSave: true,
+						Title:             "Solo400Bench · " + name,
+						PlayerName:        "BenchmarkP1",
+						PlayerDeck:        benchDeal(matchup.CandidateDeck, dealSeed, 0),
+						BotDeck:           benchDeal(matchup.OpponentDeck, dealSeed, 1),
+						NoShuffle:         true,
+						Core:              CoreYGOPro,
+						BotEngine:         "edopbot",
+						Format:            "ocg",
+						GoFirstMode:       goFirst,
+						StartLP:           8000,
+						BotThinkMs:        thinkMs,
+						BotStyle:          os.Getenv("EDOPROMOD_BENCH_STYLE"),
+						BotTraceDir:       traceDir,
+						PlayerBotTraceDir: playerTraceDir,
+						CPUvsCPU:          mode == "cpu_vs_cpu",
+						AsyncPump:         mode == "cpu_vs_cpu",
+						DisableAutoSave:   true,
 					}
 
 					start := time.Now()
@@ -487,9 +497,31 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					winner := sess.State.Winner
 					turns := sess.State.Turn
 					lp := sess.State.LP
+					extensions := sess.botTactics.extensions
+					boardChanges := sess.botTactics.boardChanges
+					breakthroughs := sess.botTactics.breakthroughs
+					setups := sess.botTactics.blockerSetups
+					openingSteps := sess.botTactics.openingSteps
 					types := benchOpponentTypes(db, sess.Recorded, sess.State.LocalPlayer, sess.State.CompatMode)
 					recRetries := 0
+					links := [2]map[uint32]int{{}, {}}
+					turn, damage := 0, [2]int{}
 					for _, pkt := range sess.Recorded {
+						if pkt.Type == MsgNewTurn {
+							turn++
+						}
+						if turn == 2 && pkt.Type == MsgDamage {
+							r := byteReader{b: pkt.Data}
+							damage[sess.State.mapPlayer(r.u8())] += int(r.u32())
+						}
+						if pkt.Type == MsgSpSummoning {
+							r := byteReader{b: pkt.Data}
+							code := r.u32()
+							loc := r.readLoc(sess.State.CompatMode)
+							if c := db.Cards[code]; c != nil && c.IsLink() && loc.pos&PosFaceUp != 0 {
+								links[sess.State.mapPlayer(loc.con)][code]++
+							}
+						}
 						if pkt.Type == MsgRetry {
 							recRetries++
 						}
@@ -498,6 +530,13 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 					sess.mu.Unlock()
 
 					res := SoloBenchDuelResult{
+						Extensions:    extensions,
+						BoardChanges:  boardChanges,
+						Breakthroughs: breakthroughs,
+						BlockerSetups: setups,
+						TurnTwoDamage: damage,
+						OpeningSteps:  openingSteps,
+						LinkMonsters:  links,
 						OpponentTypes: types,
 						OpponentDeck:  matchup.OpponentDeck.Name,
 						DealSeed:      dealSeed,

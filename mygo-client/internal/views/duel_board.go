@@ -65,18 +65,18 @@ type DuelController struct {
 	lastPromptKey       time.Time
 
 	// Live effect activation source, hovered/peeked target preview, & on-demand center phase bar
-	ActivatingSource  *duel.ZoneRef
-	ActivatingCode    uint32
+	ActivatingSource   *duel.ZoneRef
+	ActivatingCode     uint32
 	HoverTargetChoice  *ui.Signal[hoverTargetState]
 	HoverChainLink     *ui.Signal[int]
 	HandtrapDrawerOpen *ui.Signal[bool]
 	solver             *solverPanel
 	PromptPeekBoard    *ui.Signal[bool]
-	PhaseBarOpen      *ui.Signal[bool]
-	lastPromptKind    duel.PromptKind
-	lastPromptSeq     uint64
-	promptAppearedAt  time.Time
-	lastPhase         uint16
+	PhaseBarOpen       *ui.Signal[bool]
+	lastPromptKind     duel.PromptKind
+	lastPromptSeq      uint64
+	promptAppearedAt   time.Time
+	lastPhase          uint16
 
 	// Pile viewer & quick-search drawer (GY / Banished / Extra)
 	PileModalOpen  *ui.Signal[bool]
@@ -147,53 +147,53 @@ func AttachDuelController(app *App) *DuelController {
 		defaultReplayFmt = data.NormalizeReplaySaveFormat(app.Config.ReplaySaveFormat)
 	}
 	dc := &DuelController{
-		App:               app,
-		Version:           ui.NewSignal(0),
-		SelectedCard:      ui.NewSignal[*duel.FieldCard](nil),
-		HoveredCard:       ui.NewSignal[*duel.FieldCard](nil),
-		MenuCardKey:       ui.NewSignal(""),
-		ConfirmSurrender:  ui.NewSignal(false),
-		DraggingCard:      ui.NewSignal[*duelCardDrag](nil),
-		DragHoverZone:     ui.NewSignal(dragHoverState{}),
+		App:                app,
+		Version:            ui.NewSignal(0),
+		SelectedCard:       ui.NewSignal[*duel.FieldCard](nil),
+		HoveredCard:        ui.NewSignal[*duel.FieldCard](nil),
+		MenuCardKey:        ui.NewSignal(""),
+		ConfirmSurrender:   ui.NewSignal(false),
+		DraggingCard:       ui.NewSignal[*duelCardDrag](nil),
+		DragHoverZone:      ui.NewSignal(dragHoverState{}),
 		HoverTargetChoice:  ui.NewSignal(hoverTargetState{}),
 		HoverChainLink:     ui.NewSignal(0),
 		HandtrapDrawerOpen: ui.NewSignal(false),
 		PromptPeekBoard:    ui.NewSignal(false),
-		PhaseBarOpen:      ui.NewSignal(false),
-		PileModalOpen:     ui.NewSignal(false),
-		PileModalTitle:    ui.NewSignal(""),
-		PileModalCards:    newSliceSignal([]*duel.FieldCard{}),
-		PilePlayer:        ui.NewSignal(0),
-		PileZone:          ui.NewSignal(duel.PileZoneGrave),
-		PileQuery:         ui.NewSignal(""),
-		PileType:          ui.NewSignal("ALL"),
-		RailTab:           ui.NewSignal("info"),
-		TrackerTab:        ui.NewSignal("my"),
-		LogFilter:         ui.NewSignal("all"),
-		ChatInput:         ui.NewSignal(""),
-		ChainMode:         ui.NewSignal("auto"),
-		DelayChain:        ui.NewSignal(app != nil && app.SetFakeDelay != nil && app.SetFakeDelay.Get()),
-		AutoPlace:         ui.NewSignal(app != nil && ((app.SetAutoMonsterPlace != nil && app.SetAutoMonsterPlace.Get()) || (app.SetAutoSTPlace != nil && app.SetAutoSTPlace.Get()))),
-		TouchHoldOverride: ui.NewSignal(""),
-		ChainHoldBadge:    ui.NewSignal(""),
-		PeekOppHand:       ui.NewSignal(false),
-		TakeOverOpp:       ui.NewSignal(false),
-		AutoPilot:         ui.NewSignal(false),
-		AnnounceQuery:     ui.NewSignal(""),
-		CounterAlloc:      map[int]int{},
-		FX:                NewDuelFX(app.Art),
-		ReplayVis:         ui.NewSignal(duel.ReplayVisAll),
-		SaveReplayOpen:    ui.NewSignal(false),
-		SaveReplayName:    ui.NewSignal(""),
-		SaveReplayFormat:  ui.NewSignal(defaultReplayFmt),
-		ReplayDecksOpen:   ui.NewSignal(false),
-		SavePuzzleOpen:    ui.NewSignal(false),
-		SavePuzzleName:    ui.NewSignal(""),
-		SavePuzzleDesc:    ui.NewSignal("Win this turn from the captured board state."),
-		QuickDeckOpen:     ui.NewSignal(false),
-		QuickDeckQuery:    ui.NewSignal(""),
-		LobbyDeckName:     ui.NewSignal(""),
-		SettingsOpen:      ui.NewSignal(false),
+		PhaseBarOpen:       ui.NewSignal(false),
+		PileModalOpen:      ui.NewSignal(false),
+		PileModalTitle:     ui.NewSignal(""),
+		PileModalCards:     newSliceSignal([]*duel.FieldCard{}),
+		PilePlayer:         ui.NewSignal(0),
+		PileZone:           ui.NewSignal(duel.PileZoneGrave),
+		PileQuery:          ui.NewSignal(""),
+		PileType:           ui.NewSignal("ALL"),
+		RailTab:            ui.NewSignal("info"),
+		TrackerTab:         ui.NewSignal("my"),
+		LogFilter:          ui.NewSignal("all"),
+		ChatInput:          ui.NewSignal(""),
+		ChainMode:          ui.NewSignal("auto"),
+		DelayChain:         ui.NewSignal(app != nil && app.SetFakeDelay != nil && app.SetFakeDelay.Get()),
+		AutoPlace:          ui.NewSignal(app != nil && ((app.SetAutoMonsterPlace != nil && app.SetAutoMonsterPlace.Get()) || (app.SetAutoSTPlace != nil && app.SetAutoSTPlace.Get()))),
+		TouchHoldOverride:  ui.NewSignal(""),
+		ChainHoldBadge:     ui.NewSignal(""),
+		PeekOppHand:        ui.NewSignal(false),
+		TakeOverOpp:        ui.NewSignal(false),
+		AutoPilot:          ui.NewSignal(false),
+		AnnounceQuery:      ui.NewSignal(""),
+		CounterAlloc:       map[int]int{},
+		FX:                 NewDuelFX(app.Art),
+		ReplayVis:          ui.NewSignal(duel.ReplayVisAll),
+		SaveReplayOpen:     ui.NewSignal(false),
+		SaveReplayName:     ui.NewSignal(""),
+		SaveReplayFormat:   ui.NewSignal(defaultReplayFmt),
+		ReplayDecksOpen:    ui.NewSignal(false),
+		SavePuzzleOpen:     ui.NewSignal(false),
+		SavePuzzleName:     ui.NewSignal(""),
+		SavePuzzleDesc:     ui.NewSignal("Win this turn from the captured board state."),
+		QuickDeckOpen:      ui.NewSignal(false),
+		QuickDeckQuery:     ui.NewSignal(""),
+		LobbyDeckName:      ui.NewSignal(""),
+		SettingsOpen:       ui.NewSignal(false),
 	}
 	dc.FX.SetLangProvider(func() string { return app.SetUILang.Peek() })
 	dc.FX.SetPaceProvider(func() float64 { return app.effectiveDuelPaceScale(app.SetDuelPace.Peek()) })
@@ -2590,7 +2590,7 @@ func (dc *DuelController) renderArenaPlaymat(st *duel.DuelState, compact bool) {
 	dc.linkedZones = computeLinkedMonsterZones(st)
 	_ = dc.App.Art.Version.Get()
 	field3D := dc.App.SetField3D.Get()
-	layout := dc.App.duelLayout()
+	layout := dc.duelRenderLayout()
 	grid := gridForLayout(layout, compact, field3D)
 	tint := dc.App.playmatTint()
 	var dim float32
@@ -3870,7 +3870,7 @@ func (dc *DuelController) renderBoardSlotScaled(st *duel.DuelState, con int, loc
 
 	border := theme.NeosRim
 	bg := s.RGBA(6, 16, 34, 0.53)
-	layout := dc.App.duelLayout()
+	layout := dc.duelRenderLayout()
 	showIcons := dc.App.showFieldIcons()
 	grid := gridForLayout(layout, compact, field3D)
 	radius := float32(1)
@@ -4446,7 +4446,7 @@ func (dc *DuelController) renderPileZoneScaled(st *duel.DuelState, label string,
 	if scale <= 0 {
 		scale = 1.0
 	}
-	layout := dc.App.duelLayout()
+	layout := dc.duelRenderLayout()
 	grid := gridForLayout(layout, compact, field3D)
 	showIcons := dc.App.showFieldIcons()
 	pw, ph := grid.pile*scale, grid.row*scale
@@ -4702,7 +4702,7 @@ func (dc *DuelController) renderFloatingArenaHUD(st *duel.DuelState) {
 	if turnNum == 0 {
 		turnNum = 1
 	}
-	layout := dc.App.duelLayout()
+	layout := dc.duelRenderLayout()
 	if layout == data.LayoutArena {
 		dc.renderArenaLifePoints(st)
 		dc.renderLethalSummary(st)
@@ -5237,257 +5237,257 @@ func (dc *DuelController) renderPracticeHUDToggles(compact bool) {
 				s.Wrap(true),
 				s.Align(s.Center),
 			).Children(func() {
-			if !dc.AutoPilot.Get() {
-				ui.Button(dc.App.T("solo.hint")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() {
-					hint := dc.Session.PracticeHint()
-					if hint == "" {
-						hint = dc.App.T("solo.hint_wait")
-					}
-					dc.App.ShowToast(hint)
-				})
-			}
-			// Millennium Eye toggle (reveals opponent hand & face-down cards in local Solo / Hand Test).
-			peekBg := s.Transparent
-			peekFg := theme.InkMuted
-			peekBorder := s.Transparent
-			if peekOn || takeOverOn {
-				peekBg = s.RGBA(72, 54, 14, 0.92)
-				peekFg = theme.MillenniumGoldBright
-				peekBorder = theme.MillenniumGoldBright
-			}
-			ui.Box().Style(
-				s.Padding(padV, padH),
-				s.Radius(4),
-				s.Background(peekBg),
-				s.BorderWidth(1),
-				s.BorderColor(peekBorder),
-				s.Cursor(s.CursorPointer),
-			).OnClick(func() {
-				if dc.Session != nil {
-					dc.PeekOppHand.Set(dc.Session.SetPeekOpponentHand(!peekOn))
+				if !dc.AutoPilot.Get() {
+					ui.Button(dc.App.T("solo.hint")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() {
+						hint := dc.Session.PracticeHint()
+						if hint == "" {
+							hint = dc.App.T("solo.hint_wait")
+						}
+						dc.App.ShowToast(hint)
+					})
 				}
-			}).Children(func() {
-				ui.Text(dc.App.T("duel.eye_peek")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(peekFg))
-			})
-
-			if isHandTest {
-				// Take Over Opponent toggle
-				toBg := s.Transparent
-				toFg := theme.InkMuted
-				toBorder := s.Transparent
-				toLabel := "Opp AI"
-				if takeOverOn {
-					toBg = s.RGBA(86, 22, 32, 0.92)
-					toFg = s.Hex("#FFB3B3")
-					toBorder = theme.DuelCrimson
-					toLabel = "Take Over"
+				// Millennium Eye toggle (reveals opponent hand & face-down cards in local Solo / Hand Test).
+				peekBg := s.Transparent
+				peekFg := theme.InkMuted
+				peekBorder := s.Transparent
+				if peekOn || takeOverOn {
+					peekBg = s.RGBA(72, 54, 14, 0.92)
+					peekFg = theme.MillenniumGoldBright
+					peekBorder = theme.MillenniumGoldBright
 				}
 				ui.Box().Style(
 					s.Padding(padV, padH),
 					s.Radius(4),
-					s.Background(toBg),
+					s.Background(peekBg),
 					s.BorderWidth(1),
-					s.BorderColor(toBorder),
+					s.BorderColor(peekBorder),
 					s.Cursor(s.CursorPointer),
 				).OnClick(func() {
 					if dc.Session != nil {
-						dc.TakeOverOpp.Set(dc.Session.SetTakeOverOpponent(!takeOverOn))
+						dc.PeekOppHand.Set(dc.Session.SetPeekOpponentHand(!peekOn))
 					}
 				}).Children(func() {
-					ui.Text(toLabel).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(toFg))
-				})
-			}
-
-			// Hand Test 1-step Undo Last Action button
-			if dc.Session != nil && dc.Session.Mode == "handtest" {
-				_ = dc.Version.Get()
-				canUndo := dc.Session.CanUndoHandTest()
-				undoCount := dc.Session.HandTestUndoCount()
-				uFg := theme.InkMuted
-				uBc := s.Transparent
-				if canUndo {
-					uFg = theme.DuelCyan
-					uBc = theme.DuelCyan
-				}
-				uLbl := dc.App.T("deck.undo")
-				if undoCount > 0 {
-					uLbl = fmt.Sprintf("%s (%d)", dc.App.T("deck.undo"), undoCount)
-				}
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(s.Transparent),
-					s.BorderWidth(1),
-					s.BorderColor(uBc),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					if !canUndo || dc.Session == nil {
-						return
-					}
-					undid, err := dc.Session.UndoLastAction()
-					if err != nil {
-						dc.App.ShowToast(dc.App.Tf("duel.toast_undo_err", err.Error()))
-					} else if undid {
-						dc.bump()
-						dc.App.ShowToast(dc.App.T("duel.toast_undo_ok"))
-					}
-				}).Children(func() {
-					ui.Text(uLbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(uFg))
+					ui.Text(dc.App.T("duel.eye_peek")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(peekFg))
 				})
 
-				// Restore exact Turn 1 opening hand & clear injected handtraps
-				canRestore := dc.Session.CanRestoreHandTestOpening()
-				rFg := theme.InkMuted
-				rBc := s.Transparent
-				if canRestore {
-					rFg = theme.MillenniumGoldBright
-					rBc = theme.BorderGold
-				}
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(s.Transparent),
-					s.BorderWidth(1),
-					s.BorderColor(rBc),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					if !canRestore || dc.Session == nil {
-						return
+				if isHandTest {
+					// Take Over Opponent toggle
+					toBg := s.Transparent
+					toFg := theme.InkMuted
+					toBorder := s.Transparent
+					toLabel := "Opp AI"
+					if takeOverOn {
+						toBg = s.RGBA(86, 22, 32, 0.92)
+						toFg = s.Hex("#FFB3B3")
+						toBorder = theme.DuelCrimson
+						toLabel = "Take Over"
 					}
-					restored, err := dc.Session.RestoreHandTestOpening()
-					if err != nil {
-						dc.App.ShowToast(dc.App.Tf("duel.toast_undo_err", err.Error()))
-					} else if restored {
-						dc.bump()
-						dc.App.ShowToast(dc.App.T("duel.toast_restore_opening_ok"))
-					}
-				}).Children(func() {
-					ui.Text(dc.App.T("duel.restore_opening")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(rFg))
-				})
-
-				// Mid-practice opponent handtrap injection drawer toggle
-				injCount := dc.Session.HandTestInjectedCount()
-				htBg := s.Transparent
-				htFg := theme.InkSecondary
-				htBc := theme.ColorBorder
-				if htOpen || injCount > 0 {
-					htBg = s.RGBA(82, 24, 38, 0.88)
-					htFg = s.Hex("#FFB8C6")
-					htBc = theme.DuelCrimson
-				}
-				htLbl := dc.App.T("duel.add_handtrap")
-				if injCount > 0 {
-					htLbl = fmt.Sprintf("%s (%d)", htLbl, injCount)
-				}
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(htBg),
-					s.BorderWidth(1),
-					s.BorderColor(htBc),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					if dc.HandtrapDrawerOpen != nil {
-						dc.HandtrapDrawerOpen.Set(!htOpen)
-					}
-				}).Children(func() {
-					ui.Text(htLbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(htFg))
-				})
-			}
-
-			if isHandTest {
-				if dc.solver != nil {
-					ui.Button(dc.App.T("solver.title")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() { dc.solver.open.Set(true) })
-				}
-				// Export current board state as a runnable YGOPro .lua Duel Puzzle
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(s.Transparent),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					dc.openSavePuzzleModal()
-				}).Children(func() {
-					ui.Text(dc.App.T("duel.puzzle_lua")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
-				})
-				// Save current combo line to the active deck's Combo Guides (great with Pass-Only Wall)
-				ui.Box().Style(
-					s.Padding(padV, padH),
-					s.Radius(4),
-					s.Background(s.Transparent),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorBorder),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					dc.saveCurrentDuelAsComboGuide()
-				}).Children(func() {
-					ui.Text(dc.App.T("duel.save_combo")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald))
-				})
-			}
-		})
-
-		if isHandTest && htOpen && dc.Session != nil {
-			type quickHT struct {
-				label string
-				code  uint32
-			}
-			staples := []quickHT{
-				{"Ash", duel.CardAshBlossom},
-				{"Maxx C", duel.CardMaxxC},
-				{"Imperm", duel.CardImpermanence},
-				{"Veiler", duel.CardEffectVeiler},
-				{"Nibiru", duel.CardNibiru},
-				{"Droll", duel.CardDrollLockBird},
-				{"Ogre", duel.CardGhostOgre},
-				{"Fuwalos", duel.CardMulcharmyFuwa},
-			}
-			ui.Row().Style(
-				s.Background(s.RGBA(14, 12, 24, 0.92)),
-				s.BorderWidth(1),
-				s.BorderColor(theme.DuelCrimson.Alpha(0.75)),
-				s.Radius(7),
-				s.Padding(4, 6),
-				s.Gap(4),
-				s.Wrap(true),
-				s.Align(s.Center),
-			).Children(func() {
-				ui.Text(dc.App.T("duel.inject_opp_hint")).Style(s.FontSize(fontSz-1), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
-				for _, ht := range staples {
-					code := ht.code
-					lbl := ht.label
 					ui.Box().Style(
-						s.Padding(2, 6),
+						s.Padding(padV, padH),
 						s.Radius(4),
-						s.Background(s.RGBA(54, 20, 32, 0.85)),
+						s.Background(toBg),
 						s.BorderWidth(1),
-						s.BorderColor(theme.DuelCrimson.Alpha(0.65)),
+						s.BorderColor(toBorder),
 						s.Cursor(s.CursorPointer),
-						s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
 					).OnClick(func() {
-						if dc.Session == nil {
+						if dc.Session != nil {
+							dc.TakeOverOpp.Set(dc.Session.SetTakeOverOpponent(!takeOverOn))
+						}
+					}).Children(func() {
+						ui.Text(toLabel).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(toFg))
+					})
+				}
+
+				// Hand Test 1-step Undo Last Action button
+				if dc.Session != nil && dc.Session.Mode == "handtest" {
+					_ = dc.Version.Get()
+					canUndo := dc.Session.CanUndoHandTest()
+					undoCount := dc.Session.HandTestUndoCount()
+					uFg := theme.InkMuted
+					uBc := s.Transparent
+					if canUndo {
+						uFg = theme.DuelCyan
+						uBc = theme.DuelCyan
+					}
+					uLbl := dc.App.T("deck.undo")
+					if undoCount > 0 {
+						uLbl = fmt.Sprintf("%s (%d)", dc.App.T("deck.undo"), undoCount)
+					}
+					ui.Box().Style(
+						s.Padding(padV, padH),
+						s.Radius(4),
+						s.Background(s.Transparent),
+						s.BorderWidth(1),
+						s.BorderColor(uBc),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						if !canUndo || dc.Session == nil {
 							return
 						}
-						ok, err := dc.Session.InjectHandTestOpponentCard(code)
+						undid, err := dc.Session.UndoLastAction()
 						if err != nil {
 							dc.App.ShowToast(dc.App.Tf("duel.toast_undo_err", err.Error()))
-							return
+						} else if undid {
+							dc.bump()
+							dc.App.ShowToast(dc.App.T("duel.toast_undo_ok"))
 						}
-						if !ok {
-							dc.App.ShowToast(dc.App.T("duel.toast_inject_full"))
-							return
-						}
-						dc.PeekOppHand.Set(true)
-						dc.TakeOverOpp.Set(true)
-						dc.bump()
-						dc.App.ShowToast(dc.App.Tf("duel.toast_inject_ok", lbl))
 					}).Children(func() {
-						ui.Text("+ "+lbl).Style(s.FontSize(fontSz-0.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#FFD1DA")))
+						ui.Text(uLbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(uFg))
+					})
+
+					// Restore exact Turn 1 opening hand & clear injected handtraps
+					canRestore := dc.Session.CanRestoreHandTestOpening()
+					rFg := theme.InkMuted
+					rBc := s.Transparent
+					if canRestore {
+						rFg = theme.MillenniumGoldBright
+						rBc = theme.BorderGold
+					}
+					ui.Box().Style(
+						s.Padding(padV, padH),
+						s.Radius(4),
+						s.Background(s.Transparent),
+						s.BorderWidth(1),
+						s.BorderColor(rBc),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						if !canRestore || dc.Session == nil {
+							return
+						}
+						restored, err := dc.Session.RestoreHandTestOpening()
+						if err != nil {
+							dc.App.ShowToast(dc.App.Tf("duel.toast_undo_err", err.Error()))
+						} else if restored {
+							dc.bump()
+							dc.App.ShowToast(dc.App.T("duel.toast_restore_opening_ok"))
+						}
+					}).Children(func() {
+						ui.Text(dc.App.T("duel.restore_opening")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(rFg))
+					})
+
+					// Mid-practice opponent handtrap injection drawer toggle
+					injCount := dc.Session.HandTestInjectedCount()
+					htBg := s.Transparent
+					htFg := theme.InkSecondary
+					htBc := theme.ColorBorder
+					if htOpen || injCount > 0 {
+						htBg = s.RGBA(82, 24, 38, 0.88)
+						htFg = s.Hex("#FFB8C6")
+						htBc = theme.DuelCrimson
+					}
+					htLbl := dc.App.T("duel.add_handtrap")
+					if injCount > 0 {
+						htLbl = fmt.Sprintf("%s (%d)", htLbl, injCount)
+					}
+					ui.Box().Style(
+						s.Padding(padV, padH),
+						s.Radius(4),
+						s.Background(htBg),
+						s.BorderWidth(1),
+						s.BorderColor(htBc),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						if dc.HandtrapDrawerOpen != nil {
+							dc.HandtrapDrawerOpen.Set(!htOpen)
+						}
+					}).Children(func() {
+						ui.Text(htLbl).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(htFg))
+					})
+				}
+
+				if isHandTest {
+					if dc.solver != nil {
+						ui.Button(dc.App.T("solver.title")).Style(s.Padding(padV, padH), s.FontSize(fontSz)).OnClick(func() { dc.solver.open.Set(true) })
+					}
+					// Export current board state as a runnable YGOPro .lua Duel Puzzle
+					ui.Box().Style(
+						s.Padding(padV, padH),
+						s.Radius(4),
+						s.Background(s.Transparent),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						dc.openSavePuzzleModal()
+					}).Children(func() {
+						ui.Text(dc.App.T("duel.puzzle_lua")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.MillenniumGoldBright))
+					})
+					// Save current combo line to the active deck's Combo Guides (great with Pass-Only Wall)
+					ui.Box().Style(
+						s.Padding(padV, padH),
+						s.Radius(4),
+						s.Background(s.Transparent),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorBorder),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						dc.saveCurrentDuelAsComboGuide()
+					}).Children(func() {
+						ui.Text(dc.App.T("duel.save_combo")).Style(s.FontSize(fontSz), s.FontWeight(s.Bold), s.TextColor(theme.StatusEmerald))
 					})
 				}
 			})
-		}
+
+			if isHandTest && htOpen && dc.Session != nil {
+				type quickHT struct {
+					label string
+					code  uint32
+				}
+				staples := []quickHT{
+					{"Ash", duel.CardAshBlossom},
+					{"Maxx C", duel.CardMaxxC},
+					{"Imperm", duel.CardImpermanence},
+					{"Veiler", duel.CardEffectVeiler},
+					{"Nibiru", duel.CardNibiru},
+					{"Droll", duel.CardDrollLockBird},
+					{"Ogre", duel.CardGhostOgre},
+					{"Fuwalos", duel.CardMulcharmyFuwa},
+				}
+				ui.Row().Style(
+					s.Background(s.RGBA(14, 12, 24, 0.92)),
+					s.BorderWidth(1),
+					s.BorderColor(theme.DuelCrimson.Alpha(0.75)),
+					s.Radius(7),
+					s.Padding(4, 6),
+					s.Gap(4),
+					s.Wrap(true),
+					s.Align(s.Center),
+				).Children(func() {
+					ui.Text(dc.App.T("duel.inject_opp_hint")).Style(s.FontSize(fontSz-1), s.FontWeight(s.Bold), s.TextColor(theme.InkMuted))
+					for _, ht := range staples {
+						code := ht.code
+						lbl := ht.label
+						ui.Box().Style(
+							s.Padding(2, 6),
+							s.Radius(4),
+							s.Background(s.RGBA(54, 20, 32, 0.85)),
+							s.BorderWidth(1),
+							s.BorderColor(theme.DuelCrimson.Alpha(0.65)),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.BorderColor(theme.MillenniumGoldBright)),
+						).OnClick(func() {
+							if dc.Session == nil {
+								return
+							}
+							ok, err := dc.Session.InjectHandTestOpponentCard(code)
+							if err != nil {
+								dc.App.ShowToast(dc.App.Tf("duel.toast_undo_err", err.Error()))
+								return
+							}
+							if !ok {
+								dc.App.ShowToast(dc.App.T("duel.toast_inject_full"))
+								return
+							}
+							dc.PeekOppHand.Set(true)
+							dc.TakeOverOpp.Set(true)
+							dc.bump()
+							dc.App.ShowToast(dc.App.Tf("duel.toast_inject_ok", lbl))
+						}).Children(func() {
+							ui.Text("+ "+lbl).Style(s.FontSize(fontSz-0.5), s.FontWeight(s.Bold), s.TextColor(s.Hex("#FFD1DA")))
+						})
+					}
+				})
+			}
 		})
 	})
 }
@@ -5515,7 +5515,7 @@ func (dc *DuelController) renderFloatingLPPill(name string, targetLP [2]int, pla
 	avatarSize := float32(26) * sc
 	denom := float32(maxInt(startLP, 1))
 	width, lpSize := 196*sc, float32(20)
-	isArena := dc.App.duelLayout() == data.LayoutArena
+	isArena := dc.duelRenderLayout() == data.LayoutArena
 	if isArena {
 		width, lpSize = max32(dc.arenaLPWidth(), 188*sc), 22
 	}
@@ -5752,7 +5752,7 @@ func (dc *DuelController) renderRightTurnPhaseOrb(st *duel.DuelState, sc float32
 	}
 
 	if !alignRight {
-		layout := dc.App.duelLayout()
+		layout := dc.duelRenderLayout()
 		grid := gridForLayout(layout, false, dc.App.SetField3D.Get())
 		dc.renderLayoutPhases(st, layout, grid, sc, phases)
 		return
@@ -6306,7 +6306,7 @@ func (dc *DuelController) renderOpponentHandOverlay(st *duel.DuelState, compact 
 	oppCardW := oppCardH * (59.0 / 86.0)
 	fanHands := dc.App.SetFanHands != nil && dc.App.SetFanHands.Get()
 	oppAnchorY := 23*sc - oppCardH
-	layout := dc.App.duelLayout()
+	layout := dc.duelRenderLayout()
 	rowWidth := gridForLayout(layout, compact, field3D).width * sc
 	if !compact && (layout == data.LayoutOmega || layout == data.LayoutMinimalist) {
 		// Leave both corner life bars clear when overlapping a large hand.
@@ -6763,7 +6763,7 @@ func (dc *DuelController) renderPromptOverlay(st *duel.DuelState) {
 			justifyMode = s.End
 			padBot = 16
 			modalW = 700
-			if !compactDuel() && dc.App.duelLayout() == data.LayoutArena {
+			if !compactDuel() && dc.duelRenderLayout() == data.LayoutArena {
 				// Leave the near-side LP display visible during card decisions.
 				rightPad += dc.arenaLPWidth() + 8
 			}

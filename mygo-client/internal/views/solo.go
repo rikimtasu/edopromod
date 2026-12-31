@@ -79,6 +79,7 @@ func (a *App) renderSolo() {
 					icon *ui.SVG
 				}{
 					{"Bot Duel", theme.IconBot},
+					{"Board Sim", theme.IconCards},
 					{"PvE Tower", theme.IconTrophy},
 					{"Puzzles", theme.IconSparkles},
 				} {
@@ -86,7 +87,9 @@ func (a *App) renderSolo() {
 					ui.Dynamic(func() {
 						active := a.SoloSubMode.Get() == m.id
 						label := a.T("solo.bot_duel")
-						if m.id == "PvE Tower" {
+						if m.id == "Board Sim" {
+							label = a.T("solo.board_sim")
+						} else if m.id == "PvE Tower" {
 							cleared := 0
 							if prog := a.TowerProgress.Get(); prog != nil {
 								cleared = len(prog.ClearedFloors)
@@ -154,11 +157,108 @@ func (a *App) renderSolo() {
 					a.renderPuzzleBrowser()
 				case "PvE Tower":
 					a.renderPvETower()
+				case "Board Sim":
+					a.renderBoardSim()
 				default:
 					a.renderSoloBotForm()
 				}
 			})
 		})
+	})
+}
+
+// renderBoardSim exposes the native solitaire core as a focused board-state
+// builder. The opposing side is handled by Hand Test's pass-through loop.
+func (a *App) renderBoardSim() {
+	filter := ui.NewSignal("")
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Sp5)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill), s.MaxWidth(860), s.Background(theme.ColorSurface),
+				s.BorderWidth(1), ui.BorderGradient(&theme.MetallicGoldBorder),
+				s.Radius(4), s.Padding(theme.Sp5), s.Gap(theme.Sp3),
+				s.Shadow(theme.SoftCardShadow),
+			).Draw(func(p *ui.Painter, r ui.Rect) {
+				theme.PaintSimPanel(p, r, theme.ColorAccent)
+			}).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Sp2)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Sp1)).Children(func() {
+						ui.Text(a.T("solo.board_sim_title")).Style(s.FontSize(theme.TypeLG), s.FontWeight(s.Bold), s.TextColor(theme.ColorInk))
+						ui.Text(a.T("solo.board_sim_hint")).Style(s.FontSize(theme.TypeSM), s.TextColor(theme.InkSecondary), s.MaxLines(3))
+					})
+					ui.Icon(theme.IconCards).Style(s.Width(28), s.Height(28), s.TextColor(theme.ColorAccentBright), s.Shrink(0))
+				})
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Sp2)).Children(func() {
+					formRow(a.T("solo.board_sim_deck"), func() {
+						names := a.DeckNames.Get()
+						if len(names) == 0 {
+							names = []string{a.T("common.no_decks")}
+						}
+						ui.Select(a.SoloPlayerDeck, names).Style(s.Width(356))
+					})
+					formRow(a.T("solo.starting_lp"), func() {
+						ui.Select(a.SoloStartLP, []string{"8000", "4000", "16000"}).Style(s.Width(150))
+					})
+					formRow(a.T("solo.hand_label"), func() {
+						ui.Select(a.SoloStartHand, []string{"5", "4", "6", "7"}).Style(s.Width(150))
+					})
+					formRow(a.T("solo.board_sim_no_shuffle"), func() {
+						ui.Switch(a.SetNoShuffle, "")
+					})
+				})
+
+				ui.Dynamic(func() {
+					deck, _ := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), a.SoloPlayerDeck.Get()+".ydk"))
+					maxHand := 5
+					if parsed, err := strconv.Atoi(strings.TrimSpace(a.SoloStartHand.Get())); err == nil && parsed >= 1 && parsed <= 15 {
+						maxHand = parsed
+					}
+					a.renderCustomHandPickerWithFilter(a.T("solo.board_sim_opening"), deck, a.SoloPlayerStartHand, filter, false, maxHand, 220)
+				})
+
+				ui.Dynamic(func() {
+					if msg := a.SoloStatus.Get(); msg != "" {
+						ui.Text(msg).Style(s.Width(s.Fill), s.FontSize(theme.TypeSM), s.TextColor(theme.ColorAccentBright), s.MaxLines(2))
+					}
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Sp2)).Children(func() {
+					ui.Button(a.T("common.clear")).OnClick(func() { a.SoloPlayerStartHand.Set([]uint32{}) })
+					ui.PrimaryButton(a.T("solo.board_sim_start")).OnClick(a.startBoardSim)
+				})
+			})
+		})
+	})
+}
+
+func (a *App) startBoardSim() {
+	pDeckName := strings.TrimSpace(a.SoloPlayerDeck.Get())
+	pDeck, err := data.LoadDeck(filepath.Join(data.DeckDir(a.Root), pDeckName+".ydk"))
+	if err != nil || pDeck == nil || len(pDeck.Main) == 0 {
+		a.SoloStatus.Set("Select a saved player deck with cards in its Main Deck.")
+		return
+	}
+	lp, _ := strconv.Atoi(strings.TrimSpace(a.SoloStartLP.Get()))
+	if lp <= 0 {
+		lp = 8000
+	}
+	startHand, _ := strconv.Atoi(strings.TrimSpace(a.SoloStartHand.Get()))
+	if startHand < 1 || startHand > 15 {
+		startHand = 5
+	}
+	a.SoloStatus.Set("")
+	a.LaunchDuel(DuelLaunchConfig{
+		Mode:               "handtest",
+		Title:              "Board Sim · " + pDeckName,
+		PlayerName:         a.SetNickname.Get(),
+		PlayerDeck:         pDeck,
+		StartLP:            lp,
+		StartHand:          startHand,
+		MasterRule:         "MR5",
+		NoShuffle:          a.SetNoShuffle.Get(),
+		PaceOverride:       duel.DuelPaceFast,
+		PlayerStartingHand: filterHandForDeck(pDeck, a.SoloPlayerStartHand.Get()),
+		BoardSim:           true,
 	})
 }
 

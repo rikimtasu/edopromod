@@ -241,7 +241,7 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 		dur = drawFlight + time.Duration(clampDrawCount(ev)-1)*drawDelay
 		accent = theme.DuelCyan
 	case duel.VisualMove:
-		dur = 610 * time.Millisecond
+		dur = 480 * time.Millisecond
 		accent = theme.ColorAccent
 	case duel.VisualPosChange:
 		dur = 520 * time.Millisecond
@@ -279,7 +279,9 @@ func (fx *DuelFX) pushLocked(ev duel.VisualEvent, now time.Time) {
 		endAim := (ev.Kind == duel.VisualAttack || ev.Kind == duel.VisualAttackDisabled || ev.Kind == duel.VisualBattle) && old.ev.Kind == duel.VisualAttack
 		// MSG_MOVE can precede MSG_SUMMONING by a fraction of a second.
 		// Stop the travelling copy as soon as the centered reveal takes over.
-		endMove := isSummon(ev.Kind) && old.ev.Kind == duel.VisualMove && old.ev.ToCon == ev.ToCon && old.ev.ToLoc == ev.ToLoc && old.ev.ToSeq == ev.ToSeq && old.ev.Code == ev.Code
+		// Preserve a source-zone flight through the summon cue. The live slot
+		// handoff fades in after the flight and replaces it naturally.
+		endMove := false
 		// Replace an older flip/position change on the same slot if another change or summon arrives.
 		endPosChange := (ev.Kind == duel.VisualPosChange || isSummon(ev.Kind)) && old.ev.Kind == duel.VisualPosChange && old.ev.ToCon == ev.ToCon && old.ev.ToLoc == ev.ToLoc && old.ev.ToSeq == ev.ToSeq
 		if endAim || endMove || endPosChange {
@@ -821,6 +823,7 @@ func (fx *DuelFX) paintFlightTrail(p *ui.Painter, r ui.Rect, it fxEvent, t float
 	// attacks and targeting so a move never reads as a new target selection.
 	dx, dy := tx-sx, ty-sy
 	arc := min32(74*unit, min32(sy, ty)-r.Y-24*unit)
+	arc = 26 * unit
 	path := func(u float32) (float32, float32) {
 		return cubicBezier(sx, sy, sx+dx*0.28, sy+dy*0.18-arc, sx+dx*0.74, sy+dy*0.82-arc, tx, ty, u)
 	}

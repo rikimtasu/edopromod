@@ -17,6 +17,7 @@ func TestFieldIconsToggleDuringDuel(t *testing.T) {
 	root := t.TempDir()
 	app := NewApp(root, nil)
 	app.Art.SetAllowNetwork(false)
+	app.SetDuelLayout.Set(data.LayoutArena)
 	if !app.showFieldIcons() {
 		t.Fatal("field icons should appear by default")
 	}

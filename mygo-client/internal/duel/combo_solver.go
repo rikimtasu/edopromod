@@ -78,6 +78,7 @@ func (c *ComboRate) count(present, hit bool) {
 }
 
 type comboSearch struct {
+	rank   func(*DuelState) int // optional Solo evaluation of a resolved position
 	root   string
 	opts   ComboOptions
 	result *ComboResult
@@ -175,19 +176,27 @@ func searchContinuation(ctx context.Context, root string, init handTestSnapshot,
 	defer cancel()
 	r := &ComboResult{setup: init, Opening: init.opening()}
 	q := comboSearch{root: root, opts: opts, result: r, seen: map[string]int{}, queue: [][]comboChoice{nil}, limit: limit, follow: follow}
-	for len(q.queue) > 0 && r.Runs < limit && work.Err() == nil {
-		path := q.queue[0]
-		q.queue = q.queue[1:]
-		r.Runs++
-		if err := q.walk(work, path); err != nil {
-			return nil, err
-		}
+	if err := q.run(work); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	r.Limited = r.Limited || len(q.queue) > 0 || work.Err() != nil
 	return r, nil
+}
+
+func (q *comboSearch) run(work context.Context) error {
+	r := q.result
+	for len(q.queue) > 0 && r.Runs < q.limit && work.Err() == nil {
+		path := q.queue[0]
+		q.queue = q.queue[1:]
+		r.Runs++
+		if err := q.walk(work, path); err != nil {
+			return err
+		}
+	}
+	r.Limited = r.Limited || len(q.queue) > 0 || work.Err() != nil
+	return nil
 }
 
 // Run a preferred continuation in place, scheduling siblings in FIFO order.
@@ -221,6 +230,9 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 			engine.SyncFromCore(st)
 			if initial < 0 {
 				initial = comboValue(st, ComboOptions{}).Score
+				if q.rank != nil {
+					initial = q.rank(st)
+				}
 			}
 		}
 		if depth < len(prefix) {
@@ -482,10 +494,17 @@ func (q *comboSearch) record(st *DuelState, path []comboChoice, initial int) {
 		return
 	}
 	l := comboValue(st, q.opts)
+	if q.rank != nil {
+		l.Score = q.rank(st)
+	}
 	if q.opts.Goal == ComboWin && !l.Won {
 		return
 	}
-	if !l.Won && len(q.opts.Targets) == 0 && comboValue(st, ComboOptions{}).Score <= initial {
+	improved := l.Score > initial
+	if q.rank == nil {
+		improved = comboValue(st, ComboOptions{}).Score > initial
+	}
+	if !l.Won && len(q.opts.Targets) == 0 && !improved {
 		return
 	}
 	r := q.result
