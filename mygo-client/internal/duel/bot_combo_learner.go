@@ -36,6 +36,7 @@ type LearnedDeckCombos struct {
 	HandsSampled int                `json:"hands_sampled"`
 	UpdatedAt    string             `json:"updated_at"`
 	Lines        []EdopbotComboLine `json:"lines"`
+	Recoveries   []recoveryLine     `json:"recoveries,omitempty"`
 }
 
 // LearnedComboCache persists discovered combos across deck switches and client restarts.
@@ -45,8 +46,11 @@ type LearnedComboCache struct {
 }
 
 var (
-	comboLearnerMu     sync.Mutex
-	comboCachesByDir   = map[string]*LearnedComboCache{}
+	comboLearnerMu   sync.Mutex
+	comboCachesByDir = map[string]*LearnedComboCache{}
+	// Empty priority means every line fitted. A fresh process must rebuild
+	// the runtime book once, even if an older dual-dialect file exists.
+	activeBookPriority = map[string]string{}
 	comboInFlightQuick = map[string]chan struct{}{}
 	comboInFlightDeep  = map[string]bool{}
 	comboBgWG          sync.WaitGroup
@@ -199,6 +203,29 @@ func persistLearnedCacheAndActiveBookLocked(cfgDir, baseBookPath, prioritySig st
 	return writeActiveComboBookLocked(clean, baseBookPath, prioritySig, cache)
 }
 
+// EDOPBot compares the entire idle key, including the effect descriptor.
+// Fold alternate encodings of each play before applying the runtime cap.
+// A second encoding of a play isn't a second successful observation.
+func runtimeComboLines(lines []EdopbotComboLine) []EdopbotComboLine {
+	byKey := make(map[string]int, len(lines))
+	var out []EdopbotComboLine
+	for _, line := range lines {
+		line.Actions = slices.Clone(line.Actions)
+		for i, key := range line.Actions {
+			line.Actions[i] = ConvertIdleKeyDialect(key, true)
+		}
+		key := strings.Join(line.Actions, ">")
+		if i, exists := byKey[key]; exists {
+			out[i].Hits = max(out[i].Hits, line.Hits)
+			out[i].EndboardScore = max(out[i].EndboardScore, line.EndboardScore)
+			continue
+		}
+		byKey[key] = len(out)
+		out = append(out, line)
+	}
+	return out
+}
+
 func writeActiveComboBookLocked(cfgDir, baseBookPath, prioritySig string, cache *LearnedComboCache) (string, error) {
 	var base *EdopbotComboBook
 	if strings.TrimSpace(baseBookPath) != "" {
@@ -226,28 +253,24 @@ func writeActiveComboBookLocked(cfgDir, baseBookPath, prioritySig string, cache 
 		return ordered[i].entry.UpdatedAt > ordered[j].entry.UpdatedAt
 	})
 
-	merged := base
+	combined := &EdopbotComboBook{Version: 1}
+	if base != nil {
+		combined.DeckName, combined.HandsSample = base.DeckName, base.HandsSample
+		combined.Lines = runtimeComboLines(base.Lines)
+	}
 	var priorityLines []EdopbotComboLine
 	for _, item := range ordered {
-		src := &EdopbotComboBook{
-			Version:     1,
-			DeckName:    item.entry.DeckName,
-			HandsSample: item.entry.HandsSampled,
-			Lines:       item.entry.Lines,
-		}
+		lines := runtimeComboLines(item.entry.Lines)
+		combined.DeckName += ", " + item.entry.DeckName
+		combined.HandsSample += item.entry.HandsSampled
+		combined.Lines = append(combined.Lines, lines...)
 		if item.sig == prioritySig {
-			for _, l := range item.entry.Lines {
-				priorityLines = append(priorityLines, ExpandComboLineDualDialect(l)...)
-			}
-		}
-		merged = MergeEdopbotComboBooks(merged, src, 0)
-	}
-	if merged == nil {
-		merged = &EdopbotComboBook{
-			Version:     1,
-			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+			priorityLines = lines
 		}
 	}
+	// Merge once, passing the normalized book as the existing set so the
+	// portable exporter's dual-dialect expansion does not run again.
+	merged := MergeEdopbotComboBooks(combined, nil, 0)
 	if len(merged.Lines) > maxActiveComboBookLines {
 		// Guarantee the active deck's lines remain intact even when the global cap trims older entries.
 		prioSigs := make(map[string]bool, len(priorityLines))
@@ -268,13 +291,16 @@ func writeActiveComboBookLocked(cfgDir, baseBookPath, prioritySig string, cache 
 				kept = append(kept, l)
 			}
 		}
-		merged.Lines = kept
+		merged.Lines = kept[:min(len(kept), maxActiveComboBookLines)]
+	} else {
+		prioritySig = ""
 	}
 
 	activePath := filepath.Join(cfgDir, "active_combo_book.json")
 	if err := writeJSONAtomic(activePath, merged); err != nil {
 		return "", err
 	}
+	activeBookPriority[filepath.Clean(cfgDir)] = prioritySig
 	return activePath, nil
 }
 
@@ -295,10 +321,41 @@ func LookupLearnedDeckCombos(root string, deck *data.Deck) (LearnedDeckCombos, b
 	return entry, ok
 }
 
+// Continuations are conditional on an earlier board. Keep them separate
+// from the sidecar's opening book, where they would look like fresh starters.
+func saveRecoveries(root, signature string, lines []recoveryLine) {
+	dir := learnedComboConfigDir(root, "")
+	if dir == "" || signature == "" {
+		return
+	}
+	comboLearnerMu.Lock()
+	defer comboLearnerMu.Unlock()
+	cache := loadLearnedComboCacheLocked(dir)
+	entry, ok := cache.Decks[signature]
+	if !ok {
+		return
+	}
+	for _, line := range lines {
+		next := []recoveryLine{line}
+		for _, old := range entry.Recoveries {
+			if !slices.Equal(old.Prefix, line.Prefix) || !slices.Equal(old.Responses, line.Responses) {
+				next = append(next, old)
+			}
+			if len(next) == 16 {
+				break
+			}
+		}
+		entry.Recoveries = next
+	}
+	cache.Decks[signature] = entry
+	_ = writeJSONAtomic(filepath.Join(dir, "learned_combo_cache.json"), cache)
+}
+
 // ClearLearnedComboCache clears the in-memory learned combo cache (used by tests or resets).
 func ClearLearnedComboCache() {
 	comboLearnerMu.Lock()
 	comboCachesByDir = map[string]*LearnedComboCache{}
+	activeBookPriority = map[string]string{}
 	comboLearnerMu.Unlock()
 }
 
@@ -349,7 +406,8 @@ func EnsureDeckComboBook(
 	cache := loadLearnedComboCacheLocked(cfgDir)
 	if entry, ok := cache.Decks[sig]; ok {
 		activePath := filepath.Join(filepath.Clean(cfgDir), "active_combo_book.json")
-		if _, stErr := os.Stat(activePath); stErr != nil {
+		priority, current := activeBookPriority[filepath.Clean(cfgDir)]
+		if _, stErr := os.Stat(activePath); stErr != nil || !current || priority != "" && priority != sig {
 			if p, wErr := writeActiveComboBookLocked(filepath.Clean(cfgDir), baseBookPath, sig, cache); wErr == nil {
 				activePath = p
 			} else {
@@ -541,6 +599,9 @@ func scheduleDeepDeckEnrichment(
 		}
 
 		// Merge quick + deep lines for this deck so nothing discovered in Stage 1 is lost.
+		// The portable merger expands incoming lines into both dialects.
+		// Supply one observation per play, even if the compiler emitted both.
+		cb.Lines = runtimeComboLines(cb.Lines)
 		combined := MergeEdopbotComboBooks(
 			&EdopbotComboBook{Version: 1, DeckName: deckLabel, HandsSample: prev.HandsSampled, Lines: prev.Lines},
 			cb,
@@ -550,6 +611,7 @@ func scheduleDeepDeckEnrichment(
 		comboLearnerMu.Lock()
 		c = loadLearnedComboCacheLocked(cfgDir)
 		c.Decks[sig] = LearnedDeckCombos{
+			Recoveries:   c.Decks[sig].Recoveries,
 			Signature:    sig,
 			DeckName:     deckLabel,
 			Tier:         "deep",

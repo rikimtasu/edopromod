@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"edopromod/mygo-client/internal/audio"
@@ -57,10 +58,19 @@ func (a *App) renderSidePlansModal() {
 								return
 							}
 							st := data.LoadSidePlans(a.Root)
+							// Refresh generated plans without touching the player's notes or plans.
+							for _, old := range slices.Clone(st.PlansForDeck(deckName)) {
+								if strings.HasPrefix(old.ID, "auto_vs_") || old.ID == "auto_go_first" || old.ID == "auto_go_second" {
+									st.DeletePlan(deckName, old.ID)
+								}
+							}
 							for _, pl := range autoPlans {
 								st.UpsertPlan(deckName, pl)
 							}
-							_ = data.SaveSidePlans(a.Root, st)
+							if err := data.SaveSidePlans(a.Root, st); err != nil {
+								a.ShowToast("Could not save side plans: " + err.Error())
+								return
+							}
 							a.SidePlansRev.Set(a.SidePlansRev.Get() + 1)
 							a.ShowToast(fmt.Sprintf("Generated %d Side Plan(s)", len(autoPlans)))
 						})
@@ -149,6 +159,9 @@ func (a *App) renderSidePlansModal() {
 								}
 								ui.Text("OUT: "+strings.Join(outNames, ", ")).Style(s.FontSize(10.5), s.TextColor(s.Hex("#E06666")))
 								ui.Text("IN:  "+strings.Join(inNames, ", ")).Style(s.FontSize(10.5), s.TextColor(theme.StatusEmerald))
+								if plan.Notes != "" {
+									ui.Text(plan.Notes).Style(s.FontSize(10.5), s.TextColor(theme.InkMuted))
+								}
 							})
 						}
 					}

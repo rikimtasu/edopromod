@@ -13,7 +13,7 @@ import (
 // future draws with a reproducible sample independent of the actual order.
 func (s *Session) boardOpeningLocked() *handTestSnapshot {
 	st := s.State
-	if s.openingCompared || s.Mode != "solo" || s.botTactics.style != "Combo" || s.botTactics.level < 400 ||
+	if s.openingCompared || s.Mode != "solo" || !s.botTactics.canReplan() || st.PassOnlyWall || st.TakeOverOpponent ||
 		st.IsRushDuel() || st.Turn != 1 || st.Phase != PhaseMain1 || st.ActivePrompt.Kind != PromptIdleCmd || st.ActivePrompt.Player != 0 {
 		return nil
 	}
@@ -127,19 +127,24 @@ func smallLink(st *DuelState, a ActionOption) bool {
 	return a.Category == 1 && a.Loc == LocExtra && c != nil && c.IsLink() && c.Level() == 1 && !botCardHasSummonValue(st, a.Code)
 }
 
+func (t *botTactics) takeRoute(st *DuelState, me int) (ActionOption, bool) {
+	if len(t.route) == 0 {
+		return ActionOption{}, false
+	}
+	if st.Turn == 1 && st.Phase == PhaseMain1 && t.routeAt == interruptionAt(st, me) {
+		if a, ok := routeOffer(st, me, t.route[0]); ok {
+			t.route = t.route[1:]
+			return a, true
+		}
+	}
+	t.route = nil
+	return ActionOption{}, false
+}
+
 func (t *botTactics) nextBoardPlay(st *DuelState, me int, chosen ActionOption, ending bool) (ActionOption, bool) {
 	turn := &st.botReads.turn[me]
-	if len(t.route) > 0 {
-		path := t.route
-		t.route = nil
-		if st.Turn == 1 && turn.negated == 0 && len(st.botReads.turn[1-me].activated) == 0 {
-			for _, a := range st.ActivePrompt.Actions {
-				if a.Con == me && !turn.redirected[a.redirectKey()] && canonicalIdleActionKey(a) == path[0] {
-					t.route = path[1:]
-					return a, true
-				}
-			}
-		}
+	if a, ok := t.takeRoute(st, me); ok {
+		return a, true
 	}
 	if ending || chosen.Category != 1 || chosen.Loc != LocExtra || botMonsterNegate(st, chosen.Code) {
 		return ActionOption{}, false

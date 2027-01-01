@@ -40,7 +40,7 @@ func TestPackageMustWorkTogetherAndSurviveUnforcedDeals(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			var control []uint32
 			unforced := 0
-			out, report, err := compareComboBuilds(t.Context(), db, d, []data.ComboBuild{choice}, nil, func(snap handTestSnapshot) (*ComboResult, error) {
+			out, report, err := compareComboBuilds(t.Context(), db, d, []data.ComboBuild{choice}, nil, nil, func(snap handTestSnapshot) (*ComboResult, error) {
 				seed := binary.LittleEndian.Uint64(snap.seed[:])
 				line := ComboLine{Interactions: 1}
 				if snap.deal0.Extra[1] == 9 {
@@ -102,7 +102,7 @@ func TestCompareComboSlot(t *testing.T) {
 			hand := 0
 			var original, opponent []uint32
 			var seed byte
-			out, report, err := compareComboBuilds(t.Context(), db, d, choices, nil, func(snap handTestSnapshot) (*ComboResult, error) {
+			out, report, err := compareComboBuilds(t.Context(), db, d, choices, nil, nil, func(snap handTestSnapshot) (*ComboResult, error) {
 				id := snap.deal0.Main[0]
 				if id == 1 {
 					hand++
@@ -144,7 +144,7 @@ func TestComboSlotAbortsOnError(t *testing.T) {
 	for _, want := range []error{coreErr, context.Canceled} {
 		ctx, cancel := context.WithCancel(t.Context())
 		calls := 0
-		out, _, err := compareComboBuilds(ctx, nil, d, []data.ComboBuild{{Deck: d, Slots: []int{0}}}, nil, func(handTestSnapshot) (*ComboResult, error) {
+		out, _, err := compareComboBuilds(ctx, nil, d, []data.ComboBuild{{Deck: d, Slots: []int{0}}}, nil, nil, func(handTestSnapshot) (*ComboResult, error) {
 			calls++
 			if want == context.Canceled {
 				cancel()
@@ -156,5 +156,33 @@ func TestComboSlotAbortsOnError(t *testing.T) {
 		if calls != 1 || out != nil || !errors.Is(err, want) {
 			t.Fatalf("calls=%d deck=%v error=%v", calls, out, err)
 		}
+	}
+}
+
+func TestComboResilienceRequiresConfirmedRecovery(t *testing.T) {
+	proofs := [][2]openingProof{{{line: ComboLine{Interactions: 1}}, {line: ComboLine{Interactions: 2}}}}
+	for _, tc := range []struct {
+		name string
+		pass bool
+	}{
+		{"recovered", true}, {"no window", true}, {"unrelated line", false}, {"replay rejected", false}, {"fragile", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pass, report, err := checkResilience(t.Context(), proofs, func(p openingProof, trap uint32) (*ComboResult, error) {
+				r := &ComboResult{Runs: 1}
+				if p.line.Interactions == 1 || tc.name == "no window" {
+					return r, nil
+				}
+				r.trapPlayed = true
+				r.replayMismatch = tc.name == "replay rejected"
+				if tc.name != "fragile" || trap != CardAshBlossom {
+					r.Lines = []ComboLine{{Interrupted: tc.name != "unrelated line", Interactions: 1}}
+				}
+				return r, nil
+			}, nil)
+			if err != nil || pass != tc.pass || tc.name == "no window" && !strings.Contains(report, "0/0") {
+				t.Fatalf("pass=%v err=%v %s", pass, err, report)
+			}
+		})
 	}
 }

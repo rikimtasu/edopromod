@@ -2306,6 +2306,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		var negatedName, negatorName string
 		for i := range s.ChainStack {
 			if s.ChainStack[i].LinkNo == cl {
+				if !s.ChainStack[i].Negated {
+					s.botReads.turn[s.ChainStack[i].Con].negations++
+				}
 				s.ChainStack[i].Negated = true
 				s.botReads.turn[s.ChainStack[i].Con].negated = s.ChainStack[i].Code
 				clCode = s.ChainStack[i].Code

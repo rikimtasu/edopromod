@@ -135,6 +135,7 @@ func auditOpenings(ctx context.Context, root string, db *data.CardDB, d *data.De
 // claiming that any one opposing activation caused the eventual loss.
 func classifyBuildLoss(db *data.CardDB, packets []RawPacket, local int, compat bool) string {
 	st := NewDuelState(db, "Validation", "Candidate", "Opponent", 8000)
+	st.SetScriptRoot(db.Root)
 	st.LocalPlayer, st.CompatMode = local, compat
 	started, responded := false, false
 	for _, p := range packets {

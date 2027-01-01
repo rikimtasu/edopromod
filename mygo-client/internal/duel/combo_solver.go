@@ -79,7 +79,9 @@ func (c *ComboRate) count(present, hit bool) {
 }
 
 type comboSearch struct {
-	rank   func(*DuelState) int // optional Solo evaluation of a resolved position
+	rank   func(*DuelState) int                                         // optional Solo evaluation of a resolved position
+	resume func(context.Context, *DuelState, DuelEngine) (string, bool) // leave the core at a verified live decision
+	prefer []string                                                     // previously successful idle actions, only for branch ordering
 	root   string
 	opts   ComboOptions
 	result *ComboResult
@@ -212,7 +214,11 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 	path := slices.Clone(prefix)
 	initial := -1
 	for depth := 0; depth < 96; depth++ {
-		prompt, ok := nextComboPrompt(ctx, st, engine)
+		next := nextComboPrompt
+		if depth == 0 && q.resume != nil {
+			next = q.resume
+		}
+		prompt, ok := next(ctx, st, engine)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -281,6 +287,9 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 		options := comboChoices(st, q.opts.HandTrap, q.opts.Targets)
 		if len(options) == 0 {
 			return nil
+		}
+		if idle && len(q.prefer) > 0 {
+			preferContinuation(options, path, q.prefer)
 		}
 		for i := range options {
 			options[i].prompt = prompt

@@ -65,6 +65,7 @@ type slotResult struct {
 	boards, multiple, wins int
 	better, worse          int
 	example                string
+	proofs                 [][2]openingProof
 }
 
 // A set trap may look interactive even if its activation condition is unmet.
@@ -134,7 +135,10 @@ func selectComboBuild(ctx context.Context, root string, db *data.CardDB, d *data
 	}
 	work, cancel := context.WithTimeout(ctx, comboSlotBudget)
 	defer cancel()
-	selected, report, err := compareComboBuilds(work, db, d, choices, progress, func(snap handTestSnapshot) (*ComboResult, error) {
+	replay := func(p openingProof, trap uint32) (*ComboResult, error) {
+		return searchContinuation(work, root, p.snap, ComboOptions{Goal: ComboInteractions, HandTrap: trap}, 4, time.Second, p.line.path)
+	}
+	selected, report, err := compareComboBuilds(work, db, d, choices, progress, replay, func(snap handTestSnapshot) (*ComboResult, error) {
 		return searchOpening(work, root, snap, ComboOptions{Goal: ComboInteractions}, 6, comboSlotBudget)
 	})
 	if ctx.Err() != nil {
@@ -172,13 +176,18 @@ deals:
 		seed := uint64(firstSeed + i)
 		snap := handTestSnapshot{coreKind: CoreYGOPro, db: c.db, startLP: 8000, startHand: 5, playerName: "Candidate", deckName: builds[0].Deck.Name,
 			flags: DUEL_MODE_MR5 | DUEL_PSEUDO_SHUFFLE, deal1: benchDeal(&summonPool[i%len(summonPool)], seed, 1)}
+		// Hold the same traps even for the pass-only control. Adding a trap
+		// after solving could change the prompts in the replayed prefix.
+		snap.deal1 = PrepareDeckWithStartingHandForce(snap.deal1, validationTraps, false, true)
 		binary.LittleEndian.PutUint64(snap.seed[:], seed)
 		lines := make([]ComboLine, len(builds))
+		dealsByBuild := make([]handTestSnapshot, len(builds))
 		for j, build := range builds {
 			if err := ctx.Err(); err != nil {
 				return nil, 0, err
 			}
 			snap.deal0 = slotDeal(build.Deck, slots, seed)
+			dealsByBuild[j] = snap
 			result, err := c.search(snap)
 			if err != nil {
 				return nil, 0, err
@@ -196,6 +205,9 @@ deals:
 			score := scores[j].record(lines[j])
 			if score > base && playedPackage(lines[j], builds[j]) {
 				scores[j].better++
+				if len(scores[j].proofs) < 2 {
+					scores[j].proofs = append(scores[j].proofs, [2]openingProof{{dealsByBuild[0], lines[0]}, {dealsByBuild[j], lines[j]}})
+				}
 				if scores[j].example == "" {
 					scores[j].example = lineNames(lines[j], false)
 				}
@@ -207,7 +219,7 @@ deals:
 	return scores, paired, nil
 }
 
-func compareComboBuilds(ctx context.Context, db *data.CardDB, d *data.Deck, choices []data.ComboBuild, progress func(string), search func(handTestSnapshot) (*ComboResult, error)) (*data.Deck, string, error) {
+func compareComboBuilds(ctx context.Context, db *data.CardDB, d *data.Deck, choices []data.ComboBuild, progress func(string), replay replayProof, search func(handTestSnapshot) (*ComboResult, error)) (*data.Deck, string, error) {
 	c := comboComparison{db, progress, search}
 	builds := append([]data.ComboBuild{{Deck: d}}, choices...)
 	slot := choices[0].Slots[0]
@@ -248,6 +260,16 @@ func compareComboBuilds(ctx context.Context, db *data.CardDB, d *data.Deck, choi
 		}
 		fmt.Fprintf(&stats, "\n%d/%d · %s", scores[i].boards, paired, label)
 	}
+	if best != 0 {
+		pass, note, err := checkResilience(ctx, scores[best].proofs, replay, progress)
+		if err != nil {
+			return nil, "", err
+		}
+		stats.WriteString(note)
+		if !pass {
+			best = 0
+		}
+	}
 	// A bundle must justify its extra slots against the best simpler list.
 	// Require co-play in improving lines, then check independent unforced deals.
 	for index, i := range packages {
@@ -271,6 +293,14 @@ func compareComboBuilds(ctx context.Context, db *data.CardDB, d *data.Deck, choi
 		}
 		if m < 5 || open[1].boards < open[0].boards || open[1].wins < open[0].wins || open[1].multiple < open[0].multiple {
 			fmt.Fprintf(&stats, "\n%s: unforced openings were weaker or inconclusive (%d/6 pairs completed).", label, m)
+			continue
+		}
+		pass, note, err := checkResilience(ctx, together[1].proofs, replay, progress)
+		if err != nil {
+			return nil, "", err
+		}
+		stats.WriteString(note)
+		if !pass {
 			continue
 		}
 		return sortedBuild(builds[i], db), summary + "\n" + packageReport(db, d, builds[i], together, open, n, m) + stats.String(), nil

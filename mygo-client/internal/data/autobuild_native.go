@@ -160,7 +160,11 @@ func FillExtraDeck(d *Deck, db *CardDB, bl *Banlist, mode ConstraintMode) int {
 
 func fillSideStaples(d *Deck, db *CardDB, bl *Banlist, target int) int {
 	before := len(d.Side)
+	coverSideMatchups(d, db, bl, target, nil)
 	for _, code := range sideStapleCodes {
+		if code == 91800273 && usesGraveyard(d, db) {
+			continue
+		}
 		if len(d.Side) >= target {
 			break
 		}
@@ -1234,5 +1238,5 @@ func AutoGenerateSidePlans(d *Deck, db *CardDB, roles map[uint32]CardRole) []Sid
 			SideIn:  append([]uint32(nil), in2[:n2]...),
 		})
 	}
-	return plans
+	return append(plans, matchupSidePlans(d, db, roleOf)...)
 }

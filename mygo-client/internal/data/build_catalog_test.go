@@ -145,6 +145,9 @@ func TestAutoBuildCatalogCoverage(t *testing.T) {
 			s := strategyFor(d.Main, db, openingDeals(len(d.Main)))
 			s.extra = strategyFor(d.Extra, db, nil)
 			r := s.openings()
+			if p.Name == "Raise Moon" || p.Name == "Enneacraft" {
+				t.Logf("%s %s: %.1f%% estimated starter access", format, p.Name, float64(r.playable)*100/openingTrials)
+			}
 			if r.dead > 0 {
 				warnings++
 				t.Logf("%s %s: %d potentially dead copies: %v", format, p.Name, r.dead, r.missing)

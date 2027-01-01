@@ -99,7 +99,10 @@ func (a *buildAnalysis) strategyFor(main []uint32, db *CardDB, hands []uint64) *
 		if c.Type&TypeTuner != 0 {
 			s.tuners |= 1 << i
 		}
-		if c.Level() <= 4 && c.Type&(TypeRitual|TypeSpecialSum) == 0 || strings.Contains(text, "special summon this card") {
+		// An opening hand isn't a draw event. Raise Moon's on-draw summons
+		// need a draw effect unless they have an independent way onto the field.
+		if c.Level() <= 4 && c.Type&(TypeRitual|TypeSpecialSum) == 0 || c.CanonicalID() == 11333460 ||
+			strings.Contains(text, "special summon this card") && !drawTriggerOnly(text) {
 			s.bodies |= 1 << i
 		}
 	}
@@ -266,6 +269,55 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 type requirement struct {
 	targets  uint64
 	fromDeck bool
+	minimum  int
+}
+
+const drawSummon = "when you draw this card: you can reveal it; special summon this card"
+
+func drawTriggerOnly(text string) bool {
+	_, rest, found := strings.Cut(text, drawSummon)
+	return found && !strings.Contains(rest, "special summon this card")
+}
+
+// These effects start from the hand or Pendulum Zone. Their later monster,
+// GY and opponent-turn effects are not prerequisites for the opening play.
+func specialStarter(c *Card) bool {
+	switch c.CanonicalID() {
+	case 46983930, 11333460, 75934716: // Stars, Carol and Cielo of Raise Moon
+		return true
+	}
+	return c.IsPendulum() && strings.Contains(cardLowerText(c), `reveal 3 "enneacraft" cards from your deck`)
+}
+
+func (s *buildStrategy) specialOpening(c *Card, slot int) engineCard {
+	e := engineCard{starter: true, score: 20 + min(12, cardBestSetcodeFreq(c, s.sets))}
+	var mask uint64
+	minimum := 1
+	switch c.CanonicalID() {
+	case 11333460, 75934716: // tribute-free Normal Summon or hand summon, then draw
+		return e
+	case 46983930: // stack a summonable Raise Moon, then draw it with the GY effect
+		for i, target := range s.main {
+			if target != nil && target.IsMonster() && strings.Contains(s.analysis.text(target), drawSummon) && slices.Contains(target.SetcodeList(), uint16(0x1ec)) {
+				mask |= 1 << i
+			}
+		}
+		e.missing = "a Raise Moon monster with an on-draw summon"
+	default:
+		minimum = 3
+		mask = s.matching(`"enneacraft" card`)
+		e.missing = "three other Enneacraft cards in the Deck"
+	}
+	if slot >= 0 {
+		mask &^= 1 << slot
+	}
+	e.requires = []requirement{{targets: mask, fromDeck: true, minimum: minimum}}
+	if bits.OnesCount64(mask) >= minimum {
+		e.missing = ""
+	} else {
+		e.score -= 100
+	}
+	return e
 }
 
 type engineCard struct {
@@ -276,6 +328,9 @@ type engineCard struct {
 }
 
 func (s *buildStrategy) engine(c *Card, slot int) engineCard {
+	if specialStarter(c) {
+		return s.specialOpening(c, slot)
+	}
 	text := s.analysis.text(c)
 	// A choice of effects needs one live branch. For example Eternal Soul
 	// can summon Dark Magician without either of its optional search targets.
@@ -356,7 +411,7 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 			// A card in hand doesn't satisfy a graveyard prerequisite on turn one.
 			e.starter = false
 		}
-		e.requires = append(e.requires, requirement{mask, fromDeck})
+		e.requires = append(e.requires, requirement{targets: mask, fromDeck: fromDeck, minimum: 1})
 		if mask == 0 {
 			e.missing = spec
 			e.score -= 100
@@ -387,7 +442,11 @@ func openingInteraction(c *Card, db *CardDB) bool {
 
 func (e engineCard) liveIn(hand uint64) bool {
 	for _, req := range e.requires {
-		if req.fromDeck && req.targets&^hand == 0 || !req.fromDeck && req.targets&hand == 0 {
+		available := req.targets & hand
+		if req.fromDeck {
+			available = req.targets &^ hand
+		}
+		if bits.OnesCount64(available) < req.minimum {
 			return false
 		}
 	}
@@ -526,6 +585,9 @@ func BuildReadiness(d *Deck, db *CardDB) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("%d five-card hands: %.1f%% with a playable starter · %.1f%% with a starter and interaction · %.1f%% with a starter and extender (estimates) · %d potentially dead copies", len(s.hands), 100*float64(r.playable)/float64(len(s.hands)), 100*float64(r.covered)/float64(len(s.hands)), 100*float64(r.extended)/float64(len(s.hands)), r.dead))
 	lines = append(lines, r.missing...)
+	if len(d.Side) > 0 {
+		lines = append(lines, sideCoverage(d, db))
+	}
 	if len(d.Extra) > 0 {
 		lines = append(lines, "Extra Deck · estimated opening material access, before combos:")
 	}

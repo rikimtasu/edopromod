@@ -95,3 +95,18 @@ func TestSoloBenchObservedMonsterTypes(t *testing.T) {
 		t.Fatalf("wrong opponent card types after swapping start player: %+v", got)
 	}
 }
+
+func TestBenchOpeningOnlyCountsCandidatesFirstTurn(t *testing.T) {
+	db := &data.CardDB{Cards: map[uint32]*data.Card{1: {ID: 1, Type: data.TypeMonster | data.TypeXyz}}}
+	nextTurn := func(player byte) RawPacket { return RawPacket{Type: MsgNewTurn, Data: []byte{player}} }
+	summon := func(player byte) RawPacket {
+		return RawPacket{Type: MsgSpSummoning, Data: []byte{1, 0, 0, 0, player, 4, 0, 1}}
+	}
+	packets := []RawPacket{nextTurn(0), summon(0), nextTurn(1), summon(1), summon(1), nextTurn(0), summon(0)}
+	for player := range 2 {
+		got := measureBenchOpening(db, packets, player, true)
+		if !got.Reached || got.Summons != player+1 || got.ExtraSummons != got.Summons {
+			t.Fatalf("candidate %d: %+v", player, got)
+		}
+	}
+}

@@ -25,6 +25,22 @@ func strategyFixture() *CardDB {
 	return db
 }
 
+func TestAlternativeOpeningEngines(t *testing.T) {
+	db := strategyFixture()
+	db.Cards[20] = &Card{ID: 20, Type: TypeMonster | TypePendulum, Name: "Enneacraft Scout", DescEN: `Pay 900 LP; reveal 3 "Enneacraft" cards from your Deck, your opponent randomly picks 1 for you to add to your hand.`}
+	db.Cards[21] = &Card{ID: 21, Type: TypeSpell, Name: "Enneacraft Signal"}
+	s := strategyFor([]uint32{20, 21, 21, 21, 2, 2, 2, 2}, db, []uint64{0b11110001, 0b11100011})
+	if r := s.openings(); r.playable != 1 || r.dead != 0 {
+		t.Fatalf("must have three targets remaining in deck: %+v", r)
+	}
+	db.Cards[46983930] = &Card{ID: 46983930, Type: TypeSpell}
+	db.Cards[22] = &Card{ID: 22, Type: TypeMonster | TypeEffect, Setcode: 0x1ec, LevelRaw: 7, DescEN: drawSummon}
+	s = strategyFor([]uint32{46983930, 22, 2, 2, 2, 2}, db, []uint64{0b111101, 0b111011, 0b111110})
+	if r := s.openings(); r.playable != 1 || s.bodies&2 != 0 {
+		t.Fatalf("Raise Moon needs a draw trigger in the deck: %+v, bodies %b", r, s.bodies)
+	}
+}
+
 func TestOpeningDependenciesUsePhysicalCopies(t *testing.T) {
 	db := strategyFixture()
 	// Three five-card deals: drawable target left in Deck, target already

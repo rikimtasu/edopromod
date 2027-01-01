@@ -32,10 +32,12 @@ type botMoveHistory struct {
 // match does not spend our copy. Only a resolved Maxx "C" imposes a cost.
 type botTurn struct {
 	activated      map[uint32]bool
+	activations    int                  // two activations of the same card are separate interruption windows
 	redirected     map[botRedirect]bool // do not retry a suggested action after cancellation
 	attacked       [7]bool
 	banishedEffect map[uint32]bool // separate from the same monster's field effect
 	negated        uint32
+	negations      int // remains monotonic when tactics consume the last negated card
 	maxxC          bool
 }
 
@@ -49,6 +51,7 @@ type botRedirect struct {
 func (a ActionOption) redirectKey() botRedirect { return botRedirect{a.Code, a.Category, a.Loc} }
 
 func (t *botTurn) activate(code uint32) {
+	t.activations++
 	if t.activated == nil {
 		t.activated = make(map[uint32]bool)
 	}

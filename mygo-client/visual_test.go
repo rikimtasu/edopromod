@@ -473,6 +473,10 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	previousFieldCard := st.SZone[0][5]
 	previousChain := append([]duel.ChainLink(nil), st.ChainStack...)
 	previousLocalPlayer := st.LocalPlayer
+	// The preceding live CPU turn can end the duel. Keep its result dialog
+	// from covering the synthetic field-zone comparison below.
+	previousPrompt := st.ActivePrompt
+	st.ActivePrompt = duel.Prompt{}
 	st.LocalPlayer = 0
 	st.SZone[0][5] = nil
 	st.ChainStack = nil
@@ -501,6 +505,7 @@ func TestPhase2NativeOCGCoreDuel(t *testing.T) {
 	st.SZone[0][5] = previousFieldCard
 	st.ChainStack = previousChain
 	st.LocalPlayer = previousLocalPlayer
+	st.ActivePrompt = previousPrompt
 	dc.Version.Set(dc.Version.Get() + 1)
 
 	// Render Online Waiting Room Lobby showcase!

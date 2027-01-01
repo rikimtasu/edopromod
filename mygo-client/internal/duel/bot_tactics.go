@@ -86,6 +86,8 @@ type botTactics struct {
 	blockerSetups [2]int
 	openingSteps  int
 	route         []string // idle action keys only; never replay simulated response bytes
+	routeAt       interruptionStamp
+	replanned     bool
 }
 
 func newBotTactics(path string, opts SoloOptions) botTactics {
@@ -347,6 +349,14 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 	opp := 1 - me
 	if cmd, reason := t.pressure(st, me, chosen, ending); reason != "" {
 		return cmd, reason
+	}
+	if t.replanned && len(t.route) > 0 && t.canReplan() && !st.botReads.turn[opp].maxxC {
+		if a, ok := t.takeRoute(st, me); ok {
+			if idleWire(a) != raw {
+				t.boardChanges[me]++
+			}
+			return idleWire(a), "Resume with " + st.cardName(a.Code) + " after checking the changed board."
+		}
 	}
 	if t.style == "Combo" && t.level >= 400 && !st.botReads.turn[opp].maxxC {
 		if a, ok := t.nextBoardPlay(st, me, chosen, ending); ok {

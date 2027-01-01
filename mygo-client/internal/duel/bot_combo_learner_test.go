@@ -11,6 +11,30 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
+func TestRuntimeBookNormalizesLegacyAndLearnedLines(t *testing.T) {
+	base := EdopbotComboLine{Actions: []string{"idle:5:25661743:2:0:26908287827968", "idle:0:97556336:2:0:0"}, RequiredCards: []uint32{25661743}, Hits: 2, EndboardScore: 28}
+	lines := runtimeComboLines(ExpandComboLineDualDialect(base))
+	if len(lines) != 1 || lines[0].Hits != 2 || lines[0].Actions[0] != "idle:5:25661743:2:0:410587888" || base.Actions[0] != "idle:5:25661743:2:0:26908287827968" {
+		t.Fatalf("bad runtime normalization: %+v", lines)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "combo_book.json")
+	if err := SaveEdopbotComboBook(path, &EdopbotComboBook{Lines: []EdopbotComboLine{base}}); err != nil {
+		t.Fatal(err)
+	}
+	cache := &LearnedComboCache{Decks: map[string]LearnedDeckCombos{"deck": {Lines: ExpandComboLineDualDialect(base)}}}
+	comboLearnerMu.Lock()
+	active, err := writeActiveComboBookLocked(dir, path, "deck", cache)
+	comboLearnerMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := LoadEdopbotComboBook(active)
+	if err != nil || len(book.Lines) != 1 || book.Lines[0].Hits != 4 || !slices.Equal(book.Lines[0].Actions, lines[0].Actions) {
+		t.Fatalf("bad active book: %+v %v", book, err)
+	}
+}
+
 func TestDeckComboSignatureOrderIndependenceAndDeckSwitch(t *testing.T) {
 	deckA := &data.Deck{
 		Name:  "DeckA",
@@ -153,7 +177,7 @@ func TestAutomaticComboDiscoveryOnDeckSwitchNative(t *testing.T) {
 		t.Fatalf("expected Deck 2 combos discovered on switch, ok=%v entry=%+v", ok, entry2)
 	}
 
-	// Verify active_combo_book.json contains BaseSeed + Deck 1 + Deck 2 lines (including YGOPro + EDOPro dialects).
+	// The runtime book combines base and learned lines in the YGOPro dialect.
 	activeBook, err := LoadEdopbotComboBook(activePath2)
 	if err != nil {
 		t.Fatalf("LoadEdopbotComboBook(%s): %v", activePath2, err)

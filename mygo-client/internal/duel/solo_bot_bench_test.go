@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -106,6 +107,7 @@ func TestComputeLatencySummaryAndSessionTelemetry(t *testing.T) {
 
 // SoloBenchDuelResult records one live Solo duel executed through EDOProMod's full BotBridge + battle-guard stack.
 type SoloBenchDuelResult struct {
+	Opening       benchOpening      `json:"candidate_opening"`
 	DealSeed      uint64            `json:"deal_seed"`
 	Archetype     string            `json:"archetype"`
 	Candidate     string            `json:"candidate,omitempty"`
@@ -161,6 +163,9 @@ type SoloBenchOpponentSummary struct {
 
 // SoloBenchReport captures a full live 400ms Solo benchmark run for A/B comparison across EDOPBot releases.
 type SoloBenchReport struct {
+	Style               string                      `json:"style,omitempty"`
+	Seed                uint64                      `json:"seed"`
+	BuildPool           bool                        `json:"build_pool"`
 	Timestamp           string                      `json:"timestamp"`
 	BotVersion          string                      `json:"bot_version"`
 	Core                CoreKind                    `json:"core"`
@@ -189,6 +194,58 @@ type SoloBenchReport struct {
 	ByArchetype         []SoloBenchArchetypeSummary `json:"by_archetype,omitempty"`
 	ByOpponent          []SoloBenchOpponentSummary  `json:"by_opponent,omitempty"`
 	Duels               []SoloBenchDuelResult       `json:"duels"`
+}
+
+// Count what the local core observed on the candidate's first turn, including
+// summons by effect. A planned action or a set card is not an activation.
+type benchOpening struct {
+	Hand         []uint32 `json:"initial_hand"`
+	Reached      bool     `json:"reached"`
+	Summons      int      `json:"summons"`
+	ExtraSummons int      `json:"extra_summons"`
+	Activations  int      `json:"activations"`
+	Responses    int      `json:"opponent_activations"`
+	Interactions int      `json:"estimated_interactions"`
+}
+
+func measureBenchOpening(db *data.CardDB, packets []RawPacket, local int, compat bool) benchOpening {
+	st := NewDuelState(db, "Benchmark", "Candidate", "Opponent", 8000)
+	st.SetScriptRoot(db.Root)
+	st.LocalPlayer, st.CompatMode = local, compat
+	var result benchOpening
+	for _, pkt := range packets {
+		if result.Reached && pkt.Type == MsgNewTurn {
+			break
+		}
+		st.ApplyMessage(pkt.Type, pkt.Data, compat)
+		if pkt.Type == MsgNewTurn && st.TurnPlayer == 0 {
+			result.Reached = true
+		}
+		if !result.Reached || len(pkt.Data) < 5 {
+			continue
+		}
+		r := byteReader{b: pkt.Data}
+		switch pkt.Type {
+		case MsgSummoning, MsgSpSummoning, MsgFlipSummoning:
+			code := r.u32()
+			if st.mapPlayer(r.u8()) == 0 {
+				result.Summons++
+				if card := db.Cards[code]; card != nil && card.IsExtra() {
+					result.ExtraSummons++
+				}
+			}
+		case MsgChaining:
+			if len(st.ChainStack) > 0 && st.ChainStack[len(st.ChainStack)-1].Con == 0 {
+				result.Activations++
+			} else {
+				result.Responses++
+			}
+		}
+	}
+	if result.Reached {
+		result.Interactions = comboValue(st, ComboOptions{}).Interactions
+	}
+	return result
 }
 
 type soloBenchMatchup struct {
@@ -336,7 +393,10 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		botVer = "unknown"
 	}
 
+	buildPool := os.Getenv("EDOPROMOD_BENCH_BUILD_POOL") == "1"
 	report := SoloBenchReport{
+		Style: os.Getenv("EDOPROMOD_BENCH_STYLE"),
+		Seed:  seed, BuildPool: buildPool,
 		Timestamp:  time.Now().UTC().Format(time.RFC3339),
 		BotVersion: botVer,
 		Core:       CoreYGOPro,
@@ -347,7 +407,23 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 
 	runner := deckopt.NewRunner(root)
 	var matchups []soloBenchMatchup
-	if len(opponentSpecs) > 0 {
+	if buildPool {
+		if deckPath != "" || len(opponentSpecs) > 0 || mode != "cpu_vs_cpu" {
+			t.Fatal("the build pool requires CPU vs CPU and archetype names only")
+		}
+		name, _ := data.PickBanlistForMatchFormat(db, data.MatchFormatOCG)
+		bl := db.FindBanlist(name)
+		for _, arch := range archetypes {
+			candidate, msg := data.AutoBuildArchetypeNativeWithOCGMeta(arch, db, bl, 40, 15, false)
+			if bl == nil || !data.ValidateDeck(candidate, db, bl).Legal {
+				t.Fatalf("%s: %s", arch, msg)
+			}
+			for i := range summonPool {
+				matchups = append(matchups, soloBenchMatchup{CandidateLabel: arch, CandidateDeck: candidate,
+					OpponentLabel: data.SanitizeDeckName(summonPool[i].Name), OpponentDeck: &summonPool[i]})
+			}
+		}
+	} else if len(opponentSpecs) > 0 {
 		candidateDeck, loadErr := data.LoadDeck(deckPath)
 		if loadErr != nil {
 			t.Fatal(loadErr)
@@ -413,15 +489,21 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 		}
 	}
 
-	for _, matchup := range matchups {
+	for idx, matchup := range matchups {
+		// Repeat the same randomized schedule for each candidate. Keep both
+		// seats paired, with independent deals across opponents and rounds.
+		rng := rand.New(rand.NewPCG(seed, uint64(idx%len(summonPool))))
 		for r := 1; r <= rounds; r++ {
 			dealSeed := seed + uint64(r-1)
+			if buildPool {
+				dealSeed = rng.Uint64()
+			}
 			for _, goFirst := range []string{"first", "second"} {
 				label := matchup.CandidateLabel
-				if len(opponentSpecs) > 0 {
+				if len(opponentSpecs) > 0 || buildPool {
 					label += "_vs_" + matchup.OpponentLabel
 				}
-				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(label, " ", "_"), r, goFirst)
+				name := fmt.Sprintf("%s_r%d_%s", strings.ReplaceAll(data.SanitizeDeckName(label), " ", "_"), r, goFirst)
 				t.Run(name, func(t *testing.T) {
 					traceDir, playerTraceDir := "", ""
 					if traceRoot != "" {
@@ -441,7 +523,7 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 						GoFirstMode:       goFirst,
 						StartLP:           8000,
 						BotThinkMs:        thinkMs,
-						BotStyle:          os.Getenv("EDOPROMOD_BENCH_STYLE"),
+						BotStyle:          report.Style,
 						BotTraceDir:       traceDir,
 						PlayerBotTraceDir: playerTraceDir,
 						CPUvsCPU:          mode == "cpu_vs_cpu",
@@ -527,9 +609,13 @@ func TestSoloBot400msBenchmark(t *testing.T) {
 						}
 					}
 					allLatencies = append(allLatencies, sess.botLatenciesMs...)
+					packets, local, compat := sess.Recorded, sess.State.LocalPlayer, sess.State.CompatMode
 					sess.mu.Unlock()
 
+					opening := measureBenchOpening(db, packets, local, compat)
+					opening.Hand = append([]uint32(nil), opts.PlayerDeck.Main[:5]...)
 					res := SoloBenchDuelResult{
+						Opening:       opening,
 						Extensions:    extensions,
 						BoardChanges:  boardChanges,
 						Breakthroughs: breakthroughs,

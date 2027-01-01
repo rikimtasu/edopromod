@@ -90,6 +90,9 @@ type Session struct {
 	botSidecarResponses  int
 	botTactics           botTactics
 	openingCompared      bool
+	recovery             *openingHistory
+	recoveryMatches      int
+	recoveryPlans        int
 	botFallbackResponses int
 	botRetryRecoveries   int
 	botSidecarTimeouts   int
@@ -2876,6 +2879,10 @@ func (s *Session) SupportsPracticeControls() bool {
 
 // SoloBotTelemetry summarizes live Solo bot bridge responsiveness, fallbacks, retries, and battle-guard overrides.
 type SoloBotTelemetry struct {
+	RecoverySearches      int               `json:"recovery_searches"`
+	RecoveryMatches       int               `json:"recovery_matches"`
+	RecoveryPlans         int               `json:"recovery_plans"`
+	ConfirmedRecoveries   int               `json:"confirmed_recoveries"`
 	Core                  CoreKind          `json:"core"`
 	ThinkMs               int               `json:"think_ms"`
 	SidecarResponses      int               `json:"sidecar_responses"`
@@ -2895,7 +2902,15 @@ func (s *Session) BotTelemetry() SoloBotTelemetry {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var searches, confirmed int
+	if s.recovery != nil {
+		searches, confirmed = s.recovery.attempts, len(s.recovery.confirmed)
+	}
 	return SoloBotTelemetry{
+		RecoverySearches:      searches,
+		RecoveryMatches:       s.recoveryMatches,
+		RecoveryPlans:         s.recoveryPlans,
+		ConfirmedRecoveries:   confirmed,
 		Core:                  s.CoreKind,
 		ThinkMs:               s.botThinkMs,
 		SidecarResponses:      s.botSidecarResponses,
@@ -4049,7 +4064,15 @@ func (s *Session) Close() {
 	s.netCli = nil
 	room := s.hostedRoom
 	s.hostedRoom = nil
+	var learned []recoveryLine
+	var signature string
+	if s.recovery != nil {
+		learned, signature = s.recovery.confirmed, s.recovery.signature
+	}
 	s.mu.Unlock()
+	if len(learned) != 0 {
+		saveRecoveries(root, signature, learned)
+	}
 	if room != nil {
 		go room.close()
 	}
@@ -4422,6 +4445,7 @@ func (s *Session) pumpLocal() {
 			}
 			s.State.LastVisual = 0
 			needs, rp := s.State.ApplyMessage(pkt.Type, pkt.Data, compat)
+			s.observeRecoveryLocked(pkt.Type)
 			if pkt.Type == MsgStart && s.StartDuelChainMode != "" {
 				s.ChainMode = NormalizeChainMode(s.StartDuelChainMode)
 			}
@@ -4479,6 +4503,9 @@ func (s *Session) pumpLocal() {
 			humanPrompt := (promptPlayer == s.State.LocalPlayer && !s.AutoPilot) ||
 				(s.State.TakeOverOpponent && (s.Mode == "solo" || s.Mode == "handtest"))
 			if humanPrompt {
+				if promptPlayer == 0 {
+					s.stopRecoveryLocked()
+				}
 				// The classic core also emits empty response windows for the
 				// controlled opponent. There is no choice to show in either seat.
 				if pr := s.State.ActivePrompt; pr.Kind == PromptSelectChain && pr.Cancelable && !pr.Forced && len(pr.Cards) == 0 {
@@ -4630,6 +4657,16 @@ func (s *Session) pumpLocal() {
 				}
 				s.native.SyncFromCore(s.State)
 				opening := s.boardOpeningLocked()
+				if opening != nil {
+					s.recovery = &openingHistory{start: *opening, signature: DeckComboSignature(opening.deal0)}
+					if s.botTactics.style != "Combo" {
+						opening = nil
+					}
+				}
+				recovery := s.recoveryLocked()
+				if recovery != nil {
+					thinkLabel = "Checking combo continuations…"
+				}
 				s.State.BotThinking = true
 				s.State.BotThinkLabel = thinkLabel
 				s.State.LastBanner = thinkLabel
@@ -4640,6 +4677,8 @@ func (s *Session) pumpLocal() {
 				var route []string
 				if opening != nil {
 					route = compareOpenings(s.Root, *opening, thinkStart.Add(80*time.Millisecond))
+				} else if recovery != nil {
+					route = recovery.solve(s.Root, thinkStart.Add(150*time.Millisecond))
 				}
 				botResp, err := bridge.WaitResponseWithStop(waitTimeout, stopCh)
 				elapsedMs := float64(time.Since(thinkStart).Microseconds()) / 1000.0
@@ -4659,6 +4698,9 @@ func (s *Session) pumpLocal() {
 					s.pumping = false
 					s.mu.Unlock()
 					return
+				}
+				if recovery != nil && err == nil {
+					s.installRecoveryLocked(recovery, route)
 				}
 				if err != nil {
 					s.botSidecarTimeouts++
@@ -4686,6 +4728,7 @@ func (s *Session) pumpLocal() {
 					}
 				}
 				resp = s.botTactics.decide(s.State, reviewed, fromSidecar)
+				s.recordOpeningChoiceLocked(lastPromptPkt, resp)
 			}
 			// Give a calm readable beat between bot decisions on opponent's turn (or when bot chains on our turn),
 			// without adding delay when the bot simply declines an optional chain on the human's turn.

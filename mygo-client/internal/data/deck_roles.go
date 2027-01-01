@@ -152,6 +152,10 @@ func InferDefaultCardRole(card *Card, db *CardDB) CardRole {
 	if role, ok := decodeDefaultRole(atomic.LoadUint32(&card.defaultRoleState)); ok {
 		return role
 	}
+	if specialStarter(card) {
+		atomic.StoreUint32(&card.defaultRoleState, encodeDefaultRole(RoleStarter))
+		return RoleStarter
+	}
 	// Normal monsters in Main Deck are commonly engine bricks/garnets.
 	if card.Type&TypeNormal != 0 && card.Type&TypePendulum == 0 {
 		atomic.StoreUint32(&card.defaultRoleState, encodeDefaultRole(RoleGarnet))

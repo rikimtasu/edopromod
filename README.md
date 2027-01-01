@@ -1,14 +1,15 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.43.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.44.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.43 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.43/EDOProMod-v0.1.43-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.43) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.44 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.44/EDOProMod-v0.1.44-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.44) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.43
+## What changed in v0.1.44
 
-- **Deck Studio and Solo Auto-Build** test single-card changes and combo packages with the local duel engine before live validation.
-- Auto-Build recognizes more Extra Deck summons, including Millennium Ankh and Mask Change, and retries incomplete catalog builds using the local card pool.
-- **Deck Studio** shows how the alternatives performed. Choose **Cancel** during validation to keep the preview and retry later.
+- **Solo CPU** can search for another play when a first-turn combo is interrupted. Confirmed continuations help guide future searches with the same deck.
+- **Auto-Build** checks proposed changes against four hand traps and recognizes more Raise Moon and Enneacraft openings.
+- **Side Plans** suggests swaps for summon-heavy combos, graveyard engines, backrow control and established monster boards.
+- The client converts EDOPBot combo lines to YGOPro format and removes duplicate encodings from the active book.
 
 ## YGOPro compatibility
 
@@ -56,13 +57,27 @@ For a competitive single-archetype build, the editor and Solo AI Auto-Build use 
 
 Auto-Build looks for related cards in the deck, named partners and Extra Deck monsters in the card database, and lines in the local EDOPBot combo book when available. It tests each package as a unit, checking copy limits, required targets, summon routes and estimated access to starters, extenders and interaction across the whole list.
 
-The local duel engine compares eight paired openings with the first changed slot drawn. A package must also beat the best simpler list in tests with its Main Deck pieces drawn together. The solver must play every member in at least two more improved lines than the number of worse lines. Six separate unforced openings check for a drop in interaction or wins. The report shows the chance of drawing the Main pieces together in five cards, before searches. The original list stays if the initial comparison is inconclusive or the 12-second solver budget expires.
+The local duel engine compares eight paired openings with the first changed slot drawn. A package must also beat the best simpler list in tests with its Main Deck pieces drawn together. The solver must play every member in at least two more improved lines than the number of worse lines. Six separate unforced openings check for a drop in interaction or wins. The report shows the chance of drawing the Main pieces together in five cards, before searches.
+
+Before accepting a change, the solver replays two improved openings against Ash Blossom, Infinite Impermanence, Droll & Lock Bird and Nibiru. It follows the same decisions up to each disruption. A trap that never activates does not count as a recovery. The original list stays if the initial comparison is inconclusive or the 12-second solver budget expires.
+
+### Prepare for a matchup
+
+Competitive builds with eight or more Side Deck slots check for answers to summon-heavy combos, graveyard engines, backrow control and established monster boards. The preview counts a card in every relevant matchup. In **Deck Studio → Side Plans → Auto-Gen Plans**, review the suggested swaps and their notes. A matchup plan uses up to three cards from your Side Deck, keeps identified starters and skips swaps that would remove required targets or known Extra Deck material routes. Generating plans leaves the deck unchanged.
 
 ### Practice an opening
 
 Open **Deck Studio → Test Hand → Combo Solver**. Pin a starter, pick a goal and optionally choose an opposing hand trap. **Find combos** searches from the original deal. Choose a step to practice from that prompt, use **Undo** to try another play, or **Save Combo** to keep the line with the deck.
 
 In **Solo**, choose a CPU level and style independently. **Hint** suggests a move, **CPU notes** explains tactical choices and **Next game** continues a best-of-three match. For a series of different opponents, try **PvE Tower**. Online **Match Settings → CPU Auto** has separate preferences.
+
+### Adaptive combo continuation in Solo
+
+Choose **Standard (400 ms)** or higher with **Adaptive**, **Combo** or **Competitive**. When EDOPBot goes first, the client can look for a continuation in Main Phase 1 after a negation or a supported hand trap. **Combo** also checks when the planned move disappears or its opening line ends with an engine play still available. Enable **Explain tactical changes in the log** to see the decision.
+
+The client tries up to two short searches, each with a 150 ms budget. It replays the CPU's choices against public responses in a separate duel, with sampled future draws. If the position or legal offers differ, the simulated line is discarded. Each next move is checked against the live prompt. Fast mode, online games and manual practice are unaffected.
+
+On closing a Solo match, the client can remember up to 16 continuations per cached deck in `config/learned_combo_cache.json`. A continuation must reach a new estimated interaction during actual play. On a later matching opening, it tells the solver which legal branch to try first. It cannot force an action or replay saved target indices.
 
 For a completed, shuffled Solo duel, **Replays → Check shuffle** compares the opening hands with the accompanying `.yrpX.shuffle.json` file. Keep the pair together. The JSON reveals both decks and their full draw order. The check verifies reproducibility only; it cannot establish the fairness of a remote server.
 
@@ -115,6 +130,8 @@ go -C mygo-client test ./internal/data -run '^TestAutoBuildCatalogCoverage$' -co
 ```
 
 To inspect combo selection on sample builds with the local YGOPro core, set `$env:EDOPROMOD_STRENGTH_ROOT` to the same folder and run `go -C mygo-client test ./internal/duel -run '^TestComboBuildSelection$' -count=1 -v`.
+
+For a larger CPU benchmark, run `./scripts/bench_solo_bot_400ms.ps1 -BuildPool -ThinkMs 100 -Archetypes 'Blue-Eyes,Exosister' -Rounds 3 -RandomSeed -SaveTraces`. This runs 48 games on freshly generated OCG lists. Each pair switches the starting player while keeping both draws fixed. Use `-Seed` with the reported number to repeat the deal schedule. The JSON records opening summons, activations and estimated interaction. See the [EDOPBot combo benchmark](docs/edopbot-combo-benchmark.md) for results and limitations.
 
 ## Credits and licensing
 

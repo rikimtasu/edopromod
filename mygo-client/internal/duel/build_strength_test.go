@@ -21,7 +21,7 @@ func TestLiveBuildStrength(t *testing.T) {
 	}
 	name, _ := data.PickBanlistForMatchFormat(db, data.MatchFormatOCG)
 	bl := db.FindBanlist(name)
-	for _, q := range []string{"Exosister", "Blue-Eyes", "Swordsoul", "Exodia", "Azamina"} {
+	for _, q := range []string{"Exosister", "Blue-Eyes", "Swordsoul", "Exodia", "Azamina", "Raise Moon", "Enneacraft"} {
 		t.Run(q, func(t *testing.T) {
 			d, msg := data.AutoBuildArchetypeNativeWithOCGMeta(q, db, bl, 40, 15, false)
 			if !data.ValidateDeck(d, db, bl).Legal {
@@ -58,7 +58,7 @@ func TestComboBuildSelection(t *testing.T) {
 	bl := db.FindBanlist(name)
 	for _, q := range []string{
 		"Exosister", "Blue-Eyes", "Swordsoul", "Exodia", "Azamina", "Labrynth", "Traptrix", "HERO",
-		"White Forest + Azamina", "Enneacraft", "Blackwing", "Odd-Eyes", "Cyber Dragon", "Branded",
+		"White Forest + Azamina", "Enneacraft", "Raise Moon", "Blackwing", "Odd-Eyes", "Cyber Dragon", "Branded",
 		"Salamangreat", "Unchained", "Purrely", "Zefra", "Dark Magician", "Swordsoul + Tenyi",
 	} {
 		t.Run(q, func(t *testing.T) {

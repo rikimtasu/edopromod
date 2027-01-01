@@ -110,6 +110,9 @@ func ConvertIdleKeyDialect(key string, toYGOPro bool) string {
 		return key
 	}
 	if toYGOPro {
+		if desc64>>4 == code64 {
+			return key
+		}
 		// Extended 64-bit card string ID: (cardID << 20) | idx (where idx in 0..15).
 		if desc64 >= (1<<20) && (desc64>>20) >= 1000 {
 			cardID := desc64 >> 20
@@ -395,6 +398,7 @@ func CompileDeckComboBook(ctx context.Context, root string, db *data.CardDB, dec
 
 	rng := rand.New(rand.NewSource(opts.Seed))
 	var rawLines []EdopbotComboLine
+	sampled := 0
 
 	for h := 0; h < opts.Hands && ctx.Err() == nil; h++ {
 		deal0 := deck.Clone()
@@ -419,7 +423,11 @@ func CompileDeckComboBook(ctx context.Context, root string, db *data.CardDB, dec
 		}
 
 		res, err := searchOpening(ctx, root, snap, ComboOptions{Goal: ComboBoard}, opts.MaxRuns, opts.HandTimeout)
-		if err != nil || res == nil || len(res.Lines) == 0 {
+		if err != nil || res == nil || res.Runs == 0 {
+			continue
+		}
+		sampled++
+		if len(res.Lines) == 0 {
 			continue
 		}
 
@@ -472,7 +480,7 @@ func CompileDeckComboBook(ctx context.Context, root string, db *data.CardDB, dec
 		Version:     1,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		DeckName:    deckName,
-		HandsSample: opts.Hands,
+		HandsSample: sampled,
 		Lines:       rawLines,
 	}
 	return MergeEdopbotComboBooks(nil, compiled, opts.MaxLines), nil

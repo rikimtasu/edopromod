@@ -182,6 +182,7 @@ func catalogBuild(term, format string, db *CardDB, bl *Banlist, targetMain, targ
 	refineCatalogSlots(d, db, bl, main, weights, hands)
 	targetSide = min(15, max(0, targetSide))
 	slices.SortStableFunc(side, func(a, b catalogCard) int { return int(10*b.Rate) - int(10*a.Rate) })
+	coverSideMatchups(d, db, bl, targetSide, side)
 	for _, item := range side {
 		if eligible(item) {
 			add(&d.Side, item, targetSide)
