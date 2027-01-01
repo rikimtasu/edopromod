@@ -711,15 +711,27 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		return nil, "Enter an archetype name or combination (e.g. Blue-Eyes or Snake-Eye + Fiendsmith + Azamina)"
 	}
 
-	nTerms := len(terms)
-	if !pure && nTerms == 1 && !isRushBanlist(bl) {
+	if !pure && len(terms) == 1 && !isRushBanlist(bl) {
 		if d, report := catalogBuild(terms[0], format, db, bl, targetMain, targetSide); d != nil {
-			if err := CheckBuildTargets(d, db); err != nil {
+			err := CheckBuildTargets(d, db)
+			if err == nil {
+				return d, report
+			}
+			// A catalog can omit a required target even when the local card
+			// pool has a complete engine. Keep the original diagnostic if the
+			// native search cannot produce a full, legal replacement.
+			fallback, msg := buildFromArchetypePools(catalogFallbackTerms(terms[0], db), db, bl, targetMain, targetSide, false, metaCounts, metaReport)
+			if fallback == nil || len(fallback.Main) != targetMain || !ValidateDeck(fallback, db, bl).Legal {
 				return nil, err.Error()
 			}
-			return d, report
+			return fallback, msg + "\nSkipped catalog build: " + err.Error()
 		}
 	}
+	return buildFromArchetypePools(terms, db, bl, targetMain, targetSide, pure, metaCounts, metaReport)
+}
+
+func buildFromArchetypePools(terms []string, db *CardDB, bl *Banlist, targetMain, targetSide int, pure bool, metaCounts map[uint32]int, metaReport string) (*Deck, string) {
+	nTerms := len(terms)
 	lowTerms := make([]string, nTerms)
 	termSetcodes := make([]map[uint16]bool, nTerms)
 	for i, term := range terms {
@@ -798,7 +810,7 @@ func autoBuildArchetypeNative(query string, db *CardDB, bl *Banlist, targetMain,
 		totalFound += len(mainPools[i]) + len(extraPools[i])
 	}
 	if totalFound == 0 {
-		return nil, fmt.Sprintf("No cards found matching %q in loaded card DB", query)
+		return nil, fmt.Sprintf("No cards found matching %q in loaded card DB", strings.Join(terms, " + "))
 	}
 
 	deckName := strings.Join(terms, "_")

@@ -57,18 +57,52 @@ func benchDeal(deck *data.Deck, seed, seat uint64) *data.Deck {
 // ValidateAutoBuild plays the exact candidate in both seats against each fixed
 // reference list. Only the candidate is subject to the editor's current banlist.
 func ValidateAutoBuild(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string)) (string, error) {
+	profile, err := validationProfile(root, db, bl, candidate)
+	if err != nil {
+		return "", err
+	}
 	var audit openingAudit
-	return validateCandidate(ctx, root, db, bl, candidate, progress, &audit)
+	return validateCandidate(ctx, root, profile, candidate, progress, &audit)
 }
 
 var errWinless = errors.New("no wins in the live pool; revise the build")
 
-// ValidateAndRepair retries a winless build once, with a changed deck. A core
-// error, timeout, cancellation or incomplete run never triggers a retry.
+// ValidateAndRepair compares ratios before the first live pool. Only the
+// selected list can pass, with one repair attempt after a completed winless run.
 func ValidateAndRepair(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, policy data.BuildPolicy, progress func(string)) (*data.Deck, string, error) {
-	return validateWithRepair(ctx, db, bl, candidate, policy, progress, func(d *data.Deck, a *openingAudit) (string, error) {
-		return validateCandidate(ctx, root, db, bl, d, progress, a)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	profile, err := validationProfile(root, db, bl, candidate)
+	if err != nil {
+		return nil, "", err
+	}
+	choices := data.ComboBuildChoices(candidate, db, bl, policy, recordedEngines(root, db, candidate))
+	selected, comparison, err := selectComboBuild(ctx, root, profile, candidate, choices, progress)
+	if err != nil {
+		return nil, "", err
+	}
+	if selected != candidate {
+		// A winless retry must not dismantle the package just demonstrated.
+		policy.Keep = policy.Keep.Clone()
+		for _, id := range selected.Main {
+			copies := selected.CountCopies(db, id)
+			if copies > candidate.CountCopies(db, id) {
+				for policy.Keep.CountCopies(db, id) < copies {
+					policy.Keep.Main = append(policy.Keep.Main, id)
+				}
+			}
+		}
+	}
+	approved, report, err := validateWithRepair(ctx, db, bl, selected, policy, progress, func(d *data.Deck, a *openingAudit) (string, error) {
+		if d != candidate {
+			if _, err := validationProfile(root, db, bl, d); err != nil {
+				return "", err
+			}
+		}
+		return validateCandidate(ctx, root, profile, d, progress, a)
 	})
+	return approved, comparison + "\n" + report, err
 }
 
 func validateWithRepair(ctx context.Context, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, policy data.BuildPolicy, progress func(string), validate func(*data.Deck, *openingAudit) (string, error)) (*data.Deck, string, error) {
@@ -124,29 +158,37 @@ func startValidationDuel(ctx context.Context, root string, db *data.CardDB, opts
 	return StartLocalSoloWithOptions(root, db, nil, opts, nil)
 }
 
-func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck, progress func(string), audit *openingAudit) (string, error) {
+func validationProfile(root string, db *data.CardDB, bl *data.Banlist, candidate *data.Deck) (*data.CardDB, error) {
 	if db == nil || !data.ValidateDeck(candidate, db, bl).Legal || data.HasRushCards(candidate, db) {
-		return "", fmt.Errorf("requires a legal standard deck under the active banlist")
+		return nil, fmt.Errorf("requires a legal standard deck under the active banlist")
 	}
 	if err := data.CheckBuildTargets(candidate, db); err != nil {
-		return "", err
+		return nil, err
 	}
 	if !HasYGOProCore(root) {
-		return "", fmt.Errorf("install the YGOPro core to test this deck")
+		return nil, fmt.Errorf("install the YGOPro core to test this deck")
 	}
 	// The editor's banlist applies above. Use the database that matches the
 	// actual core and both sidecars below: set codes differ across profiles.
 	if db.Profile != data.DBProfileYGOPro {
-		profile,err:=data.LoadCardDBWithProfile(root,"en",data.DBProfileYGOPro)
-		if err!=nil {return "",fmt.Errorf("load YGOPro validation profile: %w",err)}
-		db=profile
-		if !data.ValidateDeck(candidate,db,nil).Legal {return "",fmt.Errorf("candidate is incompatible with the YGOPro validation profile")}
+		profile, err := data.LoadCardDBWithProfile(root, "en", data.DBProfileYGOPro)
+		if err != nil {
+			return nil, fmt.Errorf("load YGOPro validation profile: %w", err)
+		}
+		db = profile
+		if !data.ValidateDeck(candidate, db, nil).Legal {
+			return nil, fmt.Errorf("candidate is incompatible with the YGOPro validation profile")
+		}
 	}
 	for i := range summonPool {
 		if !data.ValidateDeck(&summonPool[i], db, nil).Legal {
-			return "", fmt.Errorf("check installed card data for %s", summonPool[i].Name)
+			return nil, fmt.Errorf("check installed card data for %s", summonPool[i].Name)
 		}
 	}
+	return db, nil
+}
+
+func validateCandidate(ctx context.Context, root string, db *data.CardDB, candidate *data.Deck, progress func(string), audit *openingAudit) (string, error) {
 	var err error
 	*audit, err = auditOpenings(ctx, root, db, candidate, progress)
 	if err != nil {
@@ -156,12 +198,12 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 	parallel := min(4, max(1, runtime.GOMAXPROCS(0)/3))
 	losses := make([]string, 2*len(summonPool))
 	result, err := playSummonPool(ctx, candidate, parallel, progress, func(ctx context.Context, index int, opts SoloOptions) (int, error) {
-		if dir:=os.Getenv("EDOPROMOD_BOT_TRACE_DIR");dir!="" {
+		if dir := os.Getenv("EDOPROMOD_BOT_TRACE_DIR"); dir != "" {
 			// Both processes name their traces by start time to the second.
 			// Give each seat its own directory even on a fast startup.
-			match := filepath.Join(dir,data.SanitizeDeckName(candidate.Name),data.SanitizeDeckName(opts.BotDeck.Name),opts.GoFirstMode)
-			opts.BotTraceDir=filepath.Join(match,"opponent")
-			opts.PlayerBotTraceDir=filepath.Join(match,"candidate")
+			match := filepath.Join(dir, data.SanitizeDeckName(candidate.Name), data.SanitizeDeckName(opts.BotDeck.Name), opts.GoFirstMode)
+			opts.BotTraceDir = filepath.Join(match, "opponent")
+			opts.PlayerBotTraceDir = filepath.Join(match, "candidate")
 		}
 		s, err := startValidationDuel(ctx, root, db, opts)
 		if err != nil {
@@ -193,7 +235,7 @@ func validateCandidate(ctx context.Context, root string, db *data.CardDB, bl *da
 						s.mu.Lock()
 						packets, local, compat := s.Recorded, s.State.LocalPlayer, s.State.CompatMode
 						s.mu.Unlock()
-						losses[index] = opts.BotDeck.Name+" ("+opts.GoFirstMode+"): "+classifyBuildLoss(db, packets, local, compat)
+						losses[index] = opts.BotDeck.Name + " (" + opts.GoFirstMode + "): " + classifyBuildLoss(db, packets, local, compat)
 					}
 					return winner, nil // State maps the local candidate to 0 in both seats.
 				}

@@ -12,6 +12,13 @@ var (
 	materialCount = regexp.MustCompile(`^([1-9])\+? `)
 	rankMaterial  = regexp.MustCompile(`\brank (\d+)\b`)
 	tokenLevel    = regexp.MustCompile(`token"?[^.\n]{0,65}level (\d+)`)
+	// Only count effects that actually summon the specified monster.
+	// A reveal by itself (e.g. Seventh Tachyon) is not a summon route.
+	namedSummon  = regexp.MustCompile(`\bspecial summon 1 "([^"\n]+)" from your extra deck\b`)
+	levelSummon  = regexp.MustCompile(`\bspecial summon 1 (level \d+ or lower (?:non-effect )?fusion monster) from your extra deck\b`)
+	showCost     = regexp.MustCompile(`\bshow ([1-9]) ("[^"\n]+" monster) cards from your hand, deck`)
+	changeSummon = regexp.MustCompile(`\btarget 1 ("[^"\n]+" monster) you control; [^.\n]*special summon 1 ("[^"\n]+" monster) from your extra deck with the same attribute`)
+	revealSummon = regexp.MustCompile(`\breveal 1 ("[^"\n]+" fusion monster) in your extra deck, and for every ([1-9]) levels it has \(round down\), (?:send|shuffle) 1 ("[^"\n]+" card) [^.\n]*then special summon (?:the|that) revealed monster`)
 )
 
 func materialQty(spec string, fallback int) int {
@@ -93,13 +100,20 @@ func (s *buildStrategy) synchroCheck(line string, level uint32) func(uint64) boo
 
 // A Main Deck swap must not remove the last known route to an Extra Deck card.
 func (s buildStrategy) losesRoute(alt buildStrategy, extra []uint32) bool {
+	return s.losesRouteTo(alt, extra, extra)
+}
+
+func (s buildStrategy) losesRouteTo(alt buildStrategy, beforeExtra, afterExtra []uint32) bool {
 	s.hands, alt.hands = nil, nil
-	return slices.ContainsFunc(extra, func(id uint32) bool {
-		_, why := alt.materialHits(s.db.Cards[id], extra)
+	return slices.ContainsFunc(afterExtra, func(id uint32) bool {
+		_, why := alt.materialHits(s.db.Cards[id], afterExtra)
 		if why == "" {
 			return false
 		}
-		_, before := s.materialHits(s.db.Cards[id], extra)
+		if !slices.Contains(beforeExtra, id) {
+			return true
+		}
+		_, before := s.materialHits(s.db.Cards[id], beforeExtra)
 		return before == ""
 	})
 }
@@ -112,6 +126,60 @@ func (s *buildStrategy) materialScore(c *Card, extra []uint32) (int, string) {
 // Count sampled hands containing raw materials. A negative count indicates an
 // indirect or unknown route; a nonempty reason means a missing requirement.
 func (s *buildStrategy) materialHits(c *Card, extra []uint32) (int, string) {
+	hits, reason := s.directMaterialHits(c, extra)
+	if reason != "" && s.summonedByEffect(c) {
+		return -1, ""
+	}
+	return hits, reason
+}
+
+// Some effects bypass the printed materials. Check their deck requirements,
+// but leave timing, field state and sequencing to the live duel engine.
+func (s *buildStrategy) summonedByEffect(c *Card) bool {
+	target := buildStrategy{db: s.db, analysis: s.analysis, main: []*Card{c}}
+	for slot, source := range s.main {
+		if source == nil {
+			continue
+		}
+		text := s.analysis.text(source)
+		if !strings.Contains(text, "extra deck") || !strings.Contains(text, "special summon") {
+			continue
+		}
+		// Millennium Ankh, Jurrac Volcano and similar named summons.
+		for _, m := range namedSummon.FindAllStringSubmatch(text, -1) {
+			named := s.db.FindByName(m[1])
+			if named == nil || named.CanonicalID() != c.CanonicalID() {
+				continue
+			}
+			cost := showCost.FindStringSubmatch(text)
+			if cost == nil || bits.OnesCount64(s.matching(cost[2])&^(1<<slot)) >= int(cost[1][0]-'0') {
+				return true
+			}
+		}
+		// Instant Fusion and Ready Fusion specify a Level ceiling instead.
+		if m := levelSummon.FindStringSubmatch(text); m != nil && target.matching(m[1]) != 0 {
+			return true
+		}
+		// Mask Change needs a HERO with the summoned monster's Attribute.
+		if m := changeSummon.FindStringSubmatch(text); m != nil && target.matching(m[2]) != 0 {
+			for pool := s.matching(m[1]) &^ (1 << slot); pool != 0; pool &= pool - 1 {
+				if s.main[bits.TrailingZeros64(pool)].Attribute == c.Attribute {
+					return true
+				}
+			}
+		}
+		// Azamina spells and traps pay one Sinful Spoils card per four Levels.
+		if m := revealSummon.FindStringSubmatch(text); m != nil && target.matching(m[1]) != 0 {
+			cost := int(c.Level()) / int(m[2][0]-'0')
+			if bits.OnesCount64(s.matching(m[3])&^(1<<slot)) >= cost {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *buildStrategy) directMaterialHits(c *Card, extra []uint32) (int, string) {
 	text := cardLowerText(c)
 	line, _, _ := strings.Cut(text, "\n")
 	line = strings.TrimSpace(line)

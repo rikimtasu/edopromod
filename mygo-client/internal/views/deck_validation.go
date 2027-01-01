@@ -10,10 +10,23 @@ import (
 type deckCheckState struct {
 	required  bool
 	progress  string
+	preview   string
 	validated string
 	banlist   *data.Banlist
 	db        *data.CardDB
 	policy    data.BuildPolicy
+}
+
+// Keep the candidate and its original constraints available for another run.
+// The worker clears DeckAIRunning only after the core and bots have stopped.
+func (a *App) cancelPendingValidation() {
+	if a.cancelDeckCheck == nil {
+		return
+	}
+	a.cancelDeckCheck()
+	check := a.deckCheck.Get()
+	check.progress = "Stopping validation…"
+	a.deckCheck.Set(check)
 }
 
 func (a *App) resetDeckCheck() {
@@ -32,8 +45,9 @@ func (a *App) stageGeneratedDeck(out *data.Deck, name, report string, pure bool)
 		return
 	}
 	policy := data.BuildPolicy{Pure: pure, Mode: a.activeConstraintMode(), Keep: a.CurrentDeck.Get().Clone()}
-	a.deckCheck.Set(deckCheckState{required: true, policy: policy})
-	a.DeckAIReport.Set("Requires 8 completed duels and 1 win. A winless build may be revised and tested once more.\n" + data.BuildReadiness(d, a.GetDB()) + "\n" + a.DeckAIReport.Get())
+	preview := data.BuildReadiness(d, a.GetDB()) + "\n" + a.DeckAIReport.Get()
+	a.deckCheck.Set(deckCheckState{required: true, policy: policy, preview: preview})
+	a.DeckAIReport.Set(preview)
 }
 
 func (a *App) canAcceptDeck(d *data.Deck) bool {
@@ -52,17 +66,22 @@ func (a *App) validatePendingDeck() {
 	}
 	db, bl := a.GetDB(), a.activeDeckBanlist()
 	candidate := d.Clone()
-	policy := a.deckCheck.Get().policy
+	previous := a.deckCheck.Get()
+	check := deckCheckState{required: true, policy: previous.policy, preview: previous.preview}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancelDeckCheck = cancel
 	a.DeckAIRunning.Set(true)
-	a.deckCheck.Set(deckCheckState{required: true, progress: "Starting live validation…"})
-	report := a.DeckAIReport.Get()
+	showProgress := func(msg string) {
+		state := check
+		state.progress = msg
+		a.deckCheck.Set(state)
+	}
+	showProgress("Starting live validation…")
 	go func() {
-		approved, result, err := duel.ValidateAndRepair(ctx, a.Root, db, bl, candidate, policy, func(progress string) {
+		approved, result, err := duel.ValidateAndRepair(ctx, a.Root, db, bl, candidate, check.policy, func(progress string) {
 			a.uiDo(func() {
 				if a.DeckAIPending.Get() == d && ctx.Err() == nil {
-					a.deckCheck.Set(deckCheckState{required: true, progress: progress})
+					showProgress(progress)
 				}
 			})
 		})
@@ -70,10 +89,15 @@ func (a *App) validatePendingDeck() {
 			defer cancel()
 			a.cancelDeckCheck = nil
 			a.DeckAIRunning.Set(false)
-			if ctx.Err() != nil || a.DeckAIPending.Get() != d {
+			if a.DeckAIPending.Get() != d || !a.deckCheck.Get().required {
 				return
 			}
-			check := deckCheckState{required: true, policy: policy}
+			if ctx.Err() != nil {
+				a.deckCheck.Set(check)
+				a.DeckAIReport.Set(check.preview)
+				a.ShowToast("Validation cancelled. Your preview is ready to retry.")
+				return
+			}
 			if err != nil {
 				result = "Validation failed: " + err.Error() + "\n" + result
 			} else {
@@ -83,11 +107,11 @@ func (a *App) validatePendingDeck() {
 					diff := data.CompareDeckBuilds(before, approved, db, nil)
 					a.DeckAIDiff.Set(&diff)
 					a.DeckAIPending.Set(approved)
-					report = data.BuildReadiness(approved, db)
+					check.preview = data.BuildReadiness(approved, db)
 				}
 			}
 			a.deckCheck.Set(check)
-			a.DeckAIReport.Set(result + "\n" + report)
+			a.DeckAIReport.Set(result + "\n" + check.preview)
 		})
 	}()
 }

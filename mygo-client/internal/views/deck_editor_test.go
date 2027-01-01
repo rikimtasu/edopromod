@@ -3,6 +3,7 @@ package views
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +75,39 @@ func TestDeckPreviewRequiresValidationOfExactBuild(t *testing.T) {
 	a.stageDeckAIResult(d, "", "manual edit")
 	if !a.canAcceptDeck(d) {
 		t.Fatal("manual edit incorrectly gated")
+	}
+}
+
+func TestCancelValidationKeepsPreviewAndRetryPolicy(t *testing.T) {
+	a := editorFixture(t, "Original")
+	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
+	a.DeckAIConstraint.Set(string(data.ConstraintNoExtra))
+	d := &data.Deck{Main: []uint32{1, 2, 3}}
+	a.stageGeneratedDeck(d, "Keep", "Original build", true)
+	preview := a.DeckAIReport.Get()
+	finish := make(chan func(), 1)
+	a.Dispatch = func(fn func()) { finish <- fn }
+	// An incomplete list finishes preflight without starting a local duel.
+	// Cancel before its queued result reaches the UI.
+	for i := range 3 {
+		a.validatePendingDeck()
+		if i == 0 {
+			a.cancelPendingValidation()
+		}
+		select {
+		case fn := <-finish:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("validation did not finish")
+		}
+		check := a.deckCheck.Get()
+		if a.DeckAIRunning.Get() || a.DeckAIPending.Get() != d || a.canAcceptDeck(d) || check.progress != "" || !check.policy.Pure || check.policy.Mode != data.ConstraintNoExtra {
+			t.Fatalf("lost pending state: %+v", check)
+		}
+		report := a.DeckAIReport.Get()
+		if i == 0 && report != preview || i > 0 && strings.Count(report, "Validation failed:") != 1 {
+			t.Fatalf("unexpected report after attempt %d: %s", i+1, report)
+		}
 	}
 }
 

@@ -91,3 +91,51 @@ func TestExtraDeckMaterialRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestExtraDeckSummonEffects(t *testing.T) {
+	db := strategyFixture()
+	// The family also has a card named exactly "Beacon".
+	for _, c := range []*Card{
+		{ID: 9, Name: "Beacon", Setcode: 1, Type: TypeSpell},
+		{ID: 10, Name: "Beacon Knight", Setcode: 1, Type: TypeMonster | TypeFusion | TypeEffect, LevelRaw: 8, Attribute: AttrLight, DescEN: `2 Dragon monsters`},
+		{ID: 11, Name: "Scout Knight", Type: TypeMonster | TypeFusion, LevelRaw: 5, DescEN: `1 Dragon monster`},
+		{ID: 12, Name: "Signal", Type: TypeSpell},
+	} {
+		db.Cards[c.ID] = c
+		db.Sorted = append(db.Sorted, c)
+	}
+	for _, tc := range []struct {
+		name, text    string
+		target, other uint32
+		good, bad     []uint32
+	}{
+		{"named", `Show 2 "Beacon" Monster Cards from your hand, Deck, and/or face-up field, then Special Summon 1 "Beacon Knight" from your Extra Deck.`, 10, 11, []uint32{12, 2, 3}, []uint32{12, 2}},
+		{"attribute", `Target 1 "Beacon" monster you control; send it to the GY, then Special Summon 1 "Beacon" monster from your Extra Deck with the same Attribute.`, 10, 11, []uint32{12, 2}, []uint32{12, 3}},
+		{"revealed", `Reveal 1 "Beacon" Fusion Monster in your Extra Deck, and for every 4 Levels it has (round down), send 1 "Beacon" card from your hand to the GY, then Special Summon that revealed monster. (This is treated as a Fusion Summon.)`, 10, 11, []uint32{12, 2, 9}, []uint32{12, 9}},
+		{"level", `Pay 1000 LP; Special Summon 1 Level 5 or lower Fusion Monster from your Extra Deck. (This is treated as a Fusion Summon.)`, 11, 10, []uint32{12, 2}, []uint32{2}},
+		{"non-effect", `Pay 1000 LP; Special Summon 1 Level 8 or lower non-Effect Fusion Monster from your Extra Deck. (This is treated as a Fusion Summon.)`, 11, 10, []uint32{12, 2}, []uint32{2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db.Cards[12].DescEN = tc.text
+			s := strategyFor(tc.good, db, nil)
+			s.extra = strategyFor([]uint32{tc.target}, db, nil)
+			if hits, why := s.materialHits(db.Cards[tc.target], nil); why != "" || hits != -1 {
+				t.Fatalf("expected conditional summon, got %d %q", hits, why)
+			}
+			if e := s.engine(db.Cards[12], 0); e.missing != "" {
+				t.Fatalf("missed an available target: %s", e.missing)
+			}
+			if !s.losesRoute(*strategyFor(tc.bad, db, nil), []uint32{tc.target}) {
+				t.Fatal("allowed a swap that removed the only summon route")
+			}
+			if _, why := s.materialHits(db.Cards[tc.other], nil); why == "" {
+				t.Fatal("effect enabled an unrelated Fusion")
+			}
+		})
+	}
+	db.Cards[12].DescEN = `Reveal 1 "Beacon" Fusion Monster in your Extra Deck; add 1 monster from your Deck to your hand.`
+	s := strategyFor([]uint32{12, 2, 2}, db, nil)
+	if _, why := s.materialHits(db.Cards[10], nil); why == "" {
+		t.Fatal("a reveal alone cannot summon the monster")
+	}
+}

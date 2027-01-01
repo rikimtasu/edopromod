@@ -26,6 +26,32 @@ type catalogProfile struct {
 	TCGSide []catalogCard `json:"tcg_side"`
 }
 
+// Catalog hybrids such as "White Forest Winter Raven" omit the editor's +.
+// Split only when both halves are exact set names and the split is unique.
+func catalogFallbackTerms(name string, db *CardDB) []string {
+	sets := make(map[string]bool, len(db.Setnames))
+	for _, set := range db.Setnames {
+		sets[strings.ToLower(strings.TrimSpace(set))] = true
+	}
+	whole := []string{name}
+	if sets[strings.ToLower(name)] {
+		return whole
+	}
+	var pair []string
+	for i, ch := range name {
+		if ch == ' ' && sets[strings.ToLower(name[:i])] && sets[strings.ToLower(name[i+1:])] {
+			if pair != nil {
+				return whole
+			}
+			pair = []string{name[:i], name[i+1:]}
+		}
+	}
+	if pair != nil {
+		return pair
+	}
+	return whole
+}
+
 func catalogForBuild(root, term, format string) (main, side []catalogCard, source string) {
 	if root == "" {
 		return nil, nil, ""

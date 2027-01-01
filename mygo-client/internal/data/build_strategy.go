@@ -87,7 +87,9 @@ func (a *buildAnalysis) strategyFor(main []uint32, db *CardDB, hands []uint64) *
 			s.sets[sc]++
 		}
 		text := a.text(c)
-		if strings.Contains(text, "fusion summon") || id == 24094653 {
+		// A Special Summon treated as a Fusion Summon only enables the
+		// specified monster, not every Fusion in the Extra Deck.
+		if strings.Contains(strings.ReplaceAll(text, "treated as a fusion summon", ""), "fusion summon") || id == 24094653 {
 			s.fusion |= 1 << i
 		}
 		if !c.IsMonster() {
@@ -108,7 +110,8 @@ var (
 	levelSpec = regexp.MustCompile(`\blevel (\d+)( or lower| or higher)?\b`)
 	// Only positive requirements. Ignore names in restrictions, examples and
 	// once-per-turn text, which are not dependencies.
-	targetSpec = regexp.MustCompile(`\b(add|send|banish|special summon|target|reveal|revealing|discard|tribute|you control|you have) (?:1 |a |an )?([^.;:\n]{1,95}?)( from your (?:main |extra )?deck| in your (?:gy|graveyard|hand)| from your hand| you control|:|;|,)`)
+	targetSpec   = regexp.MustCompile(`\b(add|send|banish|special summon|target|reveal|revealing|discard|tribute|you control|you have) (?:1 |a |an )?([^.;:\n]{1,95}?)( from your (?:main |extra )?deck| in your (?:extra deck|gy|graveyard|hand)| from your hand| you control|:|;|,)`)
+	quotedFamily = regexp.MustCompile(`" (?:card|(?:fusion |synchro |xyz |link )?monster|(?:quick-play )?spell|trap)s?\b`)
 )
 
 // Count independent cards that actually refer to a named engine piece. A
@@ -164,7 +167,7 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 		named = s.db.FindByName(quoted[1])
 		// "Code Talker" names one card; "Code Talker" monster names the
 		// family and can also be satisfied by e.g. Decode Talker Heatsoul.
-		if !mentions && (strings.Contains(spec, quoted[0]+" monster") || strings.Contains(spec, quoted[0]+" card")) {
+		if !mentions && quotedFamily.MatchString(spec) {
 			named = nil
 		}
 		if named == nil {
@@ -229,7 +232,14 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 		if attrs != 0 && c.Attribute&attrs == 0 || races != 0 && uint32(c.Race)&races == 0 || summonType != 0 && c.Type&summonType == 0 {
 			continue
 		}
-		if strings.Contains(spec, "monster") && !c.IsMonster() || strings.Contains(spec, "effect monster") && c.Type&TypeEffect == 0 {
+		if strings.Contains(spec, "monster") && !c.IsMonster() {
+			continue
+		}
+		if strings.Contains(spec, "non-effect") {
+			if c.Type&TypeEffect != 0 {
+				continue
+			}
+		} else if strings.Contains(spec, "effect monster") && c.Type&TypeEffect == 0 {
 			continue
 		}
 		if strings.Contains(spec, "spell/trap") {
@@ -237,6 +247,9 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 				continue
 			}
 		} else if containsWordBoundary(spec, "spell") && !c.IsSpell() || containsWordBoundary(spec, "trap") && !c.IsTrap() {
+			continue
+		}
+		if strings.Contains(spec, "quick-play spell") && c.Type&TypeQuickPlay == 0 {
 			continue
 		}
 		if strings.Contains(spec, "tuner") && (c.Type&TypeTuner != 0) == strings.Contains(spec, "non-tuner") {
@@ -317,7 +330,12 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 		if m[1] == "target" && !strings.Contains(m[3], "your") && m[3] != " you control" {
 			continue
 		}
-		if m[3] == " from your extra deck" {
+		// Face-up Pendulum cards can start in the Main Deck. Only a reveal
+		// here requires a target already in the starting Extra Deck.
+		if m[3] == " in your extra deck" && m[1] != "reveal" {
+			continue
+		}
+		if m[3] == " from your extra deck" || m[3] == " in your extra deck" {
 			if s.extra != nil && s.extra.matching(spec) == 0 {
 				e.missing = spec + " in the Extra Deck"
 				e.score -= 100
@@ -350,8 +368,8 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 }
 
 type openingResult struct {
-	playable, covered, dead, synergy int
-	missing                          []string
+	playable, covered, extended, dead, synergy int
+	missing                                    []string
 }
 
 // Prefer openings that can start the engine and still contest the opponent's
@@ -378,7 +396,7 @@ func (e engineCard) liveIn(hand uint64) bool {
 
 func (s *buildStrategy) openings() openingResult {
 	var result openingResult
-	var starters, responses uint64
+	var starters, responses, extenders uint64
 	engine := make([]engineCard, len(s.main))
 	for i, c := range s.main {
 		if c == nil {
@@ -393,6 +411,8 @@ func (s *buildStrategy) openings() openingResult {
 		} else {
 			if e.starter {
 				starters |= 1 << i
+			} else if InferDefaultCardRole(c, s.db) == RoleExtender {
+				extenders |= 1 << i
 			}
 			if openingInteraction(c, s.db) {
 				responses |= 1 << i
@@ -401,15 +421,18 @@ func (s *buildStrategy) openings() openingResult {
 	}
 	for _, hand := range s.hands {
 		var live uint64
-		for cand := hand & (starters | responses); cand != 0; cand &= cand - 1 {
+		for cand := hand & (starters | responses | extenders); cand != 0; cand &= cand - 1 {
 			if engine[bits.TrailingZeros64(cand)].liveIn(hand) {
 				live |= cand & -cand
 			}
 		}
 		if live&starters != 0 {
 			result.playable++
-			if live&responses != 0 && bits.OnesCount64(live) > 1 {
+			if live&responses != 0 && bits.OnesCount64(live&(starters|responses)) > 1 {
 				result.covered++
+			}
+			if live&extenders != 0 {
+				result.extended++
 			}
 		}
 	}
@@ -501,7 +524,7 @@ func BuildReadiness(d *Deck, db *CardDB) string {
 	s.extra = strategyFor(d.Extra, db, nil)
 	r := s.openings()
 	var lines []string
-	lines = append(lines, fmt.Sprintf("%d five-card hands: %.1f%% with a playable starter · %.1f%% with a starter and interaction (estimates) · %d potentially dead copies", len(s.hands), 100*float64(r.playable)/float64(len(s.hands)), 100*float64(r.covered)/float64(len(s.hands)), r.dead))
+	lines = append(lines, fmt.Sprintf("%d five-card hands: %.1f%% with a playable starter · %.1f%% with a starter and interaction · %.1f%% with a starter and extender (estimates) · %d potentially dead copies", len(s.hands), 100*float64(r.playable)/float64(len(s.hands)), 100*float64(r.covered)/float64(len(s.hands)), 100*float64(r.extended)/float64(len(s.hands)), r.dead))
 	lines = append(lines, r.missing...)
 	if len(d.Extra) > 0 {
 		lines = append(lines, "Extra Deck · estimated opening material access, before combos:")

@@ -84,14 +84,29 @@ func TestLiveAutoBuildPool(t *testing.T) {
 	}
 	name, _ := data.PickBanlistForMatchFormat(db, data.MatchFormatOCG)
 	bl := db.FindBanlist(name)
-	d, report := data.AutoBuildArchetypeNativeWithOCGMeta("Exosister", db, bl, 40, 15, false)
+	for _, query := range []string{"Exosister", "Blue-Eyes"} {
+		t.Run(query, func(t *testing.T) {
+			checkLiveAutoBuild(t, root, db, bl, query)
+		})
+	}
+}
+
+func checkLiveAutoBuild(t *testing.T, root string, db *data.CardDB, bl *data.Banlist, query string) {
+	d, report := data.AutoBuildArchetypeNativeWithOCGMeta(query, db, bl, 40, 15, false)
 	t.Log(report)
 	t.Log(data.BuildReadiness(d, db))
+	before := d.Fingerprint()
 	approved, result, err := ValidateAndRepair(t.Context(), root, db, bl, d, data.BuildPolicy{}, func(msg string) { t.Log(msg) })
 	t.Log(result)
+	if !strings.Contains(result, "Combo selection") || before != d.Fingerprint() {
+		t.Fatal("missing selection report or modified preview")
+	}
 	// The live search is time-limited. Assert the gate against the actual
 	// outcomes, independently of whether this particular deck wins a game.
 	final, original, repaired := strings.Cut(result, "Original candidate:\n")
+	if approved != nil && !repaired && (approved.Fingerprint() != before) != (strings.Contains(result, "Swapped one copy") || strings.Contains(result, "Selected package:")) {
+		t.Fatal("approved deck does not match the reported changes")
+	}
 	if repaired && (strings.Count(original, ": loss\n")+strings.Count(original, ": draw\n") != 8 || strings.Contains(original, ": win\n")) {
 		t.Fatal("rebuild did not follow a completed winless run")
 	}

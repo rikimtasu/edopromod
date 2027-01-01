@@ -34,6 +34,7 @@ type ComboLine struct {
 	Guide                     data.DeckComboGuide
 	Score, Hand, Interactions int
 	Won, Interrupted          bool
+	summoned                  []uint32 // includes effect summons that didn't need a player decision
 	path                      []comboChoice
 	indices                   []int // wire prompt before each visible decision
 }
@@ -522,6 +523,13 @@ func (q *comboSearch) record(st *DuelState, path []comboChoice, initial int) {
 	}
 	if len(l.indices) == 0 {
 		return
+	}
+	if q.opts.Goal == ComboInteractions {
+		for _, event := range st.LogEntries {
+			if event.Player == 0 && event.Kind == LogSummon && event.CardCode != 0 {
+				l.summoned = append(l.summoned, event.CardCode)
+			}
+		}
 	}
 	l.path = slices.Clone(path)
 	l.Guide.Title = fmt.Sprintf("Combo · %d decisions · %d pts", len(l.indices), l.Score)
