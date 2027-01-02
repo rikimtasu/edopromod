@@ -75,6 +75,7 @@ type botChoke struct {
 
 type botTactics struct {
 	openings      [][]uint32
+	cpuExtra      []uint32 // the Solo opponent's own list; its face-down cards are masked in the UI
 	chokes        map[uint32]botChoke
 	style         string
 	level         int
@@ -88,6 +89,20 @@ type botTactics struct {
 	route         []string // idle action keys only; never replay simulated response bytes
 	routeAt       interruptionStamp
 	replanned     bool
+}
+
+// Use the current Extra Deck when visible. The non-local CPU can also plan
+// around its starting list, but must still receive the actual summon offer.
+func (t *botTactics) hasExtra(st *DuelState, me int, code uint32) bool {
+	masked := false
+	for _, fc := range st.Extra[me] {
+		if fc == nil || fc.Code == 0 {
+			masked = true
+		} else if botPrint(st, fc.Code) == code {
+			return true
+		}
+	}
+	return me == 1 && masked && slices.Contains(t.cpuExtra, code)
 }
 
 func newBotTactics(path string, opts SoloOptions) botTactics {
@@ -140,11 +155,11 @@ func (t *botTactics) decide(st *DuelState, original []byte, reviewCommand bool) 
 		switch st.ActivePrompt.Kind {
 		case PromptSelectCard:
 			next, why = malissSelection(st, original)
-			if why == "" && combo {
+			if why == "" && !st.IsOnline {
 				next, why = subtractionTarget(st, original)
 			}
 			if why == "" && reviewCommand && !st.IsOnline {
-				next, why = payoffTarget(st, original)
+				next, why = t.payoffTarget(st, original)
 			}
 		case PromptBattleCmd:
 			if combo {
@@ -197,11 +212,28 @@ func (t *botTactics) review(st *DuelState, resp []byte) []byte {
 	var result uint32
 	var reason string
 	switch st.ActivePrompt.Kind {
+	case PromptSelectPosition:
+		// Nibiru's controller chooses the position of both monsters.
+		const primalBeingToken = 27204312
+		p := st.ActivePrompt
+		if !st.IsOnline && st.TurnPlayer != me && raw == PosFaceUpAttack && p.EffectCode == primalBeingToken &&
+			uint32(p.PosMask)&PosFaceUp == PosFaceUp && botResolvingLink(st, me).Code == CardNibiru {
+			result, reason = PosFaceUpDefense, "Give the opponent the Primal Being Token in Defense Position."
+		}
+	case PromptSelectYesNo:
+		if !st.IsOnline {
+			result, reason = payoffResolutionYesNo(st, me, raw)
+		}
 	case PromptSelectEffectYN:
 		p := st.ActivePrompt
-		if !st.IsOnline && raw == 1 && st.TurnPlayer == me && p.EffectCode == ignisterAchichi && p.EffectLoc == LocGrave {
+		switch {
+		case !st.IsOnline && raw == 1 && p.EffectCode == skyStrikerAzalea && p.EffectLoc == LocMZone && (st.Phase == PhaseMain1 || st.Phase == PhaseMain2):
+			if n, _ := botFieldMonsterSummary(st, 1-me); n == 0 && botFieldSTCount(st, 1-me) == 0 {
+				result, reason = 0, "Decline Azalea's destruction when only friendly cards are available."
+			}
+		case !st.IsOnline && raw == 1 && st.TurnPlayer == me && p.EffectCode == ignisterAchichi && p.EffectLoc == LocGrave:
 			result, reason = 0, "Keep the attacking Cyberse monster instead of destroying it with Achichi."
-		} else {
+		default:
 			result, reason = malissTrigger(st, me, raw)
 		}
 	case PromptSelectChain:
@@ -248,7 +280,65 @@ func (t *botTactics) chain(st *DuelState, me int, raw uint32) (uint32, string) {
 			}
 		}
 	}
-	if p.SpeCount == 0x7f || len(st.ChainStack) != 1 {
+	if p.SpeCount == 0x7f {
+		return raw, ""
+	}
+	if raw == pass && !st.IsOnline && len(st.ChainStack) > 0 {
+		top := st.ChainStack[len(st.ChainStack)-1]
+		if top.Con == 1-me && !top.Negated && !top.Solving && !top.Solved {
+			topID := botPrint(st, top.Code)
+			isBackrowWipe := topID == 18144506 || topID == 18144507 || topID == 19613556
+			if !isBackrowWipe && topID == 14532163 {
+				hasAtkMonster := false
+				for _, fc := range st.MZone[me] {
+					if fc != nil && fc.IsFaceUp() && !fc.IsDefense() {
+						hasAtkMonster = true
+						break
+					}
+				}
+				isBackrowWipe = !hasAtkMonster
+			}
+			isOppGYMove := predictBotOpponentMove(st, 1-me)&fromGraveOrBanished != 0 || botGhostBelleCanStop(st, top) ||
+				topID == 60394026 || topID == cardCalledBy || topID == 14025912 || topID == 45852939 || topID == 80801743
+			for i, c := range p.Cards {
+				if c.Con != me || c.Loc != LocSZone || c.ClientMode != 0 {
+					continue
+				}
+				cid := botPrint(st, c.Code)
+				if isOppGYMove && cid == exosisterVadis {
+					return uint32(i), "Chain Exosister Vadis before the opponent moves a card from the Graveyard."
+				}
+				if isBackrowWipe {
+					switch cid {
+					case exosisterVadis, 5380979, 92714517, 80801743, malissMTP07, 20726052, 74577599, 54807656:
+						return uint32(i), "Chain the Set Trap before backrow destruction resolves."
+					}
+				}
+			}
+		}
+	}
+	if raw != pass && !st.IsOnline {
+		ch := p.Cards[raw]
+		if holdDetonator(st, me, ch) {
+			return pass, "Save Detonator's material until there is an opposing card worth destroying."
+		}
+		if holdUnchainedEscape(st, me, ch) {
+			return pass, "Save Escape of the Unchained until the opponent commits a card that remains on the field."
+		}
+		if st.TurnPlayer != me && (st.Phase == PhaseDraw || st.Phase == PhaseStandby) && len(st.ChainStack) == 0 &&
+			ch.Con == me && ch.Loc == LocSZone && ch.ClientMode == 0 && botPrint(st, ch.Code) == goblinGrandBreakout {
+			ownM, ownMax := botFieldMonsterSummary(st, me)
+			if ownM == 1 && ownMax >= 1800 {
+				return pass, "Keep the established boss monster instead of tributing it blindly in the opponent's Draw/Standby Phase."
+			}
+		}
+	}
+	if raw != pass && !st.IsOnline && t.level >= 400 && p.Cards[raw].Code == cardMulcharmyMeowls {
+		if i := openingFuwalos(st, me, p.Cards[raw]); i >= 0 {
+			return uint32(i), "Choose Fuwalos while the opponent has no monsters in the Graveyard or banished."
+		}
+	}
+	if len(st.ChainStack) != 1 {
 		return raw, ""
 	}
 	top := st.ChainStack[0]
@@ -370,6 +460,14 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 		if cmd, why := cyberseCommit(st, me, chosen); why != "" {
 			return cmd, why
 		}
+		if t.level >= 400 && !ending {
+			if cmd, why := traptrixCommit(st, me, chosen); why != "" {
+				return cmd, why
+			}
+			if cmd, why := t.yangZingCommit(st, me, chosen); why != "" {
+				return cmd, why
+			}
+		}
 	}
 	if t.style == "Combo" && t.level >= 400 && !st.botReads.turn[opp].maxxC {
 		if a, ok := t.nextBoardPlay(st, me, chosen, ending); ok {
@@ -394,6 +492,24 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 		}
 	}
 	if ending {
+		if !st.IsOnline && !st.botReads.turn[opp].maxxC && !st.botReads.turn[opp].fuwalos && t.level >= 400 {
+			for _, a := range p.Actions {
+				if a.Con != me || turn.redirected[a.redirectKey()] {
+					continue
+				}
+				id := botPrint(st, a.Code)
+				if a.Category == 5 && a.Loc == LocMZone &&
+					(id == exosisterMikailis || id == exosisterKaspitell || id == exosisterSophia || id == exosisterStella || id == chimeratechRampage) {
+					return idleWire(a), "Use the live monster payoff effect before ending the turn."
+				}
+				if a.Category == 5 && a.Loc == LocHand && id == exosisterCarpediv && botFieldSTCount(st, me) < 4 {
+					return idleWire(a), "Establish Exosister Carpedivem before ending the turn."
+				}
+				if st.Turn == 1 && a.Category == 1 && a.Loc == LocExtra && id == exosisterMagnifica {
+					return idleWire(a), "Overlay into Exosisters Magnifica for opponent-turn interruption."
+				}
+			}
+		}
 		if !st.botReads.turn[opp].maxxC && t.level >= 400 && own <= 1 {
 			if a, ok := t.learnedContinuation(st, me); ok {
 				return idleWire(a), "Continue a learned opening using a currently available effect."
@@ -407,8 +523,16 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 		return raw, ""
 	}
 	if !st.IsOnline {
+		if t.level >= 400 && keepMulcharmyLive(st, me, chosen) {
+			return 7, "Leave the field empty for Mulcharmy while the Trap lacks its required monsters."
+		}
 		if a, why := payoffBeforeCommit(st, me, chosen); why != "" {
 			return idleWire(a), why
+		}
+		if t.level >= 400 && chosen.Category == 1 && chosen.Loc == LocExtra && chosen.Code == skyStrikerAzalea {
+			if cmd, why := t.powerBondBeforeAzalea(st, me); why != "" {
+				return cmd, why
+			}
 		}
 	}
 	if chosen.Category == 1 && chosen.Loc == LocExtra && own == 1 {
@@ -420,13 +544,16 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 			}
 		}
 	}
-	if t.level >= 400 && t.starter(st, me, chosen) && !t.chokes[chosen.Code].Bait && chosen.Code != 70368879 &&
+	if t.level >= 400 && own <= 1 && t.starter(st, me, chosen) && !t.chokes[chosen.Code].Bait && chosen.Code != 70368879 &&
 		!st.botReads.turn[opp].activated[CardAshBlossom] && (len(st.Hand[opp]) > 0 || st.botReads.revealed[opp] == CardAshBlossom) {
 		for _, a := range p.Actions {
 			if a.Con != me || a.Category != 5 || a.Loc != LocHand || a.Code == chosen.Code || turn.activated[a.Code] {
 				continue
 			}
-			// Upstart gives the opponent LP. Never spend lethal damage on bait.
+			// Upstart gives the opponent LP and Prosperity halves damage. Never spend lethal/battle damage on bait.
+			if a.Code == 84211599 && st.Turn > 1 && p.CanBP {
+				continue
+			}
 			if (a.Code == 70368879 && st.Turn == 1 && st.DeckCount[me] > 1) ||
 				(t.chokes[a.Code].Bait && t.chokes[chosen.Code].Must) {
 				return idleWire(a), "Lead with a lower-cost effect to draw out a possible interruption."

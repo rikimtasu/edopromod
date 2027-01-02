@@ -866,6 +866,7 @@ func StartLocalSoloWithOptions(
 		dealtStartHand:      startHand,
 	}
 	sess.botTactics.openings, _ = readBotOpenings(root)
+	sess.botTactics.cpuExtra = sess.dealtBot.Extra
 	first, second := dealPlayer.Main, dealBot.Main
 	if playerTeam == 1 {
 		first, second = second, first

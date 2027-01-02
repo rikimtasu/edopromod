@@ -23,6 +23,20 @@ func (t *botTactics) pressure(st *DuelState, me int, chosen ActionOption, ending
 	turn := &st.botReads.turn[me]
 	foes, _ := botFieldMonsterSummary(st, opp)
 	own, _ := botFieldMonsterSummary(st, me)
+	// Both the fallback policy and the sidecar can propose TY-PHON.
+	// With no opposing monsters its bounce can only hit our own field.
+	if !st.IsOnline && foes == 0 && botPrint(st, chosen.Code) == 93039339 &&
+		(chosen.Category == 5 && chosen.Loc == LocMZone || chosen.Category == 1 && chosen.Loc == LocExtra) {
+		if p.CanBP && st.Phase == PhaseMain1 && botHasProfitableAttack(st, me) {
+			return 6, "Attack while TY-PHON has no opposing monster to return."
+		}
+		if cmd, ok := bestBotPreEndIdleAction(st, p, me); ok {
+			return cmd, "Prepare defenses while TY-PHON has no opposing monster to return."
+		}
+		if p.CanEP {
+			return 7, "Keep the current field while TY-PHON has no opposing monster to return."
+		}
+	}
 	protection := false
 	for _, fc := range st.MZone[me] {
 		if !fc.IsFaceUp() {

@@ -106,7 +106,7 @@ func battleEffects(st *DuelState, me int, a ActionOption) (pierce, twice bool) {
 	switch code {
 	case 1546123, 83104731, 49003716: // Cyber End, Ancient Gear Golem, Bora
 		pierce = true
-	case 74157028, 21015833: // Cyber Twin, Hayabusa Knight
+	case 74157028, 21015833, 59242457: // Cyber Twin, Hayabusa Knight, Exosisters Magnifica
 		twice = !st.botReads.turn[me].attacked[a.Seq]
 	}
 	return pierce, twice
@@ -144,7 +144,8 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		}
 		seen[a.Seq] = true
 		atk := botActionATK(st, a)
-		if atk <= 0 {
+		moonShield := botHasMoonMirrorShield(st, me, a.Seq)
+		if atk <= 0 && !moonShield {
 			continue
 		}
 		atks[i] = atk
@@ -155,6 +156,18 @@ func planBattleSequence(st *DuelState, me, opp int, attackers []ActionOption) ba
 		}
 		for j, seq := range defenders {
 			fc := st.MZone[opp][seq]
+			if moonShield {
+				dmg := 0
+				if fc.IsFaceUp() && !fc.IsDefense() {
+					dmg = 100
+				}
+				bonusVal := 1500
+				if fc.IsFaceUp() && fc.ATK > 0 {
+					bonusVal += int(fc.ATK) / 2
+				}
+				moves[i] = append(moves[i], move{seq, 1 << j, dmg, dmg + bonusVal, false})
+				continue
+			}
 			if !fc.IsFaceUp() {
 				continue // Stays in the mask; never read hidden stats.
 			}
@@ -320,6 +333,25 @@ type botAttack struct {
 	winning  battleTargets
 }
 
+// The sidecar can pass with a printed 0 ATK Fusion or Token whose ATK
+// was set on summon. Require both the core's direct attack offer and a
+// positive live value. Never infer that a face-down blocker can be bypassed.
+func missedDirectAttack(st *DuelState, me int, a ActionOption) bool {
+	if st.IsOnline || st.IsRushDuel() || st.TurnPlayer != me || !a.Direct || len(st.ChainStack) != 0 {
+		return false
+	}
+	fc := st.getCard(me, LocMZone, a.Seq)
+	if !fc.IsFaceUp() || fc.IsDefense() || fc.Code != a.Code || fc.ATK <= 0 {
+		return false
+	}
+	c := botCard(st, a.Code)
+	if c == nil || c.ATK > 0 {
+		return false
+	}
+	n, _ := botFieldMonsterSummary(st, 1-me)
+	return n == 0
+}
+
 func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 	pr := st.ActivePrompt
 	me := st.mapPlayer(uint8(pr.Player))
@@ -360,6 +392,9 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 				resp = binary.LittleEndian.AppendUint32(nil, uint32(chosen.Index<<16|1))
 			}
 			b.winning = plan.winning[chosen.Seq]
+		} else if sidecar && pass && plan.Found && missedDirectAttack(st, me, plan.FirstAttacker) {
+			chosen = &plan.FirstAttacker
+			resp = binary.LittleEndian.AppendUint32(nil, uint32(chosen.Index<<16|1))
 		} else if sidecar && chosen != nil && !botHasBattleEffect(st, me, *chosen) {
 			atk := botActionATK(st, *chosen)
 			zeroOrBad := atk <= 0 || (!chosen.Direct && bestBattleRank(st, opp, atk, false).outcome <= blockedAttack)
@@ -404,6 +439,7 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 		return resp
 	}
 	atk := botActionATK(st, *prev.attacker)
+	moonShield := prev.attacker.Loc == LocMZone && botHasMoonMirrorShield(st, me, prev.attacker.Seq)
 	best, chosen := battleRank{outcome: -1}, battleRank{outcome: -1}
 	var index int
 	winningIndex := -1
@@ -421,6 +457,19 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 			winningIndex = c.Index
 		}
 		r := rankBattle(atk, target, st.LP[opp])
+		if moonShield {
+			dmg := 0
+			if target.IsFaceUp() && !target.IsDefense() {
+				dmg = 100
+			}
+			if st.LP[opp] > 0 && dmg >= st.LP[opp] {
+				r = battleRank{lethalDamage, dmg}
+			} else if target.IsFaceUp() {
+				r = battleRank{dealDamage, dmg + int(max(target.ATK, target.DEF))}
+			} else {
+				r = battleRank{clearMonster, 0}
+			}
+		}
 		if r.better(best) {
 			best, index = r, c.Index
 		}
@@ -438,7 +487,10 @@ func (b *botAttack) review(st *DuelState, resp []byte, sidecar bool) []byte {
 	if winningIndex >= 0 {
 		return encodeCardSelection([]int{winningIndex}, st.CompatMode)
 	}
-	if !sidecar || (chosen.outcome == losingAttack || chosen.outcome == blockedAttack) && best.outcome >= clearMonster {
+	// A Shield attack can clear the largest threat for the other attackers
+	// even when the proposed target would also lose the battle.
+	avoidLoss := (chosen.outcome == losingAttack || chosen.outcome == blockedAttack) && best.outcome >= clearMonster
+	if !sidecar || avoidLoss || moonShield && best.better(chosen) {
 		return encodeCardSelection([]int{index}, st.CompatMode)
 	}
 	return resp

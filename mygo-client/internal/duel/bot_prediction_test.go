@@ -18,6 +18,35 @@ func reviewedChainIndex(st *DuelState, chosen int32) int32 {
 	return int32(binary.LittleEndian.Uint32(reviewBotChain(st, resp)))
 }
 
+func TestBotOpeningMulcharmyChoice(t *testing.T) {
+	st := predictionDuel(cardMulcharmyMeowls, cardMulcharmyPurulia, CardMulcharmyFuwa)
+	st.Turn, st.Phase, st.ExtraCount[1] = 2, PhaseDraw, 15
+	st.ChainStack = nil
+	coach := &botTactics{level: 400}
+	checkTactic(t, coach, st, 0, 2)
+	checkTactic(t, coach, st, 1, 1)
+	checkTactic(t, coach, st, ^uint32(0), ^uint32(0))
+	st.ChainStack = []ChainLink{{Con: 0, Code: cardMulcharmyPurulia}}
+	checkTactic(t, coach, st, 0, 2)
+	st.ChainStack[0].Con = 1
+	checkTactic(t, coach, st, 0, 0)
+	st.ChainStack = nil
+	st.Grave[1] = []*FieldCard{{Code: 1}}
+	checkTactic(t, coach, st, 0, 0)
+	st.Grave[1] = nil
+	st.Removed[1] = []*FieldCard{{}}
+	checkTactic(t, coach, st, 0, 0)
+	st.Removed[1] = nil
+	st.ExtraCount[1] = 0
+	checkTactic(t, coach, st, 0, 0)
+	st.ExtraCount[1] = 15
+	st.botReads.turn[0].activate(CardMulcharmyFuwa)
+	checkTactic(t, coach, st, 0, 0)
+	st.botReads.turn[0] = botTurn{}
+	st.ActivePrompt.Cards = st.ActivePrompt.Cards[:2]
+	checkTactic(t, coach, st, 0, 0)
+}
+
 func TestBotPredictsSummonSource(t *testing.T) {
 	for _, tc := range []struct {
 		label string

@@ -3,6 +3,7 @@
 package duel
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"os"
@@ -14,6 +15,40 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 )
+
+func TestNativeYGOProReadResultsSurviveNextCall(t *testing.T) {
+	root, db := nativeOpeningDB(t)
+	d := &data.Deck{}
+	for range 40 {
+		d.Main = append(d.Main, 89631139)
+	}
+	init := handTestSnapshot{db: db, flags: DUEL_MODE_MR5 | DUEL_PSEUDO_SHUFFLE, startHand: 5, startLP: 8000, deal0: d, deal1: d}
+	_, engine, err := init.start(root, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	for range 32 {
+		engine.Process()
+		for _, packet := range engine.PopMessages() {
+			if packet.Type != MsgDraw {
+				continue
+			}
+			draw := bytes.Clone(packet.Data)
+			hand := engine.QueryLocationRaw(0, LocHand, 0)
+			saved := bytes.Clone(hand)
+			deck := engine.QueryLocationRaw(0, LocDeck, 0)
+			if len(draw) == 0 || len(hand) == 0 || len(deck) <= len(hand) {
+				t.Fatal("missing opening draw or field data")
+			}
+			if !bytes.Equal(draw, packet.Data) || !bytes.Equal(saved, hand) {
+				t.Fatal("field query overwrote an earlier native result")
+			}
+			return
+		}
+	}
+	t.Fatal("no draw message")
+}
 
 func TestSplitYGOProSelectSumKeepsAllMaterials(t *testing.T) {
 	// Mode, player, target, min, max, one mandatory and two optional materials.

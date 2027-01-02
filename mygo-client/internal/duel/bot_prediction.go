@@ -23,23 +23,51 @@ type botEffectKey struct {
 type botMoveHistory struct {
 	responses SoloResponses
 	revealed  [2]uint32 // last hand card shown to the other seat this turn, no slot information
+	equips    [2][8]ZoneRef
 	turn      [2]botTurn
 	game      [2]botGamePlan
 	resolving botMove
 	outcomes  map[botEffectKey]botMove
 }
 
+func (h *botMoveHistory) setEquip(eqCon, eqSeq int, target ZoneRef) {
+	if eqCon >= 0 && eqCon <= 1 && eqSeq >= 0 && eqSeq < len(h.equips[eqCon]) {
+		h.equips[eqCon][eqSeq] = target
+	}
+}
+
+func (h *botMoveHistory) clearEquipFromZone(con int, baseLoc uint32, seq int) {
+	if con < 0 || con > 1 || seq < 0 {
+		return
+	}
+	if baseLoc == LocSZone && seq < len(h.equips[con]) {
+		h.equips[con][seq] = ZoneRef{}
+	}
+	if baseLoc == LocMZone {
+		for p := range 2 {
+			for s := range h.equips[p] {
+				t := h.equips[p][s]
+				if t.Loc == LocMZone && t.Con == con && t.Seq == seq {
+					h.equips[p][s] = ZoneRef{}
+				}
+			}
+		}
+	}
+}
+
 // Keep activations separate by seat: an opponent using a card in a mirror
 // match does not spend our copy. Only a resolved Maxx "C" imposes a cost.
 type botTurn struct {
-	activated      map[uint32]bool
-	activations    int                  // two activations of the same card are separate interruption windows
-	redirected     map[botRedirect]bool // do not retry a suggested action after cancellation
-	attacked       [7]bool
-	banishedEffect map[uint32]bool // separate from the same monster's field effect
-	negated        uint32
-	negations      int // remains monotonic when tactics consume the last negated card
-	maxxC          bool
+	activated        map[uint32]bool
+	activations      int                  // two activations of the same card are separate interruption windows
+	redirected       map[botRedirect]bool // do not retry a suggested action after cancellation
+	attacked         [7]bool
+	banishedEffect   map[uint32]bool // separate from the same monster's field effect
+	negated          uint32
+	negations        int // remains monotonic when tactics consume the last negated card
+	maxxC            bool
+	fuwalos          bool
+	ryzealPluginLock bool
 }
 
 // A summon and a subsequent ignition effect are distinct decisions.
@@ -226,15 +254,43 @@ func botSaveAshForSearch(st *DuelState, pr Prompt, top ChainLink) int {
 	return best
 }
 
+const (
+	cardMulcharmyPurulia = 84192580
+	cardMulcharmyMeowls  = 87126721
+)
+
+// Only two Mulcharmy activations are available. Before the opponent's first
+// Main Phase, prefer covering the Deck and Extra Deck over empty piles.
+func openingFuwalos(st *DuelState, me int, chosen CardChoice) int {
+	opp := 1 - me
+	if chosen.Con != me || chosen.Loc != LocHand || chosen.ClientMode != 0 || st.TurnPlayer != opp ||
+		(st.Turn != 1 && st.Turn != 2) || (st.Phase != PhaseDraw && st.Phase != PhaseStandby) {
+		return -1
+	}
+	if st.DeckCount[me] <= 18 || st.ExtraCount[opp] == 0 || len(st.Grave[opp]) != 0 || len(st.Removed[opp]) != 0 || st.botReads.turn[me].activated[CardMulcharmyFuwa] {
+		return -1
+	}
+	// Preserve responses to a live effect. Purulia can be our first discard.
+	if len(st.ChainStack) != 0 && (len(st.ChainStack) != 1 || st.ChainStack[0].Con != me || st.ChainStack[0].Code != cardMulcharmyPurulia) {
+		return -1
+	}
+	for i, c := range st.ActivePrompt.Cards {
+		if c.Con == me && c.Loc == LocHand && c.ClientMode == 0 && c.Code == CardMulcharmyFuwa {
+			return i
+		}
+	}
+	return -1
+}
+
 func botDrawCoverage(code uint32) botMove {
 	switch code {
 	case CardMaxxC:
 		return anySpecialSummon
 	case CardMulcharmyFuwa:
 		return fromDeckOrExtra
-	case 84192580: // Purulia
+	case cardMulcharmyPurulia:
 		return fromHand
-	case 87126721: // Meowls
+	case cardMulcharmyMeowls:
 		return fromGraveOrBanished
 	}
 	return 0

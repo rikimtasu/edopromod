@@ -1,14 +1,14 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.45.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.46.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.45 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.45/EDOProMod-v0.1.45-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.45) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.46 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.46/EDOProMod-v0.1.46-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.46) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.45
+## What changed in v0.1.46
 
-- **EDOPBot v1.22.0** improves Cyberse and Maliss combos, keeps useful Link Monsters on the field and sets up Ryzeal Detonator with material. [See the matched duel results](docs/edopbot-lightweight.md).
-- **Solo → Combo** compares opening plays against simulated hand traps. In a best-of-three, the CPU can adapt to the timing of responses it saw in the previous game.
-- The combo solver and bot now continue through card reveals that previously interrupted some duels. The experimental PPO trainer has been retired.
+- **Solo CPU:** Cyber Dragon can set up Power Bond, Yang Zing can summon Psychic End Punisher through Jiaotu, and Traptrix looks for an attack or Normal Summon before spending an established monster.
+- **Battle and defense:** The CPU checks live ATK before passing, accounts for follow-up attacks when setting a blocker, and saves Ryzeal Detonator's materials when there is no useful opposing target.
+- **EDOPBot v1.23.0** supports parallel YGOPro simulations and reuses cached Lua scripts. [Matched duel results](docs/edopbot-lightweight.md#solo-tactics-across-all-11-decks) measure the client tactics separately with EDOPBot v1.22.0 held fixed.
 
 ## YGOPro compatibility
 
@@ -27,7 +27,7 @@ The project started as a fork of [EDOPro](https://github.com/edo9300/edopro). Th
 ## Install or upgrade
 
 1. Extract the **full Windows x64 ZIP** into a new writable folder. Keep `edopromod-mygo.exe`, `profiles/`, `config/` and `sidecars/` together. The GitHub source archives and the executable-only ZIP omit the runtime.
-2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.22.0. The client downloads missing artwork on demand and caches it in `pics/`.
+2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.23.0. The client downloads missing artwork on demand and caches it in `pics/`.
 3. Open **Deck Studio**, select a sample deck and choose **Test Hand**. For a CPU opponent, open **Solo Mode → Bot Duel**.
 
 **Coming from an earlier release?** Back up `deck/`, `replay/`, `config/` and any custom assets first. A fresh folder gives you the current server presets. The cumulative in-app update supports v0.1.24 and later and leaves your settings, decks and replays in place. Unused files from the old engine may remain on disk.

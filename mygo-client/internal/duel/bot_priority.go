@@ -257,6 +257,27 @@ func reviewBotChain(st *DuelState, resp []byte) []byte {
 		if i := predictedBotInterrupt(st, pr, me, int(chosen)); i >= 0 && i != int(chosen) {
 			return binary.LittleEndian.AppendUint32(nil, uint32(i))
 		}
+		alreadyDrawing := false
+		for _, lock := range st.ActiveTurnLocks {
+			if lock.Player == me && isLingeringDrawHandtrapCode(lock.SourceCode) {
+				alreadyDrawing = true
+				break
+			}
+		}
+		if !alreadyDrawing {
+			for _, link := range st.ChainStack {
+				if link.Con == me && !link.Negated && isLingeringDrawHandtrapCode(link.Code) {
+					alreadyDrawing = true
+					break
+				}
+			}
+		}
+		if ch.Code == cardMulcharmyMeowls && alreadyDrawing && len(st.Grave[opp]) == 0 && len(st.Removed[opp]) == 0 && predictBotOpponentMove(st, opp)&fromGraveOrBanished == 0 {
+			return pass
+		}
+		if ch.Code == cardMulcharmyPurulia && len(st.Hand[opp]) == 0 && predictBotOpponentMove(st, opp)&(fromHand|addFromDeck) == 0 {
+			return pass
+		}
 		return resp
 	}
 	if len(st.ChainStack) == 0 {

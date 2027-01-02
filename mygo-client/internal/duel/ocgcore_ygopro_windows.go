@@ -74,6 +74,10 @@ type YGOProCore struct {
 	pPreloadScript   *syscall.LazyProc
 	callbacksWired   bool
 	callbacksMu      sync.Mutex
+
+	// PopMessages and QueryLocationRaw hold ygoCallMu until they copy out
+	// the valid bytes. Reuse one native output buffer across search duels.
+	output [0x10000]byte
 }
 
 type ygoCoreContext struct {
@@ -883,7 +887,7 @@ func (yd *YGOProDuel) PopMessages() []RawPacket {
 	ygoCallMu.Lock()
 	defer ygoCallMu.Unlock()
 	yd.bindActiveLocked()
-	var buf [0x10000]byte
+	buf := &yd.core.output
 	r, _, _ := yd.core.pGetMessage.Call(yd.handle, uintptr(unsafe.Pointer(&buf[0])))
 	n := int(int32(r))
 	if n <= 0 || n > len(buf) {
@@ -959,7 +963,7 @@ func (yd *YGOProDuel) QueryLocationRaw(rawTeam uint8, loc uint32, flags uint32) 
 	ygoCallMu.Lock()
 	defer ygoCallMu.Unlock()
 	yd.bindActiveLocked()
-	var buf [0x10000]byte
+	buf := &yd.core.output
 	r, _, _ := yd.core.pQueryFieldCard.Call(
 		yd.handle,
 		uintptr(rawTeam),

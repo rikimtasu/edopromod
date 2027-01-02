@@ -7,15 +7,133 @@ import (
 )
 
 const (
-	cardEvenlyMatched uint32 = 15693423
-	cardRedReboot     uint32 = 23002292
-	cardCrossout      uint32 = 65681983
-	cardZeus          uint32 = 90448279
+	cardEvenlyMatched    uint32 = 15693423
+	cardMoonMirrorShield uint32 = 19508728
+	cardRedReboot        uint32 = 23002292
+	cardForbiddenDroplet uint32 = 24299458
+	cardFinalSigma       uint32 = 42632209
+	cardCrossout         uint32 = 65681983
+	cardZeus             uint32 = 90448279
 )
+
+func botHasMoonMirrorShield(st *DuelState, con, seq int) bool {
+	if st == nil || con < 0 || con > 1 || seq < 0 || seq >= len(st.MZone[con]) {
+		return false
+	}
+	if fc := st.MZone[con][seq]; !fc.IsFaceUp() {
+		return false
+	}
+	for eqCon := range 2 {
+		for eqSeq, tgt := range st.botReads.equips[eqCon] {
+			if tgt.Loc != LocMZone || tgt.Con != con || tgt.Seq != seq || eqSeq >= len(st.SZone[eqCon]) {
+				continue
+			}
+			eq := st.SZone[eqCon][eqSeq]
+			if eq.IsFaceUp() && !eq.Disabled && botPrint(st, eq.Code) == cardMoonMirrorShield {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func botHasEquipBattleEffect(st *DuelState, con, seq int) bool {
+	if botHasMoonMirrorShield(st, con, seq) {
+		return true
+	}
+	if st == nil || con < 0 || con > 1 || seq < 0 || seq >= len(st.MZone[con]) {
+		return false
+	}
+	for eqCon := range 2 {
+		for eqSeq, tgt := range st.botReads.equips[eqCon] {
+			if tgt.Loc != LocMZone || tgt.Con != con || tgt.Seq != seq || eqSeq >= len(st.SZone[eqCon]) {
+				continue
+			}
+			eq := st.SZone[eqCon][eqSeq]
+			if !eq.IsFaceUp() || eq.Disabled || eq.Code == 0 {
+				continue
+			}
+			if ir := st.CardIR(eq.Code); ir != nil && ir.HasScript &&
+				(ir.HasTriggerEvent("EVENT_ATTACK_ANNOUNCE") ||
+					ir.HasTriggerEvent("EVENT_BATTLE_START") ||
+					ir.HasTriggerEvent("EVENT_PRE_DAMAGE_CALCULATE") ||
+					ir.HasTriggerEvent("EVENT_BATTLED") ||
+					ir.HasTriggerEvent("EVENT_DAMAGE_STEP_END")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func botIsBattleFloater(st *DuelState, code uint32) bool {
+	if st == nil || code == 0 {
+		return false
+	}
+	return botPrint(st, code) == cardFinalSigma
+}
+
+func botCanConvertZeroATKNormalSummon(st *DuelState, me int, card *data.Card) bool {
+	if st == nil || card == nil {
+		return false
+	}
+	myMonsters, _ := botFieldMonsterSummary(st, me)
+	// Jiaotu, Darkness of the Yang Zing (25935625): requires empty monster zone + 2 other Yang Zing cards in hand.
+	if myMonsters == 0 && card.CanonicalID() == 25935625 {
+		yzInHand := 0
+		for _, hc := range st.Hand[me] {
+			if hc == nil || hc.Code == 0 {
+				return true // Masked CPU hand: don't assume dead.
+			}
+			if c := botCard(st, hc.Code); c != nil {
+				for _, sc := range c.SetcodeList() {
+					if sc&0xfff == 0x9e {
+						yzInHand++
+						break
+					}
+				}
+			}
+		}
+		return yzInHand >= 3
+	}
+	// With 1 existing monster, a Tuner + face-up leveled non-Tuner forms a live Synchro pair
+	// only if their combined Levels match an available Synchro Monster in our Extra Deck.
+	if myMonsters == 1 && card.Type&data.TypeTuner != 0 {
+		for _, fc := range st.MZone[me] {
+			if fc == nil || !fc.IsFaceUp() {
+				continue
+			}
+			mc := botCard(st, fc.Code)
+			if mc == nil || mc.Type&data.TypeTuner != 0 || mc.IsXyz() || mc.IsLink() {
+				continue
+			}
+			lv := fc.Level
+			if lv == 0 {
+				lv = mc.Level()
+			}
+			wantLv := lv + card.Level()
+			for _, ex := range st.Extra[me] {
+				if ex == nil {
+					continue
+				}
+				if ec := botCard(st, ex.Code); ec != nil && ec.Type&data.TypeSynchro != 0 && ec.Level() == wantLv {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 func botHasBattleEffect(st *DuelState, me int, a ActionOption) bool {
 	if st == nil || a.Code == 0 {
 		return false
+	}
+	if a.Loc == LocMZone && botHasEquipBattleEffect(st, me, a.Seq) {
+		return true
+	}
+	if botIsBattleFloater(st, a.Code) {
+		return true
 	}
 	if ir := st.CardIR(a.Code); ir != nil && ir.HasScript {
 		if ir.HasTriggerEvent("EVENT_ATTACK_ANNOUNCE") ||
@@ -69,6 +187,36 @@ func botHasEvenlyMatchedAccess(st *DuelState, me int) bool {
 		}
 	}
 	return false
+}
+
+// A Mulcharmy can only be discarded while we control no cards. On a dead
+// opening, keep that window instead of setting an unsupported Trap. Use
+// the CPU's own offers even when its hand is masked in the local view.
+func keepMulcharmyLive(st *DuelState, me int, chosen ActionOption) bool {
+	p := st.ActivePrompt
+	if st.Turn != 1 || !p.CanEP || chosen.Category != 4 || chosen.Loc != LocHand ||
+		botTrapSupported(st, me, chosen.Code) || botFieldSTCount(st, me) != 0 {
+		return false
+	}
+	if n, _ := botFieldMonsterSummary(st, me); n != 0 {
+		return false
+	}
+	draw := false
+	for _, a := range p.Actions {
+		if a.Con != me || a.Loc != LocHand {
+			return false
+		}
+		if a.Category == 4 && !botTrapSupported(st, me, a.Code) {
+			continue
+		}
+		if (a.Category != 0 && a.Category != 3 && a.Category != 5) || !isKeepInHandHandtrap(a.Code) {
+			return false // Another play could establish the missing support.
+		}
+		if a.Code != CardMaxxC && isLingeringDrawHandtrapCode(a.Code) {
+			draw = true
+		}
+	}
+	return draw
 }
 
 // bestBotPreEndIdleAction checks whether an open zero-cost defensive improvement is available
@@ -132,7 +280,7 @@ func bestBotPreEndIdleAction(st *DuelState, pr Prompt, me int) (uint32, bool) {
 	bestSetCmd := uint32(0)
 	bestSetScore := -1
 	for _, a := range pr.Actions {
-		if a.Category != 4 || a.Code == 0 {
+		if a.Category != 4 || a.Con != me || a.Code == 0 {
 			continue
 		}
 		card := st.DB.Cards[a.Code]
@@ -143,6 +291,11 @@ func bestBotPreEndIdleAction(st *DuelState, pr Prompt, me int) (uint32, bool) {
 		score := -1
 
 		if card.IsTrap() {
+			// Don't override an opening pass just to set a Trap whose
+			// interruption is missing its own required monsters.
+			if !st.IsOnline && st.Turn == 1 && !botTrapSupported(st, me, a.Code) {
+				continue
+			}
 			// Deduplicate HOPT Traps already on S/T so a second copy stays safe in hand against backrow wipes.
 			if alreadyInST[a.Code] && (ir == nil || ir.HasHOPT) {
 				continue
@@ -231,12 +384,34 @@ func reviewBotIdle(st *DuelState, resp []byte) []byte {
 	if cat == 6 {
 		hasBattlePlay := botHasProfitableAttack(st, me) || botHasEvenlyMatchedAccess(st, me)
 		if !hasBattlePlay {
+			hasBattleMod := false
+			for _, hc := range st.Hand[me] {
+				if hc != nil && botPrint(st, hc.Code) == cardForbiddenDroplet {
+					hasBattleMod = true
+					break
+				}
+			}
+			for _, sc := range st.SZone[me] {
+				if sc != nil && botPrint(st, sc.Code) == cardForbiddenDroplet {
+					hasBattleMod = true
+					break
+				}
+			}
+			var maxMyATK int32
 			for seq, fc := range st.MZone[me] {
-				if fc != nil && fc.IsFaceUp() && !fc.IsDefense() &&
-					botHasBattleEffect(st, me, ActionOption{Code: fc.Code, Con: me, Loc: LocMZone, Seq: seq}) {
+				if fc == nil || !fc.IsFaceUp() || fc.IsDefense() {
+					continue
+				}
+				if botHasBattleEffect(st, me, ActionOption{Code: fc.Code, Con: me, Loc: LocMZone, Seq: seq}) {
 					hasBattlePlay = true
 					break
 				}
+				if fc.ATK > maxMyATK {
+					maxMyATK = fc.ATK
+				}
+			}
+			if !hasBattlePlay && maxMyATK > 0 && hasBattleMod {
+				hasBattlePlay = true
 			}
 		}
 		if !hasBattlePlay {
@@ -304,9 +479,9 @@ func reviewBotIdle(st *DuelState, resp []byte) []byte {
 	}
 
 	// 4. Avoid Normal Summoning a 0-ATK non-starter in face-up Attack Position into an armed opponent board
-	//    when Set Monster (face-down Defense) is legal and no Link-1 / on-summon trigger can convert it.
+	//    when Set Monster (face-down Defense) is legal and no Link-1 / on-summon / Synchro conversion applies.
 	if cat == 0 && st.Turn > 1 && oppMonsters > 0 && oppMaxATK >= 1200 && myMonsters <= 1 && !botHasLink1InExtra(st, me) && st.DB != nil {
-		if card := st.DB.Cards[chosen.Code]; card != nil && card.ATK == 0 && !botCardHasNormalSummonValue(st, card) && !botCardHasSummonValue(st, chosen.Code) {
+		if card := st.DB.Cards[chosen.Code]; card != nil && card.ATK == 0 && !botCardHasNormalSummonValue(st, card) && !botCardHasSummonValue(st, chosen.Code) && !botCanConvertZeroATKNormalSummon(st, me, card) {
 			for _, a := range pr.Actions {
 				if a.Category == 3 && a.Code == chosen.Code {
 					return binary.LittleEndian.AppendUint32(nil, uint32(a.Index<<16|3))

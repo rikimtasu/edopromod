@@ -79,6 +79,9 @@ func reviewBotInterruptTarget(st *DuelState, resp []byte) []byte {
 	if backrowResp, ok := reviewBotBackrowRemovalTarget(st, pr, resp); ok {
 		return backrowResp
 	}
+	if hostileResp, ok := reviewBotHostileTarget(st, pr, resp); ok {
+		return hostileResp
+	}
 	index, ok := botInterruptTarget(st, pr)
 	if !ok {
 		return resp
@@ -97,6 +100,119 @@ func reviewBotInterruptTarget(st *DuelState, resp []byte) []byte {
 		return encodeCardSelection([]int{index}, st.CompatMode)
 	}
 	return resp // Cancel or unknown encoding.
+}
+
+func isHostileFieldTargetEffect(st *DuelState, link ChainLink, hint uint64) bool {
+	code := botPrint(st, link.Code)
+	switch code {
+	case 93039339: // TY-PHON bounce
+		return hint == 505
+	case 92714517: // Big Welcome Labrynth GY bounce
+		return link.Loc == LocGrave && hint == 505
+	case 34909328, 86066372, 6983839, 2857636, 29479265, 53417695, 2347656, 68779682, 32785578, 33787730, 91812341, 43202238:
+		// Detonator, Accesscode, Tornado Dragon, Phoenix, Abomination, Escape, Lovely, Farewelcome, Punishment, Plasma Hole, Myrmeleo, Yazi
+		return hint == 502
+	case 42741437, 197042, 59242457, 94722358, 21848500, 22850702, 45803070:
+		// Mikailis, Returnia, Magnifica, Maliss MTP-07, Hearts Crypter, Chaos Angel, Traptrix Pudica
+		return hint == 503
+	case 38342335, 41524885: // Knightmare Unicorn, Exosister Asophiel
+		return hint == 505
+	case 5530780: // Exosister Gibrine
+		return hint == 573 || hint == 514 || hint == 575
+	}
+	return false
+}
+
+// Redirect single-target removal/bounce away from our own cards or an opponent's
+// already-resolving non-persistent Normal/Quick-Play Spell or Normal Trap onto a real opponent card.
+func reviewBotHostileTarget(st *DuelState, pr Prompt, resp []byte) ([]byte, bool) {
+	n := len(st.ChainStack)
+	if st == nil || st.IsOnline || pr.Kind != PromptSelectCard || pr.Min != 1 || pr.Max != 1 || len(pr.Cards) < 2 || n < 1 {
+		return nil, false
+	}
+	me := st.mapPlayer(uint8(pr.Player))
+	opp := 1 - (me & 0x1)
+
+	var active ChainLink
+	found := false
+	for i := n - 1; i >= 0; i-- {
+		if st.ChainStack[i].Solving && !st.ChainStack[i].Solved && !st.ChainStack[i].Negated {
+			active = st.ChainStack[i]
+			found = true
+			break
+		}
+	}
+	if !found {
+		top := st.ChainStack[n-1]
+		if !top.Solved && !top.Negated {
+			active = top
+			found = true
+		}
+	}
+	if !found || active.Con != me || !isHostileFieldTargetEffect(st, active, pr.SelectHint) {
+		return nil, false
+	}
+
+	isResolvingNonPersistent := func(c CardChoice) bool {
+		if c.Con != opp || c.Loc != LocSZone {
+			return false
+		}
+		code := c.effectiveCode()
+		if code == 0 {
+			if fc := st.getCard(opp, LocSZone, c.Seq); fc != nil {
+				code = fc.Code
+			}
+		}
+		if !isNonPersistentSpellOrTrap(st, code) {
+			return false
+		}
+		for _, link := range st.ChainStack {
+			if link.Con == opp && link.Loc == LocSZone && link.Seq == c.Seq && !link.Solved {
+				return true
+			}
+		}
+		return false
+	}
+
+	var picked *CardChoice
+	for i := range pr.Cards {
+		if bytes.Equal(resp, encodeCardSelection([]int{pr.Cards[i].Index}, st.CompatMode)) {
+			picked = &pr.Cards[i]
+			break
+		}
+	}
+	if picked == nil || (picked.Con == opp && !isResolvingNonPersistent(*picked)) {
+		return nil, false
+	}
+
+	bestIdx := -1
+	bestScore := -1
+	for _, c := range pr.Cards {
+		if c.Con != opp || (c.Loc != LocMZone && c.Loc != LocSZone) || isResolvingNonPersistent(c) {
+			continue
+		}
+		score := 100
+		fc := st.getCard(opp, c.Loc, c.Seq)
+		if c.Loc == LocMZone {
+			score = 500 + botActiveChainTargetBonus(st, opp, c)
+			if fc != nil && fc.IsFaceUp() {
+				score += 200 + int(max(fc.ATK, 0))/10
+				if card := botCard(st, fc.Code); card != nil && card.IsExtra() {
+					score += 300
+				}
+			}
+		} else if fc != nil && fc.IsFaceUp() {
+			score = 350
+		}
+		if score > bestScore {
+			bestScore = score
+			bestIdx = c.Index
+		}
+	}
+	if bestIdx >= 0 {
+		return encodeCardSelection([]int{bestIdx}, st.CompatMode), true
+	}
+	return nil, false
 }
 
 // Redirect pure backrow destruction (e.g. MST / Cosmic Cyclone) away from our own S/T

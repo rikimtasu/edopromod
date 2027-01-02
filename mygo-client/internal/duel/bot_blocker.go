@@ -184,10 +184,8 @@ func subtractionTarget(st *DuelState, resp []byte) ([]byte, string) {
 		return resp, ""
 	}
 	target := loneBlocker(st, 1-me)
-	if target == nil {
-		return resp, ""
-	}
 	friendly, index := false, -1
+	bestATK := int32(-1)
 	for _, ch := range p.Cards {
 		if ch.Loc != LocMZone {
 			continue
@@ -195,8 +193,18 @@ func subtractionTarget(st *DuelState, resp []byte) ([]byte, string) {
 		if ch.Con == me && bytes.Equal(resp, encodeCardSelection([]int{ch.Index}, st.CompatMode)) {
 			friendly = true
 		}
-		if ch.Con == 1-me && st.getCard(ch.Con, ch.Loc, ch.Seq) == target {
-			index = ch.Index
+		if ch.Con == 1-me {
+			fc := st.getCard(ch.Con, ch.Loc, ch.Seq)
+			if target != nil {
+				if fc == target {
+					index = ch.Index
+				}
+			} else if fc != nil && fc.IsFaceUp() && fc.ATK > bestATK {
+				bestATK = fc.ATK
+				index = ch.Index
+			} else if index < 0 {
+				index = ch.Index
+			}
 		}
 	}
 	if friendly && index >= 0 {

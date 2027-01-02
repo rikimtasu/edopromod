@@ -6,9 +6,15 @@ package duel
 func projectedBattle(st *DuelState, player int) battlePlan {
 	var attacks [7]ActionOption
 	n := 0
+	pluginLocked := st.botReads.turn[player].ryzealPluginLock
 	for seq, fc := range st.MZone[player] {
-		if !fc.IsFaceUp() || fc.IsDefense() || fc.ATK <= 0 || st.botReads.turn[player].attacked[seq] {
+		if !fc.IsFaceUp() || fc.IsDefense() || (fc.ATK <= 0 && !botHasMoonMirrorShield(st, player, seq)) || st.botReads.turn[player].attacked[seq] {
 			continue
+		}
+		if pluginLocked {
+			if c := botCard(st, fc.Code); c == nil || !c.IsXyz() || c.Level() != 4 {
+				continue
+			}
 		}
 		if fc.Code == mathmechSubtraction && st.botReads.turn[player].activated[fc.Code] {
 			continue // Cannot attack the turn it summons itself.
@@ -63,7 +69,14 @@ func linkLosesDamage(st *DuelState, me int, a ActionOption) bool {
 
 func preventLethal(st *DuelState, me int) (ActionOption, bool) {
 	turn := &st.botReads.turn[me]
-	var stop ActionOption
+	var stop, fallbackHandtrapStop ActionOption
+	openSeq := -1
+	for i := 0; i < 5; i++ {
+		if st.MZone[me][i] == nil {
+			openSeq = i
+			break
+		}
+	}
 	for _, a := range st.ActivePrompt.Actions {
 		if a.Con != me || a.Code == 0 || turn.redirected[a.redirectKey()] {
 			continue
@@ -91,10 +104,26 @@ func preventLethal(st *DuelState, me int) (ActionOption, bool) {
 				stop = a
 			}
 		case 3:
-			if c := botCard(st, a.Code); stop.Code == 0 && a.Loc == LocHand && c != nil && c.IsMonster() && c.Level() <= 4 && !battleStop(st, a.Code, LocHand) {
+			c := botCard(st, a.Code)
+			if openSeq < 0 || stop.Code != 0 || a.Loc != LocHand || c == nil || !c.IsMonster() || c.Level() > 4 || battleStop(st, a.Code, LocHand) {
+				continue
+			}
+			// We know our own proposed Set's DEF. Model it after the flip so
+			// the attacker can clear it and the next monster can attack directly.
+			trial := *st
+			trial.MZone[me][openSeq] = &FieldCard{Code: a.Code, Con: me, Loc: LocMZone, Seq: openSeq, Pos: PosFaceUpDefense, DEF: max(0, c.DEF)}
+			if projectedBattle(&trial, 1-me).Lethal {
+				continue
+			}
+			if !isKeepInHandHandtrap(a.Code) {
 				stop = a
+			} else if fallbackHandtrapStop.Code == 0 {
+				fallbackHandtrapStop = a
 			}
 		}
+	}
+	if stop.Code == 0 {
+		stop = fallbackHandtrapStop
 	}
 	return stop, stop.Code != 0
 }

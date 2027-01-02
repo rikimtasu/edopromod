@@ -1888,6 +1888,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			s.shiftKnownHandIndices(pPrev, int(prev.seq))
 		} else if prevBaseLoc == LocMZone || prevBaseLoc == LocSZone {
 			s.ClearKnownZoneCard(pPrev, prevBaseLoc, int(prev.seq))
+			if uint32(prev.loc)&LocOverlay == 0 {
+				s.botReads.clearEquipFromZone(pPrev, prevBaseLoc, int(prev.seq))
+			}
 		}
 
 		var card *FieldCard
@@ -2292,6 +2295,12 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 					if s.ChainStack[i].Code == CardMaxxC && s.ChainStack[i].Loc == LocHand {
 						s.botReads.turn[s.ChainStack[i].Con].maxxC = true
 					}
+					if s.ChainStack[i].Code == CardMulcharmyFuwa && s.ChainStack[i].Loc == LocHand {
+						s.botReads.turn[s.ChainStack[i].Con].fuwalos = true
+					}
+					if botPrint(s, s.ChainStack[i].Code) == 60394026 {
+						s.botReads.turn[s.ChainStack[i].Con].ryzealPluginLock = true
+					}
 					s.recordTurnLocks(s.ChainStack[i].Con, s.ChainStack[i].Code)
 					// Track active Infinite Impermanence (10045474 / 10045475) column only when resolved after being Set on the field.
 					if IsImpermanenceCode(s.ChainStack[i].Code) && s.ChainStack[i].Loc == LocSZone && s.ChainStack[i].Seq >= 0 && s.ChainStack[i].Seq < 5 && s.ChainStack[i].FromSet {
@@ -2556,6 +2565,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		s.emitAudio("equip", "")
 		pSrc := s.mapPlayer(src.con)
 		pDst := s.mapPlayer(dst.con)
+		if uint32(src.loc)&^LocOverlay == LocSZone {
+			s.botReads.setEquip(pSrc, int(src.seq), ZoneRef{Con: pDst, Loc: uint32(dst.loc) &^ LocOverlay, Seq: int(dst.seq)})
+		}
 		eqCard := s.getCard(pSrc, uint32(src.loc), int(src.seq))
 		tgCard := s.getCard(pDst, uint32(dst.loc), int(dst.seq))
 		if eqCard != nil && tgCard != nil {
@@ -2568,7 +2580,10 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 
 	case MsgUnequip:
-		_ = r.readLoc(compat)
+		uLoc := r.readLoc(compat)
+		if uint32(uLoc.loc)&^LocOverlay == LocSZone {
+			s.botReads.setEquip(s.mapPlayer(uLoc.con), int(uLoc.seq), ZoneRef{})
+		}
 
 	case MsgCardTarget:
 		src := r.readLoc(compat)

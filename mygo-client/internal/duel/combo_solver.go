@@ -478,6 +478,9 @@ func comboDisruption(st *DuelState, fc *FieldCard) bool {
 	if fc == nil || fc.Disabled {
 		return false
 	}
+	if fc.Loc == LocSZone && !botTrapSupported(st, fc.Con, fc.Code) {
+		return false
+	}
 	if fc.Loc == LocMZone {
 		switch botPrint(st, fc.Code) {
 		case ryzealDetonator:

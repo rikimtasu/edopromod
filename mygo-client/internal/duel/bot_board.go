@@ -71,8 +71,9 @@ func compareOpenings(root string, init handTestSnapshot, reply openingReply, dea
 	r := &ComboResult{setup: init, Opening: init.opening()}
 	q := comboSearch{root: root, result: r, seen: map[string]int{}, queue: [][]comboChoice{nil}, limit: 10, byStarter: true,
 		rank: func(st *DuelState) int { return boardValue(st, 0) }}
-	// Stop exploring siblings early on expensive hands. Reserve the time of
-	// two average branches for comparison once there are distinct finalists.
+	// Once we have two finalists, start another branch only if both replays
+	// should still fit. Allow one extra branch for the continuations after a
+	// hand trap, which can run past the end of the original lines.
 	for len(q.queue) > 0 && r.Runs < q.limit-2 && ctx.Err() == nil {
 		if err := q.runUntil(ctx, r.Runs+1); err != nil {
 			return nil, check
@@ -80,7 +81,7 @@ func compareOpenings(root string, init handTestSnapshot, reply openingReply, dea
 		if len(r.Lines) > 0 && r.Lines[0].Won {
 			break
 		}
-		if openingChallenger(r.Lines) >= 0 && time.Until(deadline) <= 3*time.Since(start)/time.Duration(r.Runs) {
+		if openingChallenger(r.Lines) >= 0 && time.Until(deadline) <= 4*time.Since(start)/time.Duration(r.Runs) {
 			break
 		}
 	}
@@ -238,6 +239,9 @@ func boardValue(st *DuelState, me int) int {
 				value += 3 + int(max(fc.ATK, 0))/500
 			}
 			if fc.Code == 0 || fc.Disabled || z.loc == LocMZone && !fc.IsFaceUp() {
+				continue
+			}
+			if z.loc == LocSZone && !botTrapSupported(st, me, fc.Code) {
 				continue
 			}
 			id := botPrint(st, fc.Code)

@@ -1,6 +1,7 @@
 package duel
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -108,16 +109,88 @@ func TestOpeningRecoveryPriorMatchesDeckAndWindow(t *testing.T) {
 	}
 }
 
-func TestNativeOpeningReply(t *testing.T) {
-	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+func nativeOpeningDB(t *testing.T) (string, *data.CardDB) {
+	t.Helper()
+	root := os.Getenv("EDOPROMOD_OPENING_ROOT")
+	if root == "" {
+		root, _ = filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
+	}
 	if !HasYGOProCore(root) {
 		t.Skip("requires local core")
 	}
-	t.Setenv("EDOPROMOD_COMBO_CACHE_DIR", t.TempDir())
 	db, err := data.LoadCardDBWithProfile(root, "en", CoreYGOPro.DBProfile())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return root, db
+}
+
+func TestNativeMulcharmyOpening(t *testing.T) {
+	root, db := nativeOpeningDB(t)
+	// Ryzeal Hybrid, deal 8003113: no way to establish a Ryzeal Xyz.
+	d, dummy := &data.Deck{}, &data.Deck{Extra: []uint32{ryzealDetonator}}
+	for range 40 {
+		d.Main = append(d.Main, 89631139)
+		dummy.Main = append(dummy.Main, 89631139)
+	}
+	copy(d.Main, []uint32{ryzealPlasmaHole, cardMulcharmyPurulia, cardMulcharmyMeowls, CardAshBlossom, CardMulcharmyFuwa})
+	init := handTestSnapshot{db: db, flags: DUEL_MODE_MR5 | DUEL_PSEUDO_SHUFFLE, startLP: 8000, startHand: 5, deal0: d, deal1: dummy}
+	if keys, _ := compareOpenings(root, init, openingReply{}, time.Now().Add(time.Second)); len(keys) != 0 {
+		t.Fatalf("planned an unsupported Trap as an interruption: %v", keys)
+	}
+	for _, review := range []bool{false, true} {
+		st, engine, err := init.start(root, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer engine.Close()
+		coach := botTactics{style: "Combo", level: 400}
+		var offered, reached, tried bool
+		for range 64 {
+			if _, ok := nextComboPrompt(t.Context(), st, engine); !ok {
+				t.Fatal("interrupted opening")
+			}
+			p := st.ActivePrompt
+			if st.Turn == 2 && p.Player == 1 && p.Kind == PromptIdleCmd {
+				reached = true
+				break
+			}
+			resp := computePassDummyResponse(st)
+			if st.Turn == 2 && p.Player == 0 && p.Kind == PromptSelectChain && !offered {
+				for _, c := range p.Cards {
+					if c.effectiveCode() == cardMulcharmyMeowls {
+						offered = true
+						resp = coach.decide(st, comboInt(c.Index), true)
+					}
+				}
+			}
+			if !tried && p.Kind == PromptIdleCmd && p.Player == 0 {
+				engine.SyncFromCore(st)
+				for _, a := range p.Actions {
+					if a.Code == ryzealPlasmaHole && a.Category == 4 {
+						tried = true
+						resp = comboInt(int(idleWire(a)))
+					}
+				}
+				if review {
+					if !bytes.Equal(coach.decide(st, comboInt(7), true), comboInt(7)) {
+						t.Fatal("forced a set on a pass")
+					}
+					resp = coach.decide(st, resp, true)
+				}
+			}
+			sendComboChoice(st, engine, comboChoice{response: resp})
+		}
+		activated := st.botReads.turn[0].activated[CardMulcharmyFuwa]
+		if !tried || !reached || offered != review || activated != review {
+			t.Fatalf("review=%v: set offered=%v reached opponent main phase=%v Mulcharmy offered=%v Fuwalos activated=%v", review, tried, reached, offered, activated)
+		}
+	}
+}
+
+func TestNativeOpeningReply(t *testing.T) {
+	root, db := nativeOpeningDB(t)
+	t.Setenv("EDOPROMOD_COMBO_CACHE_DIR", t.TempDir())
 	d, dummy := &data.Deck{Extra: []uint32{24842059}}, &data.Deck{}
 	for range 40 {
 		d.Main = append(d.Main, 89631139)
@@ -174,14 +247,7 @@ func TestNativeOpeningReply(t *testing.T) {
 }
 
 func TestNativeRyzealOpening(t *testing.T) {
-	root, _ := filepath.Abs(filepath.Join("..", "..", "..", "build", "gframe"))
-	if !HasYGOProCore(root) {
-		t.Skip("requires local core")
-	}
-	db, err := data.LoadCardDBWithProfile(root, "en", CoreYGOPro.DBProfile())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root, db := nativeOpeningDB(t)
 	d, dummy := &data.Deck{Extra: []uint32{alembertian, ryzealDetonator}}, &data.Deck{}
 	for range 40 {
 		d.Main = append(d.Main, 89631139)
@@ -239,7 +305,7 @@ func TestOpeningReplyCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	warm := false
+	var deals, routes, attempts, pairs, interrupted, changes, totalRuns int
 	for _, glob := range []string{"deck/*.ydk", "deck/rivals/*.ydk"} {
 		paths, err := filepath.Glob(filepath.Join(root, glob))
 		if err != nil {
@@ -261,10 +327,10 @@ func TestOpeningReplyCoverage(t *testing.T) {
 				if init == nil {
 					t.Fatal("missing opening")
 				}
-				if !warm {
+				if deals == 0 {
 					WarmOCGCore(root)
-					warm = true
 				}
+				deals++
 				keys, check := compareOpenings(root, *init, openingReply{}, time.Now().Add(80*time.Millisecond))
 				if check.Runs > 10 || check.Fired > check.Completed || check.Completed > 2 || (check.Changed && (len(keys) == 0 || check.Completed != 2)) {
 					t.Fatalf("%s deal %d: %+v", d.Name, i, check)
@@ -287,9 +353,16 @@ func TestOpeningReplyCoverage(t *testing.T) {
 				}
 			}
 			t.Logf("%s: 12 deals runs=%d routes=%d attempts=%d pairs=%d interrupted_pairs=%d changes=%d", d.Name, runs, planned, attempted, paired, fired, changed)
+			totalRuns += runs
+			routes += planned
+			attempts += attempted
+			pairs += paired
+			interrupted += fired
+			changes += changed
 		}
 	}
-	if !warm {
+	if deals == 0 {
 		t.Fatal("no test decks found")
 	}
+	t.Logf("Total: %d deals runs=%d routes=%d attempts=%d pairs=%d interrupted_pairs=%d changes=%d", deals, totalRuns, routes, attempts, pairs, interrupted, changes)
 }
