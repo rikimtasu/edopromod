@@ -38,6 +38,7 @@ func (dc *DuelController) nextSoloGame(st *duel.DuelState) (DuelLaunchConfig, in
 		order = "first"
 	}
 	next.GoFirstMode = order
+	next.soloResponses = st.SoloResponseHistory()
 	next.PlayerDeck = player
 	next.BotMode, next.BotArchetype, next.BotDeckPath = "deck", "", ""
 	next.PlayerStartingHand, next.OpponentStartingHand = nil, nil

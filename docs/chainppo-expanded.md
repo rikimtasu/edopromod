@@ -1,6 +1,6 @@
 # Expanded PPO and CUDA training · 2 January 2027
 
-The [offline trainer](../tools/chainppo/README.md#expanded-policy-and-cuda) continued the [100,000-game chain checkpoint](chainppo-100k.md) for **10,000 more games**. It learned to rank single-card selections and Main Phase summons and activations, trained its value estimate on those decisions, and predicted four opponent hand categories. The expanded policy is experimental. The desktop client still uses its existing AI.
+The [archived trainer](https://github.com/rikimtasu/edopromod/blob/ec36ddc91045a4d769892bd01c1dfc0258ce2a50/tools/chainppo/README.md#expanded-policy-and-cuda) continued the [100,000-game chain checkpoint](chainppo-100k.md) for **10,000 more games**. It learned to rank single-card selections and Main Phase summons and activations, trained its value estimate on those decisions, and predicted four opponent hand categories. This is a historical report. The trainer and local weights have been retired in favor of [lightweight decision checks](edopbot-lightweight.md).
 
 ## Run conditions and training
 
@@ -48,7 +48,7 @@ On two excluded lists, Blue-Eyes versus Dark Magician, the highest-probability m
 
 ## Repeat the follow-up
 
-After the [training command](../tools/chainppo/README.md#expanded-policy-and-cuda), run from the repository root in PowerShell:
+These commands require the archived source and regenerated model files. After running the archived training command, run from that repository root in PowerShell:
 
 ```powershell
 foreach ($seed in 995181, 995182) {

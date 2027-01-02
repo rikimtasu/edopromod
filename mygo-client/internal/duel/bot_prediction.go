@@ -21,6 +21,7 @@ type botEffectKey struct {
 }
 
 type botMoveHistory struct {
+	responses SoloResponses
 	revealed  [2]uint32 // last hand card shown to the other seat this turn, no slot information
 	turn      [2]botTurn
 	game      [2]botGamePlan

@@ -2237,7 +2237,7 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 		}
 		name := s.cardName(code)
 		linkNo := len(s.ChainStack) + 1
-		s.ChainStack = append(s.ChainStack, ChainLink{
+		link := ChainLink{
 			LinkNo:   linkNo,
 			Code:     code,
 			Con:      con,
@@ -2247,7 +2247,9 @@ func (s *DuelState) ApplyMessage(msgType uint8, data []byte, compat bool) (needs
 			Desc:     chainDesc,
 			DescText: descText,
 			FromSet:  fromSet,
-		})
+		}
+		s.observeOpeningReply(link)
+		s.ChainStack = append(s.ChainStack, link)
 		s.AddLogEvent(LogChain, con, code, fmt.Sprintf("CL%d: %s activated %s", linkNo, s.PlayerNames[con], name))
 		chainSFX := "activate"
 		if linkNo >= 3 {

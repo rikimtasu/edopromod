@@ -10,6 +10,37 @@ import (
 	"edopromod/mygo-client/internal/data"
 )
 
+// SoloResponses follows the two players through a best-of-three, even if
+// turn order changes. It is a value snapshot, never saved to the deck cache.
+type SoloResponses struct {
+	last [2]openingReply
+}
+
+type openingReply struct {
+	card uint32
+	late bool // played after the turn player's second or later activation
+}
+
+// Keep only direct, public responses. A passed window tells us nothing about
+// whether the opponent chose to hold a particular card or even had a copy.
+func (s *DuelState) observeOpeningReply(link ChainLink) {
+	if s.IsOnline || s.Turn < 1 || s.Turn > 2 || s.Phase != PhaseMain1 || s.TurnPlayer < 0 || s.TurnPlayer > 1 || link.Con != 1-s.TurnPlayer || len(s.ChainStack) == 0 {
+		return
+	}
+	previous := s.ChainStack[len(s.ChainStack)-1]
+	if previous.Con != s.TurnPlayer || previous.Solving || previous.Solved || previous.Negated {
+		return
+	}
+	code := botPrint(s, link.Code)
+	switch code {
+	case CardAshBlossom, CardImpermanence, CardEffectVeiler:
+		s.botReads.responses.last[link.Con] = openingReply{card: code, late: s.botReads.turn[s.TurnPlayer].activations >= 2}
+	}
+}
+
+// SoloResponseHistory is copied only by the Next game action.
+func (s *DuelState) SoloResponseHistory() SoloResponses { return s.botReads.responses }
+
 // Observations survive a turn boundary but never include a hand, deck list,
 // unrevealed set card, or player name. Each seat gets its own opening.
 type botGamePlan struct {

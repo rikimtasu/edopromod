@@ -4,12 +4,42 @@ param(
     [string]$EdopbotRepo = "https://github.com/rikimtasu/edopbot.git",
     [string]$ReleaseAPI = "https://api.github.com/repos/rikimtasu/edopbot/releases/latest",
     [switch]$FromSource,
-    [string]$WorkDir = "$env:TEMP\edopbot-build"
+    [string]$WorkDir = "$env:TEMP\edopbot-build",
+    [string]$LocalBotRoot
 )
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$AbsOut = Join-Path $Root $OutDir
+$AbsOut = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
+
+# Replace just the duel bot in an existing development runtime. Keep the
+# checked-out source (including local edits), indexer and deck data intact.
+if ($LocalBotRoot) {
+    if ($FromSource) { throw 'Choose either -LocalBotRoot or -FromSource.' }
+    if (!(Test-Path -LiteralPath (Join-Path $AbsOut 'edopbot.exe') -PathType Leaf)) {
+        throw 'Use -OutDir to point at an existing EDOPBot sidecar installation.'
+    }
+    $bot = (Resolve-Path -LiteralPath $LocalBotRoot).Path
+    $ver = git -C $bot describe --tags --always
+    if ($LASTEXITCODE -or !$ver) { throw 'Expected an EDOPBot Git checkout.' }
+    $oldCgo = $env:CGO_ENABLED
+    try {
+        $env:CGO_ENABLED = '0'
+        & go -C $bot build -trimpath -ldflags '-s -w' -o (Join-Path $AbsOut 'edopbot.exe') ./cmd/bot
+        if ($LASTEXITCODE) { throw 'EDOPBot build failed.' }
+    } finally {
+        $env:CGO_ENABLED = $oldCgo
+    }
+    # Do not attribute the local executable to the downloaded ZIP or its digest.
+    $meta = [ordered]@{
+        version    = $ver.Trim() + '+local'
+        repo       = 'https://github.com/rikimtasu/edopbot'
+        updated_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText((Join-Path $AbsOut 'version.json'), $meta + "`n")
+    Write-Host "Built local EDOPBot in $AbsOut"
+    return
+}
 $AbsCfg = Join-Path $Root $ConfigDir
 New-Item -ItemType Directory -Force -Path $AbsOut | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $AbsOut "data") | Out-Null

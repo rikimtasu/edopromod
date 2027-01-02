@@ -143,6 +143,9 @@ func (t *botTactics) decide(st *DuelState, original []byte, reviewCommand bool) 
 			if why == "" && combo {
 				next, why = subtractionTarget(st, original)
 			}
+			if why == "" && reviewCommand && !st.IsOnline {
+				next, why = payoffTarget(st, original)
+			}
 		case PromptBattleCmd:
 			if combo {
 				next, why = transcodeAttack(st, original)
@@ -195,7 +198,12 @@ func (t *botTactics) review(st *DuelState, resp []byte) []byte {
 	var reason string
 	switch st.ActivePrompt.Kind {
 	case PromptSelectEffectYN:
-		result, reason = malissTrigger(st, me, raw)
+		p := st.ActivePrompt
+		if !st.IsOnline && raw == 1 && st.TurnPlayer == me && p.EffectCode == ignisterAchichi && p.EffectLoc == LocGrave {
+			result, reason = 0, "Keep the attacking Cyberse monster instead of destroying it with Achichi."
+		} else {
+			result, reason = malissTrigger(st, me, raw)
+		}
 	case PromptSelectChain:
 		result, reason = t.chain(st, me, raw)
 	case PromptIdleCmd:
@@ -358,6 +366,11 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 			return idleWire(a), "Resume with " + st.cardName(a.Code) + " after checking the changed board."
 		}
 	}
+	if !st.IsOnline && len(t.route) == 0 {
+		if cmd, why := cyberseCommit(st, me, chosen); why != "" {
+			return cmd, why
+		}
+	}
 	if t.style == "Combo" && t.level >= 400 && !st.botReads.turn[opp].maxxC {
 		if a, ok := t.nextBoardPlay(st, me, chosen, ending); ok {
 			if idleWire(a) != raw {
@@ -392,6 +405,11 @@ func (t *botTactics) idle(st *DuelState, me int, raw uint32) (uint32, string) {
 			}
 		}
 		return raw, ""
+	}
+	if !st.IsOnline {
+		if a, why := payoffBeforeCommit(st, me, chosen); why != "" {
+			return idleWire(a), why
+		}
 	}
 	if chosen.Category == 1 && chosen.Loc == LocExtra && own == 1 {
 		if c := botCard(st, chosen.Code); c != nil && c.IsLink() && c.Level() == 1 {

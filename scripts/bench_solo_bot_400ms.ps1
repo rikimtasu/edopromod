@@ -92,6 +92,12 @@ if (Test-Path $ReportPath) {
     Write-Host ("Health: retries={0}  timeouts={1}  battle_guard_overrides={2}" -f `
         $r.total_retries, $r.total_timeouts, $r.total_battle_overrides)
     $telemetry = $r.duels.telemetry
+    $checks = @($telemetry.opening_check | Where-Object { $_.runs -gt 0 })
+    if ($checks.Count) {
+        $paired = @($checks | Where-Object completed -eq 2)
+        Write-Host ("Opening checks: {0} searches, {1} completed pairs, {2} with a simulated response, {3} changed starters" -f `
+            $checks.Count, $paired.Count, @($paired | Where-Object fired -gt 0).Count, @($paired | Where-Object changed).Count)
+    }
     Write-Host ("Opening recovery across both seats: searches={0}, matching boards={1}, proposed plans={2}, confirmed continuations={3} (including independent plays)" -f `
         ($telemetry | Measure-Object recovery_searches -Sum).Sum, ($telemetry | Measure-Object recovery_matches -Sum).Sum, `
         ($telemetry | Measure-Object recovery_plans -Sum).Sum, ($telemetry | Measure-Object confirmed_recoveries -Sum).Sum)

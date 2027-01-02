@@ -59,6 +59,12 @@ func isComboTurn1WastedHandtrap(st *DuelState, code uint32) bool {
 // Explore strategic choices. Use the existing local bot for placement, position,
 // sort, counter and announcement prompts. The core validates every reply.
 func comboChoices(st *DuelState, trap uint32, targets []uint32) []comboChoice {
+	return rankedComboChoices(st, trap, targets, false)
+}
+
+// Only Solo's private planner uses the opening priorities. Hand Test still
+// explores the user's requested targets, even for unusual summon orders.
+func rankedComboChoices(st *DuelState, trap uint32, targets []uint32, solo bool) []comboChoice {
 	p := st.ActivePrompt
 	const width = 10
 	var out []comboChoice
@@ -121,6 +127,14 @@ func comboChoices(st *DuelState, trap uint32, targets []uint32) []comboChoice {
 		priority := func(a ActionOption) int {
 			if a.Category < 0 || a.Category >= len(priorities) {
 				return -1
+			}
+			if solo && st.Turn == 1 && a.Con == 0 && !st.botReads.turn[1].maxxC {
+				switch {
+				case a.Code == ryzealDetonator && a.Category == 1 && a.Loc == LocExtra:
+					return 8
+				case a.Code == iceRyzeal && a.Category == 0 && a.Loc == LocHand && !st.botReads.turn[0].activated[iceRyzeal]:
+					return 7
+				}
 			}
 			isTarget := slices.Contains(targets, a.Code)
 			// Apply trainmymat Turn-1 handtrap retention (retenue):
@@ -206,6 +220,9 @@ func comboChoices(st *DuelState, trap uint32, targets []uint32) []comboChoice {
 			add(comboInt(-1), kind, 0, "")
 		}
 		for _, c := range p.Cards {
+			if solo && !p.Forced && st.TurnPlayer == 0 && isLingeringDrawHandtrapCode(c.effectiveCode()) {
+				continue
+			}
 			add(comboInt(c.Index), "activate", c.effectiveCode(), "")
 		}
 	case PromptSelectUnselect:
@@ -234,6 +251,13 @@ func comboChoices(st *DuelState, trap uint32, targets []uint32) []comboChoice {
 			minPick = 0
 		}
 		rank := func(c CardChoice) int {
+			if solo && p.Kind == PromptSelectCard && p.Min == 1 && p.Max == 1 && p.SelectHint == 509 && c.Con == 0 && c.Loc == LocDeck && c.effectiveCode() == swordRyzeal && !st.botReads.turn[0].activated[swordRyzeal] {
+				for _, link := range st.ChainStack {
+					if link.Con == 0 && link.Solving && !link.Negated && link.Code == iceRyzeal {
+						return 1 << 27
+					}
+				}
+			}
 			if slices.Contains(targets, c.effectiveCode()) {
 				return 1 << 28
 			}

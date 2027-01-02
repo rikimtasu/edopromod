@@ -36,7 +36,7 @@ Two other options also avoid Python:
 - **Standard library only:** implement the forward pass, derivatives and optimizer in Go. This keeps dependencies small but requires numerical gradient checks, especially around PPO clipping.
 - **Existing EDOPBot tuners:** the [arena’s `-tune-spsa` and `-tune-ntbea` options](https://github.com/rikimtasu/edopbot/blob/v1.21.0/cmd/arena/main.go#L1059-L1102) tune search settings through self-play. SPSA can also adjust evaluation weights. Use these as a baseline; learning an activate/pass policy from the current chain requires new code.
 
-Follow-up: the [GoMLX trainer and pilot results](../tools/chainppo/README.md) use two shared hidden layers (64 and 32 units). The trainer runs the YGOPro core in a separate Go command and exports weights for offline evaluation. Solo integration remains future work.
+Follow-up: the [archived GoMLX experiment](../docs/chainppo-expanded.md) used two shared hidden layers (64 and 32 units). The model was retired after the experiment. The [Solo CPU](../docs/edopbot-lightweight.md) uses deterministic decisions derived from replay comparisons.
 
 ## What HearthMagician actually trains
 

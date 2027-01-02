@@ -61,6 +61,7 @@ type DuelLaunchConfig struct {
 	BotStyle             string
 	BotExplain           bool
 	SoloWins             [2]int
+	soloResponses        duel.SoloResponses
 	soloMatchStart       *DuelLaunchConfig // restore original lists and practice options on Play Again
 	Format               string
 	Banlist              *data.Banlist

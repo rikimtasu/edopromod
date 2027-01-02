@@ -1,15 +1,14 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.44.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.45.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.44 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.44/EDOProMod-v0.1.44-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.44) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.45 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.45/EDOProMod-v0.1.45-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.45) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.44
+## What changed in v0.1.45
 
-- **Solo CPU** can search for another play when a first-turn combo is interrupted. Confirmed continuations help guide future searches with the same deck.
-- **Auto-Build** checks proposed changes against four hand traps and recognizes more Raise Moon and Enneacraft openings.
-- **Side Plans** suggests swaps for summon-heavy combos, graveyard engines, backrow control and established monster boards.
-- The client converts EDOPBot combo lines to YGOPro format and removes duplicate encodings from the active book.
+- **EDOPBot v1.22.0** improves Cyberse and Maliss combos, keeps useful Link Monsters on the field and sets up Ryzeal Detonator with material. [See the matched duel results](docs/edopbot-lightweight.md).
+- **Solo → Combo** compares opening plays against simulated hand traps. In a best-of-three, the CPU can adapt to the timing of responses it saw in the previous game.
+- The combo solver and bot now continue through card reveals that previously interrupted some duels. The experimental PPO trainer has been retired.
 
 ## YGOPro compatibility
 
@@ -28,7 +27,7 @@ The project started as a fork of [EDOPro](https://github.com/edo9300/edopro). Th
 ## Install or upgrade
 
 1. Extract the **full Windows x64 ZIP** into a new writable folder. Keep `edopromod-mygo.exe`, `profiles/`, `config/` and `sidecars/` together. The GitHub source archives and the executable-only ZIP omit the runtime.
-2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.21.0. The client downloads missing artwork on demand and caches it in `pics/`.
+2. Run `edopromod-mygo.exe`. The full package includes the core, scripts, card data, banlists, 11 sample decks and EDOPBot v1.22.0. The client downloads missing artwork on demand and caches it in `pics/`.
 3. Open **Deck Studio**, select a sample deck and choose **Test Hand**. For a CPU opponent, open **Solo Mode → Bot Duel**.
 
 **Coming from an earlier release?** Back up `deck/`, `replay/`, `config/` and any custom assets first. A fresh folder gives you the current server presets. The cumulative in-app update supports v0.1.24 and later and leaves your settings, decks and replays in place. Unused files from the old engine may remain on disk.
@@ -79,6 +78,8 @@ The client tries up to two short searches, each with a 150 ms budget. It replays
 
 On closing a Solo match, the client can remember up to 16 continuations per cached deck in `config/learned_combo_cache.json`. A continuation must reach a new estimated interaction during actual play. On a later matching opening, it tells the solver which legal branch to try first. It cannot force an action or replay saved target indices.
 
+In **Combo**, the opening planner can compare two starters against the same simulated response. During a best-of-three, **Next game** carries forward the timing of an Ash Blossom, Effect Veiler or Infinite Impermanence the opponent actually played. The simulation uses a dummy opponent and never reads their real hand.
+
 For a completed, shuffled Solo duel, **Replays → Check shuffle** compares the opening hands with the accompanying `.yrpX.shuffle.json` file. Keep the pair together. The JSON reveals both decks and their full draw order. The check verifies reproducibility only; it cannot establish the fairness of a remote server.
 
 ## Play online or host a match
@@ -122,7 +123,7 @@ The bundle script checks out the [pinned submodules](.gitmodules), verifies the 
 
 Tests that require native files look in `build/gframe/`. For an optional paired CPU benchmark, run `./scripts/bench_solo_bot_400ms.ps1 -Mode cpu_vs_cpu -CandidateDeck 'C:\path\to\deck.ydk'`. See the [benchmark script](scripts/bench_solo_bot_400ms.ps1) for opponent, timing and trace options.
 
-The [offline PPO trainer](tools/chainppo/README.md) uses GoMLX on CPU or NVIDIA CUDA. It learns when to activate an optional effect or pass. The expanded policy also ranks card targets and Main Phase plays, estimates board value and predicts opponent hand categories. Training and paired evaluation run separately from Solo and leave the installed bot unchanged.
+The [Solo CPU decision checks and paired results](docs/edopbot-lightweight.md) cover Cyberse, Maliss, Ryzeal, Unchained and opening search. They require no neural weights, training tools or GPU. To test local EDOPBot changes in an existing development bundle, use `./tools/build_edopbot.ps1 -LocalBotRoot ../edopbot -OutDir build/gframe/sidecars/edopbot`. This builds just the bot from your checkout and marks it `+local`. The default command still downloads the published release.
 
 To check all OCG and TCG profiles in the installed `config/deck_types.json`, run these commands from the repository root in PowerShell. The test checks legality and 40/15/15 deck sizes and reports possible missing targets and unrecognized starters separately.
 

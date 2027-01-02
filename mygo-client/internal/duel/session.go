@@ -90,6 +90,7 @@ type Session struct {
 	botSidecarResponses  int
 	botTactics           botTactics
 	openingCompared      bool
+	openingCheck         OpeningCheck
 	recovery             *openingHistory
 	recoveryMatches      int
 	recoveryPlans        int
@@ -214,6 +215,7 @@ type SoloOptions struct {
 	BotThinkMs           int      // sidecar search budget in milliseconds
 	BotStyle             string
 	BotExplain           bool
+	PreviousResponses    SoloResponses
 	BotTraceDir          string   // optional EDOPBot -trace-dir for per-decision JSONL traces
 	PlayerBotTraceDir    string   // optional separate CPU vs CPU candidate traces
 	AsyncPump            bool     // true when caller has a thread-safe UI dispatcher
@@ -600,6 +602,7 @@ func StartLocalSoloWithOptions(
 	st.DualControl = opts.DualControl
 	st.PassOnlyWall = opts.PassOnlyWall
 	st.CPUvsCPU = opts.CPUvsCPU
+	st.botReads.responses = opts.PreviousResponses
 	st.AutoPilot = opts.CPUvsCPU
 
 	var listDir string
@@ -2879,6 +2882,7 @@ func (s *Session) SupportsPracticeControls() bool {
 
 // SoloBotTelemetry summarizes live Solo bot bridge responsiveness, fallbacks, retries, and battle-guard overrides.
 type SoloBotTelemetry struct {
+	OpeningCheck          OpeningCheck      `json:"opening_check"`
 	RecoverySearches      int               `json:"recovery_searches"`
 	RecoveryMatches       int               `json:"recovery_matches"`
 	RecoveryPlans         int               `json:"recovery_plans"`
@@ -2907,6 +2911,7 @@ func (s *Session) BotTelemetry() SoloBotTelemetry {
 		searches, confirmed = s.recovery.attempts, len(s.recovery.confirmed)
 	}
 	return SoloBotTelemetry{
+		OpeningCheck:          s.openingCheck,
 		RecoverySearches:      searches,
 		RecoveryMatches:       s.recoveryMatches,
 		RecoveryPlans:         s.recoveryPlans,
@@ -4657,10 +4662,13 @@ func (s *Session) pumpLocal() {
 				}
 				s.native.SyncFromCore(s.State)
 				opening := s.boardOpeningLocked()
+				var reply openingReply
 				if opening != nil {
 					s.recovery = &openingHistory{start: *opening, signature: DeckComboSignature(opening.deal0)}
 					if s.botTactics.style != "Combo" {
 						opening = nil
+					} else {
+						reply = s.State.botReads.responses.last[s.State.mapPlayer(1)]
 					}
 				}
 				recovery := s.recoveryLocked()
@@ -4675,8 +4683,9 @@ func (s *Session) pumpLocal() {
 					cb()
 				}
 				var route []string
+				var check OpeningCheck
 				if opening != nil {
-					route = compareOpenings(s.Root, *opening, thinkStart.Add(80*time.Millisecond))
+					route, check = compareOpenings(s.Root, *opening, reply, thinkStart.Add(80*time.Millisecond))
 				} else if recovery != nil {
 					route = recovery.solve(s.Root, thinkStart.Add(150*time.Millisecond))
 				}
@@ -4689,6 +4698,7 @@ func (s *Session) pumpLocal() {
 				}
 				s.mu.Lock()
 				if opening != nil {
+					s.openingCheck = check
 					s.botTactics.route = route
 					s.botTactics.openingSteps = len(route)
 				}
@@ -4701,6 +4711,13 @@ func (s *Session) pumpLocal() {
 				}
 				if recovery != nil && err == nil {
 					s.installRecoveryLocked(recovery, route)
+				}
+				if check.Changed && s.botTactics.log {
+					if check.Fired > 0 {
+						s.State.AddLog("CPU · Changed the opening after testing both starters against a simulated " + s.State.cardName(check.Trap) + ".")
+					} else {
+						s.State.AddLog("CPU · Changed the opening after comparing both starters on another draw order.")
+					}
 				}
 				if err != nil {
 					s.botSidecarTimeouts++

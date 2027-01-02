@@ -841,6 +841,7 @@ func (dc *DuelController) Start(cfg DuelLaunchConfig) {
 		BotThinkMs:           cfg.BotThinkMs,
 		BotStyle:             cfg.BotStyle,
 		BotExplain:           cfg.BotExplain,
+		PreviousResponses:    cfg.soloResponses,
 		AsyncPump:            dc.App.Dispatch != nil,
 		PaceScale:            dc.App.effectiveDuelPaceScale(dc.App.SetDuelPace.Get()),
 		PlayerStartingHand:   cfg.PlayerStartingHand,

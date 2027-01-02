@@ -79,16 +79,17 @@ func (c *ComboRate) count(present, hit bool) {
 }
 
 type comboSearch struct {
-	rank   func(*DuelState) int                                         // optional Solo evaluation of a resolved position
-	resume func(context.Context, *DuelState, DuelEngine) (string, bool) // leave the core at a verified live decision
-	prefer []string                                                     // previously successful idle actions, only for branch ordering
-	root   string
-	opts   ComboOptions
-	result *ComboResult
-	seen   map[string]int
-	queue  [][]comboChoice
-	limit  int
-	follow []comboChoice // exact baseline until the first legal interruption
+	byStarter bool                                                         // Solo compares routes that may converge after different first plays.
+	rank      func(*DuelState) int                                         // optional Solo evaluation of a resolved position
+	resume    func(context.Context, *DuelState, DuelEngine) (string, bool) // leave the core at a verified live decision
+	prefer    []string                                                     // previously successful idle actions, only for branch ordering
+	root      string
+	opts      ComboOptions
+	result    *ComboResult
+	seen      map[string]int
+	queue     [][]comboChoice
+	limit     int
+	follow    []comboChoice // exact baseline until the first legal interruption
 }
 
 // SolveCombos always starts at the deal, never the live board. Each worker owns
@@ -189,8 +190,13 @@ func searchContinuation(ctx context.Context, root string, init handTestSnapshot,
 }
 
 func (q *comboSearch) run(work context.Context) error {
+	return q.runUntil(work, q.limit)
+}
+
+// Stop between complete branches without discarding the remaining queue.
+func (q *comboSearch) runUntil(work context.Context, limit int) error {
 	r := q.result
-	for len(q.queue) > 0 && r.Runs < q.limit && work.Err() == nil {
+	for len(q.queue) > 0 && r.Runs < min(limit, q.limit) && work.Err() == nil {
 		path := q.queue[0]
 		q.queue = q.queue[1:]
 		r.Runs++
@@ -198,7 +204,7 @@ func (q *comboSearch) run(work context.Context) error {
 			return err
 		}
 	}
-	r.Limited = r.Limited || len(q.queue) > 0 || work.Err() != nil
+	r.Limited = r.Limited || (len(q.queue) > 0 && r.Runs >= q.limit) || work.Err() != nil
 	return nil
 }
 
@@ -275,6 +281,9 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 		}
 		if idle {
 			key := comboPosition(st, path)
+			if q.byStarter {
+				key = firstIdleKey(path) + "|" + key
+			}
 			if old, found := q.seen[key]; found && old <= depth {
 				r.Merged++
 				return nil
@@ -284,7 +293,7 @@ func (q *comboSearch) walk(ctx context.Context, prefix []comboChoice) error {
 				q.record(st, path, initial)
 			}
 		}
-		options := comboChoices(st, q.opts.HandTrap, q.opts.Targets)
+		options := rankedComboChoices(st, q.opts.HandTrap, q.opts.Targets, q.byStarter || q.resume != nil)
 		if len(options) == 0 {
 			return nil
 		}
@@ -331,11 +340,17 @@ func nextComboPrompt(ctx context.Context, st *DuelState, engine DuelEngine) (str
 			return prompt, true
 		}
 		if status == OCG_DUEL_STATUS_AWAITING {
-			// Fluorohydride pauses with an empty message buffer after some
-			// reveals. Mirror pumpLocal's zero acknowledgment as a recorded
-			// response so Practice and Undo consume the same number of steps.
-			if st.CompatMode && len(packets) == 0 {
-				return "\x00", true
+			// After a reveal the wait may be empty or carry only the final
+			// notification. Keep pumpLocal's acknowledgment in the recorded
+			// steps so Practice and Undo stay aligned with the live duel.
+			if st.CompatMode {
+				if len(packets) == 0 {
+					return "\x00", true
+				}
+				switch packets[len(packets)-1].Type {
+				case MsgHint, MsgConfirmCards, MsgConfirmDeckTop, MsgConfirmExtraTop:
+					return "\x00", true
+				}
 			}
 			return "", false
 		}
@@ -463,6 +478,16 @@ func comboDisruption(st *DuelState, fc *FieldCard) bool {
 	if fc == nil || fc.Disabled {
 		return false
 	}
+	if fc.Loc == LocMZone {
+		switch botPrint(st, fc.Code) {
+		case ryzealDetonator:
+			return fc.IsFaceUp() && len(fc.Overlays) > 0
+		case iceRyzeal, swordRyzeal, extRyzeal:
+			// The Rank 4 restriction applies to their owner. These bodies
+			// have no opposing-turn interruption of their own.
+			return false
+		}
+	}
 	var isTrap, isQP bool
 	if st.DB != nil {
 		if card := st.DB.Cards[fc.Code]; card != nil {
@@ -560,21 +585,29 @@ func (q *comboSearch) record(st *DuelState, path []comboChoice, initial int) {
 		}
 		return len(a.indices) - len(b.indices)
 	}
-	// Retain the best route to each distinct board, ignoring zone ordering.
+	// A hand trap may break one ordering but spare a different ordering
+	// that reaches the same board. Keep both for Solo's paired trial.
 	for i, old := range r.Lines {
-		if l.Won != old.Won || len(l.Guide.Endboard) != len(old.Guide.Endboard) {
-			continue
-		}
-		a, b := slices.Clone(l.Guide.Endboard), slices.Clone(old.Guide.Endboard)
-		slices.Sort(a)
-		slices.Sort(b)
-		if slices.Equal(a, b) {
-			if better(l, old) >= 0 {
-				return
+		if q.byStarter {
+			if firstIdleKey(l.path) != firstIdleKey(old.path) {
+				continue
 			}
-			r.Lines = slices.Delete(r.Lines, i, i+1)
-			break
+		} else {
+			if l.Won != old.Won || len(l.Guide.Endboard) != len(old.Guide.Endboard) {
+				continue
+			}
+			a, b := slices.Clone(l.Guide.Endboard), slices.Clone(old.Guide.Endboard)
+			slices.Sort(a)
+			slices.Sort(b)
+			if !slices.Equal(a, b) {
+				continue
+			}
 		}
+		if better(l, old) >= 0 {
+			return
+		}
+		r.Lines = slices.Delete(r.Lines, i, i+1)
+		break
 	}
 	r.Lines = append(r.Lines, l)
 	slices.SortStableFunc(r.Lines, better)

@@ -1,6 +1,8 @@
 # Optional chain policy: 100,000 self-play games
 
-2 January 2027 · [Trainer and commands](../tools/chainppo/README.md#multi-deck-training)
+2 January 2027 · [Archived trainer and commands](https://github.com/rikimtasu/edopromod/blob/ec36ddc91045a4d769892bd01c1dfc0258ce2a50/tools/chainppo/README.md#multi-deck-training)
+
+Historical experiment. The trainer and local weights have been retired. See the [lightweight decision checks](edopbot-lightweight.md) for the successor. The commands below require the earlier source and separately generated artifacts.
 
 **The final policy scored 54.0% against the starting network and 50.7% against tactical EDOPBot.** The latter result is consistent with an even matchup. The policy lost more often on a separate Blue-Eyes versus Dark Magician test. Keep the trained weights experimental.
 
@@ -61,7 +63,7 @@ Blue-Eyes and Dark Magician came from the local development runtime and were exc
 
 ## Reproduce the final evaluation
 
-Use the same runtime and roster as the [training command](../tools/chainppo/README.md#multi-deck-training). The `-seed` value reconstructs the initial opponent when reading an exported policy. For round 300, replace `-weights ... -seed 27010201` with `-resume ./build/chainppo/multi-100k/round-0300.ckpt`. Timing and internal tactical decisions can vary.
+Use the same runtime and roster as the archived training command above. The `-seed` value reconstructs the initial opponent when reading an exported policy. For round 300, replace `-weights ... -seed 27010201` with `-resume ./build/chainppo/multi-100k/round-0300.ckpt`. Timing and internal tactical decisions can vary.
 
 ```powershell
 $model = './build/chainppo/multi-100k/round-0400.bin'

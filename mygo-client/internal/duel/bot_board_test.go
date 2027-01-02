@@ -1,6 +1,7 @@
 package duel
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -8,6 +9,43 @@ import (
 
 	"edopromod/mygo-client/internal/data"
 )
+
+func TestPairedOpeningUsesBothScores(t *testing.T) {
+	line := func(key string, score int) ComboLine {
+		return ComboLine{Score: score, Interactions: 1, path: []comboChoice{{idleKey: key}}}
+	}
+	lines := []ComboLine{line("one", 100), line("one", 99), line("two", 95)}
+	if openingChallenger(lines) != 2 {
+		t.Fatal("compared the same starter")
+	}
+	for _, tc := range []struct {
+		first, second int
+		complete      bool
+		want          int
+	}{
+		{50, 56, true, 2}, {50, 55, true, 0}, {50, 54, true, 0}, {50, 200, false, 0},
+	} {
+		got := pairedOpening(context.Background(), lines, 2, func(l ComboLine) (int, bool) {
+			if l.Score == 100 {
+				return tc.first, true
+			}
+			return tc.second, tc.complete
+		})
+		if got != tc.want {
+			t.Fatalf("%+v: winner %d", tc, got)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	if got := pairedOpening(ctx, lines, 2, func(ComboLine) (int, bool) { calls++; cancel(); return 1, true }); got != 0 || calls != 1 {
+		t.Fatal("used partial results after timeout")
+	}
+	lines[0].Won = true
+	if openingChallenger(lines) != -1 {
+		t.Fatal("replaced a winning line")
+	}
+}
 
 func TestBoardValueResources(t *testing.T) {
 	st, _ := tacticalDuel()
@@ -115,12 +153,27 @@ func TestNativeBoardOpening(t *testing.T) {
 	}
 	d.Main[0], d.Main[1] = 14146794, 41306080
 	init := handTestSnapshot{db: db, flags: DUEL_MODE_MR5 | DUEL_PSEUDO_SHUFFLE, startLP: 8000, startHand: 5, deal0: d, deal1: &data.Deck{Main: slices.Clone(d.Main)}}
-	if route := compareOpenings(root, init, time.Now().Add(-time.Second)); len(route) > 0 {
+	if route, _ := compareOpenings(root, init, openingReply{}, time.Now().Add(-time.Second)); len(route) > 0 {
 		t.Fatal("used expired search")
 	}
-	keys := compareOpenings(root, init, time.Now().Add(2*time.Second))
+	keys, _ := compareOpenings(root, init, openingReply{}, time.Now().Add(2*time.Second))
 	if len(keys) < 2 {
 		t.Fatalf("expected a multi-step route to a Trap negate, got %v", keys)
 	}
 	t.Logf("selected opening: %v", keys)
+	r := &ComboResult{setup: init, Opening: init.opening()}
+	q := comboSearch{root: root, result: r, queue: [][]comboChoice{nil}, seen: map[string]int{}, limit: 3, rank: func(st *DuelState) int { return boardValue(st, 0) }}
+	if err := q.run(t.Context()); err != nil || len(r.Lines) == 0 {
+		t.Fatalf("no replayable opening: %v", err)
+	}
+	line := r.Lines[0]
+	var trial openingTrial
+	if score, ok := trial.replay(t.Context(), root, init, line); !ok || score != line.Score {
+		t.Fatalf("replayed %d (%t), want %d", score, ok, line.Score)
+	}
+	line.path[0].prompt = "invalid"
+	line.path[0].idleKey = "absent"
+	if _, ok := trial.replay(t.Context(), root, init, line); ok {
+		t.Fatal("accepted a stale first command")
+	}
 }
