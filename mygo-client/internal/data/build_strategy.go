@@ -28,9 +28,10 @@ type buildStrategy struct {
 // Share text parsing across trial swaps within one build. Slot masks belong
 // to a single list: even a one-card swap can invalidate a search target.
 type buildAnalysis struct {
-	texts   map[*Card]string
-	targets map[string][][]string
-	sets    map[string]map[uint16]bool
+	texts    map[*Card]string
+	targets  map[string][][]string
+	required map[*Card]buildTarget
+	sets     map[string]map[uint16]bool
 }
 
 func (a *buildAnalysis) text(c *Card) string {
@@ -117,6 +118,26 @@ var (
 	quotedFamily = regexp.MustCompile(`" (?:card|(?:fusion |synchro |xyz |link )?monster|(?:quick-play )?spell|trap)s?\b`)
 )
 
+type monsterTraits struct{ attributes, races uint32 }
+
+// Match the longest type first: a Beast-Warrior isn't a Beast or a Warrior.
+var traitPattern, traitBits = func() (*regexp.Regexp, map[string]monsterTraits) {
+	traits := make(map[string]monsterTraits)
+	for bit := uint32(1); bit <= AttrDivine; bit <<= 1 {
+		name := (&Card{Attribute: bit}).AttributeName()
+		traits[strings.ToLower(name)] = monsterTraits{attributes: bit}
+	}
+	for i, race := range AllRaces()[1:] {
+		traits[strings.ToLower(race)] = monsterTraits{races: 1 << i}
+	}
+	var names []string
+	for name := range traits {
+		names = append(names, regexp.QuoteMeta(name))
+	}
+	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
+	return regexp.MustCompile(`\b(non-)?(` + strings.Join(names, "|") + `)\b`), traits
+}()
+
 // Count independent cards that actually refer to a named engine piece. A
 // frequently required Normal Monster can be more important than a third searcher.
 func rankEnginePieces(pool []buildCandidate, db *CardDB) {
@@ -158,6 +179,9 @@ func (s *buildStrategy) matching(spec string) uint64 {
 }
 
 func (s *buildStrategy) matchSlots(spec string) uint64 {
+	if left, excluded, ok := strings.Cut(spec, " other than "); ok && strings.HasPrefix(excluded, `"`) {
+		return s.matching(left) &^ s.matching(excluded)
+	}
 	if left, right, ok := strings.Cut(spec, " or "); ok && !strings.HasPrefix(right, "lower") && !strings.HasPrefix(right, "higher") {
 		return s.matching(left) | s.matching(right)
 	}
@@ -190,15 +214,15 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 	if level != nil {
 		lv, _ = strconv.Atoi(level[1])
 	}
-	attrs, races := uint32(0), uint32(0)
-	for bit := uint32(1); bit <= AttrDivine; bit <<= 1 {
-		if containsWordBoundary(spec, strings.ToLower((&Card{Attribute: bit}).AttributeName())) {
-			attrs |= bit
-		}
-	}
-	for i, race := range AllRaces()[1:] {
-		if containsWordBoundary(spec, strings.ToLower(race)) {
-			races |= 1 << i
+	var want, exclude monsterTraits
+	for _, m := range traitPattern.FindAllStringSubmatch(spec, -1) {
+		bits := traitBits[m[2]]
+		if m[1] == "non-" {
+			exclude.attributes |= bits.attributes
+			exclude.races |= bits.races
+		} else {
+			want.attributes |= bits.attributes
+			want.races |= bits.races
 		}
 	}
 	var summonType uint32
@@ -232,7 +256,9 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 				}
 			}
 		}
-		if attrs != 0 && c.Attribute&attrs == 0 || races != 0 && uint32(c.Race)&races == 0 || summonType != 0 && c.Type&summonType == 0 {
+		if c.Attribute&exclude.attributes != 0 || uint32(c.Race)&exclude.races != 0 ||
+			want.attributes != 0 && c.Attribute&want.attributes == 0 || want.races != 0 && uint32(c.Race)&want.races == 0 ||
+			summonType != 0 && c.Type&summonType == 0 {
 			continue
 		}
 		if strings.Contains(spec, "monster") && !c.IsMonster() {
@@ -268,6 +294,7 @@ func (s *buildStrategy) matchSlots(spec string) uint64 {
 
 type requirement struct {
 	targets  uint64
+	partner  uint64 // a second, distinct card in the same action ("and 1 ...")
 	fromDeck bool
 	minimum  int
 }
@@ -324,6 +351,7 @@ type engineCard struct {
 	starter  bool
 	requires []requirement
 	missing  string
+	needed   string // missing Main Deck target, in the syntax accepted by matching
 	score    int
 }
 
@@ -397,13 +425,28 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 			}
 			continue
 		}
-		mask := s.matching(spec)
+		// "1 Dinosaur monster and 1 non-Dinosaur monster" is a pair of
+		// costs. The two descriptions must not be applied to the same card.
+		first, second, pair := strings.Cut(spec, " and 1 ")
+		if pair && strings.HasPrefix(second, "level ") && levelSpec.FindString(first) == first {
+			// Urgent Schedule: the trailing EARTH Machine restriction applies
+			// to both Level ranges.
+			if level := levelSpec.FindString(second); level != "" {
+				first += strings.TrimPrefix(second, level)
+			}
+		}
+		mask := s.matching(first)
+		var partner uint64
+		if pair {
+			partner = s.matching(second)
+		}
 		if slot >= 0 {
 			mask &^= 1 << slot
+			partner &^= 1 << slot
 		}
 		// Control conditions can be enabled by an Extra Deck summon. It is
 		// still a conditional follow-up, not an independent opening starter.
-		if mask == 0 && (m[1] == "you control" || m[3] == " you control" || m[3] == " in your gy" || m[3] == " in your graveyard") && s.extra != nil && s.extra.matching(spec) != 0 {
+		if !pair && mask == 0 && (m[1] == "you control" || m[3] == " you control" || m[3] == " in your gy" || m[3] == " in your graveyard") && s.extra != nil && s.extra.matching(spec) != 0 {
 			e.starter = false
 			continue
 		}
@@ -411,9 +454,13 @@ func (s *buildStrategy) engine(c *Card, slot int) engineCard {
 			// A card in hand doesn't satisfy a graveyard prerequisite on turn one.
 			e.starter = false
 		}
-		e.requires = append(e.requires, requirement{targets: mask, fromDeck: fromDeck, minimum: 1})
-		if mask == 0 {
+		e.requires = append(e.requires, requirement{targets: mask, partner: partner, fromDeck: fromDeck, minimum: 1})
+		if mask == 0 || pair && (partner == 0 || bits.OnesCount64(mask|partner) < 2) {
 			e.missing = spec
+			e.needed = first
+			if mask != 0 {
+				e.needed = second
+			}
 			e.score -= 100
 		} else {
 			e.score += min(10, bits.OnesCount64(mask))
@@ -442,12 +489,19 @@ func openingInteraction(c *Card, db *CardDB) bool {
 
 func (e engineCard) liveIn(hand uint64) bool {
 	for _, req := range e.requires {
-		available := req.targets & hand
+		available := hand
 		if req.fromDeck {
-			available = req.targets &^ hand
+			available = ^hand
 		}
-		if bits.OnesCount64(available) < req.minimum {
+		first := req.targets & available
+		if bits.OnesCount64(first) < req.minimum {
 			return false
+		}
+		if req.partner != 0 {
+			second := req.partner & available
+			if second == 0 || bits.OnesCount64(first|second) < 2 {
+				return false
+			}
 		}
 	}
 	return true
@@ -455,7 +509,7 @@ func (e engineCard) liveIn(hand uint64) bool {
 
 func (s *buildStrategy) openings() openingResult {
 	var result openingResult
-	var starters, responses, extenders uint64
+	var starters, responses, extenders, conditional uint64
 	engine := make([]engineCard, len(s.main))
 	for i, c := range s.main {
 		if c == nil {
@@ -468,6 +522,9 @@ func (s *buildStrategy) openings() openingResult {
 			result.dead++
 			result.missing = appendUnique(result.missing, c.DisplayName("en")+" needs "+e.missing)
 		} else {
+			if len(e.requires) > 0 {
+				conditional |= 1 << i
+			}
 			if e.starter {
 				starters |= 1 << i
 			} else if InferDefaultCardRole(c, s.db) == RoleExtender {
@@ -478,9 +535,10 @@ func (s *buildStrategy) openings() openingResult {
 			}
 		}
 	}
+	conditional &= starters | responses | extenders
 	for _, hand := range s.hands {
-		var live uint64
-		for cand := hand & (starters | responses | extenders); cand != 0; cand &= cand - 1 {
+		live := hand &^ conditional
+		for cand := hand & conditional; cand != 0; cand &= cand - 1 {
 			if engine[bits.TrailingZeros64(cand)].liveIn(hand) {
 				live |= cand & -cand
 			}
@@ -496,82 +554,6 @@ func (s *buildStrategy) openings() openingResult {
 		}
 	}
 	return result
-}
-
-// Compare swaps on exactly the same random slot draws. Preserve each term's
-// allocation and the generic package. Test missing targets before other swaps.
-func improveOpenings(d *Deck, db *CardDB, bl *Banlist, pools [][]buildCandidate, terms map[uint32][]int, hands []uint64) {
-	if len(hands) == 0 {
-		return
-	}
-	var analysis buildAnalysis
-	for pass := 0; pass < 10; pass++ {
-		s := analysis.strategyFor(d.Main, db, hands)
-		base := s.openings()
-		if pass >= 4 && base.dead == 0 {
-			break
-		}
-		weak, low := -1, 1000
-		var missing []string
-		for i, id := range d.Main {
-			if len(terms[id]) != 1 {
-				continue
-			}
-			e := s.engine(db.Cards[id], i)
-			if e.missing != "" {
-				missing = appendUnique(missing, e.missing)
-			}
-			if e.missing == "" && d.CountCopies(db, id) == 1 {
-				continue
-			}
-			if e.score < low {
-				weak, low = i, e.score
-			}
-		}
-		if weak < 0 {
-			break
-		}
-		old := d.Main[weak]
-		best, gain := old, 0
-		tried := 0
-		pool := pools[terms[old][0]]
-		if len(missing) > 0 {
-			pool = slices.Clone(pool)
-			for i := range pool {
-				for _, spec := range missing {
-					if strings.Contains(spec, `"`+strings.ToLower(cardDisplayName(pool[i].c))+`"`) {
-						pool[i].score += 200
-					}
-				}
-			}
-			slices.SortStableFunc(pool, func(a, b buildCandidate) int { return b.score - a.score })
-		}
-		for _, item := range pool {
-			id := item.c.ID
-			if item.c.CanonicalID() == db.Cards[old].CanonicalID() || d.CountCopies(db, id) >= legalMaxCopiesCard(item.c, bl) {
-				continue
-			}
-			if s.engine(item.c, -1).score <= low {
-				continue
-			}
-			d.Main[weak] = id
-			next := analysis.strategyFor(d.Main, db, hands).openings()
-			d.Main[weak] = old
-			// A missing requirement outweighs a marginal improvement in draws.
-			delta := next.playable - base.playable + next.covered - base.covered + (base.dead-next.dead)*len(hands) + next.synergy - base.synergy
-			if next.dead <= base.dead && delta > gain {
-				best, gain = id, delta
-			}
-			tried++
-			if tried == 8 {
-				break
-			}
-		}
-		if best == old {
-			break
-		}
-		d.Main[weak] = best
-	}
 }
 
 // BuildReadiness reports the exact preview after all trimming and constraints.

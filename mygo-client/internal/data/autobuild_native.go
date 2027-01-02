@@ -610,12 +610,21 @@ func cardMatchesArchetypeTerm(c *Card, lowTerm string, termSetcodes map[uint16]b
 
 	// 3. Explicit archetype support card quoting "<archetype>" in its card text
 	// (e.g. True Light / Bingo Machine quoting "Blue-Eyes").
-	lowDesc := strings.ToLower(c.DescEN)
-	if lowDesc == "" {
-		lowDesc = strings.ToLower(c.Desc)
+	desc := c.DescEN
+	if desc == "" {
+		desc = c.Desc
 	}
-	if lowDesc != "" && strings.Contains(lowDesc, `"`+lowTerm+`"`) {
-		return true, 32
+	// This runs for every card and term. Compare only the quoted names
+	// instead of lowercasing the entire effect text for each comparison.
+	for len(desc) >= len(lowTerm)+2 {
+		start := strings.IndexByte(desc, '"')
+		if start < 0 {
+			break
+		}
+		desc = desc[start+1:]
+		if len(desc) > len(lowTerm) && desc[len(lowTerm)] == '"' && strings.EqualFold(desc[:len(lowTerm)], lowTerm) {
+			return true, 32
+		}
 	}
 
 	// 4. Loose substring fallback only in non-pure mode when no setcodes were resolved.

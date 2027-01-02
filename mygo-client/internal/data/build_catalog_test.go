@@ -24,6 +24,36 @@ func installTestCatalog(t *testing.T, db *CardDB, profiles ...catalogProfile) {
 	}
 }
 
+func TestCatalogBuildsUseIndependentCurrentProfiles(t *testing.T) {
+	db := strategyFixture()
+	installTestCatalog(t, db, catalogProfile{Name: "Beacon", OCG: []catalogCard{{1, 1, 90}}, OCGSide: []catalogCard{{2, 1, 80}}})
+	read := func() (uint32, uint32) {
+		main, side, _ := catalogForBuild(db.Root, "Beacon", "ocg")
+		if len(main) != 1 || len(side) != 1 {
+			t.Fatalf("expected both sections, got %v %v", main, side)
+		}
+		m, s := main[0].ID, side[0].ID
+		main[0].ID, side[0].ID = 0, 0
+		return m, s
+	}
+	for range 2 {
+		if m, s := read(); m != 1 || s != 2 {
+			t.Fatalf("another build changed the profile: %d %d", m, s)
+		}
+	}
+	path := filepath.Join(db.Root, "config", "deck_types.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), `"c":1`, `"c":3`, 1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if m, s := read(); m != 3 || s != 2 {
+		t.Fatalf("ignored a replacement catalog of the same size: %d %d", m, s)
+	}
+}
+
 func TestCatalogBuildRatiosAndFormat(t *testing.T) {
 	db := strategyFixture()
 	var core []catalogCard
@@ -127,6 +157,7 @@ func TestAutoBuildCatalogCoverage(t *testing.T) {
 			t.Fatalf("missing %s banlist", format)
 		}
 		var total, full, warnings, noStarter int
+		var playable, covered, extended, dead int
 		for _, p := range catalog.Profiles {
 			cards, build := p.OCG, AutoBuildArchetypeNativeWithOCGMeta
 			if format == MatchFormatTCG {
@@ -145,6 +176,10 @@ func TestAutoBuildCatalogCoverage(t *testing.T) {
 			s := strategyFor(d.Main, db, openingDeals(len(d.Main)))
 			s.extra = strategyFor(d.Extra, db, nil)
 			r := s.openings()
+			playable += r.playable
+			covered += r.covered
+			extended += r.extended
+			dead += r.dead
 			if p.Name == "Raise Moon" || p.Name == "Enneacraft" {
 				t.Logf("%s %s: %.1f%% estimated starter access", format, p.Name, float64(r.playable)*100/openingTrials)
 			}
@@ -158,6 +193,10 @@ func TestAutoBuildCatalogCoverage(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d/%d legal 40/15/15 lists, %d with target warnings, %d with no detected starter", name, full, total, warnings, noStarter)
+		if full > 0 {
+			pct := 100 / float64(full*openingTrials)
+			t.Logf("%s: %.2f%% starter, %.2f%% starter + interaction, %.2f%% starter + extender, %d potentially dead copies", name, pct*float64(playable), pct*float64(covered), pct*float64(extended), dead)
+		}
 	}
 }
 

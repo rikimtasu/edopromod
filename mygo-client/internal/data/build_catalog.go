@@ -1,12 +1,14 @@
 package data
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // EDOPBot's installed deck_types.json records inclusion percentages and
@@ -24,6 +26,33 @@ type catalogProfile struct {
 	MD      []catalogCard `json:"md_cards"`
 	OCGSide []catalogCard `json:"ocg_side"`
 	TCGSide []catalogCard `json:"tcg_side"`
+}
+
+type buildCatalog struct {
+	Date     string           `json:"generated_at"`
+	Profiles []catalogProfile `json:"deck_types"`
+	raw      []byte
+}
+
+// A preview needs just one profile. Share the last decoded catalog between
+// Deck Studio and Solo, but pick up a sidecar update on the very next build.
+var lastBuildCatalog atomic.Pointer[buildCatalog]
+
+func loadBuildCatalog(path string) *buildCatalog {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if cached := lastBuildCatalog.Load(); cached != nil && bytes.Equal(cached.raw, raw) {
+		return cached
+	}
+	var catalog buildCatalog
+	if json.Unmarshal(raw, &catalog) != nil {
+		return nil
+	}
+	catalog.raw = raw
+	lastBuildCatalog.Store(&catalog)
+	return &catalog
 }
 
 // Catalog hybrids such as "White Forest Winter Raven" omit the editor's +.
@@ -61,13 +90,8 @@ func catalogForBuild(root, term, format string) (main, side []catalogCard, sourc
 	wanted := strings.ToLower(strings.TrimSpace(term))
 	variant := map[string]string{"swordsoul": "swordsoul tenyi", "blackwing": "blackwings", "cyberse": "@ignister", "cyberse combo": "@ignister"}[wanted]
 	for _, dir := range []string{"runtime/sidecars/edopbot/data", "sidecars/edopbot/data", "config"} {
-		path := filepath.Join(root, dir, "deck_types.json")
-		var catalog struct {
-			Date     string           `json:"generated_at"`
-			Profiles []catalogProfile `json:"deck_types"`
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil || json.Unmarshal(raw, &catalog) != nil {
+		catalog := loadBuildCatalog(filepath.Join(root, dir, "deck_types.json"))
+		if catalog == nil {
 			continue
 		}
 		var match *catalogProfile
@@ -93,7 +117,8 @@ func catalogForBuild(root, term, format string) (main, side []catalogCard, sourc
 			main = match.MD
 		}
 		if len(main) > 0 {
-			return main, side, fmt.Sprintf("%s · %s · EDOPBot catalog %s", match.Name, strings.ToUpper(format), catalog.Date)
+			// Callers sort their copy of the profile for this deck and banlist.
+			return slices.Clone(main), slices.Clone(side), fmt.Sprintf("%s · %s · EDOPBot catalog %s", match.Name, strings.ToUpper(format), catalog.Date)
 		}
 	}
 	return nil, nil, ""
@@ -196,52 +221,11 @@ func catalogBuild(term, format string, db *CardDB, bl *Banlist, targetMain, targ
 	return d, fmt.Sprintf("Native Auto-Build (Competitive)\n%s\nMain: %d · Extra: %d · Side: %d", source, len(d.Main), len(d.Extra), len(d.Side))
 }
 
-// Compare flexible slots using identical deals. Preserve the established core
-// unless a required target is missing, and never go over the observed ratios.
 func refineCatalogSlots(d *Deck, db *CardDB, bl *Banlist, pool []catalogCard, weights map[uint32]int, hands []uint64) {
-	var analysis buildAnalysis
-	extra := analysis.strategyFor(d.Extra, db, nil)
-	for range 3 {
-		s := analysis.strategyFor(d.Main, db, hands)
-		s.extra = extra
-		base := s.openings()
-		cut, lowest := -1, 650
-		for i, id := range d.Main {
-			weight := weights[id]
-			if s.engine(db.Cards[id], i).missing != "" {
-				weight -= 1200
-			}
-			if weight < lowest {
-				cut, lowest = i, weight
-			}
-		}
-		if cut < 0 {
-			return
-		}
-		old := d.Main[cut]
-		best, gain := old, 0
-		tried := 0
-		for _, item := range pool {
-			if d.CountCopies(db, item.ID) >= min(item.Copies, legalMaxCopies(item.ID, db, bl)) || deckCopyID(db, item.ID) == deckCopyID(db, old) {
-				continue
-			}
-			d.Main[cut] = item.ID
-			alt := analysis.strategyFor(d.Main, db, hands)
-			alt.extra = s.extra
-			trial := alt.openings()
-			d.Main[cut] = old
-			delta := (base.dead-trial.dead)*len(hands) + trial.playable - base.playable + trial.covered - base.covered + (weights[item.ID]-weights[old])/2
-			if trial.dead <= base.dead && delta > gain && !s.losesRoute(*alt, d.Extra) {
-				best, gain = item.ID, delta
-			}
-			tried++
-			if tried == 6 {
-				break
-			}
-		}
-		if best == old {
-			return
-		}
-		d.Main[cut] = best
+	choices := make([]openingChoice, 0, len(pool))
+	for _, item := range pool {
+		limit := min(item.Copies, legalMaxCopies(item.ID, db, bl))
+		choices = append(choices, openingChoice{db.Cards[item.ID], limit})
 	}
+	refineOpenings(d, db, hands, func(uint32) []openingChoice { return choices }, weights)
 }

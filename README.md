@@ -1,14 +1,14 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.46.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.47.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.46 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.46/EDOProMod-v0.1.46-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.46) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.47 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.47/EDOProMod-v0.1.47-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.47) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.46
+## What changed in v0.1.47
 
-- **Solo CPU:** Cyber Dragon can set up Power Bond, Yang Zing can summon Psychic End Punisher through Jiaotu, and Traptrix looks for an attack or Normal Summon before spending an established monster.
-- **Battle and defense:** The CPU checks live ATK before passing, accounts for follow-up attacks when setting a blocker, and saves Ryzeal Detonator's materials when there is no useful opposing target.
-- **EDOPBot v1.23.0** supports parallel YGOPro simulations and reuses cached Lua scripts. [Matched duel results](docs/edopbot-lightweight.md#solo-tactics-across-all-11-decks) measure the client tactics separately with EDOPBot v1.22.0 held fixed.
+- **Deck Studio and Solo:** Auto-Build tries several possible cuts and favors hands with a playable starter plus interaction or an extender. It can keep a search card by adding its missing target in another slot.
+- **Card requirements:** The builder recognizes exclusions such as “non-Dragon” and checks for two distinct cards when an effect needs a pair.
+- **Opening-hand estimates:** Across 324 OCG and TCG catalog profiles, estimated starter access rose from 80.6% to 82.4% with the same evaluator and 4,096 five-card hands per profile. All 324 builds passed legality and 40/15/15 size checks. Duel win rates were not measured.
 
 ## YGOPro compatibility
 
@@ -45,7 +45,9 @@ The project started as a fork of [EDOPro](https://github.com/edo9300/edopro). Th
 
 ### Validate an AI build
 
-For a competitive single-archetype build, the editor and Solo AI Auto-Build use EDOPBot's `deck_types.json` to choose cards and copy counts for the format. Pure builds, mixed archetypes and searches without enough catalog data use the native builder. If a catalog list lacks a required target, Auto-Build tries the local card pool and explains the switch in the preview.
+For a competitive single-archetype build, the editor and Solo AI Auto-Build use EDOPBot's `deck_types.json` to choose cards and copy counts for the format. Pure builds, mixed archetypes and searches without enough catalog data use the native builder.
+
+Auto-Build compares up to three cards to cut and eight replacements per card in each pass. It tests each swap on the same opening hands, looking for a playable starter with interaction or an extender. It prioritizes missing targets and protects known routes to cards already in the Extra Deck. If a catalog list still lacks a required target, Auto-Build tries the local card pool and explains the switch in the preview.
 
 1. **Review the preview.** The builder estimates access to starters, interaction and Extra Deck materials across 4,096 seeded five-card hands. “Conditional or indirect route” includes effects that bypass printed materials, such as Millennium Ankh and Mask Change. These estimates can miss legal sequences or count materials you cannot actually summon.
 2. **Choose Validate · 8 live duels.** Deck Studio and Solo AI Auto-Build compare up to three options, including single swaps and combo packages. A package can change up to three duplicate Main Deck slots and fill one empty Extra Deck slot or replace a duplicate there. The Side Deck stays fixed. Pure and casual builds use cards already in the list.
@@ -125,7 +127,7 @@ Tests that require native files look in `build/gframe/`. For an optional paired 
 
 The [Solo CPU decision checks and paired results](docs/edopbot-lightweight.md) cover Cyberse, Maliss, Ryzeal, Unchained and opening search. They require no neural weights, training tools or GPU. To test local EDOPBot changes in an existing development bundle, use `./tools/build_edopbot.ps1 -LocalBotRoot ../edopbot -OutDir build/gframe/sidecars/edopbot`. This builds just the bot from your checkout and marks it `+local`. The default command still downloads the published release.
 
-To check all OCG and TCG profiles in the installed `config/deck_types.json`, run these commands from the repository root in PowerShell. The test checks legality and 40/15/15 deck sizes and reports possible missing targets and unrecognized starters separately.
+To check all OCG and TCG profiles in the installed `config/deck_types.json`, run these commands from the repository root in PowerShell. The test checks legality and 40/15/15 deck sizes. It also reports opening-hand estimates and possible missing targets for each format.
 
 ```powershell
 $env:EDOPROMOD_TEST_BUILD_ROOT = (Resolve-Path 'build/gframe').Path

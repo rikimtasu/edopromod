@@ -16,33 +16,72 @@ func CheckBuildTargets(d *Deck, db *CardDB) error {
 	if d == nil || db == nil || len(d.Main) > 60 || len(d.Extra) > 15 {
 		return nil
 	}
-	main, extra := strategyFor(d.Main, db, nil), strategyFor(d.Extra, db, nil)
-	for _, source := range []*buildStrategy{main, extra} {
+	main := strategyFor(d.Main, db, nil)
+	main.extra = main.analysis.strategyFor(d.Extra, db, nil)
+	if missing := main.missingTargets(); len(missing) > 0 {
+		m := missing[0]
+		zone := "Main Deck"
+		if m.extra {
+			zone = "Extra Deck"
+		}
+		return fmt.Errorf("%s needs %s in the %s", cardDisplayName(m.source), m.spec, zone)
+	}
+	return nil
+}
+
+type buildTarget struct {
+	source *Card
+	spec   string
+	extra  bool
+}
+
+func (a *buildAnalysis) requiredTarget(c *Card) buildTarget {
+	if target, ok := a.required[c]; ok {
+		return target
+	}
+	if a.required == nil {
+		a.required = make(map[*Card]buildTarget)
+	}
+	var target buildTarget
+	text := strings.TrimSpace(a.text(c))
+	if m := requiredDeckAction.FindStringSubmatch(text); m != nil && !strings.HasPrefix(text, "you can ") {
+		tail := text[len(m[0]):]
+		if !strings.HasPrefix(tail, " or ") && !strings.HasPrefix(tail, ", or ") {
+			target = buildTarget{source: c, spec: m[1], extra: m[2] == "extra "}
+		}
+	}
+	a.required[c] = target
+	return target
+}
+
+// The native builder selects its Extra Deck after tuning the Main Deck.
+// A nil extra means it has not been chosen yet; an empty one is final.
+func (s *buildStrategy) missingTargets() []buildTarget {
+	var missing []buildTarget
+	for _, source := range []*buildStrategy{s, s.extra} {
+		if source == nil {
+			continue
+		}
 		for slot, c := range source.main {
 			if c == nil {
 				continue
 			}
-			text := strings.TrimSpace(cardLowerText(c))
-			m := requiredDeckAction.FindStringSubmatch(text)
-			if m == nil || strings.HasPrefix(text, "you can ") {
+			target := s.analysis.requiredTarget(c)
+			if target.source == nil || target.extra && s.extra == nil {
 				continue
 			}
-			tail := text[len(m[0]):]
-			if strings.HasPrefix(tail, " or ") || strings.HasPrefix(tail, ", or ") {
-				continue
+			pool := s
+			if target.extra {
+				pool = s.extra
 			}
-			pool, zone := main, "Main Deck"
-			if m[2] == "extra " {
-				pool, zone = extra, "Extra Deck"
-			}
-			mask := pool.matching(strings.ReplaceAll(m[1], " or 1 ", " or "))
+			mask := pool.matching(strings.ReplaceAll(target.spec, " or 1 ", " or "))
 			if pool == source {
 				mask &^= 1 << slot
 			}
 			if mask == 0 {
-				return fmt.Errorf("%s needs %s in the %s", cardDisplayName(c), m[1], zone)
+				missing = append(missing, target)
 			}
 		}
 	}
-	return nil
+	return missing
 }
