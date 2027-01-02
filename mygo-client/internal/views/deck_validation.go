@@ -8,7 +8,7 @@ import (
 )
 
 type deckCheckState struct {
-	required  bool
+	available bool
 	progress  string
 	preview   string
 	validated string
@@ -36,8 +36,8 @@ func (a *App) resetDeckCheck() {
 	a.deckCheck.Set(deckCheckState{})
 }
 
-// Package edits and individual card tools remain manual. Generated decks must
-// pass validation after sorting, trimming and any Extra Deck backfill.
+// Generated decks are ready to apply immediately after sorting, trimming and
+// Extra Deck backfill; live 8-duel validation stays available on demand.
 func (a *App) stageGeneratedDeck(out *data.Deck, name, report string, pure bool) {
 	a.stageDeckAIResult(out, name, report)
 	d := a.DeckAIPending.Get()
@@ -46,18 +46,28 @@ func (a *App) stageGeneratedDeck(out *data.Deck, name, report string, pure bool)
 	}
 	policy := data.BuildPolicy{Pure: pure, Mode: a.activeConstraintMode(), Keep: a.CurrentDeck.Get().Clone()}
 	preview := data.BuildReadiness(d, a.GetDB()) + "\n" + a.DeckAIReport.Get()
-	a.deckCheck.Set(deckCheckState{required: true, policy: policy, preview: preview})
+	a.deckCheck.Set(deckCheckState{available: true, policy: policy, preview: preview})
 	a.DeckAIReport.Set(preview)
 }
 
-func (a *App) canAcceptDeck(d *data.Deck) bool {
+func (a *App) isDeckValidated(d *data.Deck) bool {
+	if d == nil {
+		return false
+	}
 	c := a.deckCheck.Get()
-	return !c.required || c.validated != "" && c.db == a.GetDB() && c.banlist == a.activeDeckBanlist() && c.validated == d.Fingerprint()
+	return c.validated != "" && c.db == a.GetDB() && c.banlist == a.activeDeckBanlist() && c.validated == d.Fingerprint()
+}
+
+func (a *App) canAcceptDeck(d *data.Deck) bool {
+	if d == nil {
+		return false
+	}
+	return a.deckCheck.Get().progress == "" && !a.DeckAIRunning.Get()
 }
 
 func (a *App) validatePendingDeck() {
 	d := a.DeckAIPending.Get()
-	if d == nil || a.DeckAIRunning.Get() || !a.deckCheck.Get().required {
+	if d == nil || a.DeckAIRunning.Get() || !a.deckCheck.Get().available {
 		return
 	}
 	if a.DuelActive.Get() {
@@ -67,7 +77,7 @@ func (a *App) validatePendingDeck() {
 	db, bl := a.GetDB(), a.activeDeckBanlist()
 	candidate := d.Clone()
 	previous := a.deckCheck.Get()
-	check := deckCheckState{required: true, policy: previous.policy, preview: previous.preview}
+	check := deckCheckState{available: true, policy: previous.policy, preview: previous.preview}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancelDeckCheck = cancel
 	a.DeckAIRunning.Set(true)
@@ -89,7 +99,7 @@ func (a *App) validatePendingDeck() {
 			defer cancel()
 			a.cancelDeckCheck = nil
 			a.DeckAIRunning.Set(false)
-			if a.DeckAIPending.Get() != d || !a.deckCheck.Get().required {
+			if a.DeckAIPending.Get() != d || !a.deckCheck.Get().available {
 				return
 			}
 			if ctx.Err() != nil {

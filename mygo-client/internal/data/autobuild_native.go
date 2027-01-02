@@ -929,8 +929,13 @@ func buildFromArchetypePools(terms []string, db *CardDB, bl *Banlist, targetMain
 	// Re-evaluate dependencies against the actual Main Deck, then rank Extra
 	// Deck options by direct material access using the same opening deals.
 	hands := openingDeals(len(d.Main))
+	var targetNotes []string
 	if !rush {
 		improveOpenings(d, db, bl, mainPools, cardTerms, hands)
+		targetNotes = append(targetNotes, resolveMissingBuildTargets(d, db, bl, mainPools, cardTerms, targetMain, pure, metaCounts, false)...)
+		if len(targetNotes) > 0 {
+			hands = openingDeals(len(d.Main))
+		}
 	}
 	strategy := strategyFor(d.Main, db, hands)
 	var overlays []buildCandidate
@@ -1024,6 +1029,15 @@ func buildFromArchetypePools(terms []string, db *CardDB, bl *Banlist, targetMain
 	if !pure && !rush {
 		FillExtraDeck(d, db, bl, ConstraintNone)
 	}
+	if !rush {
+		extraNotes := resolveMissingBuildTargets(d, db, bl, mainPools, cardTerms, targetMain, pure, metaCounts, true)
+		if len(extraNotes) > 0 {
+			targetNotes = append(targetNotes, extraNotes...)
+			if !pure && len(d.Extra) < 15 {
+				FillExtraDeck(d, db, bl, ConstraintNone)
+			}
+		}
+	}
 
 	// Side Deck: Competitive uses Side staples; Pure uses leftover in-archetype tech cards.
 	if targetSide > 0 {
@@ -1064,6 +1078,9 @@ func buildFromArchetypePools(terms []string, db *CardDB, bl *Banlist, targetMain
 	fmt.Fprintf(&b, "Native Auto-Build (%s)\nQuery: %s\nMain: %d · Extra: %d · Side: %d", mode, strings.Join(terms, " + "), len(d.Main), len(d.Extra), len(d.Side))
 	if len(metaCounts) > 0 && !pure {
 		b.WriteString(metaReport)
+	}
+	for _, note := range targetNotes {
+		b.WriteString("\n" + note)
 	}
 	if nTerms > 1 {
 		b.WriteString("\nCombination Breakdown:")

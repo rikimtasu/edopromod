@@ -75,7 +75,7 @@ func TestAutoBuildRealPool(t *testing.T) {
 		if format == MatchFormatTCG {
 			build = AutoBuildArchetypeNativeWithTCGMeta
 		}
-		for _, q := range []string{"Blue-Eyes", "Swordsoul", "Exosister", "Zefra", "Maliss", "Cyberse", "Dark Magician", "Labrynth", "Sky Striker", "Traptrix", "Eldlich", "Odd-Eyes", "Blackwing", "Salamangreat"} {
+		for _, q := range []string{"Blue-Eyes", "Diabellstar", "Swordsoul", "Exosister", "Zefra", "Maliss", "Cyberse", "Dark Magician", "Labrynth", "Sky Striker", "Traptrix", "Eldlich", "Odd-Eyes", "Blackwing", "Salamangreat"} {
 			t.Run(format+"/"+q, func(t *testing.T) {
 				d, msg := build(q, db, bl, 40, 15, false)
 				if d == nil {

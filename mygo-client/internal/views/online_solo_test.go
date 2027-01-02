@@ -148,6 +148,28 @@ func TestSoloDeckSourceSelection(t *testing.T) {
 	if cfg.Mode != "" || a.SoloStatus.Get() == "" {
 		t.Error("missing opponent deck did not block launch")
 	}
+
+	// Valid card DB builds and launches AI Auto-Build immediately without 8 live duels.
+	a.ActiveTab.Set(TabSolo)
+	a.DuelActive.Set(false)
+	a.soloApproved = nil
+	a.DB = &data.CardDB{
+		Cards:    map[uint32]*data.Card{},
+		Setnames: map[uint16]string{0xdd: "Blue-Eyes"},
+	}
+	for id := uint32(10001); id <= 10015; id++ {
+		c := &data.Card{ID: id, Name: "Blue-Eyes Card", NameEN: "Blue-Eyes Card", Setcode: 0xdd, Type: data.TypeMonster | data.TypeEffect, LevelRaw: 4}
+		a.DB.Cards[id] = c
+		a.DB.Sorted = append(a.DB.Sorted, c)
+	}
+	a.SoloBotMode.Set("AI Auto-Build")
+	a.SoloBotArchetype.Set("Blue-Eyes")
+	cfg = DuelLaunchConfig{}
+	a.startSoloDuel()
+	next()()
+	if cfg.Mode != "solo" || cfg.BotDeck == nil || len(cfg.BotDeck.Main) != 40 || a.soloBuild.Get() != nil {
+		t.Fatalf("expected Solo AI Auto-Build to launch immediately without live duels, got cfg=%+v status=%q", cfg, a.SoloStatus.Get())
+	}
 }
 
 func TestSoloBuildCandidateProfiles(t *testing.T) {

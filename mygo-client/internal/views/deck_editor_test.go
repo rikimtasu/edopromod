@@ -53,28 +53,30 @@ func TestDeckAutoBuildPreviewFillsOpenExtraSlots(t *testing.T) {
 	}
 }
 
-func TestDeckPreviewRequiresValidationOfExactBuild(t *testing.T) {
+func TestDeckPreviewAllowsImmediateApplyAndOptionalValidation(t *testing.T) {
 	a := editorFixture(t, "Original")
 	a.DB = &data.CardDB{Cards: map[uint32]*data.Card{}}
-	before := a.CurrentDeck.Get().Fingerprint()
-	a.stageGeneratedDeck(&data.Deck{Main: []uint32{21, 22, 23, 24, 25}}, "Blocked", "", false)
+	a.stageGeneratedDeck(&data.Deck{Main: []uint32{21, 22, 23, 24, 25}}, "Ready", "", false)
 	d := a.DeckAIPending.Get()
-	a.applyPendingDeckAI(false)
-	a.applyPendingDeckAI(true)
-	if a.CurrentDeck.Get().Fingerprint() != before || len(data.ListDecks(a.Root)) != 1 {
-		t.Fatal("unvalidated build was accepted")
+	if !a.canAcceptDeck(d) || a.isDeckValidated(d) {
+		t.Fatal("generated preview should be immediately applicable and not yet live-validated")
 	}
-	a.deckCheck.Set(deckCheckState{required: true, db: a.DB, validated: d.Fingerprint()})
-	if !a.canAcceptDeck(d) {
-		t.Fatal("validated build blocked")
+	// Applying is blocked only while live validation is actively running.
+	a.deckCheck.Set(deckCheckState{available: true, progress: "1/8 · testing"})
+	if a.canAcceptDeck(d) {
+		t.Fatal("running validation should temporarily block Apply")
+	}
+	a.deckCheck.Set(deckCheckState{available: true, db: a.DB, validated: d.Fingerprint()})
+	if !a.canAcceptDeck(d) || !a.isDeckValidated(d) {
+		t.Fatal("validated build should report validated and remain acceptable")
 	}
 	d.Extra = append(d.Extra, 42)
-	if a.canAcceptDeck(d) {
-		t.Fatal("changed deck reused an earlier result")
+	if a.isDeckValidated(d) {
+		t.Fatal("changed deck reused an earlier validation result")
 	}
-	a.stageDeckAIResult(d, "", "manual edit")
-	if !a.canAcceptDeck(d) {
-		t.Fatal("manual edit incorrectly gated")
+	a.applyPendingDeckAI(false)
+	if a.DeckAIPending.Get() != nil || !slices.Equal(a.CurrentDeck.Get().Main, d.Main) {
+		t.Fatal("applyPendingDeckAI did not apply preview deck immediately")
 	}
 }
 
@@ -101,7 +103,7 @@ func TestCancelValidationKeepsPreviewAndRetryPolicy(t *testing.T) {
 			t.Fatal("validation did not finish")
 		}
 		check := a.deckCheck.Get()
-		if a.DeckAIRunning.Get() || a.DeckAIPending.Get() != d || a.canAcceptDeck(d) || check.progress != "" || !check.policy.Pure || check.policy.Mode != data.ConstraintNoExtra {
+		if a.DeckAIRunning.Get() || a.DeckAIPending.Get() != d || !a.canAcceptDeck(d) || a.isDeckValidated(d) || check.progress != "" || !check.policy.Pure || check.policy.Mode != data.ConstraintNoExtra {
 			t.Fatalf("lost pending state: %+v", check)
 		}
 		report := a.DeckAIReport.Get()

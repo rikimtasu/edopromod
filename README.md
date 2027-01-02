@@ -1,14 +1,13 @@
 # EDOProMod — a Windows client for YGOPro
 
-EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.47.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
+EDOProMod is an independent Go desktop client for building decks, practicing against a CPU and playing on YGOPro servers. **[Fluorohydride/ygopro](https://github.com/Fluorohydride/ygopro) is the compatibility target for v0.1.48.** Solo duels, hand tests, puzzles and rooms hosted on your PC share the same rules engine and card scripts.
 
-**[Download v0.1.47 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.47/EDOProMod-v0.1.47-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.47) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
+**[Download v0.1.48 for Windows x64](https://github.com/rikimtasu/edopromod/releases/download/v0.1.48/EDOProMod-v0.1.48-windows-x64.zip)** · [Release notes and checksums](https://github.com/rikimtasu/edopromod/releases/tag/v0.1.48) · [Report a problem](https://github.com/rikimtasu/edopromod/issues)
 
-## What changed in v0.1.47
+## What changed in v0.1.48
 
-- **Deck Studio and Solo:** Auto-Build tries several possible cuts and favors hands with a playable starter plus interaction or an extender. It can keep a search card by adding its missing target in another slot.
-- **Card requirements:** The builder recognizes exclusions such as “non-Dragon” and checks for two distinct cards when an effect needs a pair.
-- **Opening-hand estimates:** Across 324 OCG and TCG catalog profiles, estimated starter access rose from 80.6% to 82.4% with the same evaluator and 4,096 five-card hands per profile. All 324 builds passed legality and 40/15/15 size checks. Duel win rates were not measured.
+- **Instant Auto-Build:** **Apply** and **Save as New** are now available immediately in Deck AI Studio, and Solo AI Auto-Build launches without forcing 8 live CPU duels first. **Validate · 8 live duels** stays available as an optional on-demand check in Deck Studio.
+- **Cross-archetype target resolution:** Native Auto-Build now resolves missing obligatory Deck and Extra Deck targets when an archetype pool has none (such as `Diabellstar` with `Original Sinful Spoils - Snake-Eye`, pulling a synergistic legal Level 1 FIRE monster in competitive builds or dropping unresolvable cards in pure builds).
 
 ## YGOPro compatibility
 
@@ -49,10 +48,10 @@ For a competitive single-archetype build, the editor and Solo AI Auto-Build use 
 
 Auto-Build compares up to three cards to cut and eight replacements per card in each pass. It tests each swap on the same opening hands, looking for a playable starter with interaction or an extender. It prioritizes missing targets and protects known routes to cards already in the Extra Deck. If a catalog list still lacks a required target, Auto-Build tries the local card pool and explains the switch in the preview.
 
-1. **Review the preview.** The builder estimates access to starters, interaction and Extra Deck materials across 4,096 seeded five-card hands. “Conditional or indirect route” includes effects that bypass printed materials, such as Millennium Ankh and Mask Change. These estimates can miss legal sequences or count materials you cannot actually summon.
-2. **Choose Validate · 8 live duels.** Deck Studio and Solo AI Auto-Build compare up to three options, including single swaps and combo packages. A package can change up to three duplicate Main Deck slots and fill one empty Extra Deck slot or replace a duplicate there. The Side Deck stays fixed. Pure and casual builds use cards already in the list.
+1. **Review and apply the preview.** The builder estimates access to starters, interaction and Extra Deck materials across 4,096 seeded five-card hands. “Conditional or indirect route” includes effects that bypass printed materials, such as Millennium Ankh and Mask Change. **Apply** and **Save as New** are available immediately without waiting for live duels, and Solo AI Auto-Build launches directly from the built deck.
+2. **Optional: Validate · 8 live duels.** In Deck Studio, you can optionally run live validation to compare up to three options, including single swaps and combo packages. A package can change up to three duplicate Main Deck slots and fill one empty Extra Deck slot or replace a duplicate there. The Side Deck stays fixed. Pure and casual builds use cards already in the list.
 3. **Read the report.** The paired counts describe hands that drew the tested slot. The selected deck then faces Swordsoul, Exosister, Zefra and Cyberse Combo in separate, unforced deals. EDOPBot plays both sides twice per opponent, switching who starts while keeping the deal fixed. The solver also tries each opening against Ash Blossom, Infinite Impermanence, Droll & Lock Bird and Nibiru separately. A limited search can miss a recovery.
-4. **Apply** or **Save as New** becomes available when all eight games finish and the candidate wins at least once. A winless build can replace up to two duplicate Main Deck slots and run one more set of eight. You can still edit cards manually. Eight games are too few to estimate a tournament win rate.
+4. **Auto-repair on winless runs.** If all eight optional duels finish without a win, the validator can replace up to two duplicate Main Deck slots and run one more set of eight. You can still apply or edit cards manually at any time. Eight games are too few to estimate a tournament win rate.
 
 ### How combo packages are selected
 

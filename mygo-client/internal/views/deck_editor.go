@@ -1965,17 +1965,20 @@ func (a *App) renderDeckAIModal() {
 				check := a.deckCheck.Get()
 				if check.progress != "" {
 					ui.Text(check.progress).Style(s.FontSize(11), s.TextColor(theme.AccentFrost))
-				} else if !a.canAcceptDeck(pending) {
-					ui.Text("Tests up to 3 Main and 1 Extra changes. Requires 1 win in 8 duels. A winless list can be revised and retested once.").Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
+				} else if check.available && a.isDeckValidated(pending) {
+					ui.Text("Validated in 8 live duels.").Style(s.FontSize(11), s.TextColor(theme.StatusEmerald))
+				} else if check.available {
+					ui.Text("Ready to apply. Optional: Validate runs 8 live duels to test and tune slots.").Style(s.FontSize(11), s.TextColor(theme.TextSecondary))
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Gap(6)).Children(func() {
 					if check.progress != "" {
 						ui.Button(a.T("common.cancel")).OnClick(a.cancelPendingValidation)
-					} else if !a.canAcceptDeck(pending) {
-						ui.PrimaryButton("Validate · 8 live duels").OnClick(a.validatePendingDeck)
 					} else {
 						ui.PrimaryButton(a.T("deck.ai_apply")).OnClick(func() { a.applyPendingDeckAI(false) })
 						ui.Button(a.T("deck.ai_save_new")).OnClick(func() { a.applyPendingDeckAI(true) })
+						if check.available && !a.isDeckValidated(pending) {
+							ui.Button("Validate · 8 live duels").OnClick(a.validatePendingDeck)
+						}
 					}
 					ui.Button(a.T("common.discard")).OnClick(func() {
 						a.resetDeckCheck()
@@ -2053,7 +2056,7 @@ func (a *App) applyPendingDeckAI(saveAsNew bool) {
 		return
 	}
 	if !a.canAcceptDeck(out) {
-		a.ShowToast("Validate this build against the four opponents first.")
+		a.ShowToast("Wait for or cancel the running validation first.")
 		return
 	}
 	db := a.GetDB()
@@ -2099,6 +2102,7 @@ func (a *App) applyPendingDeckAI(saveAsNew bool) {
 		}
 	}
 
+	a.resetDeckCheck()
 	a.DeckAIPending.Set(nil)
 	a.DeckAIPendingName.Set("")
 	a.DeckAIDiff.Set(nil)
