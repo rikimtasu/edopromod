@@ -1,4 +1,5 @@
-// Package policy evaluates the binary chain policy without a training runtime.
+// Package policy evaluates chain, card-selection and sequencing policies
+// without a training runtime.
 package policy
 
 import (
@@ -14,13 +15,17 @@ const (
 	Hidden = 64
 	Last   = 32
 	// Bump for any change to features, normalization, architecture or wire layout.
-	Version = "CHPPO001"
+	LegacyVersion = "CHPPO001"
+	Version       = "CHPPO002"
+	MaxChoices    = 8
+	Features      = 48
+	Threats       = 4
 )
 
 type Observation [Inputs]float32
 
-// Weights stores row-major matrices, with input units along the first axis.
-type Weights struct {
+// Base is the exact v1 binary layout. Matrices store input units by row.
+type Base struct {
 	W1         [Inputs * Hidden]float32
 	B1         [Hidden]float32
 	W2         [Hidden * Last]float32
@@ -31,8 +36,27 @@ type Weights struct {
 	CriticBias [1]float32
 }
 
+type Weights struct {
+	Base
+	Expanded bool
+	Hand     [Last * Threats]float32
+	HandBias [Threats]float32
+	Rank     [(Last + Threats) * Features]float32
+	RankBias [Features]float32
+}
+
+// Expand preserves the chain policy and board value. The new action scores
+// initially follow the tactical priors provided by the arena.
+func (w *Weights) Expand() {
+	if w.Expanded {
+		return
+	}
+	w.Expanded = true
+	w.HandBias = [Threats]float32{-1, -1.5, -2, -1.5}
+}
+
 func (w *Weights) Params() [][]float32 {
-	return [][]float32{w.W1[:], w.B1[:], w.W2[:], w.B2[:], w.Actor[:], w.ActorBias[:], w.Critic[:], w.CriticBias[:]}
+	return [][]float32{w.W1[:], w.B1[:], w.W2[:], w.B2[:], w.Actor[:], w.ActorBias[:], w.Critic[:], w.CriticBias[:], w.Hand[:], w.HandBias[:], w.Rank[:], w.RankBias[:]}
 }
 
 func New(rng *rand.Rand) *Weights {
@@ -64,6 +88,24 @@ func dense(x, matrix, bias, y []float32) {
 
 // Predict returns the probability of activating and the expected game score.
 func (w *Weights) Predict(x *Observation) (float64, float64) {
+	p := w.Evaluate(x)
+	return p.Activate, p.Value
+}
+
+// Action contains only information available at the decision. The arena
+// retains the corresponding wire response separately.
+type Action struct {
+	Features [Features]float32
+	Prior    float32
+}
+
+type Prediction struct {
+	Activate, Value float64
+	Hand            [Threats]float32
+	rank            [Features]float32
+}
+
+func (w *Weights) Evaluate(x *Observation) Prediction {
 	var h [Hidden]float32
 	var z [Last]float32
 	dense(x[:], w.W1[:], w.B1[:], h[:])
@@ -74,7 +116,45 @@ func (w *Weights) Predict(x *Observation) (float64, float64) {
 		v += y * w.Critic[i]
 	}
 	// Keep both Bernoulli outcomes representable, matching the training graph.
-	return 1 / (1 + math.Exp(-float64(max(-12, min(12, a))))), 1 / (1 + math.Exp(-float64(v)))
+	p := Prediction{Activate: 1 / (1 + math.Exp(-float64(max(-12, min(12, a))))), Value: 1 / (1 + math.Exp(-float64(v)))}
+	if !w.Expanded {
+		return p
+	}
+	var context [Last + Threats]float32
+	copy(context[:], z[:])
+	for j, b := range w.HandBias {
+		for i, y := range z {
+			b += y * w.Hand[i*Threats+j]
+		}
+		p.Hand[j] = float32(1 / (1 + math.Exp(-float64(b))))
+		context[Last+j] = p.Hand[j]
+	}
+	p.rank = w.RankBias
+	for i, y := range context {
+		for j := range p.rank {
+			p.rank[j] += y * w.Rank[i*Features+j]
+		}
+	}
+	return p
+}
+
+// Distribution returns a categorical policy over the exact offered list.
+// Slots after len(actions) have zero probability.
+func (p *Prediction) Distribution(actions []Action) [MaxChoices]float64 {
+	var prob [MaxChoices]float64
+	var total float64
+	for i, a := range actions {
+		s := a.Prior
+		for j, v := range a.Features {
+			s += p.rank[j] * v
+		}
+		prob[i] = math.Exp(float64(max(-12, min(12, s))))
+		total += prob[i]
+	}
+	for i := range actions {
+		prob[i] /= total
+	}
+	return prob
 }
 
 func (w *Weights) Valid() bool {
@@ -92,6 +172,12 @@ func (w *Weights) Write(out io.Writer) error {
 	if !w.Valid() {
 		return errors.New("non-finite policy weights")
 	}
+	if !w.Expanded {
+		if _, err := io.WriteString(out, LegacyVersion); err != nil {
+			return err
+		}
+		return binary.Write(out, binary.LittleEndian, &w.Base)
+	}
 	if _, err := io.WriteString(out, Version); err != nil {
 		return err
 	}
@@ -103,12 +189,20 @@ func Read(in io.Reader) (*Weights, error) {
 	if _, err := io.ReadFull(in, magic[:]); err != nil {
 		return nil, err
 	}
-	if string(magic[:]) != Version {
+	w := new(Weights)
+	var dest any = w
+	switch string(magic[:]) {
+	case LegacyVersion:
+		dest = &w.Base
+	case Version:
+	default:
 		return nil, errors.New("incompatible chain policy version")
 	}
-	w := new(Weights)
-	if err := binary.Read(in, binary.LittleEndian, w); err != nil {
+	if err := binary.Read(in, binary.LittleEndian, dest); err != nil {
 		return nil, err
+	}
+	if string(magic[:]) == Version && !w.Expanded {
+		return nil, errors.New("missing v2 policy heads")
 	}
 	// A trainer checkpoint has the same feature version but extra state. It
 	// must never be interpreted as an exported inference network.

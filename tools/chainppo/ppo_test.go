@@ -19,7 +19,7 @@ func TestSeatReturns(t *testing.T) {
 }
 
 func TestPPOUpdate(t *testing.T) {
-	tr, err := newTrainer()
+	tr, err := newTrainer("cpu")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestPPOUpdate(t *testing.T) {
 	var x policy.Observation
 	x[0], x[57] = .1, 1
 	before, _ := w.Predict(&x)
-	rows := make([]decision, batchSize+17)
+	rows := make([]decision, defaultBatchSize+17)
 	for i := range rows {
 		rows[i] = sample(w, x, rng)
 		reward := 0.0
@@ -54,7 +54,7 @@ func TestPPOUpdate(t *testing.T) {
 }
 
 func TestPPOClip(t *testing.T) {
-	tr, err := newTrainer()
+	tr, err := newTrainer("cpu")
 	if err != nil {
 		t.Fatal(err)
 	}

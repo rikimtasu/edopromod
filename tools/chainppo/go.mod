@@ -7,11 +7,13 @@ go 1.27.3
 require (
 	edopbot v1.21.0
 	github.com/gomlx/compute v0.1.49
+	github.com/gomlx/compute-cuda v0.1.14
 	github.com/gomlx/gomlx v0.28.57
 )
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

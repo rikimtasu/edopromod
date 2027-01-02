@@ -122,7 +122,7 @@ The bundle script checks out the [pinned submodules](.gitmodules), verifies the 
 
 Tests that require native files look in `build/gframe/`. For an optional paired CPU benchmark, run `./scripts/bench_solo_bot_400ms.ps1 -Mode cpu_vs_cpu -CandidateDeck 'C:\path\to\deck.ydk'`. See the [benchmark script](scripts/bench_solo_bot_400ms.ps1) for opponent, timing and trace options.
 
-The [offline chain policy trainer](tools/chainppo/README.md) runs self-play PPO with GoMLX on CPU. It learns when to activate a single optional effect or pass, exports a small Go model and evaluates it on paired deals. Training runs separately from Solo and leaves the installed bot unchanged.
+The [offline PPO trainer](tools/chainppo/README.md) uses GoMLX on CPU or NVIDIA CUDA. It learns when to activate an optional effect or pass. The expanded policy also ranks card targets and Main Phase plays, estimates board value and predicts opponent hand categories. Training and paired evaluation run separately from Solo and leave the installed bot unchanged.
 
 To check all OCG and TCG profiles in the installed `config/deck_types.json`, run these commands from the repository root in PowerShell. The test checks legality and 40/15/15 deck sizes and reports possible missing targets and unrecognized starters separately.
 
